@@ -6,7 +6,7 @@ description: How the async runtime of the Rust edition uses threads, and why.
 The Rust edition has its own async runtime, the crate `raden-runtime`. The Blood edition uses `std.tasks` instead.
 
 :::warning
-The runtime can run tasks, but it has no timers and no sockets yet. The server that will use it does not exist yet either.
+The runtime has tasks and timers, but no sockets yet. The server that will use it does not exist yet either.
 :::
 
 ## A task stays on its thread
@@ -36,3 +36,18 @@ The cost is that one thread can be busy while another is idle. A handler that co
 ## Dropping a task cancels it
 
 `spawn` returns a `Task`. Await it to get the result. When you drop it, the task does not run again, and everything that it owns is dropped at once. Only a task that cancels itself first runs to its next `await`. Call `detach` to let the task run on without its handle. When `block_on` returns, it cancels all remaining tasks.
+
+## Timers
+
+`sleep` waits for a duration. `timeout` stops a future that takes too long, and drops it:
+
+```rust
+use raden_runtime::{TimedOut, block_on, sleep, timeout};
+use std::time::Duration;
+
+let slow = sleep(Duration::from_secs(60));
+let result = block_on(timeout(Duration::from_millis(10), slow))?;
+assert_eq!(result, Err(TimedOut));
+```
+
+Both start to count when you call them, not at the first `await`. A timer never ends early, but it can end about a millisecond late, or later if another task keeps the thread busy. For the same reason, `timeout` cannot stop a future while it computes. It can only stop one that waits.

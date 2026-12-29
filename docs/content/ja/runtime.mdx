@@ -6,7 +6,7 @@ description: Rust 版の非同期ランタイムのスレッドの使い方と�
 Rust 版は、独自の非同期ランタイムを `raden-runtime` という crate に持っています。Blood 版は、代わりに `std.tasks` を使います。
 
 :::warning
-ランタイムはタスクを実行できますが、タイマーとソケットはまだありません。このランタイムを使うサーバーも、まだありません。
+ランタイムにはタスクとタイマーがありますが、ソケットはまだありません。このランタイムを使うサーバーも、まだありません。
 :::
 
 ## タスクは同じスレッドで動き続ける
@@ -36,3 +36,18 @@ let sum = block_on(async {
 ## タスクを破棄するとキャンセルされる
 
 `spawn` は `Task` を返します。結果を受け取るには、`Task` を await します。`Task` を破棄すると、タスクは二度と実行されず、タスクが所有するものもすべてその場で破棄されます。ただし、自分自身をキャンセルしたタスクは、次の `await` まで実行されます。`Task` を手放してもタスクを続けたいときは、`detach` を呼び出します。`block_on` が終わると、残りのタスクはすべてキャンセルされます。
+
+## タイマー
+
+`sleep` は、指定した時間だけ待ちます。`timeout` は、時間がかかりすぎる future を止めて破棄します。
+
+```rust
+use raden_runtime::{TimedOut, block_on, sleep, timeout};
+use std::time::Duration;
+
+let slow = sleep(Duration::from_secs(60));
+let result = block_on(timeout(Duration::from_millis(10), slow))?;
+assert_eq!(result, Err(TimedOut));
+```
+
+どちらも、最初の `await` ではなく、呼び出した時点から時間を数えます。タイマーが早く終わることはありませんが、1 ミリ秒ほど遅れることがあり、ほかのタスクがスレッドを使い続けている場合はさらに遅れます。同じ理由で、`timeout` は計算中の future を止められません。止められるのは、待っている future だけです。
