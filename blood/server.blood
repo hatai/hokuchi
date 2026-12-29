@@ -295,7 +295,7 @@ fn new_connection(generation: u64) -> Connection {
         sent: 0,
         phase: .Closed,
         waits_to_write: false,
-        deadline: 0,
+        deadline: std.u64.MAX,
         fixed_deadline: .None,
         timer: .None,
     }

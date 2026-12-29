@@ -200,6 +200,7 @@ test "a used address is an error" {
 struct Probe {
     accepts: std.sync.Atomic<i64>
     closes: std.sync.Atomic<i64>
+    sends: std.sync.Atomic<i64>
     deregisters: std.sync.Atomic<i64>
     accept_fails: std.sync.Atomic<bool>
     receive_fails: std.sync.Atomic<bool>
@@ -223,6 +224,7 @@ layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net } {
         std.sys.Net.recv_upto(fd, mut into, max_bytes)?
     }
     fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } {
+        let _ = probe.sends.fetch_add(1, .AcqRel)
         if probe.send_blocks.load(.Acquire) { fail std.sys.IoError { kind: .WouldBlock, path: "" } }
         std.sys.Net.send_vectored2(fd, a, b)?
     }
@@ -261,6 +263,7 @@ fn new_probe() -> Probe {
     Probe {
         accepts: std.sync.Atomic.new(0),
         closes: std.sync.Atomic.new(0),
+        sends: std.sync.Atomic.new(0),
         deregisters: std.sync.Atomic.new(0),
         accept_fails: std.sync.Atomic.new(false),
         receive_fails: std.sync.Atomic.new(false),
@@ -566,7 +569,7 @@ fn check_header_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, p
     check_refusal(event_loop, client)?
 }
 
-fn check_body_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+fn check_body_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\n")?
@@ -578,6 +581,11 @@ fn check_body_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, por
     std.sys.Clock.Test.advance(std.time.seconds(30))
     event_loop.turn(app, listener)?
     check_refusal(event_loop, client)?
+    // It says so only once.
+    let sends = probe.sends.load(.Acquire)
+    std.sys.Clock.Test.advance(std.time.seconds(2))
+    event_loop.turn(app, listener)?
+    assert event_loop.slots[0].phase == .Closed && probe.sends.load(.Acquire) == sends
 }
 
 fn check_write_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
@@ -617,17 +625,23 @@ fn check_timers(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: 
     }
     assert event_loop.timers.len() == 2 && event_loop.slots[0].timer is .Some(40_000_000_000)
     event_loop.close_connection(0)
+    std.sys.Clock.Test.advance(std.time.seconds(5))
     let next = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move next)
     // The next connection takes over the timer of the slot.
     assert event_loop.slots.len() == 1 && event_loop.timers.len() == 2
+    std.sys.Clock.Test.advance(std.time.seconds(25))
+    event_loop.turn(app, listener)?
+    assert event_loop.slots[0].timer is .Some(75_000_000_000) && event_loop.timers.len() == 2
+    // The timer of the first connection has no meaning any more.
     std.sys.Clock.Test.advance(std.time.seconds(30))
     event_loop.turn(app, listener)?
-    assert event_loop.slots[0].phase == .Open && event_loop.timers.len() == 2
+    assert event_loop.slots[0].phase == .Open && event_loop.timers.len() == 1
     event_loop.close_connection(0)
-    std.sys.Clock.Test.advance(std.time.seconds(30))
+    std.sys.Clock.Test.advance(std.time.seconds(5))
     event_loop.turn(app, listener)?
     assert event_loop.timers.len() == 0 && event_loop.slots[0].timer is .None
+    assert event_loop.free == [0]
 }
 
 fn run_with_broken_poller(probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
