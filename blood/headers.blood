@@ -83,10 +83,7 @@ pub fn Headers.get_all(headers: Headers, name: [u8]) -> Vec<[u8]> from { headers
 ///
 /// Spaces and tabs around the value are removed.
 pub fn Headers.append(mut headers: Headers, name: [u8], value: [u8]) fails { InvalidHeader } {
-    if headers.spans.is_empty() {
-        headers.bytes.reserve(FIRST_BYTES)
-        headers.spans.reserve(FIRST_SPANS)
-    }
+    headers.reserve_first()
     let start = headers.bytes.len()
     for byte in name {
         let lower = NAME_BYTES[byte.to_u64()]
@@ -114,7 +111,7 @@ pub fn Headers.set(mut headers: Headers, name: [u8], value: [u8]) fails { Invali
     let placed = false
     for i in 0..headers.len() {
         if !headers.has_name(i, name) {
-            next.copy_from(headers, i)
+            next.push_valid(headers.name_at(i), headers.value_at(i))
         } else if !placed {
             next.append(name, value)?
             placed = true
@@ -128,18 +125,26 @@ pub fn Headers.set(mut headers: Headers, name: [u8], value: [u8]) fails { Invali
 pub fn Headers.remove(mut headers: Headers, name: [u8]) {
     let next = Headers.new()
     for i in 0..headers.len() {
-        if !headers.has_name(i, name) { next.copy_from(headers, i) }
+        if !headers.has_name(i, name) { next.push_valid(headers.name_at(i), headers.value_at(i)) }
     }
     headers = next
 }
 
-/// Adds the header at `index` of `source`, which is already valid.
-fn Headers.copy_from(mut headers: Headers, source: Headers, index: u64) {
+/// Adds a header whose name is valid and in lower case, and whose value is valid and trimmed.
+fn Headers.push_valid(mut headers: Headers, name: [u8], value: [u8]) {
+    headers.reserve_first()
     let start = headers.bytes.len()
-    headers.bytes.push_bytes(source.name_at(index))
+    headers.bytes.push_bytes(name)
     let name_end = headers.bytes.len()
-    headers.bytes.push_bytes(source.value_at(index))
+    headers.bytes.push_bytes(value)
     headers.spans.push(HeaderSpan { start: start, name_end: name_end, end: headers.bytes.len() })
+}
+
+fn Headers.reserve_first(mut headers: Headers) {
+    if headers.spans.is_empty() {
+        headers.bytes.reserve(FIRST_BYTES)
+        headers.spans.reserve(FIRST_SPANS)
+    }
 }
 
 /// Compares lengths first, because most names differ there and the bytes are then not read.
