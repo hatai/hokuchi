@@ -1,16 +1,18 @@
 namespace raden
 
 /// Runs `cases/method.tsv`, which the Rust tests also run.
+/// Each line has a name, and `ok`, `custom` or the error.
 test "shared method cases" {
     provide { std.sys.Host } {
         let count: u64 = 0u64
         for line in std.sys.Fs.read_text("../cases/method.tsv")?.lines() {
             let columns = line.split("\t")
-            let parsed = try Method.parse(columns[0])
-            match columns[1] {
-                "ok" => { assert parsed?.as_str() == columns[0] }
-                "UnknownMethod" => { assert parsed.is_err() }
-                _ => { assert false }
+            if columns[1] == "InvalidMethod" {
+                assert (try Method.parse(columns[0])).is_err()
+            } else {
+                let method = Method.parse(columns[0])?
+                assert method.as_str() == columns[0]
+                assert (method is .Custom(_)) == (columns[1] == "custom")
             }
             count += 1u64
         }
