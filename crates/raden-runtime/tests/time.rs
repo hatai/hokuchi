@@ -6,7 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     future::{pending, poll_fn},
     io,
-    pin::Pin,
+    pin::{Pin, pin},
     rc::Rc,
     sync::Arc,
     task::{Context, Poll, Wake, Waker},
@@ -94,7 +94,7 @@ fn a_timeout_drops_the_future() -> io::Result<()> {
             pending::<()>().await;
             drop(copy);
         };
-        let mut limited = Box::pin(timeout(SHORT, slow));
+        let mut limited = pin!(timeout(SHORT, slow));
         assert_eq!(limited.as_mut().await, Err(TimedOut));
         assert_eq!(Rc::strong_count(&data), 1);
     })
