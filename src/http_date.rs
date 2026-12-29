@@ -93,7 +93,7 @@ impl HttpDate {
     }
 
     /// Returns the format that RFC 9110 asks every sender to use.
-    fn to_bytes(self) -> [u8; 29] {
+    pub(crate) fn to_bytes(self) -> [u8; 29] {
         let (year, month, day) = self.civil();
         let time = self.seconds.rem_euclid(SECONDS_PER_DAY);
         let mut text = *b"___, __ ___ ____ __:__:__ GMT";

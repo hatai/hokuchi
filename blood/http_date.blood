@@ -94,10 +94,16 @@ pub fn HttpDate.to_str(date: HttpDate) -> str {
 }
 
 fn HttpDate.to_bytes(date: HttpDate) -> Vec<u8> {
+    let text: Vec<u8> = Vec.with_capacity(29)
+    date.write(mut text)
+    text
+}
+
+/// Adds the format of `to_str` to the end of a text.
+fn HttpDate.write(date: HttpDate, mut text: Vec<u8>) {
     let days = std.i64.div_floor(date.seconds, SECONDS_PER_DAY)
     let civil = std.time.civil_from_days(days)
     let time = (date.seconds - days * SECONDS_PER_DAY).to_i32()
-    let text: Vec<u8> = Vec.with_capacity(29)
     text.push_bytes(std.time.weekday_short(std.time.weekday(civil)))
     text.push_bytes(", ")
     push_two_digits(mut text, civil.day.to_i32())
@@ -113,7 +119,6 @@ fn HttpDate.to_bytes(date: HttpDate) -> Vec<u8> {
     text.push(':')
     push_two_digits(mut text, time % 60)
     text.push_bytes(" GMT")
-    text
 }
 
 fn push_two_digits(mut text: Vec<u8>, number: i32) {
