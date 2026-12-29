@@ -172,18 +172,19 @@ fn add_outer(handlers: [fn(move Error, move Context) -> Result<Response, Error>]
 /// The first route that matches wins. A middleware runs for the routes after it.
 pub fn App.routes(app: App) -> Vec<RouteInfo> {
     let all: Vec<RouteInfo> = []
-    let next: u64 = 0
-    for index in 0..app.router.routes.len() + 1 {
-        while next < app.middlewares.routes.len() && app.middlewares.routes[next].handler.routes_before <= index {
-            all.push(RouteInfo { method: .None, pattern: "${app.middlewares.routes[next].pattern}", is_middleware: true })
-            next += 1
-        }
-        if index < app.router.routes.len() {
-            let route = app.router.routes[index]
-            all.push(RouteInfo { method: route.method, pattern: "${route.pattern}", is_middleware: false })
-        }
+    let start: u64 = 0
+    for next in app.middlewares.routes {
+        let end = next.handler.routes_before
+        for route in app.router.routes[start..end] { all.push(route_info(route, false)) }
+        all.push(route_info(next, true))
+        start = end
     }
+    for route in app.router.routes[start..app.router.routes.len()] { all.push(route_info(route, false)) }
     all
+}
+
+fn route_info<T>(route: Route<T>, is_middleware: bool) -> RouteInfo {
+    RouteInfo { method: route.method, pattern: "${route.pattern}", is_middleware: is_middleware }
 }
 
 /// Puts the base path and the prefix of a mounted app in front of a pattern.

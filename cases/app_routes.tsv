@@ -7,3 +7,5 @@ POST /v1/users/:id	route
 ALL /v1/last/	route
 ALL /v1/after	middleware
 ALL /v1/after/:id?	middleware
+GET /v1/one	route
+GET /v1/two	route

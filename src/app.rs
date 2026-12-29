@@ -1,7 +1,7 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
-    router::parse_pattern,
+    router::{Route, parse_pattern},
 };
 use std::{fmt, sync::Arc};
 
@@ -86,6 +86,16 @@ pub struct RouteInfo<'a> {
     pub pattern: &'a str,
     /// Whether it is a middleware.
     pub is_middleware: bool,
+}
+
+impl<'a> RouteInfo<'a> {
+    fn new<T>(route: &'a Route<T>) -> Self {
+        Self {
+            method: route.method,
+            pattern: &route.pattern,
+            is_middleware: false,
+        }
+    }
 }
 
 struct Handler {
@@ -320,24 +330,19 @@ impl App {
     /// assert_eq!(lines, ["ALL /* (middleware)", "GET /users/:id"]);
     /// ```
     pub fn routes(&self) -> Vec<RouteInfo<'_>> {
+        let routes = self.router.routes();
         let mut all = Vec::new();
-        let mut middleware = self.middleware.routes().iter().peekable();
-        for index in 0..=self.router.len() {
-            while let Some(next) = middleware.next_if(|next| next.handler.routes_before <= index) {
-                all.push(RouteInfo {
-                    method: None,
-                    pattern: &next.pattern,
-                    is_middleware: true,
-                });
-            }
-            if let Some(route) = self.router.routes().get(index) {
-                all.push(RouteInfo {
-                    method: route.method,
-                    pattern: &route.pattern,
-                    is_middleware: false,
-                });
-            }
+        let mut start = 0;
+        for next in self.middleware.routes() {
+            let end = next.handler.routes_before;
+            all.extend(routes[start..end].iter().map(RouteInfo::new));
+            all.push(RouteInfo {
+                is_middleware: true,
+                ..RouteInfo::new(next)
+            });
+            start = end;
         }
+        all.extend(routes[start..].iter().map(RouteInfo::new));
         all
     }
 

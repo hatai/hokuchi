@@ -25,7 +25,9 @@ fn shared_app_route_cases() {
         .route("/users", users)
         .all("/last/", async |c| c.text(""))
         .middleware("/after", pass)
-        .middleware("/after/:id?", pass);
+        .middleware("/after/:id?", pass)
+        .get("/one", async |c| c.text(""))
+        .get("/two", async |c| c.text(""));
 
     let mut lines = String::new();
     for route in app.routes() {
