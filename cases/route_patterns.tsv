@@ -107,3 +107,9 @@ a/b	Start
 /:a{(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)}	ok
 /:a{[a-}	Expression
 /:a{[]a]}	Expression
+/:a{(.?){99}|a{50}}	ok
+/:a{(.?){99}|a{51}}	Expression
+/:a{[acegikmoqr]{498}}	ok
+/:a{[acegikmoqr]{499}}	Expression
+/:a{[acegikmoqsuwyACEGIKMOQSUWY02468!$',:]{135}}	Expression
+/:a{[acegikmoqsuwyACEGIKMOQSUWY02468!$',:]{134}}	ok
