@@ -24,9 +24,6 @@ priv const CLOSE_TIME: u64 = 2_000_000_000
 /// How many nanoseconds the server waits after it failed to accept a connection. The usual reason is
 /// that no file descriptor is free, and then the next attempt would fail at once too.
 priv const ACCEPT_PAUSE: u64 = 100_000_000
-/// A turn of the event loop that takes more nanoseconds than this does not use up the time of the
-/// clients. If it were short, a busy server would never close slow connections.
-priv const LONG_TURN: u64 = 1_000_000_000
 /// How many clients can wait until the server accepts them.
 priv const BACKLOG: i32 = 4_096
 
@@ -85,11 +82,8 @@ struct EventLoop {
     /// The times when the server looks at a slot, the next one first. A deadline that moves back leaves
     /// its timer here, and the server only then sets the next one.
     timers: std.BinaryHeap<std.Reverse<Timer>>
-    /// When the server accepts connections again after a failure, by the clock of the system.
+    /// When the server accepts connections again after a failure.
     paused_until: Option<u64>
-    /// How long the long turns took. The clock of the event loop stands still meanwhile, because the
-    /// server did not look for the data of its clients.
-    lost_time: u64
 }
 
 /// The order of the fields gives the order of the timers.
@@ -108,7 +102,6 @@ fn EventLoop.new(listener: std.os.Fd) -> EventLoop needs { std.sys.Poll } fails 
         free: [],
         timers: std.BinaryHeap.new(),
         paused_until: .None,
-        lost_time: 0,
     }
     event_loop.watch_listener(listener)?
     event_loop
@@ -135,7 +128,6 @@ fn EventLoop.close(mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll 
 fn EventLoop.turn(mut event_loop: EventLoop, app: App, listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let time_left = event_loop.time_left()
     let count = std.sys.Poll.wait(mut event_loop.poller, mut event_loop.events, time_left)?
-    let start = event_loop.now()
     for i in 0..count {
         let token = event_loop.events[i].token
         if token == listener_token() {
@@ -144,8 +136,7 @@ fn EventLoop.turn(mut event_loop: EventLoop, app: App, listener: std.os.Fd) need
             event_loop.advance(token.raw, app)
         }
     }
-    event_loop.skip_long_turn(start)
-    let now = event_loop.now()
+    let now = std.sys.Clock.now()
     while event_loop.timers.peek_cloned() is .Some(first) && first.value.time <= now {
         let _ = event_loop.timers.pop()
         event_loop.end_timer(first.value, app)
@@ -156,21 +147,11 @@ fn EventLoop.turn(mut event_loop: EventLoop, app: App, listener: std.os.Fd) need
     }
 }
 
-/// Returns the time of the event loop in nanoseconds.
-fn EventLoop.now(event_loop: EventLoop) -> u64 needs { std.sys.Clock } {
-    std.sys.Clock.now() - event_loop.lost_time
-}
-
-fn EventLoop.skip_long_turn(mut event_loop: EventLoop, start: u64) needs { std.sys.Clock } {
-    let time = event_loop.now() - start
-    if time > LONG_TURN { event_loop.lost_time += time }
-}
-
 /// Returns the time in nanoseconds until something ends without an event.
 fn EventLoop.time_left(event_loop: EventLoop) -> Option<u64> needs { std.sys.Clock } {
     let time_left: Option<u64> = .None
     if event_loop.timers.peek_cloned() is .Some(first) {
-        time_left = .Some(first.value.time.saturating_sub(event_loop.now()))
+        time_left = .Some(first.value.time.saturating_sub(std.sys.Clock.now()))
     }
     if event_loop.paused_until is .Some(time) {
         let pause = time.saturating_sub(std.sys.Clock.now())
@@ -240,7 +221,7 @@ fn EventLoop.go_on(mut event_loop: EventLoop, index: u64, is_alive: bool) needs 
 
 /// Decides how long a connection can wait, and makes sure that a timer ends by then.
 fn EventLoop.set_deadline(mut event_loop: EventLoop, index: u64) needs { std.sys.Clock } {
-    let deadline = event_loop.slots[index].next_deadline(event_loop.now())
+    let deadline = event_loop.slots[index].next_deadline(std.sys.Clock.now())
     if deadline < (event_loop.slots[index].timer ?? std.u64.MAX) {
         event_loop.slots[index].timer = .Some(deadline)
         event_loop.timers.push(std.Reverse.new(Timer { time: deadline, index: index }))
@@ -254,9 +235,16 @@ fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, app: App) needs 
     if event_loop.slots[index].timer != .Some(timer.time) { return }
     event_loop.slots[index].timer = .None
     if event_loop.slots[index].phase == .Closed { return }
-    let now = event_loop.now()
-    let is_alive = event_loop.slots[index].next_deadline(now) > now || event_loop.slots[index].refuse_slow_request(app)
-    event_loop.go_on(index, is_alive)
+    let now = std.sys.Clock.now()
+    let deadline = event_loop.slots[index].next_deadline(now)
+    while deadline <= now {
+        // While a handler computed, the server did not look for data, so it looks before it gives up.
+        if !event_loop.slots[index].advance(app, mut event_loop.buffer) { return event_loop.close_connection(index) }
+        let next = event_loop.slots[index].next_deadline(now)
+        if next == deadline { return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app)) }
+        deadline = next
+    }
+    event_loop.go_on(index, true)
 }
 
 fn EventLoop.close_connection(mut event_loop: EventLoop, index: u64) needs { std.sys.Net, std.sys.Poll } {
