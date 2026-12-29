@@ -21,6 +21,11 @@ local lint = new Mapping<String, Step> {
         glob = List(".agents/skills/**", ".claude/skills/**", "skills-lock.json")
         check = "mise run lint:skills"
     }
+    ["tasks"] {
+        glob = List("mise.toml", "hk.pkl", "**/*.md", "scripts/*", ".github/**/*.yml")
+        exclude = vendored
+        check = "mise run lint:tasks"
+    }
     ["editions"] {
         glob = List("src/**", "blood/**/*.blood", "tests/**", "cases/**")
         check = "mise run lint:editions"

@@ -1,0 +1,46 @@
+---
+title: ルーティング
+description: ルートとミドルウェアのパターンと、優先されるルート。
+---
+
+ルートはメソッドとパターンを持ちます。パターンは `/` で始まります。`*` は `/*` の省略形です。
+
+```rust
+use raden::App;
+
+let mut app = App::new();
+app.get("/posts/:id?", async |c| match c.param("id") {
+    Some(id) => c.text(format!("Post {id}")),
+    None => c.text("All posts"),
+});
+```
+
+## パターン
+
+パターンの各セグメントは、パスの 1 つのセグメントと照合されます。
+
+| セグメント | 例 | 一致する | 一致しない |
+| --- | --- | --- | --- |
+| 文字列 | `/posts` | `/posts` | `/posts/`、`/Posts` |
+| パラメーター | `/posts/:id` | `/posts/7` | `/posts`、`/posts/`、`/posts/7/edit` |
+| 省略可能なパラメーター | `/posts/:id?` | `/posts`、`/posts/7` | `/posts/`、`/posts/7/edit` |
+| 途中の `*` | `/users/*/posts` | `/users/7/posts` | `/users/posts` |
+| 末尾の `*` | `/files/*` | `/files`、`/files/a`、`/files/a/b` | `/filesystem` |
+
+`/:year/:month?/:day?` のように、省略可能なパラメーターを末尾に複数並べられます。省略可能なパラメーターの後に置けるのは、別の省略可能なパラメーターだけです。
+
+raden は、パスを分割した後でパーセント符号化を復号します。そのため、`/posts/a%2Fb` は `/posts/:id` と一致し、`id` は `a/b` になります。
+
+無効なパターンのルートを追加すると、Rust 版ではプログラムが停止します。Blood 版では、呼び出しが `InvalidPattern` で失敗します。
+
+## 優先されるルート
+
+複数のルートが一致するときは、最初に追加したルートが優先されます。省略可能なパラメーターを持つルートも、パラメーターの有無にかかわらず同じ規則に従います。
+
+| ルート（追加した順） | リクエスト | 優先されるルート |
+| --- | --- | --- |
+| `/posts/new`、`/posts/:id?` | `/posts/new` | `/posts/new` |
+| `/posts/:id?`、`/posts/new` | `/posts/new` | `/posts/:id?` |
+| `/posts/:id?`、`/posts` | `/posts` | `/posts/:id?` |
+
+ミドルウェアも、追加した順に実行されます。実行の対象は、そのミドルウェアより後に追加したルートと、ルートのないリクエストだけです。
