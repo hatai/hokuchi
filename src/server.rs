@@ -91,12 +91,12 @@ pub struct ServerHandle {
 }
 
 impl ServerHandle {
-    /// Lets the server finish the requests that it has begun to receive, and then ends
+    /// Lets the server finish the requests that it receives or answers now, and then ends
     /// [`Server::run`]. It does not wait for that.
     ///
-    /// The server takes no new connections, and closes the ones without a request at once. After 30
-    /// seconds, it closes the others too. A handler that computes without an `await` ends first,
-    /// however long it takes.
+    /// The server takes no new connections, and ends the ones without a request at once. After 30
+    /// seconds, it closes the others too. A thread notices the stop only when no handler computes there
+    /// without an `await`, so such a handler delays the end.
     pub fn stop(&self) {
         self.stop.send(());
     }
@@ -464,12 +464,14 @@ async fn serve_connection(
             stream.read(&mut buffer),
         );
         let result = if parser.is_idle() {
-            let result = before_stop(is_stopping, waker, read).await;
-            result.unwrap_or_else(|| {
-                // A request that has already arrived still gets its answer. Without one, the error
-                // closes the connection.
-                Ok(stream.try_read(&mut buffer))
-            })
+            match before_stop(is_stopping, waker, read).await {
+                Some(result) => result,
+                // A request that has already arrived still gets its answer.
+                None => match stream.try_read(&mut buffer) {
+                    Ok(count) => Ok(Ok(count)),
+                    Err(_) => return finish(stream, b"", &mut buffer, limits).await,
+                },
+            }
         } else {
             read.await
         };

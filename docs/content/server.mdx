@@ -101,11 +101,11 @@ pub fn main() fails { std.sys.IoError } {
 
 After `stop`, the server does this:
 
-1. It accepts no more connections, and closes the ones without a request.
-2. It finishes each request that it has begun to receive, and closes the connection after the answer.
+1. It accepts no more connections, and ends the ones without a request.
+2. It finishes each request that it receives or answers at that moment, and ends the connection after that answer. It does not answer requests that the client sent behind it.
 3. `run` returns when no connection is left. After 30 seconds, it closes the remaining connections.
 
-The server cannot interrupt a handler that computes without an `await`, or any handler in Blood. If such a handler takes longer than 30 seconds, `run` returns only after it.
+A thread notices `stop` only when no handler computes there. So a handler that computes without an `await`, or any handler in Blood, delays all of this.
 
 The server does not stop on signals such as SIGTERM yet.
 
