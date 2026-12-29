@@ -1,0 +1,195 @@
+GET / HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=a - open | idle
+GET /a/b?q=1&r=%20 HTTP/1.1\r\nHost: a\r\n\r\n	GET /a/b?q=1&r=%20 host=a - open | idle
+GET / HTTP/1.1\r\nHost: a\r\nX-Test:  a b\x09 \r\nx-empty:\r\n\r\n	GET / host=a;x-test=a b;x-empty= - open | idle
+""	idle
+GET / HT	wait
+GET / HTTP/1.1\r\nHost: a\r\n	wait
+\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=a - open | idle
+\r\n	idle
+\r	wait
+GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /2 HTTP/1.1\r\nHost: a\r\n\r\nGET	GET / host=a - open | GET /2 host=a - open | wait
+OPTIONS * HTTP/1.1\r\nHost: a\r\n\r\n	OPTIONS * host=a - open | idle
+GET * HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET  / HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET /  HTTP/1.1\r\nHost: a\r\n\r\n	400
+ GET / HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET / HTTP/1.1 \r\nHost: a\r\n\r\n	400
+GET /\r\nHost: a\r\n\r\n	400
+GET\r\nHost: a\r\n\r\n	400
+GET / a HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET\x09/\x09HTTP/1.1\r\nHost: a\r\n\r\n	400
+G(T / HTTP/1.1\r\nHost: a\r\n\r\n	400
+ / HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET /a#b HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET a HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET /\xe3\x81\x82 HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET /../a HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET / http/1.1\r\nHost: a\r\n\r\n	400
+GET / HTTP/11\r\nHost: a\r\n\r\n	400
+GET / HTTP/1.10\r\nHost: a\r\n\r\n	400
+GET / HTTP/1.x\r\nHost: a\r\n\r\n	400
+GET / HTTP/x.1\r\nHost: a\r\n\r\n	400
+GET / HTTPS/1.1\r\nHost: a\r\n\r\n	400
+GET /\r HTTP/1.1\r\nHost: a\r\n\r\n	400
+CONNECT a:443 HTTP/1.1\r\nHost: a\r\n\r\n	501
+BREW / HTTP/1.1\r\nHost: a\r\n\r\n	501
+get / HTTP/1.1\r\nHost: a\r\n\r\n	501
+PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n	505
+GET / HTTP/0.9\r\nHost: a\r\n\r\n	505
+GET / HTTP/1.2\r\nHost: a\r\n\r\n	GET / host=a - open | idle
+GET / HTTP/1.0\r\n\r\n	GET / - - close | idle
+GET / HTTP/1.0\r\nHost: a\r\nConnection: keep-alive\r\n\r\n	GET / host=a;connection=keep-alive - close | idle
+GET / HTTP/1.1\nHost: a\n\n	400
+GET / HTTP/1.1\r\nHost: a\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\r\n\r\n	400
+\n	400
+GET http://b.example:80/x?y HTTP/1.1\r\nHost: a\r\n\r\n	GET /x?y host=b.example:80 - open | idle
+GET HTTPS://b HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=b - open | idle
+GET http://b?q HTTP/1.1\r\nHost: a\r\n\r\n	GET /?q host=b - open | idle
+GET http://b/?u=http://c/ HTTP/1.1\r\nHost: a\r\n\r\n	GET /?u=http://c/ host=b - open | idle
+GET http://[::1]:80/ HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=[::1]:80 - open | idle
+GET http://b HTTP/1.0\r\n\r\n	GET / host=b - close | idle
+GET http://b HTTP/1.1\r\n\r\n	400
+GET http://b HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=b - open | GET / host=a - open | idle
+GET http:// HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http:///a HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http://u@b/ HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET ftp://b/ HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http:/b HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http://b\\c/ HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET / HTTP/1.1\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nHost: a\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nhOST: b\r\n\r\n	400
+GET / HTTP/1.0\r\nHost: a\r\nHost: a\r\n\r\n	400
+GET / HTTP/1.1\r\nHost:\r\n\r\n	GET / host= - open | idle
+GET / HTTP/1.1\r\nHost: a b\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a/b\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: u@a\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a?b\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\x22\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nx-a : 1\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nx-a\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\n; x: 1\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\n x: 1\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\n\x09x: 1\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\n: 1\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nx\xc3\xa9: 1\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nx-a: 1\x002\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nx-a: 1\x7f\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nx-a: 1\r2\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nx-a: 1\r\n folded\r\n\r\n	400
+GET / HTTP/1.1\r\n Host: a\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a\r\nx-a: \xff:1\r\n\r\n	GET / host=a;x-a=\xff:1 - open | idle
+GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n	GET / host=a;connection=close - close | idle
+GET / HTTP/1.1\r\nHost: a\r\nConnection: x, CLOSE ,\r\n\r\n	GET / host=a;connection=x, CLOSE , - close | idle
+GET / HTTP/1.1\r\nHost: a\r\nConnection: closed\r\n\r\n	GET / host=a;connection=closed - open | idle
+GET / HTTP/1.1\r\nHost: a\r\nConnection: x\r\nConnection: close\r\n\r\n	GET / host=a;connection=x;connection=close - close | idle
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello	POST / host=a;content-length=5 hello open | idle
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhell	wait
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\n\r\n	POST / host=a;content-length=0 - open | idle
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhiGET / HTTP/1.1\r\nHost: a\r\n\r\n	POST / host=a;content-length=2 hi open | GET / host=a - open | idle
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 002\r\n\r\nhi	POST / host=a;content-length=002 hi open | idle
+GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi	GET / host=a;content-length=2 hi open | idle
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: \r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +2\r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: -1\r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2 2\r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2,2\r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0x2\r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2a\r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: a\r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nhi	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 20\r\n\r\nxxxxxxxxxxxxxxxxxxxx	POST / host=a;content-length=20 xxxxxxxxxxxxxxxxxxxx open | idle
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 21\r\n\r\n	413
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 99999999999999999999999999\r\n\r\n	413
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n	POST / host=a;content-length=5 hello open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n	POST / host=a;content-length=0 - open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: CHUNKED\r\n\r\n3\r\nabc\r\n00A\r\n0123456789\r\n0\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	POST / host=a;content-length=13 abc0123456789 open | GET / host=a - open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\na\r\n0123456789\r\n0;last\r\n\r\n	POST / host=a;content-length=10 0123456789 open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2;a=b;c=\x22d\x22\r\nhi\r\n0\r\n\r\n	POST / host=a;content-length=2 hi open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\nX-Sum: 1\r\nHost: b\r\n\r\n	POST / host=a;content-length=2 hi open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n	wait
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi	wait
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nh	wait
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r	wait
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\ng\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0x2\r\nhi\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n+2\r\nhi\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2 \r\nhi\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n 2\r\nhi\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\nhi\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi!\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi!\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n;a\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2;\x00\r\nhi\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n00000000000000002\r\nhi\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nbad\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nx : 1\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nx: \x01\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0000000000000002\r\nhi\r\n0\r\n\r\n	POST / host=a;content-length=2 hi open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n14\r\nxxxxxxxxxxxxxxxxxxxx\r\n0\r\n\r\n	POST / host=a;content-length=20 xxxxxxxxxxxxxxxxxxxx open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n15\r\n	413
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n	413
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n10\r\nxxxxxxxxxxxxxxxx\r\n5\r\n	413
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n	501
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip,,chunked\r\n\r\n0\r\n\r\n	501
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked, gzip\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked, chunked\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked, gzip, chunked\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: \r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: xchunked\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked;a\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n	501
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n	POST / host=a;content-length=0 - open | idle
+POST / HTTP/1.0\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n	400
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: , chunked ,\r\n\r\n0\r\n\r\n	POST / host=a;content-length=0 - open | idle
+GET /aaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\nHost: a\r\n\r\n	GET /aaaaaaaaaaaaaaaaaaaaaaaaaa host=a - open | idle
+GET /aaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\nHost: a\r\n\r\n	414
+GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	wait
+GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	414
+GET / HTTP/1.1\r\nHost: a\r\nx: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n	GET / host=a;x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa - open | idle
+GET / HTTP/1.1\r\nHost: a\r\nx: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n	431
+GET / HTTP/1.1\r\nHost: a\r\nx: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	wait
+GET / HTTP/1.1\r\nHost: a\r\nx: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	431
+GET / HTTP/1.1\r\nHost: a\r\nx: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\nx: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n	GET / host=a;x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa - open | GET / host=a;x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa - open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nx\r\n0\r\n\r\n	POST / host=a;content-length=1 x open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nx\r\n0\r\n\r\n	431
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nx\r\n1;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n	431
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n	POST / host=a;content-length=0 - open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n	431
+GET /\xff HTTP/2.0\r\n	505
+GET /\xff HTTP/1.1\r\n	400
+BREW /\xff HTTP/1.1\r\n	501
+CONNECT / HTTP/1.1\r\nHost: a\r\n\r\n	501
+CONNECT http://b/ HTTP/1.1\r\nHost: a\r\n\r\n	501
+GET / HTTP/1x1\r\nHost: a\r\n\r\n	400
+GET  HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http:xy/ HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http:/xy/ HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http:x/y/ HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http://:80/ HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http://b:8a/ HTTP/1.1\r\nHost: a\r\n\r\n	400
+GET http://b: HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=b: - open | idle
+GET / HTTP/1.1\r\nHost: :80\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a:b:c\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a:80:90\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: a[]\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: [::1\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: []\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: [\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: ]\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: [::g]\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: [::1]80\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: [::1]:x\r\n\r\n	400
+GET / HTTP/1.1\r\nHost: [::fF:127.0.0.1]\r\n\r\n	GET / host=[::fF:127.0.0.1] - open | idle
+GET / HTTP/1.1\r\nHost: a\r\nConnection: x,close\r\n\r\n	GET / host=a;connection=x,close - close | idle
+GET / HTTP/1.1\r\nHost: a\r\nConnection: xlose\r\n\r\n	GET / host=a;connection=xlose - open | idle
+GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\nGET /2 HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=a;connection=close - close | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n123456789\r\n0\r\n\r\n	POST / host=a;content-length=9 123456789 open | idle
+POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nF\r\n123456789012345\r\n0\r\n\r\n	POST / host=a;content-length=15 123456789012345 open | idle
+GET / HTTP/1.0\r\n\r\nGET /2 HTTP/1.0\r\n\r\n	GET / - - close | idle

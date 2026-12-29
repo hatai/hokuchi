@@ -160,6 +160,39 @@ pub fn bench_app_middleware(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+const BROWSER_REQUEST: str = "GET /search?q=blood HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: ja,en-US;q=0.9,en;q=0.8\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nCookie: session=0123456789abcdef0123456789abcdef\r\nReferer: https://example.com/\r\n\r\n"
+
+/// Parses the request of a browser.
+pub fn bench_http1_parse(mut b: std.perf.Bencher) -> u64 {
+    let parser = RequestParser.new(Limits.new())
+    let total: u64 = 0u64
+    while b.step() {
+        parser.push(BROWSER_REQUEST[0..BROWSER_REQUEST.len().black_box()])
+        match move (try parser.parse()) {
+            .Ok(.Some(message)) => { total = total.wrapping_add(message.request.headers.len()) }
+            .Ok(.None) => {}
+            .Err(_) => {}
+        }
+    }
+    total
+}
+
+/// Turns a response with four headers into bytes.
+pub fn bench_http1_encode(mut b: std.perf.Bencher) -> u64 {
+    let response = Response.text("Hello")
+    let _ = try response.headers.append("cache-control", "no-cache")
+    let _ = try response.headers.append("x-content-type-options", "nosniff")
+    let _ = try response.headers.append("etag", "33a64df551425fcc55e4d42a148795d9f25f89d4")
+    let out: Vec<u8> = []
+    let total: u64 = 0u64
+    while b.step() {
+        out.clear()
+        let _ = response.encode(.Get, true.black_box(), mut out)
+        total = total.wrapping_add(out.len())
+    }
+    total
+}
+
 /// Creates a request with a query.
 pub fn bench_request_new(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64
