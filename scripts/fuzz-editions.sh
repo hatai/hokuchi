@@ -15,6 +15,7 @@ cd "$dir/blood"
 blood test --engine native -k 'shared http1 request cases'
 blood test --engine native -k 'shared json'
 blood test --engine native -k 'shared field cases'
-blood test --engine native -k 'shared route'
+# The random routes take more than 20 of the usual 30 seconds on some machines.
+blood test --engine native -k 'shared route' --timeout='raden.shared route pattern cases=120'
 blood test --engine native -k 'shared expression'
 blood test --engine native -k 'shared host'

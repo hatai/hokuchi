@@ -2,17 +2,30 @@ namespace books
 
 const TITLES: [str; 3] = ["Snow Country", "Kokoro", "The Pillow Book"]
 
-fn book_json(index: u64) -> str {
-    "{\"id\":${index + 1},\"title\":\"${TITLES[index]}\"}"
+@derive(std.Json)
+struct Book {
+    id: u64
+    title: str
+}
+
+@derive(std.Json)
+struct Failure {
+    error: str
+}
+
+fn book(index: u64) -> Book {
+    Book { id: index + 1, title: "${TITLES[index]}" }
+}
+
+fn failure(move c: raden.Context, status: raden.Status, error: str) -> Result<raden.Response, raden.Error> {
+    c.status(status)
+    c.json(Failure { error: "$error" })
 }
 
 fn list_books(move c: raden.Context) -> Result<raden.Response, raden.Error> {
-    let list = ""
-    for i in 0..TITLES.len() {
-        if i > 0 { list = "$list," }
-        list = "$list${book_json(i)}"
-    }
-    c.json("[$list]")
+    let list: Vec<Book> = Vec.new()
+    for i in 0..TITLES.len() { list.push(book(i)) }
+    c.json(list)
 }
 
 fn show_book(move c: raden.Context) -> Result<raden.Response, raden.Error> {
@@ -23,10 +36,9 @@ fn show_book(move c: raden.Context) -> Result<raden.Response, raden.Error> {
         .None => { return .Err(raden.Error.new("invalid id")) }
     }
     if id == 0 || id > TITLES.len() {
-        c.status(raden.Status.NOT_FOUND)
-        return c.json("{\"error\":\"no such book\"}")
+        return failure(move c, raden.Status.NOT_FOUND, "no such book")
     }
-    c.json(book_json(id - 1))
+    c.json(book(id - 1))
 }
 
 fn books_app() -> raden.App fails { raden.InvalidPattern } {
@@ -34,10 +46,7 @@ fn books_app() -> raden.App fails { raden.InvalidPattern } {
     books.get("/", { move c => list_books(move c) })?
     books.get("/:id", { move c => show_book(move c) })?
     // The only errors of these handlers come from an `id` that is not a number.
-    books.on_error({ move _, move c =>
-        c.status(raden.Status.BAD_REQUEST)
-        c.json("{\"error\":\"the id must be a number\"}")
-    })
+    books.on_error({ move _, move c => failure(move c, raden.Status.BAD_REQUEST, "the id must be a number") })
     books
 }
 
@@ -54,7 +63,7 @@ pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
     let app = raden.App.new()
     app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
     app.route("/api/books", books_app()?)?
-    app.not_found({ move c => c.json("{\"error\":\"not found\"}") })
+    app.not_found({ move c => failure(move c, raden.Status.NOT_FOUND, "not found") })
     provide { std.sys.Host } {
         raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
     }
