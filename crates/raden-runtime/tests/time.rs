@@ -106,7 +106,7 @@ fn nested_timeouts_stay_small() {
     let data = [0_u8; 1024];
     let future = async move {
         pending::<()>().await;
-        drop(data);
+        assert_eq!(data[0], 0);
     };
     let nested = timeout(LONG, timeout(LONG, timeout(LONG, future)));
     assert!(size(&nested) < 1024 + 256);
