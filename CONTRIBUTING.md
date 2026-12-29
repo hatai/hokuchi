@@ -19,7 +19,7 @@ mise run setup
 | --- | --- |
 | `pre-commit` | Formats the staged files, then runs the linters |
 | `commit-msg` | Checks that the message follows [Conventional Commits](https://www.conventionalcommits.org) |
-| `pre-push` | Runs `test:rust` and `test:blood` |
+| `pre-push` | Runs `test:rust` and `test:blood`, with the mutation tests only for the lines that differ from `main` |
 
 ## Run the checks
 
@@ -50,6 +50,10 @@ Coverage shows which code the tests run. A mutation test changes the code, such 
 
 - [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) fails when the tests in Rust cover less than 95% of the lines or of the regions. Doctests do not count. Blood has no coverage check yet.
 - [cargo-mutants](https://mutants.rs) for Rust and [Pathogen](https://github.com/drj613/pathogen) for Blood fail when the tests miss a single mutant. `scripts/pathogen.sh` builds Pathogen on the first run.
+
+A pull request runs the mutation tests only for the lines that it changes. Each push to `main` runs them for all the code, because a change can also leave a mutant uncaught in a line that it does not touch. If that run fails on `main`, fix it in a new pull request.
+
+While you work, `mise run mutants:changed` runs only the mutation tests, for the lines that differ from `main`.
 
 When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
 

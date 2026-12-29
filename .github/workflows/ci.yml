@@ -10,13 +10,14 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to main runs the full mutation tests, so let it finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
     name: ${{ matrix.task }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +46,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: jdx/mise-action@v5.6.2
         with:
           install_args: ${{ matrix.tools }}
@@ -54,3 +56,5 @@ jobs:
           TASK: ${{ matrix.task }}
           GH_TOKEN: ${{ github.token }}
           MISE_AUTO_INSTALL: "false"
+          # A pull request mutates only the lines it changes. A push to main mutates everything.
+          MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
