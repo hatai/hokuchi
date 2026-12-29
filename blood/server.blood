@@ -223,27 +223,19 @@ fn EventLoop.go_on(mut event_loop: EventLoop, index: u64, is_alive: bool) needs 
 /// Decides how long a connection can wait, and makes sure that a timer ends by then.
 fn EventLoop.set_deadline(mut event_loop: EventLoop, index: u64) needs { std.sys.Clock } {
     let deadline = event_loop.slots[index].next_deadline(std.sys.Clock.now())
-    event_loop.slots[index].deadline = deadline
-    if deadline < (event_loop.slots[index].timer ?? std.u64.MAX) { event_loop.set_timer(index, deadline) }
+    if deadline < (event_loop.slots[index].timer ?? std.u64.MAX) {
+        event_loop.slots[index].timer = .Some(deadline)
+        event_loop.timers.push(std.Reverse.new(Timer { time: deadline, index: index }))
+    }
 }
 
-fn EventLoop.set_timer(mut event_loop: EventLoop, index: u64, time: u64) {
-    event_loop.slots[index].timer = .Some(time)
-    event_loop.timers.push(std.Reverse.new(Timer { time: time, index: index }))
-}
-
-/// Ends the connection of a timer, unless its deadline has moved.
+/// Ends the connection of a timer, unless its deadline has moved. Then it gets the next timer.
 fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, now: u64, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let index = timer.index
     // An earlier timer has replaced this one.
     if event_loop.slots[index].timer != .Some(timer.time) { return }
     event_loop.slots[index].timer = .None
     if event_loop.slots[index].phase == .Closed { return }
-    let deadline = event_loop.slots[index].deadline
-    if deadline > now {
-        event_loop.set_timer(index, deadline)
-        return
-    }
     // One wait of the poller reports only a part of the events when there are many, so data of the
     // client can still be there.
     let is_alive = event_loop.slots[index].advance(app, mut event_loop.buffer)
@@ -275,11 +267,7 @@ struct Connection {
     phase: Phase
     /// Whether the poller watches for writing, not for reading.
     waits_to_write: bool
-    /// When the connection ends without another event.
-    deadline: u64
     deadlines: Deadlines
-    /// How many bytes came since the last deadline.
-    received: u64
     /// When the next timer of the slot ends. The next connection of the slot takes it over.
     timer: Option<u64>
 }
@@ -319,9 +307,7 @@ fn new_connection(generation: u64) -> Connection {
         sent: 0,
         phase: .Closed,
         waits_to_write: false,
-        deadline: std.u64.MAX,
         deadlines: no_deadlines(),
-        received: 0,
         timer: .None,
     }
 }
@@ -332,7 +318,11 @@ fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.byte
         buffer.clear()
         match connection.receive(mut buffer) {
             .Ok(0) => return false
-            .Ok(count) => connection.received = count
+            .Ok(count) => {
+                if connection.deadlines.body is .Some(time) {
+                    connection.deadlines.body = .Some(time + count * BODY_BYTE_TIME)
+                }
+            }
             .Err(error) => return error.kind == .WouldBlock
         }
         // Nobody reads this data, so it must not collect in the parser.
@@ -361,7 +351,6 @@ fn Connection.respond(mut connection: Connection, app: App) -> bool needs { std.
 
 /// Returns when the connection ends if nothing happens until then.
 fn Connection.next_deadline(mut connection: Connection, now: u64) -> u64 {
-    let received = std.mem.replace(mut connection.received, 0)
     if connection.phase == .Closing { return start_deadline(mut connection.deadlines.close, now + CLOSE_TIME) }
     if connection.waits_to_write { return start_deadline(mut connection.deadlines.write, now + WRITE_TIME) }
     if connection.parser.is_idle() {
@@ -371,7 +360,7 @@ fn Connection.next_deadline(mut connection: Connection, now: u64) -> u64 {
     }
     if connection.parser.is_before_body() { return start_deadline(mut connection.deadlines.header, now + HEADER_TIME) }
     let latest = now + BODY_TIME
-    let deadline = std.num.min(latest, (connection.deadlines.body ?? latest) + received * BODY_BYTE_TIME)
+    let deadline = std.num.min(latest, connection.deadlines.body ?? latest)
     connection.deadlines.body = .Some(deadline)
     deadline
 }
