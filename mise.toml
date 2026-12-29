@@ -56,6 +56,10 @@ run = "node scripts/check-editions.mjs"
 description = "Compile the examples of the documentation, and compare them between the languages"
 run = "node scripts/check-doc-examples.mjs"
 
+[tasks."lint:links"]
+description = "Check that the links between the Markdown files lead to files and headings that exist"
+run = "node scripts/check-links.mjs"
+
 [tasks."lint:conflicts"]
 description = "Refuse the markers of an unresolved merge conflict"
 # "hk util check-merge-conflict" finds nothing once the merge is committed.
