@@ -10,6 +10,10 @@ include = ["/src/**", "/README.md", "/LICENSE"]
 # Another project owns the name "raden" on crates.io.
 publish = false
 
+[[bench]]
+name = "raden"
+harness = false
+
 [lints.rust]
 missing_docs = "warn"
 unsafe_op_in_unsafe_fn = "deny"
