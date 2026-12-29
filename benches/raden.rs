@@ -1,11 +1,12 @@
 //! The benchmarks of the Rust edition. `blood/bench_tests.blood` has the same ones for Blood.
 //!
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
-//! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
+//! benchmark: its name, a tab, and the median time of one iteration in nanoseconds. An argument
+//! selects the benchmarks whose name contains it.
 
 use raden::{
-    App, Cookie, Headers, HttpDate, Json, Limits, Method, Request, RequestParser, Response, Router,
-    SameSite, Status,
+    App, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request, RequestParser,
+    Response, Router, SameSite, Status,
 };
 use std::{
     hint::black_box,
@@ -282,6 +283,18 @@ fn main() {
         total
     });
 
+    // Reads a query string with 4 fields, one of them encoded.
+    bench("request_query_fields", |iterations| {
+        let request = Request::new(Method::Get, TARGETS[0]).expect("a valid target");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(fields) = black_box(&request).query_fields(FieldLimits::default()) {
+                total = total.wrapping_add(black_box(&fields).len() as u64);
+            }
+        }
+        total
+    });
+
     // Creates a short text response.
     bench("response_text", |iterations| {
         let bodies = ["Hello, World!", "Not Found"];
@@ -359,6 +372,12 @@ fn request_headers() -> Headers {
 }
 
 fn bench(name: &str, run: impl Fn(u64) -> u64) {
+    // `cargo bench` adds the option `--bench`.
+    let mut filters = std::env::args().skip(1).filter(|arg| !arg.starts_with('-'));
+    if filters.any(|filter| !name.contains(&filter)) {
+        return;
+    }
+
     let time = |iterations| {
         let start = Instant::now();
         black_box(run(black_box(iterations)));
