@@ -432,8 +432,8 @@ async fn serve_connection(
     let mut buffer = [0; READ_SIZE];
     let mut count = 0;
     let mut deadlines = Deadlines::default();
+    let mut out = Vec::new();
     loop {
-        let mut out = Vec::new();
         while let Some(message) = parser.parse().transpose() {
             deadlines = Deadlines::default();
             let stays_open = match message {
@@ -465,6 +465,9 @@ async fn serve_connection(
             out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
         }
         send(stream, &out, limits.write).await?;
+        out.clear();
+        // The next answer uses the same memory, but a large one does not keep it.
+        out.shrink_to(WRITE_SIZE);
         let now = Instant::now();
         let deadline = deadlines.next(&parser, &limits, count, now);
         let read = timeout(
@@ -493,7 +496,6 @@ async fn serve_connection(
             }
             Err(_) if parser.is_idle() => return Ok(()),
             Err(_) => {
-                out.clear();
                 plain(Status::REQUEST_TIMEOUT).encode(Method::Get, false, http_now(), &mut out);
                 return finish(stream, &out, &mut buffer, limits).await;
             }
