@@ -64,8 +64,7 @@ run = ["cargo nextest run --locked", "cargo test --doc --locked"]
 
 [tasks."test:blood"]
 description = "Run the Blood tests"
-dir = "blood"
-run = "blood test --engine native"
+run = "node scripts/test-blood.mjs"
 
 [tasks.bench]
 description = "Compare the speed of the Rust and Blood editions"

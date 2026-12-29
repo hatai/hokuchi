@@ -42,6 +42,8 @@ mise run setup
 
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
 
+`test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
+
 To preview the documentation site, run `mise run docs:dev`.
 
 ## Change the code
