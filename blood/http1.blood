@@ -1,0 +1,544 @@
+namespace raden
+
+/// Turns the bytes of an HTTP/1.1 connection into requests, without I/O.
+///
+/// It accepts HTTP/1.0 too. It refuses every message that RFC 9112 calls ambiguous, because a proxy
+/// in front could read such a message differently (request smuggling).
+pub struct RequestParser {
+    priv limits: Limits
+    priv buffer: std.bytes.Bytes
+    /// The first byte of the buffer that is not parsed yet.
+    priv start: u64
+    /// The first byte of the buffer that may still be a line break.
+    priv scanned: u64
+    priv state: ParserState
+    /// The message whose body is not complete yet.
+    priv message: Message
+    /// Whether the version is HTTP/1.0.
+    priv is_old: bool
+    /// The host in a target that is a full URL.
+    priv authority: Option<Vec<u8>>
+    /// The bytes of the header lines, trailer lines and chunk extensions of this message.
+    priv header_bytes: u64
+    priv expects_continue: bool
+}
+
+/// The largest message that a `RequestParser` accepts, in bytes.
+@derive(Copy, Eq)
+pub struct Limits {
+    /// The request line. The default is 8 KiB.
+    request_line: u64
+    /// All header lines together. The default is 32 KiB.
+    headers: u64
+    /// The body. The default is 2 MiB.
+    body: u64
+}
+
+/// A request from a connection.
+@derive(Eq)
+pub struct Message {
+    /// The request with its whole body.
+    request: Request
+    /// Whether the client allows another request on the connection.
+    keep_alive: bool
+}
+
+@derive(Copy, Eq)
+enum ParserState {
+    RequestLine,
+    Headers,
+    /// The number of bytes that the body still needs.
+    Body(u64),
+    ChunkSize,
+    /// The number of bytes that the chunk still needs.
+    Chunk(u64),
+    ChunkEnd,
+    Trailers,
+    /// The last message ends the connection, so the bytes behind it have no meaning.
+    Closed,
+    Failed(InvalidMessage),
+}
+
+/// Where a line is in the buffer, without its line break.
+@derive(Copy)
+struct LineSpan {
+    start: u64
+    end: u64
+}
+
+/// The error for bytes that are not an acceptable request.
+@derive(Copy, Eq)
+pub enum InvalidMessage {
+    /// The message breaks a rule of HTTP/1.1, or has more than one meaning.
+    Syntax,
+    /// The version is not HTTP/1.
+    Version,
+    /// The method is unknown, or it is `CONNECT`, which raden does not support.
+    Method,
+    /// The body has a transfer coding other than `chunked`.
+    Coding,
+    /// The request line is longer than its limit.
+    RequestLineTooLong,
+    /// The headers are longer than their limit.
+    HeadersTooLarge,
+    /// The body is longer than its limit.
+    BodyTooLarge,
+}
+
+/// Returns the status of the response that a server sends before it closes the connection.
+pub fn InvalidMessage.status(error: InvalidMessage) -> Status {
+    match error {
+        .Syntax => Status.BAD_REQUEST
+        .Version => Status.HTTP_VERSION_NOT_SUPPORTED
+        .Method => Status.NOT_IMPLEMENTED
+        .Coding => Status.NOT_IMPLEMENTED
+        .RequestLineTooLong => Status.URI_TOO_LONG
+        .HeadersTooLarge => Status.REQUEST_HEADER_FIELDS_TOO_LARGE
+        .BodyTooLarge => Status.CONTENT_TOO_LARGE
+    }
+}
+
+/// Returns the default limits.
+pub fn Limits.new() -> Limits {
+    Limits { request_line: 8 * 1024, headers: 32 * 1024, body: 2 * 1024 * 1024 }
+}
+
+/// Creates a parser for a new connection.
+pub fn RequestParser.new(limits: Limits) -> RequestParser {
+    RequestParser {
+        limits: limits,
+        buffer: std.bytes.Bytes.with_capacity(0),
+        start: 0,
+        scanned: 0,
+        state: .RequestLine,
+        message: empty_message(),
+        is_old: false,
+        authority: .None,
+        header_bytes: 0,
+        expects_continue: false,
+    }
+}
+
+fn empty_message() -> Message {
+    let request = Request { method: .Get, headers: Headers.new(), body: [], target: "/", path_len: 1 }
+    Message { request: request, keep_alive: false }
+}
+
+/// Adds bytes from the connection. Call `parse` afterwards.
+///
+/// It ignores bytes after an error and after a message that closes the connection.
+pub fn RequestParser.push(mut parser: RequestParser, bytes: [u8]) {
+    if parser.state is .Closed || parser.state is .Failed(_) { return }
+    parser.buffer.consume(parser.start)
+    parser.scanned -= parser.start
+    parser.start = 0
+    parser.buffer.push_bytes(bytes)
+}
+
+/// Returns the next request, or `None` if it needs more bytes.
+///
+/// Call it until it returns `None`, because a client can send several requests at once. After an
+/// error, the rest of the connection has no meaning, and every call fails with the error again.
+pub fn RequestParser.parse(mut parser: RequestParser) -> Option<Message> fails { InvalidMessage } {
+    match move (try parser.advance()) {
+        .Ok(found) => found
+        .Err(error) => {
+            parser.state = .Failed(error)
+            fail error
+        }
+    }
+}
+
+/// Returns whether no request has started, so that the connection can close without an error.
+pub fn RequestParser.is_idle(parser: RequestParser) -> bool {
+    parser.state == .Closed || parser.state == .RequestLine && parser.start == parser.buffer.len()
+}
+
+/// Returns `true` once for a request whose client waits for the status 100 before it sends the
+/// body. Call it when `parse` returns `None`.
+pub fn RequestParser.take_continue(mut parser: RequestParser) -> bool {
+    std.mem.replace(mut parser.expects_continue, false)
+}
+
+fn RequestParser.advance(mut parser: RequestParser) -> Option<Message> fails { InvalidMessage } {
+    while true {
+        match parser.state {
+            .RequestLine => {
+                if parser.line(parser.limits.request_line, .RequestLineTooLong)? is .Some(line) {
+                    // Some old clients send an empty line after a body.
+                    if line.start < line.end {
+                        parser.read_request_line(line)?
+                        parser.state = .Headers
+                    }
+                } else { return .None }
+            }
+            .Headers => {
+                if parser.header_line()? is .Some(line) {
+                    if line.start == line.end {
+                        parser.state = parser.start_body()?
+                    } else {
+                        append_field(mut parser.message.request.headers, parser.buffer.view_of()[line.start..line.end])?
+                    }
+                } else { return .None }
+            }
+            .Body(missing) => {
+                let rest = parser.read_body(missing)
+                parser.state = .Body(rest)
+                return if rest == 0 { .Some(parser.finish()) } else { .None }
+            }
+            .ChunkSize => {
+                let limit = parser.limits.headers - parser.header_bytes
+                if parser.line(limit, .HeadersTooLarge)? is .Some(line) {
+                    parser.state = parser.start_chunk(line)?
+                } else { return .None }
+            }
+            .Chunk(missing) => {
+                let rest = parser.read_body(missing)
+                if rest > 0 {
+                    parser.state = .Chunk(rest)
+                    return .None
+                }
+                parser.state = .ChunkEnd
+            }
+            .ChunkEnd => {
+                // Only an empty line fits the limit.
+                if parser.line(0, .Syntax)?.is_none() { return .None }
+                parser.state = .ChunkSize
+            }
+            .Trailers => {
+                if parser.header_line()? is .Some(line) {
+                    if line.start == line.end { return .Some(parser.finish_chunks()) }
+                    let checked = Headers.new()
+                    append_field(mut checked, parser.buffer.view_of()[line.start..line.end])?
+                } else { return .None }
+            }
+            .Closed => return .None
+            .Failed(error) => { fail error }
+        }
+    }
+    .None
+}
+
+/// Takes a line of at most `limit` bytes.
+///
+/// A line break without a carriage return is refused, because not every server accepts it.
+fn RequestParser.line(mut parser: RequestParser, limit: u64, too_long: InvalidMessage) -> Option<LineSpan> fails { InvalidMessage } {
+    let length = parser.buffer.len()
+    let end = std.bytes.find_byte(parser.buffer.view_of(), parser.scanned, length, '\n')
+    parser.scanned = end
+    // The two bytes of the line break do not count.
+    if end - parser.start > limit.saturating_add(1) { fail too_long }
+    if end == length { return .None }
+    if end == parser.start || parser.buffer.byte(end - 1) != '\r' { fail InvalidMessage.Syntax }
+    let line = LineSpan { start: parser.start, end: end - 1 }
+    parser.start = end + 1
+    parser.scanned = end + 1
+    .Some(line)
+}
+
+fn RequestParser.header_line(mut parser: RequestParser) -> Option<LineSpan> fails { InvalidMessage } {
+    let line = parser.line(parser.limits.headers - parser.header_bytes, .HeadersTooLarge)?
+    if line is .Some(found) { parser.header_bytes += found.end - found.start }
+    line
+}
+
+fn RequestParser.read_request_line(mut parser: RequestParser, line: LineSpan) fails { InvalidMessage } {
+    let bytes = parser.buffer.view_of()[line.start..line.end]
+    let first = find_or_end(bytes, ' ')
+    if first == bytes.len() { fail InvalidMessage.Syntax }
+    let rest = bytes[first + 1..]
+    let second = find_or_end(rest, ' ')
+    if second == rest.len() { fail InvalidMessage.Syntax }
+
+    let is_old = is_old_version(rest[second + 1..])?
+    let method = parse_method(bytes[..first])?
+    let split = split_target(rest[..second])?
+    let request = match move (try Request.new(method, split.target)) {
+        .Ok(request) => request
+        .Err(_) => fail InvalidMessage.Syntax
+    }
+    parser.is_old = is_old
+    parser.authority = split.authority
+    parser.message.request = request
+}
+
+/// Returns whether the version is HTTP/1.0. Every other version HTTP/1 is read as HTTP/1.1.
+fn is_old_version(version: [u8]) -> bool fails { InvalidMessage } {
+    if version.len() != 8 || !has_prefix(version, "HTTP/") || version[6] != '.' { fail InvalidMessage.Syntax }
+    if !is_digit(version[5]) || !is_digit(version[7]) { fail InvalidMessage.Syntax }
+    if version[5] != '1' { fail InvalidMessage.Version }
+    version[7] == '0'
+}
+
+/// Refuses `CONNECT`, because it asks for a tunnel, and what follows it is not HTTP.
+fn parse_method(name: [u8]) -> Method fails { InvalidMessage } {
+    if !is_header_name(name) { fail InvalidMessage.Syntax }
+    let text = std.text.from_utf8_lossy(name)
+    match (try Method.parse(text)) {
+        .Ok(.Connect) => fail InvalidMessage.Method
+        .Ok(method) => method
+        .Err(_) => fail InvalidMessage.Method
+    }
+}
+
+struct SplitTarget {
+    authority: Option<Vec<u8>>
+    target: str
+}
+
+/// Splits a full URL into its host, and its path and query (RFC 9112, section 3.2.2).
+fn split_target(target: [u8]) -> SplitTarget fails { InvalidMessage } {
+    if has_prefix(target, "/") || has_prefix(target, "*") {
+        return SplitTarget { authority: .None, target: std.text.from_utf8_lossy(target) }
+    }
+    let colon = find_or_end(target, ':')
+    let scheme = target[..colon]
+    let marked = target[colon..]
+    if !is_same_token(scheme, "http") && !is_same_token(scheme, "https") { fail InvalidMessage.Syntax }
+    if !has_prefix(marked, "://") { fail InvalidMessage.Syntax }
+
+    let rest = marked["://".len()..]
+    let end = std.num.min(find_or_end(rest, '/'), find_or_end(rest, '?'))
+    let authority = rest[..end]
+    if !is_authority(authority) { fail InvalidMessage.Syntax }
+    let path = std.text.from_utf8_lossy(rest[end..])
+    let full = if path.starts_with("/") { path } else { "/$path" }
+    SplitTarget { authority: .Some(authority.to_vec()), target: full }
+}
+
+/// Adds a header line. A line that starts with a space continued the previous one in the past, and
+/// must be refused now, like a space before the colon. `Headers.append` refuses both in the name.
+fn append_field(mut headers: Headers, line: [u8]) fails { InvalidMessage } {
+    let colon = find_or_end(line, ':')
+    if colon == line.len() { fail InvalidMessage.Syntax }
+    if (try headers.append(line[..colon], line[colon + 1..])) is .Err(_) { fail InvalidMessage.Syntax }
+}
+
+/// Checks the headers and returns how to read the body.
+fn RequestParser.start_body(mut parser: RequestParser) -> ParserState fails { InvalidMessage } {
+    let hosts = parser.message.request.headers.get_all("host")
+    if hosts.len() > 1 || (hosts.is_empty() && !parser.is_old) { fail InvalidMessage.Syntax }
+    if !hosts.is_empty() && !hosts[0].is_empty() && !is_authority(hosts[0]) { fail InvalidMessage.Syntax }
+    if std.mem.replace(mut parser.authority, .None) is .Some(authority) {
+        if (try parser.message.request.headers.set("host", authority)) is .Err(_) { fail InvalidMessage.Syntax }
+    }
+
+    let headers = parser.message.request.headers
+    let keep_alive = !parser.is_old && !has_token(headers, "connection", "close")
+    let state = body_state(headers, parser.is_old, parser.limits.body)?
+    let expects_continue = !parser.is_old && has_token(headers, "expect", "100-continue")
+    parser.message.keep_alive = keep_alive
+    parser.expects_continue = expects_continue
+    state
+}
+
+/// Finds out how the body is sent (RFC 9112, section 6.3).
+fn body_state(headers: Headers, is_old: bool, limit: u64) -> ParserState fails { InvalidMessage } {
+    let found = content_length(headers)?
+    if headers.get("transfer-encoding").is_some() {
+        if found.is_some() || is_old { fail InvalidMessage.Syntax }
+        let codings = header_tokens(headers, "transfer-encoding")
+        let chunked: u64 = 0
+        for coding in codings {
+            if is_same_token(coding, "chunked") { chunked += 1 }
+        }
+        if chunked != 1 || !is_same_token(codings[codings.len() - 1], "chunked") { fail InvalidMessage.Syntax }
+        if codings.len() > 1 { fail InvalidMessage.Coding }
+        return .ChunkSize
+    }
+
+    let length: u64 = 0
+    if found is .Some(digits) {
+        for digit in digits {
+            length = length.saturating_mul(10).saturating_add((digit - '0').to_u64())
+            if length > limit { fail InvalidMessage.BodyTooLarge }
+        }
+    }
+    .Body(length)
+}
+
+/// Returns the digits of the header `content-length`. More than one value, or a value that is not a
+/// number, is an error.
+fn content_length(headers: Headers) -> Option<[u8]> from { headers } fails { InvalidMessage } {
+    let lengths = headers.get_all("content-length")
+    if lengths.is_empty() { return .None }
+    if lengths.len() > 1 || lengths[0].is_empty() || !all_digits(lengths[0]) { fail InvalidMessage.Syntax }
+    .Some(lengths[0])
+}
+
+/// Reads the line with the size of a chunk. The extension behind the size has no meaning.
+fn RequestParser.start_chunk(mut parser: RequestParser, line: LineSpan) -> ParserState fails { InvalidMessage } {
+    let bytes = parser.buffer.view_of()[line.start..line.end]
+    let digits = find_or_end(bytes, ';')
+    if digits == 0 || digits > 16 || !is_value(bytes[digits..]) { fail InvalidMessage.Syntax }
+    let size: u64 = 0
+    for digit in bytes[..digits] {
+        size = size * 16 + hex_value(digit)?
+    }
+    parser.header_bytes += line.end - line.start - digits
+    if size > parser.limits.body - parser.message.request.body.len() { fail InvalidMessage.BodyTooLarge }
+    if size == 0 { .Trailers } else { .Chunk(size) }
+}
+
+fn hex_value(digit: u8) -> u64 fails { InvalidMessage } {
+    match digit {
+        x if x >= '0' && x <= '9' => (x - '0').to_u64()
+        x if x >= 'a' && x <= 'f' => (x - 'a' + 10).to_u64()
+        x if x >= 'A' && x <= 'F' => (x - 'A' + 10).to_u64()
+        _ => fail InvalidMessage.Syntax
+    }
+}
+
+/// Moves at most `missing` bytes into the body, and returns how many are still missing.
+fn RequestParser.read_body(mut parser: RequestParser, missing: u64) -> u64 {
+    let count = std.num.min(missing, parser.buffer.len() - parser.start)
+    let end = parser.start + count
+    parser.message.request.body.push_bytes(parser.buffer.view_of()[parser.start..end])
+    parser.start = end
+    parser.scanned = end
+    missing - count
+}
+
+/// Describes the body as if it had arrived without chunks (RFC 9112, section 7.1.3).
+fn RequestParser.finish_chunks(mut parser: RequestParser) -> Message {
+    let message = parser.finish()
+    message.request.headers.remove("transfer-encoding")
+    message.request.headers.push_valid("content-length", "${message.request.body.len()}")
+    message
+}
+
+fn RequestParser.finish(mut parser: RequestParser) -> Message {
+    parser.state = if parser.message.keep_alive { .RequestLine } else { .Closed }
+    parser.header_bytes = 0
+    parser.expects_continue = false
+    std.mem.replace(mut parser.message, empty_message())
+}
+
+/// Returns the elements of a header that is a list, without the empty ones.
+fn header_tokens(headers: Headers, name: str) -> Vec<[u8]> from { headers } {
+    let tokens: Vec<[u8]> = []
+    for value in headers.get_all(name) {
+        let from: u64 = 0
+        while from < value.len() {
+            let end = std.bytes.find_byte(value, from, value.len(), ',')
+            let token = trim_blanks(value[from..end])
+            if !token.is_empty() { tokens.push(token) }
+            from = end + 1
+        }
+    }
+    tokens
+}
+
+fn has_token(headers: Headers, name: str, expected: str) -> bool {
+    for token in header_tokens(headers, name) {
+        if is_same_token(token, expected) { return true }
+    }
+    false
+}
+
+/// Compares a token without case. The expected one is in lower case.
+fn is_same_token(token: [u8], expected: [u8]) -> bool {
+    if token.len() != expected.len() { return false }
+    for i in 0..token.len() {
+        if NAME_BYTES[token[i].to_u64()] != expected[i] { return false }
+    }
+    true
+}
+
+/// Returns the index of the first `byte`, or the length.
+fn find_or_end(bytes: [u8], byte: u8) -> u64 {
+    std.bytes.find_byte(bytes, 0, bytes.len(), byte)
+}
+
+fn has_prefix(bytes: [u8], prefix: [u8]) -> bool {
+    bytes.len() >= prefix.len() && same_bytes(prefix, bytes)
+}
+
+fn is_digit(byte: u8) -> bool {
+    byte >= '0' && byte <= '9'
+}
+
+fn all_digits(bytes: [u8]) -> bool {
+    for byte in bytes {
+        if !is_digit(byte) { return false }
+    }
+    true
+}
+
+/// Returns whether the bytes are a host and an optional port (RFC 3986, section 3.2). A user name is
+/// refused, because HTTP does not allow one in a URL.
+fn is_authority(authority: [u8]) -> bool {
+    // An IPv6 address has colons itself.
+    let is_address = has_prefix(authority, "[")
+    let end = if is_address { find_or_end(authority, ']') } else { find_or_end(authority, ':') }
+    let host = if is_address { authority[1..end] } else { authority[..end] }
+    let allowed = if is_address { ADDRESS_BYTES } else { HOST_BYTES }
+    if host.is_empty() { return false }
+    for byte in host {
+        if !allowed[byte.to_u64()] { return false }
+    }
+
+    let rest = authority[end..]
+    if is_address {
+        if rest.is_empty() { return false }
+        return is_port(rest[1..])
+    }
+    is_port(rest)
+}
+
+/// Returns whether the bytes are empty, or a colon and digits.
+fn is_port(bytes: [u8]) -> bool {
+    bytes.is_empty() || (has_prefix(bytes, ":") && all_digits(bytes[1..]))
+}
+
+const ADDRESS_BYTES: [bool; 256] = byte_set(b":.0123456789abcdefABCDEF")
+const HOST_BYTES: [bool; 256] = byte_set(b"-._~%!$&'()*+,;=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+fn byte_set(bytes: [u8]) -> [bool; 256] {
+    let table: [bool; 256] = [false; 256]
+    for byte in bytes { table[byte.to_u64()] = true }
+    table
+}
+
+/// Adds the bytes of the response to `out`, and returns whether the connection stays open.
+///
+/// `method` is the method of the request, because the response to `HEAD` has no body. The headers
+/// `content-length`, `transfer-encoding` and `connection` are written so that they fit the message.
+/// A `connection: close` in the response closes the connection, like a status below 200, because the
+/// client would take the next response for the final one.
+pub fn Response.encode(response: Response, method: Method, keep_alive: bool, mut out: Vec<u8>) -> bool {
+    let status = response.status
+    let is_final = status.code() >= 200
+    let stays_open = keep_alive && is_final && !has_token(response.headers, "connection", "close")
+    let can_have_length = is_final && status != Status.NO_CONTENT
+    let has_body = can_have_length && method != .Head && status != Status.NOT_MODIFIED
+
+    out.push_bytes("HTTP/1.1 ${status.code()} ${status.reason()}\r\n")
+    for i in 0..response.headers.len() {
+        let name = response.headers.name_at(i)
+        let is_skipped = is_same_token(name, "connection")
+            || is_same_token(name, "content-length")
+            || is_same_token(name, "transfer-encoding")
+        if !is_skipped { write_header(mut out, name, response.headers.value_at(i)) }
+    }
+    if has_body {
+        write_header(mut out, "content-length", "${response.body.len()}")
+    } else if can_have_length {
+        // The length says how long the body of `GET` would be.
+        match (try content_length(response.headers)) {
+            .Ok(.Some(length)) => write_header(mut out, "content-length", length)
+            _ => {}
+        }
+    }
+    if !stays_open { write_header(mut out, "connection", "close") }
+    out.push_bytes("\r\n")
+    if has_body { out.push_bytes(response.body) }
+    stays_open
+}
+
+fn write_header(mut out: Vec<u8>, name: [u8], value: [u8]) {
+    out.push_bytes(name)
+    out.push_bytes(": ")
+    out.push_bytes(value)
+    out.push_bytes("\r\n")
+}

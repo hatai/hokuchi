@@ -110,11 +110,14 @@ impl Status {
     pub const METHOD_NOT_ALLOWED: Self = Self(405);
     pub const CONFLICT: Self = Self(409);
     pub const CONTENT_TOO_LARGE: Self = Self(413);
+    pub const URI_TOO_LONG: Self = Self(414);
     pub const UNPROCESSABLE_CONTENT: Self = Self(422);
     pub const TOO_MANY_REQUESTS: Self = Self(429);
+    pub const REQUEST_HEADER_FIELDS_TOO_LARGE: Self = Self(431);
     pub const INTERNAL_SERVER_ERROR: Self = Self(500);
     pub const NOT_IMPLEMENTED: Self = Self(501);
     pub const SERVICE_UNAVAILABLE: Self = Self(503);
+    pub const HTTP_VERSION_NOT_SUPPORTED: Self = Self(505);
 }
 
 impl Status {
@@ -129,6 +132,39 @@ impl Status {
     /// Returns the number.
     pub const fn code(self) -> u16 {
         self.0
+    }
+
+    /// Returns the text for the status line, or an empty text for a code without a constant. Clients
+    /// ignore it.
+    pub(crate) const fn reason(self) -> &'static str {
+        match self {
+            Self::OK => "OK",
+            Self::CREATED => "Created",
+            Self::ACCEPTED => "Accepted",
+            Self::NO_CONTENT => "No Content",
+            Self::MOVED_PERMANENTLY => "Moved Permanently",
+            Self::FOUND => "Found",
+            Self::SEE_OTHER => "See Other",
+            Self::NOT_MODIFIED => "Not Modified",
+            Self::TEMPORARY_REDIRECT => "Temporary Redirect",
+            Self::PERMANENT_REDIRECT => "Permanent Redirect",
+            Self::BAD_REQUEST => "Bad Request",
+            Self::UNAUTHORIZED => "Unauthorized",
+            Self::FORBIDDEN => "Forbidden",
+            Self::NOT_FOUND => "Not Found",
+            Self::METHOD_NOT_ALLOWED => "Method Not Allowed",
+            Self::CONFLICT => "Conflict",
+            Self::CONTENT_TOO_LARGE => "Content Too Large",
+            Self::URI_TOO_LONG => "URI Too Long",
+            Self::UNPROCESSABLE_CONTENT => "Unprocessable Content",
+            Self::TOO_MANY_REQUESTS => "Too Many Requests",
+            Self::REQUEST_HEADER_FIELDS_TOO_LARGE => "Request Header Fields Too Large",
+            Self::INTERNAL_SERVER_ERROR => "Internal Server Error",
+            Self::NOT_IMPLEMENTED => "Not Implemented",
+            Self::SERVICE_UNAVAILABLE => "Service Unavailable",
+            Self::HTTP_VERSION_NOT_SUPPORTED => "HTTP Version Not Supported",
+            _ => "",
+        }
     }
 }
 

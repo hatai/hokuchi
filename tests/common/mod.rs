@@ -6,11 +6,12 @@ pub fn columns<const N: usize>(line: &str) -> [&str; N] {
     columns.try_into().expect("the right number of columns")
 }
 
-/// Replaces each `\xHH` with the byte that it names. `""` is the empty string.
+/// Replaces `\r`, `\n` and each `\xHH` with the byte that it names. `""` is the empty string.
 pub fn unescape(text: &str) -> Vec<u8> {
     if text == "\"\"" {
         return Vec::new();
     }
+    let text = text.replace("\\r", "\r").replace("\\n", "\n");
     let mut parts = text.split("\\x");
     let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
     for part in parts {

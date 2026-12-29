@@ -3,7 +3,7 @@
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
-use raden::{App, Headers, Method, Request, Response, Router};
+use raden::{App, Headers, Limits, Method, Request, RequestParser, Response, Router};
 use std::{
     hint::black_box,
     pin::pin,
@@ -13,6 +13,8 @@ use std::{
 
 const SAMPLES: usize = 5;
 const MIN_SAMPLE: Duration = Duration::from_millis(20);
+
+const BROWSER_REQUEST: &[u8] = b"GET /search?q=blood HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: ja,en-US;q=0.9,en;q=0.8\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nCookie: session=0123456789abcdef0123456789abcdef\r\nReferer: https://example.com/\r\n\r\n";
 
 fn main() {
     bench("method_parse", |iterations| {
@@ -133,6 +135,39 @@ fn main() {
                     total = total.wrapping_add(response.body.len() as u64);
                 }
             }
+        }
+        total
+    });
+
+    // Parses the request of a browser.
+    bench("http1_parse", |iterations| {
+        let mut parser = RequestParser::new(Limits::default());
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            parser.push(black_box(BROWSER_REQUEST));
+            if let Ok(Some(message)) = parser.parse() {
+                total = total.wrapping_add(message.request.headers.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Turns a response with four headers into bytes.
+    bench("http1_encode", |iterations| {
+        let mut response = Response::text("Hello");
+        for (name, value) in [
+            ("cache-control", "no-cache"),
+            ("x-content-type-options", "nosniff"),
+            ("etag", "33a64df551425fcc55e4d42a148795d9f25f89d4"),
+        ] {
+            response.headers.append(name, value).expect("valid");
+        }
+        let mut out = Vec::new();
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            out.clear();
+            response.encode(Method::Get, black_box(true), &mut out);
+            total = total.wrapping_add(out.len() as u64);
         }
         total
     });
