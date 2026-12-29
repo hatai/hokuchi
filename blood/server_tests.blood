@@ -197,27 +197,6 @@ test "a server answers its clients until it stops" {
     }
 }
 
-@budget(max_heap_allocs: 0)
-fn refresh_again(mut date: DateCache) needs { std.sys.Clock } {
-    date.refresh()
-}
-
-test "the server formats the date once a second" {
-    provide { std.sys.Clock.Test } {
-        let date = DateCache { second: -1, text: .None }
-        std.sys.Clock.Test.advance(std.time.seconds(10))
-        date.refresh()
-        let first = HttpDate.parse(date.text ?? "")?
-        assert first.unix_seconds() == std.sys.Clock.wall().ns / 1_000_000_000
-        std.sys.Clock.Test.advance(std.time.millis(999))
-        refresh_again(mut date)
-        assert HttpDate.parse(date.text ?? "")? == first
-        std.sys.Clock.Test.advance(std.time.millis(1))
-        date.refresh()
-        assert HttpDate.parse(date.text ?? "")?.unix_seconds() == first.unix_seconds() + 1
-    }
-}
-
 test "a used address is an error" {
     provide { std.sys.Host } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?

@@ -98,7 +98,7 @@ test "shared http1 response cases" {
             if columns[3] != "-" { response.body = std.bytes.of_str(columns[3]) }
             let out = std.bytes.of_str("before")
             // With the third word, `dated`, the server has a clock.
-            let date: Option<str> = if request.len() == 3 { .Some("Sun, 06 Nov 1994 08:49:37 GMT") } else { .None }
+            let date: Option<HttpDate> = if request.len() == 3 { .Some(HttpDate.from_unix_seconds(784_111_777)?) } else { .None }
             let is_open = response.encode(Method.parse(request[0])?, request[1] == "open", date, mut out)
             assert std.text.from_utf8_lossy(out) == "before${unescape_text(columns[4])?}"
             assert is_open == (columns[5] == "open")

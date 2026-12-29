@@ -128,13 +128,6 @@ struct EventLoop {
     paused_until: Option<u64>
     /// When a server that stops closes the remaining connections.
     stop_deadline: Option<u64>
-    date: DateCache
-}
-
-/// The value of the header `date`, which the server formats only once for each second.
-struct DateCache {
-    second: i64
-    text: Option<str>
 }
 
 /// The order of the fields gives the order of the timers.
@@ -155,18 +148,6 @@ fn EventLoop.new(move listener: std.os.Fd, move poller: std.sys.Poller) -> Event
         timers: std.BinaryHeap.new(),
         paused_until: .None,
         stop_deadline: .None,
-        date: DateCache { second: -1, text: .None },
-    }
-}
-
-/// Makes the text that of the current time, or `None` if the clock of the system is far off.
-fn DateCache.refresh(mut date: DateCache) needs { std.sys.Clock } {
-    let second = std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000_000)
-    if second == date.second { return }
-    date.second = second
-    date.text = match (try HttpDate.from_unix_seconds(second)) {
-        .Ok(time) => .Some(time.to_str())
-        .Err(_) => .None
     }
 }
 
@@ -330,7 +311,7 @@ fn EventLoop.find(event_loop: EventLoop, token: u64) -> Option<u64> {
 /// Goes on with the connection of an event, as far as it can without waiting.
 fn EventLoop.advance(mut event_loop: EventLoop, token: u64, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     if event_loop.find(token) is .Some(index) {
-        let is_alive = event_loop.slots[index].advance(app, mut event_loop.buffer, mut event_loop.date)
+        let is_alive = event_loop.slots[index].advance(app, mut event_loop.buffer)
         event_loop.go_on(index, is_alive, app)
     }
 }
@@ -369,11 +350,11 @@ fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, app: App) needs 
     let deadline = event_loop.slots[index].next_deadline(now)
     while deadline <= now {
         // While a handler computed, the server did not look for data, so it looks before it gives up.
-        if !event_loop.slots[index].advance(app, mut event_loop.buffer, mut event_loop.date) { return event_loop.close_connection(index) }
+        if !event_loop.slots[index].advance(app, mut event_loop.buffer) { return event_loop.close_connection(index) }
         let next = event_loop.slots[index].next_deadline(now)
         // Long headers need several reads, which do not move their deadline.
         let has_more = event_loop.buffer.len() != 0 && event_loop.slots[index].is_receiving()
-        if next == deadline && !has_more { return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app, mut event_loop.date), app) }
+        if next == deadline && !has_more { return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app), app) }
         deadline = next
     }
     event_loop.go_on(index, true, app)
@@ -450,7 +431,7 @@ fn new_connection(generation: u64) -> Connection {
 }
 
 /// Reads, answers and writes. It returns `false` when the connection is over.
-fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.bytes.Bytes, mut date: DateCache) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
     if connection.out.len() == 0 {
         buffer.clear()
         match connection.receive(mut buffer) {
@@ -468,14 +449,14 @@ fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.byte
         if connection.phase == .Closing { return true }
         connection.parser.push(buffer.view_of())
     }
-    connection.respond(app, mut date)
+    connection.respond(app)
 }
 
 /// Answers and writes. It returns `false` when the connection is over.
-fn Connection.respond(mut connection: Connection, app: App, mut date: DateCache) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.respond(mut connection: Connection, app: App) -> bool needs { std.sys.Net, std.sys.Clock } {
     let needs_data = false
     while !needs_data {
-        needs_data = connection.phase == .Open && connection.answer(app, mut date)
+        needs_data = connection.phase == .Open && connection.answer(app)
         match (try connection.send()) {
             .Ok(_) => {}
             .Err(error) => return error.kind == .WouldBlock
@@ -520,23 +501,28 @@ fn Connection.is_receiving(connection: Connection) -> bool {
 
 /// Tells a client whose request takes too long that the server gives up. It returns `false` when there
 /// is nobody to tell.
-fn Connection.refuse_slow_request(mut connection: Connection, app: App, mut date: DateCache) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.refuse_slow_request(mut connection: Connection, app: App) -> bool needs { std.sys.Net, std.sys.Clock } {
     if !connection.is_receiving() { return false }
-    connection.refuse(Status.REQUEST_TIMEOUT, mut date)
-    connection.respond(app, mut date)
+    connection.refuse(Status.REQUEST_TIMEOUT)
+    connection.respond(app)
+}
+
+/// Returns the time for the header `date`, or `None` if the clock of the system is far off.
+fn http_now() -> Option<HttpDate> needs { std.sys.Clock } {
+    let date: Option<HttpDate> = try HttpDate.from_unix_seconds(std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000_000))
+    date
 }
 
 /// Adds the last answer, for a request that the app does not get.
-fn Connection.refuse(mut connection: Connection, status: Status, mut date: DateCache) needs { std.sys.Clock } {
+fn Connection.refuse(mut connection: Connection, status: Status) needs { std.sys.Clock } {
     let response = Response.text("${status.code()} ${status.reason()}").with_status(status)
-    date.refresh()
-    let _ = response.encode(.Get, false, date.text, mut connection.out)
+    let _ = response.encode(.Get, false, http_now(), mut connection.out)
     connection.phase = .Ending
 }
 
 /// Answers the requests that are complete. It returns whether it needs more data. Otherwise it stopped
 /// to send the answers, and there can be more requests.
-fn Connection.answer(mut connection: Connection, app: App, mut date: DateCache) -> bool needs { std.sys.Clock } {
+fn Connection.answer(mut connection: Connection, app: App) -> bool needs { std.sys.Clock } {
     while connection.out.len() < WRITE_SIZE {
         match move (try connection.parser.parse()) {
             .Ok(.Some(message)) => {
@@ -544,8 +530,7 @@ fn Connection.answer(mut connection: Connection, app: App, mut date: DateCache) 
                 connection.deadlines = no_deadlines()
                 let method = request.method
                 let response = app.request(move request)
-                date.refresh()
-                if !response.encode(method, keep_alive && !connection.is_last, date.text, mut connection.out) {
+                if !response.encode(method, keep_alive && !connection.is_last, http_now(), mut connection.out) {
                     connection.phase = .Ending
                     break
                 }
@@ -555,7 +540,7 @@ fn Connection.answer(mut connection: Connection, app: App, mut date: DateCache) 
                 return true
             }
             .Err(error) => {
-                connection.refuse(error.status(), mut date)
+                connection.refuse(error.status())
                 break
             }
         }
