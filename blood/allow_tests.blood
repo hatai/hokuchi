@@ -1,6 +1,6 @@
 namespace raden
 
-fn allow_app(name: str) -> App fails { InvalidPattern } {
+fn allow_app(name: str) -> App fails { InvalidPattern, InvalidMethod } {
     let items = App.new()
     if name == "only" { items.middleware("*", method_not_allowed)? }
     items.get("/items", { move c => c.text("items") })?
@@ -17,7 +17,7 @@ fn allow_app(name: str) -> App fails { InvalidPattern } {
         })?
     }
     app.get("/posts", { move c => c.text("posts") })?
-    let purge = match (try Method.parse("PURGE")) { .Ok(method) => method, .Err(_) => Method.Get }
+    let purge = Method.parse("PURGE")?
     app.on([.Put, purge], ["/users/:id{[0-9]+}"], { move c => c.text("user") })?
     app.on([.Head, .Put], ["/both"], { move c => c.text("both") })?
     app.on([.Get, .Head], ["/head"], { move c => c.text("head") })?
