@@ -35,4 +35,4 @@ The cost is that one thread can be busy while another is idle. A handler that co
 
 ## Dropping a task cancels it
 
-`spawn` returns a `Task`. Await it to get the result. When you drop it, the task does not run again, and everything that it owns is dropped at once. Call `detach` to let the task run on without its handle. When `block_on` returns, it cancels all remaining tasks.
+`spawn` returns a `Task`. Await it to get the result. When you drop it, the task does not run again, and everything that it owns is dropped at once. Only a task that cancels itself first runs to its next `await`. Call `detach` to let the task run on without its handle. When `block_on` returns, it cancels all remaining tasks.

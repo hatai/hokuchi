@@ -300,6 +300,49 @@ fn a_panic_of_a_task_ends_block_on() {
 }
 
 #[test]
+fn a_panic_of_a_destructor_leaves_the_thread_usable() {
+    struct Bomb;
+
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            panic!("boom");
+        }
+    }
+
+    let result = catch_unwind(|| {
+        block_on(async {
+            spawn(async {
+                let _bomb = Bomb;
+                pending::<()>().await;
+            })
+            .detach();
+            yield_now().await;
+        })
+    });
+    let message = result.expect_err("a panic");
+    assert_eq!(message.downcast_ref(), Some(&"boom"));
+    assert_eq!(block_on(async { 1 }).expect("a new start"), 1);
+}
+
+#[test]
+#[should_panic(expected = "the task was cancelled")]
+fn a_cancelled_task_has_no_result() {
+    let task = block_on(async { Some(spawn(async {})) });
+    let task = task.expect("no error").expect("a task");
+    let _ = block_on(task);
+}
+
+#[test]
+#[should_panic(expected = "its result is already taken")]
+fn a_result_comes_once() {
+    let _ = block_on(async {
+        let mut task = spawn(async {});
+        (&mut task).await;
+        (&mut task).await;
+    });
+}
+
+#[test]
 #[should_panic(expected = "block_on cannot run inside block_on")]
 fn block_on_does_not_nest() {
     let _ = block_on(async { block_on(async {}) });

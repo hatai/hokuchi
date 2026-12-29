@@ -85,7 +85,13 @@ where
 
 /// A task that [`spawn`] started. It is also the future of the task's result.
 ///
-/// Dropping it cancels the task: the task does not run again, and everything that it owns is dropped.
+/// Dropping it cancels the task: the task does not run again, and everything that it owns is dropped. A
+/// task that cancels itself first runs to its next `await`.
+///
+/// # Panics
+///
+/// Awaiting it panics when the end of [`block_on`] has cancelled the task, or when an earlier `await`
+/// took the result.
 #[must_use = "dropping the task cancels it, so await it or call `detach`"]
 pub struct Task<T> {
     join: Rc<Join<T>>,
@@ -112,6 +118,10 @@ impl<T> Future for Task<T> {
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<T> {
         match self.join.output.take() {
             Some(output) => Poll::Ready(output),
+            // The task holds the other reference, so it is gone.
+            None if Rc::strong_count(&self.join) == 1 => {
+                panic!("the task was cancelled, or its result is already taken")
+            }
             None => {
                 self.join.waiter.set(Some(context.waker().clone()));
                 Poll::Pending
@@ -362,10 +372,19 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
+        /// It also runs when dropping a task panics.
+        struct Close<'a>(&'a Executor);
+
+        impl Drop for Close<'_> {
+            fn drop(&mut self) {
+                CURRENT.take();
+                self.0.shared.close();
+            }
+        }
+
         // The tasks can still use the executor while they are dropped.
+        let _close = Close(&self.executor);
         self.executor.remove_all();
-        CURRENT.take();
-        self.executor.shared.close();
     }
 }
 
