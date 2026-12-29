@@ -276,6 +276,11 @@ impl Executor {
         left.is_some()
     }
 
+    /// Returns whether the running task can still do an operation on a socket.
+    pub fn has_budget(&self) -> bool {
+        self.budget.get() > 0
+    }
+
     /// Wakes the tasks that wait for the sockets of these events.
     fn wake_sockets(&self, events: &Events) {
         for event in events.iter() {

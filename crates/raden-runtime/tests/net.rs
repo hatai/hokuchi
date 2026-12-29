@@ -7,6 +7,7 @@ use std::{
     future::poll_fn,
     io::{self, ErrorKind, Read, Write},
     net::{self, Shutdown},
+    pin::pin,
     rc::Rc,
     task::Poll,
     thread,
@@ -230,4 +231,57 @@ fn a_socket_ends_with_its_block_on() -> io::Result<()> {
 #[should_panic(expected = "a socket needs a block_on on this thread")]
 fn a_socket_needs_an_executor() {
     let _ = listen();
+}
+
+#[test]
+fn one_task_can_wait_for_one_listener_twice() -> io::Result<()> {
+    block_on(async {
+        let listener = listen()?;
+        let address = listener.local_addr()?;
+        let clients = spawn(async move {
+            let mut clients = Vec::new();
+            for _ in 0..2 {
+                sleep(Duration::from_millis(30)).await;
+                clients.push(net::TcpStream::connect(address)?);
+            }
+            io::Result::Ok(clients)
+        });
+        let mut both = pin!(async {
+            listener.accept().await?;
+            listener.accept().await
+        });
+        // It takes no connection, because the other future is polled first. Its end must not remove
+        // the waker of the other one.
+        let mut short = pin!(timeout(Duration::from_millis(45), listener.accept()));
+        let mut is_over = false;
+        let both = poll_fn(|context| {
+            let both = both.as_mut().poll(context);
+            if both.is_pending() && !is_over {
+                is_over = short.as_mut().poll(context).is_ready();
+            }
+            both
+        });
+        assert!(
+            timeout(Duration::from_secs(5), both)
+                .await
+                .is_ok_and(|end| end.is_ok())
+        );
+        assert_eq!(clients.await?.len(), 2);
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_timeout_of_zero_still_reads_all_the_data_that_is_there() -> io::Result<()> {
+    block_on(async {
+        let (stream, mut client) = connect().await?;
+        client.write_all(&[1; 1000])?;
+        let mut buffer = [0];
+        let mut count = 0;
+        while let Ok(result) = timeout(Duration::ZERO, stream.read(&mut buffer)).await {
+            count += result?;
+        }
+        assert_eq!(count, 1000);
+        Ok(())
+    })?
 }

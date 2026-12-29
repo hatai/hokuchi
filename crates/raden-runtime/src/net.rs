@@ -159,7 +159,7 @@ impl<S: AsFd> Socket<S> {
     ) -> io::Result<T> {
         let mut wait = Wait {
             direction: direction(&self.source),
-            waker: None,
+            id: None,
         };
         poll_fn(|context| self.poll(&mut wait, &mut operation, context)).await
     }
@@ -241,7 +241,9 @@ pub struct Source {
 pub struct Direction {
     /// Whether an attempt can succeed. It is false from an attempt that must wait to the next event.
     is_ready: Cell<bool>,
-    wakers: RefCell<Vec<Waker>>,
+    /// Each waiting operation has an id, because one task can wait for several operations.
+    wakers: RefCell<Vec<(u64, Waker)>>,
+    next_id: Cell<u64>,
 }
 
 impl Default for Direction {
@@ -249,6 +251,7 @@ impl Default for Direction {
         Self {
             is_ready: Cell::new(true),
             wakers: RefCell::default(),
+            next_id: Cell::new(0),
         }
     }
 }
@@ -256,7 +259,7 @@ impl Default for Direction {
 impl Direction {
     pub fn set_ready(&self) {
         self.is_ready.set(true);
-        for waker in self.wakers.take() {
+        for (_, waker) in self.wakers.take() {
             waker.wake();
         }
     }
@@ -265,28 +268,31 @@ impl Direction {
 /// One operation that waits for a direction of a socket. Its waker leaves the socket when it is dropped.
 struct Wait<'a> {
     direction: &'a Direction,
-    waker: Option<Waker>,
+    id: Option<u64>,
 }
 
 impl Wait<'_> {
     fn start(&mut self, waker: &Waker) {
         self.stop();
         // A clone can run the code of a user, so nothing is borrowed then.
-        let (own, listed) = (waker.clone(), waker.clone());
-        self.waker = Some(own);
-        self.direction.wakers.borrow_mut().push(listed);
+        let waker = waker.clone();
+        let id = self.direction.next_id.get();
+        self.direction.next_id.set(id + 1);
+        self.id = Some(id);
+        self.direction.wakers.borrow_mut().push((id, waker));
     }
 
     fn stop(&mut self) {
-        let Some(own) = self.waker.take() else {
+        let Some(own) = self.id.take() else {
             return;
         };
         let mut wakers = self.direction.wakers.borrow_mut();
-        let index = wakers.iter().position(|waker| waker.will_wake(&own));
-        let listed = index.map(|index| wakers.swap_remove(index));
+        // An event may have taken it already.
+        let index = wakers.iter().position(|(id, _)| *id == own);
+        let waker = index.map(|index| wakers.swap_remove(index));
         // The drop of a waker can run the code of a user too.
         drop(wakers);
-        drop((own, listed));
+        drop(waker);
     }
 }
 
