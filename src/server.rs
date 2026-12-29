@@ -202,9 +202,14 @@ async fn accept_all(
         })
         .await;
     }
-    // The clients that are already there still get their answers.
+    // The clients that are already there still get their answers. An error can concern only one of them.
     (0..BACKLOG)
-        .map_while(|_| listener.try_accept_std().ok())
+        .map(|_| listener.try_accept_std())
+        .take_while(|result| {
+            let error = result.as_ref().err().map(io::Error::kind);
+            error != Some(io::ErrorKind::WouldBlock)
+        })
+        .flatten()
         .for_each(|(stream, _)| give(stream));
     Ok(())
 }
@@ -425,6 +430,7 @@ async fn serve_connection(
     let mut buffer = [0; READ_SIZE];
     let mut count = 0;
     let mut deadlines = Deadlines::default();
+    let mut is_last_read = false;
     loop {
         let mut out = Vec::new();
         while let Some(message) = parser.parse().transpose() {
@@ -458,10 +464,17 @@ async fn serve_connection(
             stream.read(&mut buffer),
         );
         let result = if parser.is_idle() {
-            // A request that has already arrived still gets its answer. Without one, the error closes
-            // the connection.
+            if is_last_read {
+                // The client sent only empty lines.
+                return Ok(());
+            }
             let result = before_stop(is_stopping, waker, read).await;
-            result.unwrap_or_else(|| Ok(stream.try_read(&mut buffer)))
+            result.unwrap_or_else(|| {
+                // A request that has already arrived still gets its answer. Without one, the error
+                // closes the connection.
+                is_last_read = true;
+                Ok(stream.try_read(&mut buffer))
+            })
         } else {
             read.await
         };
@@ -854,6 +867,19 @@ mod tests {
         for client in clients {
             assert!(io::read_to_string(client)?.ends_with("\r\n\r\nHello"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn empty_lines_do_not_delay_the_stop() -> io::Result<()> {
+        let (address, handle, running) = start_with_handle(NO_LIMITS)?;
+        let mut client = connect(address)?;
+        let mut writer = client.try_clone()?;
+        thread::spawn(move || while writer.write_all(&b"\r\n".repeat(50_000)).is_ok() {});
+        thread::sleep(Duration::from_millis(100));
+        handle.stop();
+        running.join().expect("no panic")?;
+        assert!(!matches!(client.read(&mut [0]), Ok(1)));
         Ok(())
     }
 
