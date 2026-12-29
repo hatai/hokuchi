@@ -36,7 +36,7 @@ jobs:
           - task: format:blood
             tools: hk
           - task: test:rust
-            tools: rust mr-boxington cargo-nextest
+            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov
           - task: test:blood
             tools: blood
     steps:
