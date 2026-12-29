@@ -22,34 +22,40 @@ fn shared_cookie_cases() {
     }
 }
 
-/// Each line has a name, a value, attributes with a `|` between them, and the header or the error.
-/// `-` means no attributes.
+/// Each line has a name, a value, attributes with a `|` between them, the header or the error, and the
+/// same for deleting the cookie. `-` means no attributes.
 #[test]
 fn shared_set_cookie_cases() {
     for line in include_str!("../cases/set_cookies.tsv").lines() {
-        let [name, value, attributes, expected] = columns(line);
+        let [name, value, attributes, set, deleted] = columns(line);
         let mut cookie = Cookie::new(text(name), text(value));
         for attribute in attributes.split('|').filter(|attribute| *attribute != "-") {
-            set(&mut cookie, attribute);
+            set_attribute(&mut cookie, attribute);
         }
-
-        let mut response = Response::new(Status::OK);
-        let result = response.set_cookie(&cookie);
-        let error = match expected {
-            "InvalidName" => InvalidCookie::Name,
-            "InvalidValue" => InvalidCookie::Value,
-            "InvalidPath" => InvalidCookie::Path,
-            "InvalidDomain" => InvalidCookie::Domain,
-            _ => {
-                assert_eq!(result, Ok(()), "{line}");
-                let header = response.headers.get("set-cookie").expect(line);
-                assert_eq!(String::from_utf8_lossy(header), expected, "{line}");
-                continue;
-            }
-        };
-        assert_eq!(result, Err(error), "{line}");
-        assert!(response.headers.is_empty(), "{line}");
+        check(set, line, |response| response.set_cookie(&cookie));
+        check(deleted, line, |response| response.delete_cookie(&cookie));
     }
+}
+
+fn check(expected: &str, line: &str, change: impl Fn(&mut Response) -> Result<(), InvalidCookie>) {
+    let mut response = Response::new(Status::OK);
+    let result = change(&mut response);
+    let error = match expected {
+        "InvalidName" => InvalidCookie::Name,
+        "InvalidValue" => InvalidCookie::Value,
+        "InvalidPath" => InvalidCookie::Path,
+        "InvalidDomain" => InvalidCookie::Domain,
+        "InvalidExpires" => InvalidCookie::Expires,
+        "InvalidSecure" => InvalidCookie::Secure,
+        _ => {
+            assert_eq!(result, Ok(()), "{line}");
+            let header = response.headers.get("set-cookie").expect(line);
+            assert_eq!(String::from_utf8_lossy(header), expected, "{line}");
+            return;
+        }
+    };
+    assert_eq!(result, Err(error), "{line}");
+    assert!(response.headers.is_empty(), "{line}");
 }
 
 #[test]
@@ -68,9 +74,13 @@ fn errors_name_the_invalid_part() {
     assert_eq!(InvalidCookie::Value.to_string(), "invalid cookie value");
     assert_eq!(InvalidCookie::Path.to_string(), "invalid cookie path");
     assert_eq!(InvalidCookie::Domain.to_string(), "invalid cookie domain");
+    let expires = InvalidCookie::Expires.to_string();
+    assert_eq!(expires, "cookie date before 1601");
+    let secure = InvalidCookie::Secure.to_string();
+    assert_eq!(secure, "cookie without the Secure attribute that it needs");
 }
 
-fn set(cookie: &mut Cookie, attribute: &str) {
+fn set_attribute(cookie: &mut Cookie, attribute: &str) {
     let (name, value) = attribute.split_once('=').unwrap_or((attribute, ""));
     match name {
         "no-path" => cookie.path = None,
