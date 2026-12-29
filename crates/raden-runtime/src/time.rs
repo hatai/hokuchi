@@ -3,12 +3,11 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fmt,
-    future::poll_fn,
     marker::PhantomData,
-    pin::{Pin, pin},
+    pin::Pin,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
-    task::{Context, Poll, Waker},
+    task::{Context, Poll, Waker, ready},
     time::{Duration, Instant},
 };
 
@@ -48,18 +47,45 @@ pub fn sleep(duration: Duration) -> Sleep {
 /// assert_eq!(result, Err(TimedOut));
 /// # Ok::<(), std::io::Error>(())
 /// ```
-pub fn timeout<F: Future>(
-    duration: Duration,
-    future: F,
-) -> impl Future<Output = Result<F::Output, TimedOut>> {
-    let mut sleep = sleep(duration);
-    async move {
-        let mut future = pin!(future);
-        poll_fn(|context| match future.as_mut().poll(context) {
-            Poll::Ready(output) => Poll::Ready(Ok(output)),
-            Poll::Pending => Pin::new(&mut sleep).poll(context).map(|()| Err(TimedOut)),
-        })
-        .await
+pub fn timeout<F: Future>(duration: Duration, future: F) -> Timeout<F> {
+    Timeout {
+        future: Some(future),
+        sleep: sleep(duration),
+    }
+}
+
+/// The future of [`timeout`].
+///
+/// # Panics
+///
+/// Awaiting it panics outside [`block_on`](crate::block_on), and after it has returned its result.
+#[derive(Debug)]
+#[must_use = "it does nothing until it is awaited"]
+pub struct Timeout<F> {
+    /// It is `None` after the end.
+    future: Option<F>,
+    sleep: Sleep,
+}
+
+impl<F: Future> Future for Timeout<F> {
+    type Output = Result<F::Output, TimedOut>;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: nothing moves `future` through this reference. `sleep` is `Unpin`.
+        let this = unsafe { self.get_unchecked_mut() };
+        // SAFETY: `future` is pinned with `self`. It is only dropped in its place, `Timeout` has no
+        // `Drop`, and it is `Unpin` only if `F` is.
+        let mut slot = unsafe { Pin::new_unchecked(&mut this.future) };
+        let future = slot.as_mut().as_pin_mut();
+        let result = match future.expect("the timeout is over").poll(context) {
+            Poll::Ready(output) => Ok(output),
+            Poll::Pending => {
+                ready!(Pin::new(&mut this.sleep).poll(context));
+                Err(TimedOut)
+            }
+        };
+        slot.set(None);
+        Poll::Ready(result)
     }
 }
 
@@ -86,6 +112,7 @@ impl Future for Sleep {
             return Poll::Pending;
         };
         if Instant::now() >= key.0 {
+            executor.cancel_timer(&key);
             return Poll::Ready(());
         }
         // A waker can run the code of a user when it is cloned or dropped, so nothing is borrowed then.
@@ -101,8 +128,7 @@ impl Drop for Sleep {
         if let Some(key) = self.key
             && let Some(executor) = current()
         {
-            let waker = executor.timers.borrow_mut().wakers.remove(&key);
-            drop(waker);
+            executor.cancel_timer(&key);
         }
     }
 }
@@ -120,7 +146,7 @@ impl fmt::Display for TimedOut {
 impl Error for TimedOut {}
 
 /// The time when a timer ends, and a number that no other timer has.
-type Key = (Instant, u64);
+pub type Key = (Instant, u64);
 
 /// The timers that an executor waits for, the next one first.
 #[derive(Default)]
@@ -132,6 +158,10 @@ impl Timers {
     /// Returns the time when the next timer ends.
     pub fn next(&self) -> Option<Instant> {
         self.wakers.keys().next().map(|(deadline, _)| *deadline)
+    }
+
+    pub fn remove(&mut self, key: &Key) -> Option<Waker> {
+        self.wakers.remove(key)
     }
 
     pub fn pop(&mut self) -> Option<Waker> {
@@ -151,7 +181,7 @@ mod tests {
         block_on(async {
             assert_eq!(timeout(long, async { 1 }).await, Ok(1));
             assert_eq!(count(), Some(0));
-            let short = Duration::from_millis(1);
+            let short = Duration::from_millis(100);
             assert_eq!(timeout(short, sleep(long)).await, Err(TimedOut));
             assert_eq!(count(), Some(0));
 
@@ -163,6 +193,14 @@ mod tests {
                 assert_eq!(count(), Some(1));
             }
             drop(sleep);
+            assert_eq!(count(), Some(0));
+
+            // Another future can poll a timer after its end, before the executor does.
+            let mut sleep = super::sleep(short);
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(Pin::new(&mut sleep).poll(&mut context).is_pending());
+            std::thread::sleep(short);
+            assert!(Pin::new(&mut sleep).poll(&mut context).is_ready());
             assert_eq!(count(), Some(0));
         })
         .expect("no error");

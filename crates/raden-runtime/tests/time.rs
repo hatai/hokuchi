@@ -13,7 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SHORT: Duration = Duration::from_millis(20);
+/// Longer than a busy machine stops a thread between two lines.
+const SHORT: Duration = Duration::from_millis(200);
 /// Long enough for a slow machine.
 const LONG: Duration = Duration::from_secs(3);
 
@@ -24,7 +25,7 @@ fn timers_end_in_the_order_of_their_times() -> io::Result<()> {
         let start = |number: u64| {
             let ends = Rc::clone(&ends);
             spawn(async move {
-                let duration = Duration::from_millis(number * 10);
+                let duration = Duration::from_millis(number * 100);
                 let start = Instant::now();
                 sleep(duration).await;
                 assert!(start.elapsed() >= duration);
@@ -97,6 +98,28 @@ fn a_timeout_drops_the_future() -> io::Result<()> {
         assert_eq!(limited.as_mut().await, Err(TimedOut));
         assert_eq!(Rc::strong_count(&data), 1);
     })
+}
+
+#[test]
+fn nested_timeouts_stay_small() {
+    let size = |future: &dyn Future<Output = _>| size_of_val(future);
+    let data = [0_u8; 1024];
+    let future = async move {
+        pending::<()>().await;
+        drop(data);
+    };
+    let nested = timeout(LONG, timeout(LONG, timeout(LONG, future)));
+    assert!(size(&nested) < 1024 + 256);
+}
+
+#[test]
+#[should_panic(expected = "the timeout is over")]
+fn a_timeout_ends_once() {
+    let mut limited = Box::pin(timeout(LONG, async {}));
+    let _ = block_on(async {
+        assert_eq!(limited.as_mut().await, Ok(()));
+        limited.as_mut().await
+    });
 }
 
 #[test]

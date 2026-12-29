@@ -14,5 +14,5 @@ mod time;
 pub use {
     executor::{Task, block_on, spawn},
     poller::{Event, Events, Poller},
-    time::{Sleep, TimedOut, sleep, timeout},
+    time::{Sleep, TimedOut, Timeout, sleep, timeout},
 };

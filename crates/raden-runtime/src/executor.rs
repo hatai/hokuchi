@@ -1,6 +1,6 @@
 use crate::{
     poller::{Events, Poller},
-    time::Timers,
+    time::{Key, Timers},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -263,6 +263,12 @@ impl Executor {
             let waker = self.timers.borrow_mut().pop()?;
             waker.wake();
         }
+    }
+
+    pub fn cancel_timer(&self, key: &Key) {
+        let waker = self.timers.borrow_mut().remove(key);
+        // The borrow has ended, because the drop can call the code of a user.
+        drop(waker);
     }
 
     fn run_task(&self, id: TaskId) {
