@@ -114,3 +114,5 @@ app.middleware("*", etag);
 ```
 
 Blood 版では `app.middleware("*", raden.etag)?` と書きます。本文を変更するミドルウェアより前に追加してください。
+
+`raden::method_not_allowed` は、パスにルートがあってもメソッドが一致しないとき、405 を返します。詳しくは[ルーティング](./routing.mdx#パスが対応するメソッドをクライアントに伝える)を参照してください。
