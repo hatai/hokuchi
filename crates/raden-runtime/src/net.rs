@@ -68,13 +68,24 @@ impl TcpListener {
 
     /// Waits for the next connection, and returns it with the address of the client.
     ///
+    /// To use the connection on another thread, call [`accept_std`](Self::accept_std) instead.
+    ///
     /// An error can concern only one connection, or pass when other connections close, so a server should
     /// go on after it. But it should [`sleep`](crate::sleep) first: when the process has no free file
     /// descriptor, the next call fails at once too.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
+        let (stream, address) = self.accept_std().await?;
+        Ok((TcpStream::from_std(stream)?, address))
+    }
+
+    /// Does the same as [`accept`](Self::accept), but returns a connection of the standard library. It
+    /// can move to another thread, which passes it to [`TcpStream::from_std`].
+    pub async fn accept_std(&self) -> io::Result<(net::TcpStream, SocketAddr)> {
         let accept = |listener: &net::TcpListener| listener.accept();
         let (stream, address) = self.socket.run(|source| &source.read, accept).await?;
-        Ok((TcpStream::from_std(stream)?, address))
+        // Small writes go out at once. It fails only if the connection is already gone.
+        let _ = stream.set_nodelay(true);
+        Ok((stream, address))
     }
 }
 

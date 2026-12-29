@@ -18,6 +18,9 @@ include = ["/src/**", "/README.md", "/LICENSE"]
 # Another project owns the name "raden" on crates.io.
 publish = false
 
+[dependencies]
+raden-runtime = { path = "crates/raden-runtime", version = "0.1.0" }
+
 [[bench]]
 name = "raden"
 harness = false
