@@ -7,6 +7,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'jdx/mise-action@v5.8.0'
         - 'trunk-io/analytics-uploader@v3.0.1'
+        - 'trunk-io/dynamic-ci@v0.1.16'
     '.github/workflows/docs.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/deploy-pages@v5.0.1'
@@ -45,3 +46,8 @@ dependencies:
         commit: 'sha1-c0ad426226d6f3fe31f1e26f400ee9a7b470882a'
         owner_id: 74779146
         repo_id: 734080967
+    'trunk-io/dynamic-ci@v0.1.16':
+        ref: 'v0.1.16'
+        commit: 'sha1-eeb2b20e389285b0f4a8f6d456b2ab5152c054aa'
+        owner_id: 74779146
+        repo_id: 1331135888
