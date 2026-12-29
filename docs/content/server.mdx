@@ -6,7 +6,7 @@ description: How to serve an app over HTTP/1.1, and what the server does not do 
 `serve` answers requests with an `App`. It works on Linux and macOS.
 
 :::warning
-Do not open the server to the internet yet. It has no time limits, so a client can keep a connection as long as it wants. It has no TLS either.
+Do not open the server to the internet yet. It has no TLS, and it accepts any number of connections.
 :::
 
 ## Start a server
@@ -47,6 +47,20 @@ In `package.blood`, the `Dep` of raden needs `caps: [.Clock, .Net]`.
 - A client can send several requests without waiting for the answers. They come back in the same order.
 - The server refuses a request that it cannot read, for example with the status 400 or 413, and then closes the connection.
 - A handler gets the whole body at once. The server accepts bodies of up to 2 MiB.
+
+## Time limits
+
+The server closes a connection whose client is too slow, so that it does not hold the connection forever. The other clients do not wait for a slow one.
+
+| The server waits for | At most | Then |
+| --- | --- | --- |
+| The next request | 60 seconds | It closes the connection |
+| All headers of a request, from their first byte | 30 seconds | It answers with the status 408 and closes the connection |
+| The next part of a body | 30 seconds | It answers with the status 408 and closes the connection |
+| The client to take the next part of an answer | 30 seconds | It closes the connection |
+| The client to close too, after the last answer | 2 seconds | It closes the connection |
+
+You cannot change these times yet. A handler has no time limit.
 
 ## Threads
 

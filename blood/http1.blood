@@ -154,6 +154,11 @@ pub fn RequestParser.is_idle(parser: RequestParser) -> bool {
     parser.state == .Closed || parser.state == .RequestLine && parser.start == parser.buffer.len()
 }
 
+/// Returns whether the headers of the next request are not complete yet.
+fn RequestParser.is_before_body(parser: RequestParser) -> bool {
+    parser.state == .RequestLine || parser.state == .Headers
+}
+
 /// Returns `true` once for a request whose client waits for the status 100 before it sends the
 /// body. Call it when `parse` returns `None`.
 pub fn RequestParser.take_continue(mut parser: RequestParser) -> bool {

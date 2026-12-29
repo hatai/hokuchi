@@ -5,7 +5,7 @@
 raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies, written in both Rust and [Blood](https://github.com/anomalyco/blood). Its API takes after [Hono](https://hono.dev).
 
 > [!WARNING]
-> raden is at the start of its development. Its server has no time limits yet, so do not open it to the internet.
+> raden is at the start of its development. Its server has no TLS and no limit on the number of connections yet, so do not open it to the internet.
 
 ## Status
 
@@ -19,7 +19,7 @@ raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies,
 | Middleware and error handling | Works | Works |
 | Mounting an app under a path | Works | Works |
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
-| HTTP/1.1 server, without time limits | Works | Works, on one core |
+| HTTP/1.1 server | Works | Works, on one core |
 
 The [milestones](https://github.com/hatai/raden/milestones) hold the plan up to v1.0.
 
