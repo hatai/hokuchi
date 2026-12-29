@@ -1,8 +1,8 @@
-use crate::{Context, Method, Request, Response, Result, Router, Status};
-use std::{fmt, pin::Pin, sync::Arc};
-
-type Handler = Box<dyn Fn(Context) -> HandlerFuture + Send + Sync>;
-type HandlerFuture = Pin<Box<dyn Future<Output = Result> + Send>>;
+use crate::{
+    Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
+    middleware::{BoxFuture, ErrorFn, HandlerFn, MiddlewareFn, OnError, Step},
+};
+use std::{fmt, sync::Arc};
 
 /// A web app: routes and their handlers.
 ///
@@ -38,8 +38,16 @@ type HandlerFuture = Pin<Box<dyn Future<Output = Result> + Send>>;
 /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
 /// ```
 pub struct App {
-    router: Router<Handler>,
-    not_found: Handler,
+    router: Router<HandlerFn>,
+    middleware: Router<Middleware>,
+    not_found: HandlerFn,
+    on_error: Option<ErrorFn>,
+}
+
+struct Middleware {
+    run: MiddlewareFn,
+    /// The number of routes that were added before it. It does not run for them.
+    routes_before: usize,
 }
 
 impl App {
@@ -47,7 +55,9 @@ impl App {
     pub fn new() -> Self {
         Self {
             router: Router::new(),
+            middleware: Router::new(),
             not_found: boxed(async |c| c.text("404 Not Found")),
+            on_error: None,
         }
     }
 
@@ -66,9 +76,66 @@ impl App {
         F: Fn(Context) -> R + Send + Sync + 'static,
         R: Future<Output = Result> + Send + 'static,
     {
-        if let Err(error) = self.router.add(method, pattern, boxed(handler)) {
-            panic!("invalid route pattern {pattern:?}: {error}");
-        }
+        check(pattern, self.router.add(method, pattern, boxed(handler)));
+        self
+    }
+
+    /// Adds a middleware, which runs before and after the handlers whose path matches the pattern.
+    ///
+    /// [`Next::run`] runs the rest and returns its response. Without that call, the middleware
+    /// answers the request itself. Middleware runs in the order in which it was added. It runs for
+    /// the routes that are added after it, and for requests without a route.
+    ///
+    /// ```
+    /// use raden::{App, Status};
+    ///
+    /// let mut app = App::new();
+    /// app.middleware("*", async |c, next| {
+    ///     let mut response = next.run(c).await;
+    ///     response.headers.set("x-powered-by", "raden")?;
+    ///     Ok(response)
+    /// });
+    /// app.middleware("/admin/*", async |mut c, next| {
+    ///     if c.request().headers.get("authorization").is_none() {
+    ///         c.status(Status::UNAUTHORIZED);
+    ///         return c.text("Sign in first");
+    ///     }
+    ///     Ok(next.run(c).await)
+    /// });
+    /// app.get("/admin/users", async |c| c.text("Users"));
+    /// ```
+    ///
+    /// Middleware with settings clones them for each request:
+    ///
+    /// ```
+    /// use raden::App;
+    /// use std::sync::Arc;
+    ///
+    /// let server: Arc<str> = "raden".into();
+    /// let mut app = App::new();
+    /// app.middleware("*", move |c, next| {
+    ///     let server = Arc::clone(&server);
+    ///     async move {
+    ///         let mut response = next.run(c).await;
+    ///         response.headers.set("server", &*server)?;
+    ///         Ok(response)
+    ///     }
+    /// });
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pattern is invalid.
+    pub fn middleware<F, R>(&mut self, pattern: &str, middleware: F) -> &mut Self
+    where
+        F: Fn(Context, Next) -> R + Send + Sync + 'static,
+        R: Future<Output = Result> + Send + 'static,
+    {
+        let middleware = Middleware {
+            run: Arc::new(move |context, next| Box::pin(middleware(context, next))),
+            routes_before: self.router.len(),
+        };
+        check(pattern, self.middleware.add(None, pattern, middleware));
         self
     }
 
@@ -82,31 +149,94 @@ impl App {
         self
     }
 
+    /// Sets the handler for errors of handlers and middleware. Its status is 500 unless it sets
+    /// another.
+    ///
+    /// The request in its context has no body, because the handler that failed owned the body. An
+    /// error of this handler gets the default response.
+    ///
+    /// ```
+    /// use raden::{App, Status};
+    ///
+    /// let mut app = App::new();
+    /// app.on_error(async |error, mut c| {
+    ///     if error.downcast_ref::<std::num::ParseIntError>().is_some() {
+    ///         c.status(Status::BAD_REQUEST);
+    ///         return c.text("Not a number");
+    ///     }
+    ///     eprintln!("{}: {error}", c.request().path());
+    ///     c.text("Something went wrong")
+    /// });
+    /// ```
+    pub fn on_error<F, R>(&mut self, handler: F) -> &mut Self
+    where
+        F: Fn(Error, Context) -> R + Send + Sync + 'static,
+        R: Future<Output = Result> + Send + 'static,
+    {
+        let handler = move |error, context| Box::pin(handler(error, context)) as BoxFuture;
+        self.on_error = Some(Arc::new(handler));
+        self
+    }
+
     /// Handles a request in memory, without a server.
     ///
     /// A `HEAD` request also matches the routes for `GET`. Its response has the header
-    /// `content-length`, but no body. An error in a handler becomes a response with the
-    /// status 500, without details.
+    /// `content-length`, but no body. An error becomes a response with the status 500, without
+    /// details, unless [`on_error`](Self::on_error) sets a handler for it.
     pub async fn request(&self, request: Request) -> Response {
         let method = request.method;
-        let mut found = self.router.find_route(method, request.path());
-        if method == Method::Head {
-            let get = self.router.find_route(Method::Get, request.path());
-            found = found.into_iter().chain(get).min();
-        }
-        let (handler, params, status) = match found.map(|index| self.router.route(index)) {
-            Some(route) => (&route.handler, Arc::clone(&route.params), Status::OK),
-            None => (&self.not_found, Arc::default(), Status::NOT_FOUND),
-        };
-
-        let result = handler(Context::new(request, params, status)).await;
-        let mut response = result.unwrap_or_else(|_| {
-            Response::text("500 Internal Server Error").with_status(Status::INTERNAL_SERVER_ERROR)
-        });
+        let (next, context) = self.prepare(request);
+        let mut response = next.run(context).await;
         if method == Method::Head {
             remove_body(&mut response);
         }
         response
+    }
+
+    /// Finds the middleware and the handler for a request.
+    fn prepare(&self, request: Request) -> (Next, Context) {
+        let methods = match request.method {
+            Method::Head => [Method::Head, Method::Get],
+            method => [method; 2],
+        };
+        let found = self.router.find_route(methods, request.path());
+        let (handler, status) = match found.map(|index| self.router.route(index)) {
+            Some(route) => {
+                let run = Arc::clone(&route.handler);
+                let params = Arc::clone(&route.params);
+                (Step { run, params }, None)
+            }
+            None => {
+                let run = Arc::clone(&self.not_found);
+                let params = Arc::default();
+                (Step { run, params }, Some(Status::NOT_FOUND))
+            }
+        };
+        let on_error = self.on_error.as_ref().map(|handler| {
+            Arc::new(OnError {
+                handler: Arc::clone(handler),
+                request: request.head(),
+            })
+        });
+
+        let mut middleware = Vec::new();
+        let indexes = self.middleware.find_routes(methods, request.path());
+        for index in indexes.into_iter().rev() {
+            let route = self.middleware.route(index);
+            if found.is_none_or(|found| route.handler.routes_before <= found) {
+                middleware.push(Step {
+                    run: Arc::clone(&route.handler.run),
+                    params: Arc::clone(&route.params),
+                });
+            }
+        }
+        let next = Next {
+            middleware,
+            handler,
+            status,
+            on_error,
+        };
+        (next, Context::new(request, None, Status::OK))
     }
 }
 
@@ -164,10 +294,16 @@ fn remove_body(response: &mut Response) {
     response.body = Vec::new();
 }
 
-fn boxed<F, R>(handler: F) -> Handler
+fn check(pattern: &str, result: std::result::Result<(), InvalidPattern>) {
+    if let Err(error) = result {
+        panic!("invalid route pattern {pattern:?}: {error}");
+    }
+}
+
+fn boxed<F, R>(handler: F) -> HandlerFn
 where
     F: Fn(Context) -> R + Send + Sync + 'static,
     R: Future<Output = Result> + Send + 'static,
 {
-    Box::new(move |context| Box::pin(handler(context)))
+    Arc::new(move |context| Box::pin(handler(context)))
 }

@@ -1,6 +1,8 @@
 namespace raden
 
-/// The error that a handler returns. The client never sees the message.
+/// The error that a handler returns.
+///
+/// The client sees the message only if the handler of `App.on_error` sends it.
 @derive(Eq)
 pub struct Error {
     priv message: str

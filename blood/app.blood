@@ -4,16 +4,30 @@ namespace raden
 ///
 /// A handler takes a `Context` and returns a `Result<Response, Error>`. Blood can only store a
 /// function that captures nothing and needs no capability, so a handler has no shared state and no
-/// I/O. Use a `Router` for these, with an enum of your routes as the handler type. See `Router` for the
-/// patterns and for the route that wins when several match.
+/// I/O. Use a `Router` for these, with an enum of your routes as the handler type. See `Router` for
+/// the patterns and for the route that wins when several match.
 pub struct App {
     priv router: Router<fn(move Context) -> Result<Response, Error>>
+    priv middlewares: Router<Middleware>
     priv fallback: fn(move Context) -> Result<Response, Error>
+    priv error_handler: Option<fn(move Error, move Context) -> Result<Response, Error>>
+}
+
+@derive(Copy)
+struct Middleware {
+    run: fn(move Context, move Next) -> Result<Response, Error>
+    /// The number of routes that were added before it. It does not run for them.
+    routes_before: u64
 }
 
 /// Creates an app without routes.
 pub fn App.new() -> App {
-    App { router: Router.new(), fallback: { move c => c.text("404 Not Found") } }
+    App {
+        router: Router.new(),
+        middlewares: Router.new(),
+        fallback: { move c => c.text("404 Not Found") },
+        error_handler: .None,
+    }
 }
 
 /// Adds a handler for one method, or for every method with `None`.
@@ -56,6 +70,24 @@ pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<R
     app.on(.None, pattern, handler)?
 }
 
+/// Adds a middleware, which runs before and after the handlers whose path matches the pattern.
+///
+/// `Next.run` runs the rest and returns its response. Without that call, the middleware answers the
+/// request itself. Middleware runs in the order in which it was added. It runs for the routes that
+/// are added after it, and for requests without a route.
+pub fn App.middleware(mut app: App, pattern: str, middleware: fn(move Context, move Next) -> Result<Response, Error>) fails { InvalidPattern } {
+    let routes_before = app.router.routes.len()
+    app.middlewares.add(.None, pattern, Middleware { run: middleware, routes_before: routes_before })?
+}
+
+/// Sets the handler for errors of handlers and middleware. Its status is 500 unless it sets another.
+///
+/// The request in its context has no body, because the handler that failed owned the body. An error
+/// of this handler gets the default response.
+pub fn App.on_error(mut app: App, handler: fn(move Error, move Context) -> Result<Response, Error>) {
+    app.error_handler = .Some(handler)
+}
+
 /// Replaces the handler for requests without a route. Its status is 404 unless it sets another.
 pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response, Error>) {
     app.fallback = handler
@@ -64,29 +96,42 @@ pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response,
 /// Handles a request in memory, without a server.
 ///
 /// A `HEAD` request also matches the routes for `GET`. Its response has the header
-/// `content-length`, but no body. An error in a handler becomes a response with the status 500,
-/// without details.
+/// `content-length`, but no body. An error becomes a response with the status 500, without
+/// details, unless `on_error` sets a handler for it.
 pub fn App.request(app: App, move request: Request) -> Response {
     let method = request.method
-    let found = app.router.find_route(method, request.path())
-    if method == .Head {
-        if app.router.find_route(.Get, request.path()) is .Some(get) {
-            found = .Some(std.num.min(found ?? get, get))
-        }
-    }
-
+    let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
+    let found = app.router.find_route(methods, request.path())
     let handler = app.fallback
-    let context = Context { request: request, params: [], response_status: Status.NOT_FOUND }
+    let handler_params: Vec<RouteParam> = []
+    let handler_status: Option<Status> = .Some(Status.NOT_FOUND)
     if found is .Some(index) {
         handler = app.router.routes[index].handler
-        context.params = app.router.routes[index].params.clone()
-        context.response_status = Status.OK
+        handler_params = app.router.routes[index].params.clone()
+        handler_status = .None
+    }
+    let middleware: Vec<MiddlewareStep> = []
+    let indexes = app.middlewares.find_routes(methods, request.path())
+    for i in 0..indexes.len() {
+        let route = app.middlewares.routes[indexes[indexes.len() - 1 - i]]
+        if route.handler.routes_before <= (found ?? app.router.routes.len()) {
+            middleware.push(MiddlewareStep { run: route.handler.run, params: route.params.clone() })
+        }
+    }
+    let on_error: Option<OnError> = .None
+    if app.error_handler is .Some(handler) {
+        on_error = .Some(OnError { handler: handler, request: request.head(), params: [] })
     }
 
-    let response = match handler(move context) {
-        .Ok(response) => response
-        .Err(_) => Response.text("500 Internal Server Error").with_status(Status.INTERNAL_SERVER_ERROR)
+    let next = Next {
+        middleware: middleware,
+        handler: handler,
+        handler_params: handler_params,
+        handler_status: handler_status,
+        on_error: on_error,
     }
+    let context = Context { request: request, params: [], response_status: Status.OK }
+    let response = next.run(move context)
     if method == .Head { response.remove_body() }
     response
 }
