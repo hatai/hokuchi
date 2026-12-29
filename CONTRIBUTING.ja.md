@@ -29,6 +29,7 @@ mise run setup
 | --- | --- |
 | `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
+| `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
 | `mise run lint:rust` | Clippy と、依存がないことの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
