@@ -1,0 +1,61 @@
+namespace books
+
+const TITLES: [str; 3] = ["Snow Country", "Kokoro", "The Pillow Book"]
+
+fn book_json(index: u64) -> str {
+    "{\"id\":${index + 1},\"title\":\"${TITLES[index]}\"}"
+}
+
+fn list_books(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+    let list = ""
+    for i in 0..TITLES.len() {
+        if i > 0 { list = "$list," }
+        list = "$list${book_json(i)}"
+    }
+    c.json("[$list]")
+}
+
+fn show_book(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+    // An error goes to the handler of `on_error`.
+    let parsed: Option<u64> = try std.num.parse_u64(c.param("id") ?? "")
+    let id = match parsed {
+        .Some(id) => id
+        .None => { return .Err(raden.Error.new("invalid id")) }
+    }
+    if id == 0 || id > TITLES.len() {
+        c.status(raden.Status.NOT_FOUND)
+        return c.json("{\"error\":\"no such book\"}")
+    }
+    c.json(book_json(id - 1))
+}
+
+fn books_app() -> raden.App fails { raden.InvalidPattern } {
+    let books = raden.App.new()
+    books.get("/", { move c => list_books(move c) })?
+    books.get("/:id", { move c => show_book(move c) })?
+    // The only errors of these handlers come from an `id` that is not a number.
+    books.on_error({ move _, move c =>
+        c.status(raden.Status.BAD_REQUEST)
+        c.json("{\"error\":\"the id must be a number\"}")
+    })
+    books
+}
+
+/// Runs for every request, and changes the response on its way back.
+fn no_sniffing(move c: raden.Context, move next: raden.Next) -> Result<raden.Response, raden.Error> {
+    let response = next.run(move c)
+    match (try response.headers.set("x-content-type-options", "nosniff")) {
+        .Ok(_) => .Ok(response)
+        .Err(_) => .Err(raden.Error.new("invalid header"))
+    }
+}
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+    let app = raden.App.new()
+    app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
+    app.route("/api/books", books_app()?)?
+    app.not_found({ move c => c.json("{\"error\":\"not found\"}") })
+    provide { std.sys.Host } {
+        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    }
+}
