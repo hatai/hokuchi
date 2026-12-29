@@ -68,8 +68,11 @@ impl Poller {
 
     /// Reports from now on when `source` is ready to read or to write, with this token.
     ///
-    /// The source must be in non-blocking mode. A source can be in a poller only once. The token
-    /// `usize::MAX` is reserved. The poller forgets a source when it is closed.
+    /// The source must be in non-blocking mode. The token `usize::MAX` is reserved.
+    ///
+    /// Do not add a source twice: Linux refuses it, but macOS replaces the token. Call
+    /// [`remove`](Self::remove) before you close the source, because Linux otherwise reports it as long
+    /// as a duplicate of it is open.
     pub fn add(&self, source: &impl AsFd, token: usize) -> io::Result<()> {
         if token == NOTIFY {
             return Err(io::Error::new(
@@ -96,6 +99,8 @@ impl Poller {
     }
 
     /// Ends the current [`wait`](Self::wait), or the next one if there is none. Any thread can call it.
+    ///
+    /// If several threads wait, it can end the wait of only one of them. Several calls can count as one.
     pub fn notify(&self) -> io::Result<()> {
         self.selector.notify()
     }

@@ -59,21 +59,30 @@ impl Selector {
         // SAFETY: The call returned a new descriptor, which nothing else owns.
         let kqueue = unsafe { OwnedFd::from_raw_fd(kqueue) };
         let selector = Self { kqueue };
-        selector.change(&[RawEvent {
+        selector.change(RawEvent {
             filter: EVFILT_USER,
             flags: EV_ADD | EV_CLEAR,
             udata: NOTIFY,
             ..RawEvent::EMPTY
-        }])?;
+        })?;
         Ok(selector)
     }
 
     pub fn add(&self, fd: RawFd, token: usize) -> io::Result<()> {
-        self.change(&changes(fd, EV_ADD | EV_CLEAR, token))
+        // Reading and writing are separate sources for the kernel.
+        self.change(source(fd, EVFILT_READ, EV_ADD | EV_CLEAR, token))?;
+        let added = self.change(source(fd, EVFILT_WRITE, EV_ADD | EV_CLEAR, token));
+        if added.is_err() {
+            // A failure must not leave half of the source behind. The first error counts.
+            let _ = self.change(source(fd, EVFILT_READ, EV_DELETE, 0));
+        }
+        added
     }
 
     pub fn remove(&self, fd: RawFd) -> io::Result<()> {
-        self.change(&changes(fd, EV_DELETE, 0))
+        let reading = self.change(source(fd, EVFILT_READ, EV_DELETE, 0));
+        let writing = self.change(source(fd, EVFILT_WRITE, EV_DELETE, 0));
+        reading.or(writing)
     }
 
     /// Fills the start of `events`, and returns how many there are.
@@ -94,32 +103,31 @@ impl Selector {
     }
 
     pub fn notify(&self) -> io::Result<()> {
-        self.change(&[RawEvent {
+        self.change(RawEvent {
             filter: EVFILT_USER,
             fflags: NOTE_TRIGGER,
             udata: NOTIFY,
             ..RawEvent::EMPTY
-        }])
+        })
     }
 
-    fn change(&self, changes: &[RawEvent]) -> io::Result<()> {
+    fn change(&self, change: RawEvent) -> io::Result<()> {
         let kqueue = self.kqueue.as_raw_fd();
-        let (first, count) = (changes.as_ptr(), changes.len() as c_int);
-        // SAFETY: The kernel reads `count` changes, and has no room for events, so it writes none.
-        check(unsafe { kevent(kqueue, first, count, ptr::null_mut(), 0, ptr::null()) })?;
+        // SAFETY: The kernel reads one change, which is valid for the call. It has no room for events,
+        // so it writes none.
+        check(unsafe { kevent(kqueue, &change, 1, ptr::null_mut(), 0, ptr::null()) })?;
         Ok(())
     }
 }
 
-/// Reading and writing are separate sources of events for the kernel.
-fn changes(fd: RawFd, flags: u16, token: usize) -> [RawEvent; 2] {
-    [EVFILT_READ, EVFILT_WRITE].map(|filter| RawEvent {
+fn source(fd: RawFd, filter: i16, flags: u16, token: usize) -> RawEvent {
+    RawEvent {
         ident: fd as usize,
         filter,
         flags,
         udata: token,
         ..RawEvent::EMPTY
-    })
+    }
 }
 
 impl RawEvent {

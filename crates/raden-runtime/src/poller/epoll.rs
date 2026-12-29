@@ -29,6 +29,9 @@ const WRITABLE: u32 = EPOLLOUT | EPOLLERR | EPOLLHUP;
 const EFD_CLOEXEC: c_int = 0o2000000;
 const EFD_NONBLOCK: c_int = 0o4000;
 
+/// The kernel refuses a list whose size in bytes is more than `c_int::MAX`.
+const MAX_EVENTS: usize = 100_000_000;
+
 /// `struct epoll_event`. Only x86-64 packs it.
 #[repr(C)]
 #[cfg_attr(target_arch = "x86_64", repr(packed))]
@@ -92,7 +95,7 @@ impl Selector {
         let timeout = timeout.map_or(-1, |timeout| {
             c_int::try_from(timeout.as_nanos().div_ceil(1_000_000)).unwrap_or(c_int::MAX)
         });
-        let count = c_int::try_from(events.len()).unwrap_or(c_int::MAX);
+        let count = events.len().min(MAX_EVENTS) as c_int;
         let epoll = self.epoll.as_raw_fd();
         // SAFETY: The kernel writes at most `count` events, and `events` has room for them.
         let found = check(unsafe { epoll_wait(epoll, events.as_mut_ptr(), count, timeout) })?;

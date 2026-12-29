@@ -5,13 +5,14 @@ use raden_runtime::{Event, Events, Poller};
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
 const SHORT: Duration = Duration::from_millis(20);
 /// Long enough for a slow machine. A test that waits this long has failed.
-const LONG: Duration = Duration::from_secs(10);
+const LONG: Duration = Duration::from_secs(5);
 
 /// Returns both ends of a connection. The first one is non-blocking.
 fn connect() -> io::Result<(TcpStream, TcpStream)> {
@@ -161,21 +162,20 @@ fn a_wait_ends_when_the_time_is_over() -> io::Result<()> {
 
 #[test]
 fn another_thread_can_end_a_wait() -> io::Result<()> {
-    let poller = Poller::new()?;
-    let mut events = Events::with_capacity(8);
     for timeout in [None, Some(Duration::MAX)] {
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                thread::sleep(SHORT);
-                poller.notify().expect("a notification");
-            });
-            // The scope waits for the thread, so the time counts inside.
-            let start = Instant::now();
-            poller.wait(&mut events, timeout)?;
-            assert!(start.elapsed() >= SHORT / 2);
-            io::Result::Ok(())
-        })?;
-        assert_eq!(events.iter().count(), 0);
+        let poller = Arc::new(Poller::new()?);
+        let (sender, receiver) = mpsc::channel();
+        let waiting = Arc::clone(&poller);
+        // Nothing joins this thread, so a wait without an end fails the test instead of blocking it.
+        thread::spawn(move || {
+            let mut events = Events::with_capacity(8);
+            let result = waiting.wait(&mut events, timeout);
+            sender.send(result.map(|()| events.iter().count()))
+        });
+        assert!(receiver.recv_timeout(SHORT).is_err(), "it waits");
+        poller.notify()?;
+        let count = receiver.recv_timeout(LONG).expect("the wait ends")?;
+        assert_eq!(count, 0);
     }
     Ok(())
 }
