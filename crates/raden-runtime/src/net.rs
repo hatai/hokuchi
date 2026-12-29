@@ -68,8 +68,9 @@ impl TcpListener {
 
     /// Waits for the next connection, and returns it with the address of the client.
     ///
-    /// An error can concern only one connection, or pass when other connections close. So a server
-    /// should go on after it.
+    /// An error can concern only one connection, or pass when other connections close, so a server should
+    /// go on after it. But it should [`sleep`](crate::sleep) first: when the process has no free file
+    /// descriptor, the next call fails at once too.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
         let accept = |listener: &net::TcpListener| listener.accept();
         let (stream, address) = self.socket.run(|source| &source.read, accept).await?;
@@ -156,19 +157,23 @@ impl<S: AsFd> Socket<S> {
         direction: impl Fn(&Source) -> &Direction,
         mut operation: impl FnMut(&S) -> io::Result<T>,
     ) -> io::Result<T> {
-        poll_fn(|context| self.poll(direction(&self.source), &mut operation, context)).await
+        let mut wait = Wait {
+            direction: direction(&self.source),
+            waker: None,
+        };
+        poll_fn(|context| self.poll(&mut wait, &mut operation, context)).await
     }
 
     fn poll<T>(
         &self,
-        direction: &Direction,
+        wait: &mut Wait<'_>,
         mut operation: impl FnMut(&S) -> io::Result<T>,
         context: &mut Context<'_>,
     ) -> Poll<io::Result<T>> {
         let Some(executor) = self.executor.upgrade() else {
             return Poll::Ready(Err(io::Error::other("the block_on of the socket is over")));
         };
-        while direction.is_ready.get() {
+        while wait.direction.is_ready.get() {
             if !executor.spend() {
                 // The other tasks run first.
                 context.waker().wake_by_ref();
@@ -177,13 +182,13 @@ impl<S: AsFd> Socket<S> {
             match operation(&self.inner) {
                 // The poller reports the next change, because it comes after this attempt.
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    direction.is_ready.set(false);
+                    wait.direction.is_ready.set(false);
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 result => return Poll::Ready(result),
             }
         }
-        direction.wait(context.waker());
+        wait.start(context.waker());
         Poll::Pending
     }
 }
@@ -249,15 +254,6 @@ impl Default for Direction {
 }
 
 impl Direction {
-    fn wait(&self, waker: &Waker) {
-        let is_known = |known: &Waker| known.will_wake(waker);
-        if !self.wakers.borrow().iter().any(is_known) {
-            // A clone can run the code of a user, so nothing is borrowed then.
-            let waker = waker.clone();
-            self.wakers.borrow_mut().push(waker);
-        }
-    }
-
     pub fn set_ready(&self) {
         self.is_ready.set(true);
         for waker in self.wakers.take() {
@@ -266,11 +262,44 @@ impl Direction {
     }
 }
 
+/// One operation that waits for a direction of a socket. Its waker leaves the socket when it is dropped.
+struct Wait<'a> {
+    direction: &'a Direction,
+    waker: Option<Waker>,
+}
+
+impl Wait<'_> {
+    fn start(&mut self, waker: &Waker) {
+        self.stop();
+        // A clone can run the code of a user, so nothing is borrowed then.
+        let (own, listed) = (waker.clone(), waker.clone());
+        self.waker = Some(own);
+        self.direction.wakers.borrow_mut().push(listed);
+    }
+
+    fn stop(&mut self) {
+        let Some(own) = self.waker.take() else {
+            return;
+        };
+        let mut wakers = self.direction.wakers.borrow_mut();
+        let index = wakers.iter().position(|waker| waker.will_wake(&own));
+        let listed = index.map(|index| wakers.swap_remove(index));
+        // The drop of a waker can run the code of a user too.
+        drop(wakers);
+        drop((own, listed));
+    }
+}
+
+impl Drop for Wait<'_> {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{block_on, timeout};
-    use std::time::Duration;
+    use crate::block_on;
 
     #[test]
     fn a_socket_waits_once_and_is_removed_when_it_closes() {
@@ -281,12 +310,17 @@ mod tests {
             let (stream, _) = listener.accept().await?;
             assert_eq!(count(), Some(2));
 
-            // The same task does not wait twice.
+            // A read waits only once, also when it is polled again, and not after its drop.
+            let waiting = || stream.socket.source.read.wakers.borrow().len();
+            let mut buffer = [0];
+            let mut read = Box::pin(stream.read(&mut buffer));
             for _ in 0..2 {
-                let limit = Duration::from_millis(1);
-                assert!(timeout(limit, stream.read(&mut [0])).await.is_err());
-                assert_eq!(stream.socket.source.read.wakers.borrow().len(), 1);
+                let mut context = Context::from_waker(Waker::noop());
+                assert!(read.as_mut().poll(&mut context).is_pending());
+                assert_eq!(waiting(), 1);
             }
+            drop(read);
+            assert_eq!(waiting(), 0);
             // A signal during an operation is no error.
             let mut attempts = 0;
             let interrupted = |_: &net::TcpStream| {

@@ -260,6 +260,7 @@ impl Executor {
                 timeout = Some(Duration::ZERO);
             }
             self.shared.poller.wait(&mut events, timeout)?;
+            self.shared.queue().is_waiting = false;
             self.wake_sockets(&events);
         }
     }
@@ -397,9 +398,7 @@ impl Shared {
 
     /// Returns how many tasks are ready.
     fn start_round(&self) -> usize {
-        let mut queue = self.queue();
-        queue.is_waiting = false;
-        queue.ready.len()
+        self.queue().ready.len()
     }
 
     fn next(&self) -> Option<Arc<TaskWaker>> {

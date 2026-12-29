@@ -54,17 +54,19 @@ assert_eq!(result, Err(TimedOut));
 
 ## ソケット
 
-`TcpListener` と `TcpStream` は、スレッドを止めずに待ちます。次のプログラムは、受け取ったデータをすべてそのまま送り返します。
+`TcpListener` と `TcpStream` は、スレッドを止めずに待ちます。次のプログラムは、受け取ったデータをすべてそのまま送り返します。`accept` が失敗したときは、少し待ってからやり直します。空いているファイルディスクリプターがない場合などは、すぐに呼び出しても再び失敗するためです。
 
 ```rust
-use raden_runtime::{TcpListener, TcpStream, block_on, spawn};
-use std::io;
+use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn};
+use std::{io, time::Duration};
 
 async fn serve() -> io::Result<()> {
     let listener = TcpListener::bind(([127, 0, 0, 1], 3000).into())?;
     loop {
-        let (stream, _) = listener.accept().await?;
-        spawn(echo(stream)).detach();
+        match listener.accept().await {
+            Ok((stream, _)) => spawn(echo(stream)).detach(),
+            Err(_) => sleep(Duration::from_millis(100)).await,
+        }
     }
 }
 
@@ -83,4 +85,4 @@ block_on(serve())??;
 
 ソケットは、作られた場所の `block_on` に属します。複数のスレッドで接続を受け付けるには、標準ライブラリのリスナーを `try_clone` で複製して各スレッドに渡し、そのスレッドで `TcpListener::from_std` に渡します。
 
-待つ必要のないタスクも、ほかのタスクに順番を譲ります。ソケットの操作を 128 回行うと、ランタイムは先にほかのタスクを実行します。
+待つ必要のないタスクも、ほかのタスクに順番を譲ります。ソケットの操作を 128 回行うと、ランタイムは先にほかのタスクを実行します。この上限はタスク全体のものなので、互いに関係のない接続は別々のタスクで扱ってください。
