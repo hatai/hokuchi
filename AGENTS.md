@@ -32,6 +32,7 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 - `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
 - `test:rust` and `test:blood` also run mutation tests, and `test:rust` needs 95% coverage. Add a test for each surviving mutant. If no test can catch it, accept it as CONTRIBUTING.md describes.
+- A pull request mutates only the lines it changes, and a push to `main` mutates everything. `mise run mutants:changed` does the first locally.
 - After you change a `uses:` line, run `gh-actions-lock`. Never edit `.github/workflows/actions.lock` by hand.
 
 Blood is pre-alpha and changes often. Read `.agents/skills/blood/SKILL.md` before you write Blood.

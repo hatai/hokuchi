@@ -55,8 +55,8 @@ hooks {
     }
     ["pre-push"] {
         steps {
-            ["test-rust"] { check = "mise run test:rust" }
-            ["test-blood"] { check = "mise run test:blood" }
+            ["test-rust"] { check = "MUTANTS_SINCE=origin/main mise run test:rust" }
+            ["test-blood"] { check = "MUTANTS_SINCE=origin/main mise run test:blood" }
         }
     }
 }
