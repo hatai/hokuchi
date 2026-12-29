@@ -39,6 +39,87 @@ pub fn bench_headers_get(mut b: std.perf.Bencher) -> u64 {
     found
 }
 
+/// Finds routes without parameters.
+pub fn bench_router_static(mut b: std.perf.Bencher) -> u64 {
+    let router = github_router()
+    let paths = ["/user", "/search/users"]
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        if router.find(.Get, paths[(i % 2u64).black_box()]) is .Some(found) {
+            total = total.wrapping_add(found.handler)
+        }
+        i = i.wrapping_add(1u64)
+    }
+    total
+}
+
+/// Finds routes with parameters, and reads the last one.
+pub fn bench_router_param(mut b: std.perf.Bencher) -> u64 {
+    let router = github_router()
+    let paths = ["/repos/hatai/raden/issues/42", "/repos/hatai/raden/pulls/7"]
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        if router.find(.Get, paths[(i % 2u64).black_box()]) is .Some(found) {
+            total = total.wrapping_add(found.handler + found.param("number").unwrap_or("").len())
+        }
+        i = i.wrapping_add(1u64)
+    }
+    total
+}
+
+/// Looks for paths without a route.
+pub fn bench_router_missing(mut b: std.perf.Bencher) -> u64 {
+    let router = github_router()
+    let paths = ["/repos/hatai/raden/wiki", "/favicon.ico"]
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        if router.find(.Get, paths[(i % 2u64).black_box()]) is .Some(found) {
+            total = total.wrapping_add(found.handler)
+        }
+        i = i.wrapping_add(1u64)
+    }
+    total
+}
+
+fn github_router() -> Router<u64> {
+    let router: Router<u64> = Router.new()
+    let index: u64 = 0u64
+    for route in ROUTES {
+        let _ = try router.add(.Some(route.0), route.1, index)
+        index += 1
+    }
+    router
+}
+
+/// A part of the GitHub API.
+const ROUTES: [(Method, str); 22] = [
+    (.Get, "/"),
+    (.Get, "/user"),
+    (.Get, "/users/:user"),
+    (.Get, "/users/:user/repos"),
+    (.Get, "/users/:user/followers"),
+    (.Get, "/repos/:owner/:repo"),
+    (.Patch, "/repos/:owner/:repo"),
+    (.Delete, "/repos/:owner/:repo"),
+    (.Get, "/repos/:owner/:repo/branches"),
+    (.Get, "/repos/:owner/:repo/branches/:branch"),
+    (.Get, "/repos/:owner/:repo/commits"),
+    (.Get, "/repos/:owner/:repo/commits/:sha"),
+    (.Get, "/repos/:owner/:repo/issues"),
+    (.Post, "/repos/:owner/:repo/issues"),
+    (.Get, "/repos/:owner/:repo/issues/:number"),
+    (.Get, "/repos/:owner/:repo/issues/:number/comments"),
+    (.Get, "/repos/:owner/:repo/pulls"),
+    (.Get, "/repos/:owner/:repo/pulls/:number"),
+    (.Get, "/search/code"),
+    (.Get, "/search/repositories"),
+    (.Get, "/search/users"),
+    (.Get, "/static/*"),
+]
+
 /// Creates a request with a query.
 pub fn bench_request_new(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64

@@ -1,0 +1,140 @@
+//! Runs `cases/routes.tsv` and `cases/route_patterns.tsv`, which the Blood tests also run.
+
+mod common;
+
+use common::{columns, unescape};
+use raden::{InvalidPattern, Method, Router};
+use std::cell::Cell;
+
+/// Each line has routes, a request, the index of the route that wins, and its parameters.
+/// `ALL` means every method, and `-` means none.
+#[test]
+fn shared_route_cases() {
+    for line in include_str!("../cases/routes.tsv").lines() {
+        let [routes, request, winner, params] = columns(line);
+        let mut router = Router::new();
+        for (index, route) in routes.split('|').enumerate() {
+            let (method, pattern) = route.split_once(' ').expect("a method and a pattern");
+            let method: Option<Method> = match method {
+                "ALL" => None,
+                _ => Some(method.parse().expect("a method")),
+            };
+            router.add(method, &text(pattern), index).expect(line);
+        }
+
+        let (method, path) = request.split_once(' ').expect("a method and a path");
+        let found = router.find(method.parse().expect("a method"), path);
+        let handler = found.map(|found| found.handler.to_string());
+        assert_eq!(handler.as_deref().unwrap_or("-"), winner, "{line}");
+        for param in params.split('|').filter(|params| *params != "-") {
+            let (name, value) = param.split_once('=').expect("a name and a value");
+            let found = found.expect("a route").param(name);
+            assert_eq!(found.as_deref(), Some(value), "{line}");
+        }
+    }
+}
+
+/// Each line has a pattern, and `ok` or the error.
+#[test]
+fn shared_route_pattern_cases() {
+    for line in include_str!("../cases/route_patterns.tsv").lines() {
+        let [pattern, expected] = columns(line);
+        let result = Router::new().add(Method::Get, &text(pattern), ());
+        let result = result.map_or_else(|error| format!("{error:?}"), |()| "ok".to_owned());
+        assert_eq!(result, expected, "{line}");
+    }
+}
+
+#[test]
+fn an_invalid_pattern_changes_nothing() {
+    let mut router = Router::default();
+    assert!(router.add(Method::Get, "/a/:id/:id", 0).is_err());
+    router.add(Method::Get, "/a/b/c", 1).expect("a pattern");
+    let found = router.find(Method::Get, "/a/b/c").expect("a route");
+    assert_eq!(*found.handler, 1);
+}
+
+#[test]
+fn an_unknown_parameter_is_none() {
+    let mut router = Router::new();
+    router.add(None, "/:id", ()).expect("a pattern");
+    let found = router.find(Method::Get, "/1").expect("a route");
+    assert_eq!(found.param("name"), None);
+}
+
+#[test]
+fn errors_explain_the_pattern() {
+    for (error, message) in [
+        (InvalidPattern::Start, "must start"),
+        (InvalidPattern::Param, "letters"),
+        (InvalidPattern::DuplicateParam, "same name"),
+        (InvalidPattern::Character, "beside"),
+    ] {
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+#[test]
+fn a_match_copies_without_a_copy_of_the_handler() {
+    struct Handler;
+    let mut router = Router::new();
+    router.add(None, "/:id", Handler).expect("a pattern");
+    let found = router.find(Method::Get, "/1").expect("a route");
+    let copy = found;
+    assert_eq!(copy.clone().param("id"), found.param("id"));
+}
+
+/// Compares the tree with a scan of the routes in the order in which they were added.
+#[test]
+fn random_routes_match_like_a_scan() {
+    let seed = Cell::new(1u32);
+    let random = |limit: usize| {
+        let next = seed.get().wrapping_mul(1_664_525);
+        seed.set(next.wrapping_add(1_013_904_223));
+        (seed.get() >> 16) as usize % limit
+    };
+    let pattern = |_| -> String {
+        let segment = |at| match random(5) {
+            0 => format!("/:p{at}"),
+            other => ["/a", "/b", "/", "/*"][other - 1].to_owned(),
+        };
+        (0..1 + random(4)).map(segment).collect()
+    };
+
+    let mut hits = 0;
+    for _ in 0..20_000 {
+        let patterns: Vec<String> = (0..1 + random(6)).map(pattern).collect();
+        let mut router = Router::new();
+        for (index, pattern) in patterns.iter().enumerate() {
+            router.add(None, pattern, index).expect(pattern);
+        }
+
+        let segments = (0..1 + random(4)).map(|_| ["/a", "/b", "/", "/c"][random(4)]);
+        let path: String = segments.collect();
+        let expected = patterns.iter().position(|pattern| scan(pattern, &path));
+        let found = router.find(Method::Get, &path).map(|found| *found.handler);
+        assert_eq!(found, expected, "{path} in {patterns:?}");
+        hits += usize::from(found.is_some());
+    }
+    assert!(hits > 5_000, "only {hits} paths matched");
+}
+
+fn scan(pattern: &str, path: &str) -> bool {
+    let (pattern, has_tail) = match pattern.strip_suffix("/*") {
+        Some(pattern) => (pattern, true),
+        None => (pattern, false),
+    };
+    let segments: Vec<&str> = path.split('/').collect();
+    let expected: Vec<&str> = pattern.split('/').collect();
+    let has_length =
+        segments.len() == expected.len() || has_tail && segments.len() > expected.len();
+    has_length
+        && expected.iter().zip(&segments).all(|(expected, segment)| {
+            let is_any = *expected == "*" || expected.starts_with(':');
+            expected == segment || is_any && !segment.is_empty()
+        })
+}
+
+fn text(escaped: &str) -> String {
+    String::from_utf8(unescape(escaped)).expect("UTF-8")
+}
