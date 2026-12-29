@@ -1,0 +1,233 @@
+//! Tests `TcpListener` and `TcpStream`.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn, timeout};
+use std::{
+    cell::Cell,
+    future::poll_fn,
+    io::{self, ErrorKind, Read, Write},
+    net::{self, Shutdown},
+    rc::Rc,
+    task::Poll,
+    thread,
+    time::Duration,
+};
+
+const SHORT: Duration = Duration::from_millis(50);
+
+fn listen() -> io::Result<TcpListener> {
+    TcpListener::bind(([127, 0, 0, 1], 0).into())
+}
+
+/// Returns the two sides of a connection.
+async fn connect() -> io::Result<(TcpStream, net::TcpStream)> {
+    let listener = listen()?;
+    let client = net::TcpStream::connect(listener.local_addr()?)?;
+    let (server, address) = listener.accept().await?;
+    assert_eq!(address, client.local_addr()?);
+    Ok((server, client))
+}
+
+/// Reads until the other side ends its data.
+async fn read_all(stream: &TcpStream) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        match stream.read(&mut buffer).await? {
+            0 => return Ok(data),
+            count => data.extend_from_slice(&buffer[..count]),
+        }
+    }
+}
+
+/// A task that is ready at all times.
+async fn stay_busy() {
+    poll_fn(|context| {
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await
+}
+
+#[test]
+fn one_thread_serves_many_connections_at_once() -> io::Result<()> {
+    const COUNT: usize = 100;
+    block_on(async {
+        let listener = listen()?;
+        let address = listener.local_addr()?;
+        let clients = thread::spawn(move || {
+            let connect = |_| net::TcpStream::connect(address);
+            let mut clients = (0..COUNT).map(connect).collect::<io::Result<Vec<_>>>()?;
+            // The last connection speaks first.
+            for (number, client) in clients.iter_mut().enumerate().rev() {
+                client.write_all(number.to_string().as_bytes())?;
+                client.shutdown(Shutdown::Write)?;
+                assert_eq!(io::read_to_string(client)?, number.to_string());
+            }
+            io::Result::Ok(())
+        });
+        let mut tasks = Vec::new();
+        for _ in 0..COUNT {
+            let (stream, _) = listener.accept().await?;
+            tasks.push(spawn(async move {
+                let data = read_all(&stream).await?;
+                stream.write_all(&data).await
+            }));
+        }
+        for task in tasks {
+            task.await?;
+        }
+        clients.join().expect("no panic")
+    })?
+}
+
+#[test]
+fn a_write_waits_for_a_slow_reader() -> io::Result<()> {
+    // More than the buffers of the system hold.
+    let data: Vec<u8> = (0..16_000_000_u32).map(|index| index as u8).collect();
+    let received = block_on(async {
+        let (server, mut client) = connect().await?;
+        let is_sent = Rc::new(Cell::new(false));
+        let (copy, sent) = (data.clone(), Rc::clone(&is_sent));
+        let writer = spawn(async move {
+            server.write_all(&copy).await?;
+            sent.set(true);
+            io::Result::Ok(())
+        });
+        // The thread is free while the write waits.
+        sleep(SHORT).await;
+        assert!(!is_sent.get());
+        let reader = thread::spawn(move || {
+            let mut received = Vec::new();
+            client.read_to_end(&mut received)?;
+            io::Result::Ok(received)
+        });
+        writer.await?;
+        reader.join().expect("no panic")
+    })??;
+    assert!(received == data);
+    Ok(())
+}
+
+#[test]
+fn one_side_can_end_its_data_first() -> io::Result<()> {
+    block_on(async {
+        let (server, mut client) = connect().await?;
+        client.write_all(b"question")?;
+        client.shutdown(Shutdown::Write)?;
+        assert_eq!(read_all(&server).await?, b"question");
+        assert_eq!(server.read(&mut [0]).await?, 0);
+        server.write_all(b"answer").await?;
+        server.shutdown(Shutdown::Write)?;
+        assert_eq!(io::read_to_string(client)?, "answer");
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_reset_ends_a_waiting_read() -> io::Result<()> {
+    block_on(async {
+        let (server, client) = connect().await?;
+        server.write_all(b"unread").await?;
+        client.peek(&mut [0])?;
+        let reader = spawn(async move {
+            let read = server.read(&mut [0]).await;
+            let write = server.write_all(b"late").await;
+            (read, write)
+        });
+        sleep(SHORT).await;
+        // A side that closes with unread data resets the connection.
+        drop(client);
+        let (read, write) = reader.await;
+        assert_eq!(read.unwrap_err().kind(), ErrorKind::ConnectionReset);
+        let kind = write.unwrap_err().kind();
+        assert!([ErrorKind::BrokenPipe, ErrorKind::ConnectionReset].contains(&kind));
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_drop_closes_the_connection() -> io::Result<()> {
+    block_on(async {
+        let (server, client) = connect().await?;
+        let reader = spawn(async move { server.read(&mut [0]).await });
+        sleep(SHORT).await;
+        drop(reader);
+        assert_eq!(io::read_to_string(client)?, "");
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_read_that_is_dropped_loses_no_data() -> io::Result<()> {
+    block_on(async {
+        let (server, mut client) = connect().await?;
+        assert!(timeout(SHORT, server.read(&mut [0])).await.is_err());
+        client.write_all(b"data")?;
+        client.shutdown(Shutdown::Write)?;
+        assert_eq!(read_all(&server).await?, b"data");
+        Ok(())
+    })?
+}
+
+#[test]
+fn two_tasks_can_wait_for_one_listener() -> io::Result<()> {
+    block_on(async {
+        let listener = Rc::new(listen()?);
+        let accept = || {
+            let listener = Rc::clone(&listener);
+            spawn(async move { listener.accept().await.map(drop) })
+        };
+        let tasks = [accept(), accept()];
+        sleep(SHORT).await;
+        for task in tasks {
+            net::TcpStream::connect(listener.local_addr()?)?;
+            task.await?;
+        }
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_task_that_is_always_ready_does_not_stop_the_sockets() -> io::Result<()> {
+    block_on(async {
+        let (server, mut client) = connect().await?;
+        let _busy = spawn(stay_busy());
+        let reader = spawn(async move { read_all(&server).await });
+        sleep(SHORT).await;
+        client.write_all(b"data")?;
+        drop(client);
+        assert_eq!(reader.await?, b"data");
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_socket_that_is_always_ready_does_not_stop_the_tasks() -> io::Result<()> {
+    block_on(async {
+        let (server, mut client) = connect().await?;
+        client.write_all(&[0; 1000])?;
+        client.shutdown(Shutdown::Write)?;
+        let has_run = Rc::new(Cell::new(false));
+        let other = Rc::clone(&has_run);
+        let _other = spawn(async move { other.set(true) });
+        // It never has to wait, because all the data is there.
+        while server.read(&mut [0]).await? > 0 {}
+        assert!(has_run.get());
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_socket_ends_with_its_block_on() -> io::Result<()> {
+    let (server, _client) = block_on(connect())??;
+    let error = block_on(server.read(&mut [0]))?.unwrap_err();
+    assert_eq!(error.to_string(), "the block_on of the socket is over");
+    Ok(())
+}
+
+#[test]
+#[should_panic(expected = "a socket needs a block_on on this thread")]
+fn a_socket_needs_an_executor() {
+    let _ = listen();
+}

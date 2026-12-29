@@ -1,0 +1,311 @@
+use crate::executor::{Executor, current};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    future::poll_fn,
+    io::{self, Read, Write},
+    net::{self, Shutdown, SocketAddr},
+    os::fd::AsFd,
+    rc::{Rc, Weak},
+    task::{Context, Poll, Waker},
+};
+
+/// Accepts TCP connections without blocking the thread.
+///
+/// It works only in the [`block_on`](crate::block_on) in which it was made. Several tasks can use it at
+/// the same time.
+///
+/// ```
+/// use raden_runtime::{TcpListener, block_on, spawn};
+/// use std::{io, net};
+///
+/// block_on(async {
+///     let listener = TcpListener::bind(([127, 0, 0, 1], 0).into())?;
+///     let client = net::TcpStream::connect(listener.local_addr()?)?;
+///
+///     let (stream, address) = listener.accept().await?;
+///     assert_eq!(address, client.local_addr()?);
+///     stream.write_all(b"hello").await?;
+///     drop(stream);
+///     assert_eq!(io::read_to_string(client)?, "hello");
+///     io::Result::Ok(())
+/// })??;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct TcpListener {
+    socket: Socket<net::TcpListener>,
+}
+
+impl TcpListener {
+    /// Listens on `address`. With port 0, the system chooses a free port.
+    ///
+    /// # Panics
+    ///
+    /// It panics outside [`block_on`](crate::block_on).
+    #[track_caller]
+    pub fn bind(address: SocketAddr) -> io::Result<Self> {
+        Self::from_std(net::TcpListener::bind(address)?)
+    }
+
+    /// Takes a listener of the standard library. With its `try_clone`, several threads can accept the
+    /// connections of one address.
+    ///
+    /// # Panics
+    ///
+    /// It panics outside [`block_on`](crate::block_on).
+    #[track_caller]
+    pub fn from_std(listener: net::TcpListener) -> io::Result<Self> {
+        listener.set_nonblocking(true)?;
+        let socket = Socket::new(listener)?;
+        Ok(Self { socket })
+    }
+
+    /// Returns the address that it listens on.
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.socket.inner.local_addr()
+    }
+
+    /// Waits for the next connection, and returns it with the address of the client.
+    ///
+    /// An error can concern only one connection, or pass when other connections close. So a server
+    /// should go on after it.
+    pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
+        let accept = |listener: &net::TcpListener| listener.accept();
+        let (stream, address) = self.socket.run(|source| &source.read, accept).await?;
+        Ok((TcpStream::from_std(stream)?, address))
+    }
+}
+
+/// A TCP connection that does not block the thread.
+///
+/// It works only in the [`block_on`](crate::block_on) in which it was made. One task can read while
+/// another one writes. Dropping it closes the connection.
+#[derive(Debug)]
+pub struct TcpStream {
+    socket: Socket<net::TcpStream>,
+}
+
+impl TcpStream {
+    /// Takes a connection of the standard library, for example from another thread.
+    ///
+    /// # Panics
+    ///
+    /// It panics outside [`block_on`](crate::block_on).
+    #[track_caller]
+    pub fn from_std(stream: net::TcpStream) -> io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        let socket = Socket::new(stream)?;
+        Ok(Self { socket })
+    }
+
+    /// Waits for data, and returns how many bytes it has written to the start of `buffer`. It returns 0
+    /// when the other side sends no more data.
+    ///
+    /// No data is lost when the future is dropped before its end.
+    pub async fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = |mut stream: &net::TcpStream| stream.read(buffer);
+        self.socket.run(|source| &source.read, read).await
+    }
+
+    /// Sends all of `data`. It waits while the other side is slower.
+    ///
+    /// If the future is dropped before its end, a part of the data can be sent.
+    pub async fn write_all(&self, mut data: &[u8]) -> io::Result<()> {
+        while !data.is_empty() {
+            let write = |mut stream: &net::TcpStream| stream.write(data);
+            let count = self.socket.run(|source| &source.write, write).await?;
+            data = &data[count..];
+        }
+        Ok(())
+    }
+
+    /// Ends one or both directions of the connection. After the end of writing, the other side reads
+    /// the end of the data, and can still answer.
+    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        self.socket.inner.shutdown(how)
+    }
+}
+
+/// A socket that the poller of an executor watches.
+#[derive(Debug)]
+struct Socket<S: AsFd> {
+    inner: S,
+    source: Rc<Source>,
+    executor: Weak<Executor>,
+}
+
+impl<S: AsFd> Socket<S> {
+    #[track_caller]
+    fn new(inner: S) -> io::Result<Self> {
+        let executor = current().expect("a socket needs a block_on on this thread");
+        let source = executor.sources.borrow_mut().add();
+        // From here on, a drop removes the source.
+        let socket = Self {
+            inner,
+            source,
+            executor: Rc::downgrade(&executor),
+        };
+        executor.poller().add(&socket.inner, socket.source.id)?;
+        Ok(socket)
+    }
+
+    /// Repeats `operation` until it does not need to wait.
+    async fn run<T>(
+        &self,
+        direction: impl Fn(&Source) -> &Direction,
+        mut operation: impl FnMut(&S) -> io::Result<T>,
+    ) -> io::Result<T> {
+        poll_fn(|context| self.poll(direction(&self.source), &mut operation, context)).await
+    }
+
+    fn poll<T>(
+        &self,
+        direction: &Direction,
+        mut operation: impl FnMut(&S) -> io::Result<T>,
+        context: &mut Context<'_>,
+    ) -> Poll<io::Result<T>> {
+        let Some(executor) = self.executor.upgrade() else {
+            return Poll::Ready(Err(io::Error::other("the block_on of the socket is over")));
+        };
+        while direction.is_ready.get() {
+            if !executor.spend() {
+                // The other tasks run first.
+                context.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            match operation(&self.inner) {
+                // The poller reports the next change, because it comes after this attempt.
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    direction.is_ready.set(false);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                result => return Poll::Ready(result),
+            }
+        }
+        direction.wait(context.waker());
+        Poll::Pending
+    }
+}
+
+impl<S: AsFd> Drop for Socket<S> {
+    fn drop(&mut self) {
+        if let Some(executor) = self.executor.upgrade() {
+            let source = executor.sources.borrow_mut().map.remove(&self.source.id);
+            drop(source);
+            // It fails only if the poller does not know the socket, and then there is nothing to do.
+            let _ = executor.poller().remove(&self.inner);
+        }
+    }
+}
+
+/// The sockets of an executor.
+#[derive(Debug, Default)]
+pub struct Sources {
+    map: HashMap<usize, Rc<Source>>,
+    next_id: usize,
+}
+
+impl Sources {
+    fn add(&mut self) -> Rc<Source> {
+        let source = Rc::new(Source {
+            id: self.next_id,
+            read: Direction::default(),
+            write: Direction::default(),
+        });
+        // An id is never used again, so a late event of a closed socket finds nothing.
+        self.next_id += 1;
+        self.map.insert(source.id, Rc::clone(&source));
+        source
+    }
+
+    pub fn get(&self, id: usize) -> Option<Rc<Source>> {
+        self.map.get(&id).cloned()
+    }
+}
+
+#[derive(Debug)]
+pub struct Source {
+    id: usize,
+    pub read: Direction,
+    pub write: Direction,
+}
+
+/// Reading or writing.
+#[derive(Debug)]
+pub struct Direction {
+    /// Whether an attempt can succeed. It is false from an attempt that must wait to the next event.
+    is_ready: Cell<bool>,
+    wakers: RefCell<Vec<Waker>>,
+}
+
+impl Default for Direction {
+    fn default() -> Self {
+        Self {
+            is_ready: Cell::new(true),
+            wakers: RefCell::default(),
+        }
+    }
+}
+
+impl Direction {
+    fn wait(&self, waker: &Waker) {
+        let is_known = |known: &Waker| known.will_wake(waker);
+        if !self.wakers.borrow().iter().any(is_known) {
+            // A clone can run the code of a user, so nothing is borrowed then.
+            let waker = waker.clone();
+            self.wakers.borrow_mut().push(waker);
+        }
+    }
+
+    pub fn set_ready(&self) {
+        self.is_ready.set(true);
+        for waker in self.wakers.take() {
+            waker.wake();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{block_on, timeout};
+    use std::time::Duration;
+
+    #[test]
+    fn a_socket_waits_once_and_is_removed_when_it_closes() {
+        let count = || current().map(|executor| executor.sources.borrow().map.len());
+        block_on(async {
+            let listener = TcpListener::bind(([127, 0, 0, 1], 0).into())?;
+            let _client = net::TcpStream::connect(listener.local_addr()?)?;
+            let (stream, _) = listener.accept().await?;
+            assert_eq!(count(), Some(2));
+
+            // The same task does not wait twice.
+            for _ in 0..2 {
+                let limit = Duration::from_millis(1);
+                assert!(timeout(limit, stream.read(&mut [0])).await.is_err());
+                assert_eq!(stream.socket.source.read.wakers.borrow().len(), 1);
+            }
+            // A signal during an operation is no error.
+            let mut attempts = 0;
+            let interrupted = |_: &net::TcpStream| {
+                attempts += 1;
+                match attempts {
+                    1 => Err(io::ErrorKind::Interrupted.into()),
+                    _ => Ok(attempts),
+                }
+            };
+            let result = stream.socket.run(|source| &source.write, interrupted);
+            assert_eq!(result.await?, 2);
+
+            drop(stream);
+            assert_eq!(count(), Some(1));
+            drop(listener);
+            assert_eq!(count(), Some(0));
+            io::Result::Ok(())
+        })
+        .expect("no error")
+        .expect("no error");
+    }
+}

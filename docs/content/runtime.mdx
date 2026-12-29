@@ -6,7 +6,7 @@ description: How the async runtime of the Rust edition uses threads, and why.
 The Rust edition has its own async runtime, the crate `raden-runtime`. The Blood edition uses `std.tasks` instead.
 
 :::warning
-The runtime has tasks and timers, but no sockets yet. The server that will use it does not exist yet either.
+The runtime has tasks, timers and TCP sockets. The HTTP server that will use it does not exist yet.
 :::
 
 ## A task stays on its thread
@@ -51,3 +51,36 @@ assert_eq!(result, Err(TimedOut));
 ```
 
 Both start to count when you call them, not at the first `await`. A timer never ends early, but it can end about a millisecond late, or later if another task keeps the thread busy. For the same reason, `timeout` cannot stop a future while it computes. It can only stop one that waits.
+
+## Sockets
+
+`TcpListener` and `TcpStream` wait without blocking the thread. This program sends back everything that it receives:
+
+```rust
+use raden_runtime::{TcpListener, TcpStream, block_on, spawn};
+use std::io;
+
+async fn serve() -> io::Result<()> {
+    let listener = TcpListener::bind(([127, 0, 0, 1], 3000).into())?;
+    loop {
+        let (stream, _) = listener.accept().await?;
+        spawn(echo(stream)).detach();
+    }
+}
+
+async fn echo(stream: TcpStream) -> io::Result<()> {
+    let mut buffer = [0; 1024];
+    loop {
+        match stream.read(&mut buffer).await? {
+            0 => return Ok(()),
+            count => stream.write_all(&buffer[..count]).await?,
+        }
+    }
+}
+
+block_on(serve())??;
+```
+
+A socket belongs to the `block_on` in which it was made. To accept connections on several threads, give each thread a `try_clone` of a listener from the standard library, and pass it to `TcpListener::from_std` there.
+
+A task that never has to wait still gives way to the others. After 128 operations on sockets, the runtime runs the other tasks first.
