@@ -876,6 +876,24 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_stops_waits_for_the_end_of_idle_clients() -> io::Result<()> {
+        let (address, handle, server) = start_with_handle(NO_LIMITS)?;
+        let mut client = connect(address)?;
+        client.write_all(REQUEST)?;
+        client.read_exact(&mut [0; 17])?;
+        thread::sleep(Duration::from_millis(50));
+        handle.stop();
+        // The client gets the end of the answer and of the data, but the connection is still open.
+        let mut rest = String::new();
+        client.read_to_string(&mut rest)?;
+        assert!(rest.ends_with("\r\n\r\nHello"), "{rest}");
+        thread::sleep(Duration::from_millis(50));
+        assert!(!server.is_finished());
+        client.shutdown(Shutdown::Write)?;
+        server.join().expect("no panic")
+    }
+
+    #[test]
     fn an_idle_client_that_sends_just_before_the_stop_gets_its_answer() -> io::Result<()> {
         let mut app = App::new();
         app.get("/", async |c| c.text("Hello"));
