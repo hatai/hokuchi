@@ -73,6 +73,7 @@ fn shared_status_name_cases() {
             "METHOD_NOT_ALLOWED" => Status::METHOD_NOT_ALLOWED,
             "REQUEST_TIMEOUT" => Status::REQUEST_TIMEOUT,
             "CONFLICT" => Status::CONFLICT,
+            "PRECONDITION_FAILED" => Status::PRECONDITION_FAILED,
             "CONTENT_TOO_LARGE" => Status::CONTENT_TOO_LARGE,
             "UNPROCESSABLE_CONTENT" => Status::UNPROCESSABLE_CONTENT,
             "TOO_MANY_REQUESTS" => Status::TOO_MANY_REQUESTS,

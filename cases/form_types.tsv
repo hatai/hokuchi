@@ -1,0 +1,16 @@
+application/x-www-form-urlencoded	ok
+Application/X-WWW-Form-Urlencoded	ok
+application/x-www-form-urlencoded; charset=UTF-8	ok
+application/x-www-form-urlencoded;charset=shift_jis	ok
+application/x-www-form-urlencoded ; charset=UTF-8	ok
+application/x-www-form-urlencoded;	ok
+-	InvalidFields::ContentType
+""	InvalidFields::ContentType
+;application/x-www-form-urlencoded	InvalidFields::ContentType
+application/x-www-form-urlencoded2	InvalidFields::ContentType
+application/x-www-form-urlencode	InvalidFields::ContentType
+xapplication/x-www-form-urlencoded	InvalidFields::ContentType
+application/x-www-form-urlencoded, text/plain	InvalidFields::ContentType
+multipart/form-data; boundary=a	InvalidFields::ContentType
+application/json	InvalidFields::ContentType
+text/plain; application/x-www-form-urlencoded	InvalidFields::ContentType

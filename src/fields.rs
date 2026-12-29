@@ -1,7 +1,7 @@
 use crate::{Request, percent::decode_bytes};
 use std::{borrow::Cow, error::Error, fmt};
 
-/// The names and values that a query string sends, in its order. A name can occur twice.
+/// The names and values that a query string or a form sends, in its order. A name can occur twice.
 ///
 /// ```
 /// use raden::{FieldLimits, Method, Request};
@@ -100,6 +100,32 @@ impl Request {
     pub fn query_fields(&self, limits: FieldLimits) -> Result<Fields<'_>, InvalidFields> {
         Fields::parse(self.query_string().unwrap_or_default().as_bytes(), limits)
     }
+
+    /// Returns every field of a form in the body, decoded like
+    /// [`query_fields`](Self::query_fields).
+    ///
+    /// The `Content-Type` must be `application/x-www-form-urlencoded`, which browsers send by default.
+    /// Its parameters are ignored, and text that is not UTF-8 is an error. Browsers send UTF-8 from a
+    /// UTF-8 page, unless the form has another `accept-charset`.
+    ///
+    /// ```
+    /// use raden::{FieldLimits, Method, Request};
+    ///
+    /// let mut request = Request::new(Method::Post, "/contact")?;
+    /// request.headers.append("content-type", "application/x-www-form-urlencoded")?;
+    /// request.body = b"name=Mio&message=Hello%21".to_vec();
+    /// assert_eq!(request.form(FieldLimits::default())?.get("message"), Some("Hello!"));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn form(&self, limits: FieldLimits) -> Result<Fields<'_>, InvalidFields> {
+        let content_type = self.headers.get("content-type").unwrap_or_default();
+        let mut parts = content_type.split(|byte| *byte == b';');
+        let media_type = parts.next().unwrap_or_default().trim_ascii();
+        if !media_type.eq_ignore_ascii_case(b"application/x-www-form-urlencoded") {
+            return Err(InvalidFields::ContentType);
+        }
+        Fields::parse(&self.body, limits)
+    }
 }
 
 /// The error for text that [`Fields`] refuse.
@@ -111,6 +137,8 @@ pub enum InvalidFields {
     Count,
     /// A field is larger than [`FieldLimits::size`].
     Size,
+    /// The `Content-Type` of the body is not `application/x-www-form-urlencoded`.
+    ContentType,
 }
 
 impl fmt::Display for InvalidFields {
@@ -119,6 +147,7 @@ impl fmt::Display for InvalidFields {
             Self::Encoding => "field is not UTF-8",
             Self::Count => "too many fields",
             Self::Size => "field too large",
+            Self::ContentType => "the content type is not application/x-www-form-urlencoded",
         })
     }
 }

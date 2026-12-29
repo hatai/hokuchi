@@ -92,6 +92,7 @@ pub const Status.NOT_FOUND: Status = Status { number: 404 }
 pub const Status.METHOD_NOT_ALLOWED: Status = Status { number: 405 }
 pub const Status.REQUEST_TIMEOUT: Status = Status { number: 408 }
 pub const Status.CONFLICT: Status = Status { number: 409 }
+pub const Status.PRECONDITION_FAILED: Status = Status { number: 412 }
 pub const Status.CONTENT_TOO_LARGE: Status = Status { number: 413 }
 pub const Status.URI_TOO_LONG: Status = Status { number: 414 }
 pub const Status.UNPROCESSABLE_CONTENT: Status = Status { number: 422 }
@@ -138,6 +139,7 @@ fn Status.reason(status: Status) -> str {
         405 => "Method Not Allowed"
         408 => "Request Timeout"
         409 => "Conflict"
+        412 => "Precondition Failed"
         413 => "Content Too Large"
         414 => "URI Too Long"
         422 => "Unprocessable Content"
