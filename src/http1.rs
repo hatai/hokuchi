@@ -503,7 +503,7 @@ pub enum InvalidMessage {
     Syntax,
     /// The version is not HTTP/1.
     Version,
-    /// The method is unknown, or it is `CONNECT`, which raden does not support.
+    /// The method has more than 23 characters, or it is `CONNECT`, which raden does not support.
     Method,
     /// The body has a transfer coding other than `chunked`.
     Coding,
@@ -534,7 +534,7 @@ impl fmt::Display for InvalidMessage {
         f.write_str(match self {
             Self::Syntax => "invalid or ambiguous HTTP message",
             Self::Version => "unsupported HTTP version",
-            Self::Method => "unknown HTTP method",
+            Self::Method => "unsupported HTTP method",
             Self::Coding => "unsupported transfer coding",
             Self::RequestLineTooLong => "the request line is too long",
             Self::HeadersTooLarge => "the headers are too large",

@@ -73,7 +73,7 @@ pub enum InvalidMessage {
     Syntax,
     /// The version is not HTTP/1.
     Version,
-    /// The method is unknown, or it is `CONNECT`, which raden does not support.
+    /// The method has more than 23 characters, or it is `CONNECT`, which raden does not support.
     Method,
     /// The body has a transfer coding other than `chunked`.
     Coding,

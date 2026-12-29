@@ -1,6 +1,6 @@
 namespace raden
 
-fn example_app() -> App fails { InvalidPattern } {
+fn example_app() -> App fails { InvalidPattern, InvalidMethod } {
     let app = App.new()
     app.get("/", { move c => c.text("home") })?
     app.get("/users/:id", { move c => c.text("user ${c.param("id").unwrap_or("")}") })?
@@ -17,12 +17,12 @@ fn example_app() -> App fails { InvalidPattern } {
     app.get("/fail", { move _ => .Err(Error.new("secret")) })?
     app.get("/old", { move c => c.redirect("/") })?
     app.get("/bad-redirect", { move c => c.redirect("/\r\n") })?
-    app.on(.Some(.Head), "/head", { move c =>
+    app.on([.Head], ["/head"], { move c =>
         c.status(Status.ACCEPTED)
         c.text("head")
     })?
     app.get("/head", { move c => c.text("get") })?
-    app.on(.Some(.Head), "/length", { move _ =>
+    app.on([.Head], ["/length"], { move _ =>
         let response = Response.text("")
         match (try response.headers.set("content-length", "12345")) {
             .Ok(_) => .Ok(response)
@@ -41,6 +41,10 @@ fn example_app() -> App fails { InvalidPattern } {
     app.get("/files/a", { move c => c.text("get") })?
     app.get("/late/a", { move c => c.text("get") })?
     app.all("/late/*", { move c => c.text("fallback") })?
+    app.query("/find", { move c => c.text("${std.text.from_utf8_lossy(c.take_body())}found") })?
+    app.on([.Put, Method.parse("PURGE")?, .Head], ["/cache", "/cache/:key"], { move c =>
+        c.text("${c.request().method.as_str()} ${c.param("key") ?? "-"}")
+    })?
     app
 }
 

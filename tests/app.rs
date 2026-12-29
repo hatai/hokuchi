@@ -30,12 +30,12 @@ fn example_app() -> App {
         .get("/fail", async |_| Err(Error::new("secret")))
         .get("/old", async |c| c.redirect("/"))
         .get("/bad-redirect", async |c| c.redirect("/\r\n"))
-        .on(Method::Head, "/head", async |mut c| {
+        .on([Method::Head], ["/head"], async |mut c| {
             c.status(Status::ACCEPTED);
             c.text("head")
         })
         .get("/head", async |c| c.text("get"))
-        .on(Method::Head, "/length", async |c| {
+        .on([Method::Head], ["/length"], async |c| {
             let mut response = c.text("")?;
             response.headers.set("content-length", "12345")?;
             Ok(response)
@@ -51,8 +51,28 @@ fn example_app() -> App {
         .all("/files/*", async |c| c.text("all"))
         .get("/files/a", async |c| c.text("get"))
         .get("/late/a", async |c| c.text("get"))
-        .all("/late/*", async |c| c.text("fallback"));
+        .all("/late/*", async |c| c.text("fallback"))
+        .query("/find", async |mut c| {
+            let body = String::from_utf8(c.take_body())?;
+            c.text(body + "found")
+        })
+        .on(
+            [Method::Put, purge(), Method::Head],
+            ["/cache", "/cache/:key"],
+            async |c| {
+                let method = c.request().method;
+                c.text(format!(
+                    "{} {}",
+                    method.as_str(),
+                    c.param("key").unwrap_or("-".into())
+                ))
+            },
+        );
     app
+}
+
+fn purge() -> Method {
+    "PURGE".parse().expect("a method")
 }
 
 fn send(app: &App, method: Method, target: &str) -> Response {
