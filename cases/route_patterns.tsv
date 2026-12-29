@@ -14,7 +14,7 @@ a/b	Start
 **	Start
 /:	Param
 /:/a	Param
-/:id?	Param
+/:id?	ok
 /:id.json	Param
 /:id{[0-9]+}	Param
 /:a-b	Param
@@ -32,3 +32,17 @@ a/b	Start
 /:a@	Param
 /:a`	Param
 /:a.	Param
+/:a?/:b?	ok
+/a/:b/:c?	ok
+/a/*/:b?	ok
+/:?	Param
+/:a??	Param
+/:a?b	Param
+/:a?/b	Optional
+/:a?/:b	Optional
+/:a?/	Optional
+/:a?/*	Optional
+/:a?/:b?/c	Optional
+/:a?/:a?	DuplicateParam
+/a?/:b?	Character
+/*?	Character
