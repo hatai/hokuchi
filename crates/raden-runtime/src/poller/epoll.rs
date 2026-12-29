@@ -26,6 +26,7 @@ const NOTIFIER: u32 = EPOLLIN | EPOLLET;
 /// The kernel always reports errors and closed connections. Reading and writing then make progress.
 const READABLE: u32 = EPOLLIN | EPOLLRDHUP | EPOLLERR | EPOLLHUP;
 const WRITABLE: u32 = EPOLLOUT | EPOLLERR | EPOLLHUP;
+const ENDED: u32 = EPOLLRDHUP | EPOLLERR | EPOLLHUP;
 const EFD_CLOEXEC: c_int = 0o2000000;
 const EFD_NONBLOCK: c_int = 0o4000;
 
@@ -115,6 +116,7 @@ impl RawEvent {
             token: self.data as usize,
             is_readable: self.events & READABLE != 0,
             is_writable: self.events & WRITABLE != 0,
+            is_ended: self.events & ENDED != 0,
         }
     }
 }
@@ -127,12 +129,12 @@ mod tests {
     fn an_error_ends_the_wait_for_reading_and_for_writing() {
         let ready = |events| {
             let event = RawEvent { events, data: 0 }.event();
-            (event.is_readable, event.is_writable)
+            (event.is_readable, event.is_writable, event.is_ended)
         };
-        assert_eq!(ready(EPOLLIN), (true, false));
-        assert_eq!(ready(EPOLLRDHUP), (true, false));
-        assert_eq!(ready(EPOLLOUT), (false, true));
-        assert_eq!(ready(EPOLLERR), (true, true));
-        assert_eq!(ready(EPOLLHUP), (true, true));
+        assert_eq!(ready(EPOLLIN), (true, false, false));
+        assert_eq!(ready(EPOLLRDHUP), (true, false, true));
+        assert_eq!(ready(EPOLLOUT), (false, true, false));
+        assert_eq!(ready(EPOLLERR), (true, true, true));
+        assert_eq!(ready(EPOLLHUP), (true, true, true));
     }
 }

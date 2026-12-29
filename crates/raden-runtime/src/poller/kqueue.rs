@@ -15,6 +15,7 @@ const EVFILT_USER: i16 = -10;
 const EV_ADD: u16 = 0x1;
 const EV_DELETE: u16 = 0x2;
 const EV_CLEAR: u16 = 0x20;
+const EV_EOF: u16 = 0x8000;
 const NOTE_TRIGGER: u32 = 0x0100_0000;
 
 /// `struct kevent`. The field `udata` is a pointer in C, but the kernel only copies it.
@@ -145,6 +146,7 @@ impl RawEvent {
             token: self.udata,
             is_readable: self.filter == EVFILT_READ,
             is_writable: self.filter == EVFILT_WRITE,
+            is_ended: self.filter == EVFILT_READ && self.flags & EV_EOF != 0,
         }
     }
 }

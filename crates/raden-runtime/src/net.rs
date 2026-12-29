@@ -128,8 +128,16 @@ impl TcpStream {
     ///
     /// No data is lost when the future is dropped before its end.
     pub async fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        let size = buffer.len();
         let read = |mut stream: &net::TcpStream| stream.read(buffer);
-        self.socket.run(|source| &source.read, read).await
+        let count = self.socket.run(|source| &source.read, read).await?;
+        // The buffer had room for more, so this was all the data. Without another attempt, the poller
+        // still reports the next change, but it has reported an end only once.
+        let source = &self.socket.source;
+        if count < size && !source.has_ended.get() {
+            source.read.is_ready.set(false);
+        }
+        Ok(count)
     }
 
     /// Reads data that is already there, and does not wait. Without data, the error is
@@ -252,6 +260,7 @@ impl Sources {
     fn add(&mut self) -> Rc<Source> {
         let source = Rc::new(Source {
             id: self.next_id,
+            has_ended: Cell::new(false),
             read: Direction::default(),
             write: Direction::default(),
         });
@@ -269,6 +278,8 @@ impl Sources {
 #[derive(Debug)]
 pub struct Source {
     id: usize,
+    /// Whether the other side sends no more data, or the connection has an error.
+    pub has_ended: Cell<bool>,
     pub read: Direction,
     pub write: Direction,
 }
@@ -342,7 +353,8 @@ impl Drop for Wait<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block_on;
+    use crate::{block_on, sleep};
+    use std::time::Duration;
 
     #[test]
     fn a_socket_waits_once_and_is_removed_when_it_closes() {
@@ -380,6 +392,33 @@ mod tests {
             assert_eq!(count(), Some(1));
             drop(listener);
             assert_eq!(count(), Some(0));
+            io::Result::Ok(())
+        })
+        .expect("no error")
+        .expect("no error");
+    }
+
+    #[test]
+    fn a_read_that_takes_all_data_makes_the_next_one_wait() {
+        block_on(async {
+            let listener = TcpListener::bind(([127, 0, 0, 1], 0).into())?;
+            let mut client = net::TcpStream::connect(listener.local_addr()?)?;
+            let (stream, _) = listener.accept().await?;
+            let is_ready = || stream.socket.source.read.is_ready.get();
+            let mut buffer = [0; 4];
+            client.write_all(b"123456")?;
+            assert_eq!(stream.read(&mut buffer).await?, 4);
+            assert!(is_ready());
+            assert_eq!(stream.read(&mut buffer).await?, 2);
+            assert!(!is_ready());
+
+            // The end of the data comes together with the last part, so no other event reports it.
+            client.write_all(b"78")?;
+            client.shutdown(Shutdown::Write)?;
+            sleep(Duration::from_millis(20)).await;
+            assert_eq!(stream.read(&mut buffer).await?, 2);
+            assert!(is_ready());
+            assert_eq!(stream.read(&mut buffer).await?, 0);
             io::Result::Ok(())
         })
         .expect("no error")

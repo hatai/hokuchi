@@ -282,6 +282,9 @@ impl Executor {
             // Nothing is borrowed during the wake, because it can call the code of a user.
             let source = self.sources.borrow().get(event.token);
             if let Some(source) = source {
+                if event.is_ended {
+                    source.has_ended.set(true);
+                }
                 if event.is_readable {
                     source.read.set_ready();
                 }

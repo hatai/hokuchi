@@ -57,6 +57,9 @@ pub struct Event {
     pub is_readable: bool,
     /// Whether a write makes progress. An error counts too.
     pub is_writable: bool,
+    /// Whether the other side sends no more data, or the connection has an error. No later event reports
+    /// it again.
+    pub is_ended: bool,
 }
 
 impl Poller {
