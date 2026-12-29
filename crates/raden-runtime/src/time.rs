@@ -71,6 +71,11 @@ impl<F: Future> Future for Timeout<F> {
     type Output = Result<F::Output, TimedOut>;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        // Without a budget, a read would not even look for data, and the time could end meanwhile.
+        if current().is_some_and(|executor| !executor.has_budget()) {
+            context.waker().wake_by_ref();
+            return Poll::Pending;
+        }
         // SAFETY: nothing moves `future` through this reference. `sleep` is `Unpin`.
         let this = unsafe { self.get_unchecked_mut() };
         // SAFETY: `future` is pinned with `self`. It is only dropped in its place, `Timeout` has no
