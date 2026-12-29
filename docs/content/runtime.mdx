@@ -7,6 +7,10 @@ The Rust edition has its own async runtime, the crate `raden-runtime`. The Blood
 
 The [server](./server.mdx) uses this runtime, so an app needs no code for it. The runtime has tasks, timers and TCP sockets.
 
+:::note
+A handler of an app cannot await these parts yet. Its future must be `Send`, and the futures of the runtime are not. [Issue 134](https://github.com/hatai/raden/issues/134) decides how this will change.
+:::
+
 ## A task stays on its thread
 
 `block_on` runs a future on the current thread, together with all tasks that this future starts with `spawn`. A task never moves to another thread. To use several cores, a program starts several threads, and each one calls `block_on`.

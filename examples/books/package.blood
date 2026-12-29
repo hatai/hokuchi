@@ -1,0 +1,7 @@
+/// A small REST API for a list of books. Run it with `blood run` in this directory, and open
+/// `http://localhost:3000/api/books`.
+Package {
+    name: "books"
+    entry: "books.main"
+    deps: [Dep { name: "raden", caps: [.Clock, .Net] }]
+}

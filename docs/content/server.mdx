@@ -39,7 +39,7 @@ pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
 
 In `package.blood`, the `Dep` of raden needs `caps: [.Clock, .Net]`.
 
-The [hello example](https://github.com/hatai/raden/tree/main/examples/hello) is such an app in both languages, ready to run.
+The [hello example](https://github.com/hatai/raden/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/raden/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
 
 `Server` does the same in two steps. After `Server::bind` (`Server.bind` in Blood), you can ask for the port, which helps in a test that lets the system choose one with port 0. `run` then answers the requests.
 

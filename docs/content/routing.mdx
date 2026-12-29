@@ -115,6 +115,27 @@ When several routes match, the first one that you added wins. A route with an op
 
 Middleware also runs in the order in which you added it. It runs only for the routes that you add after it, and for requests without a route.
 
+## Mount an app
+
+`App::route` adds the routes and the middleware of another app under a path. So you can write each part of a large app in a function of its own:
+
+```rust
+use raden::App;
+
+let mut users = App::new();
+users.get("/", async |c| c.text("All users"));
+users.get("/:id", async |c| {
+    c.text(format!("User {}", c.param("id").unwrap_or_default()))
+});
+
+let mut app = App::new();
+app.route("/api/users", users);
+```
+
+The app answers `/api/users` and `/api/users/7`. The prefix can have parameters too, such as `/:team/users`, and the handlers of the mounted app can read them.
+
+The routes keep their place in the order: a mounted app counts from the call of `route`. Its [error handler](./middleware.mdx#errors) works for its own routes, but its handler for requests without a route is not used.
+
 ## Options of an app
 
 `App::with_options` creates an app with other settings. In Blood, it is `App.with_options`, and it fails if the base path is invalid.
