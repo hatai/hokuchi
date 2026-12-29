@@ -1,0 +1,22 @@
+GET /	-	200	"4-daf2790e014b3430"	home
+HEAD /	-	200	"4-daf2790e014b3430"	""
+GET /	if-none-match: "4-daf2790e014b3430"	304	"4-daf2790e014b3430"	""
+HEAD /	if-none-match: "4-daf2790e014b3430"	304	"4-daf2790e014b3430"	""
+GET /	if-none-match: W/"4-daf2790e014b3430"	304	"4-daf2790e014b3430"	""
+GET /	if-none-match: "other"	200	"4-daf2790e014b3430"	home
+POST /	-	200	-	posted
+POST /	if-none-match: *	200	-	posted
+GET /tagged	-	200	"v1"	tagged
+GET /tagged	if-none-match: "v1"	304	"v1"	""
+GET /tagged	if-none-match: "6-0000000000000000"	200	"v1"	tagged
+GET /created	-	201	-	created
+GET /created	if-none-match: *	304	-	""
+GET /	if-match: "4-daf2790e014b3430"	200	"4-daf2790e014b3430"	home
+GET /	if-match: "other"	412	-	412 Precondition Failed
+GET /created	if-match: "other"	201	-	created
+GET /missing	if-none-match: *	404	-	404 Not Found
+GET /empty	-	200	"0-0000000000000000"	""
+HEAD /empty	-	200	-	""
+GET /failing	if-none-match: *	500	-	500 Internal Server Error
+GET /empty	if-match: "0-0000000000000000"	200	"0-0000000000000000"	""
+HEAD /empty	if-match: "0-0000000000000000"	200	-	""
