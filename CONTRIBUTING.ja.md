@@ -31,7 +31,7 @@ mise run setup
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
 | `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
-| `mise run lint:rust` | Clippy と、依存がないことの確認 |
+| `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
@@ -45,6 +45,8 @@ mise run setup
 `test:fuzz` が違いを見つけたら、修正する前に、その入力を `cases/` に追加してください。`FUZZ_SEED=2 mise run test:fuzz` とすると、別のリクエストを試せます。
 
 `mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
+
+`mise run macos:rust` は、Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも macOS で実行します。
 
 `mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
 
@@ -71,7 +73,7 @@ mise run setup
 ## コードを変更する
 
 1. 機能の追加や API の変更をする場合は、先に Issue を作成します。
-2. `src/` に Rust で変更を書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
+2. `src/` に Rust で変更を書きます。OS を呼び出すコードは `crates/raden-runtime/` に書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
 3. `blood/` に Blood で移植し、同じテストケースを読み込みます。
 4. Blood 版からより良い設計が見つかったら、Rust に戻します。
 5. 新しい部分を追加した場合は、README の状態の表を更新します。

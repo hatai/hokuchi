@@ -44,6 +44,7 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 | Path | Content |
 | --- | --- |
 | `src/` | The Rust crate |
+| `crates/raden-runtime/` | The first part of the async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
 
