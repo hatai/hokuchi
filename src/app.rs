@@ -1,7 +1,7 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
-    router::parse_pattern,
+    router::{Route, parse_pattern},
 };
 use std::{fmt, sync::Arc};
 
@@ -73,6 +73,27 @@ impl Default for AppOptions {
         Self {
             strict: true,
             base_path: String::new(),
+        }
+    }
+}
+
+/// A route or a middleware of an [`App`], from [`App::routes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteInfo<'a> {
+    /// `None` means every method. A middleware always has `None`.
+    pub method: Option<Method>,
+    /// The whole pattern, with the base path and the prefix of a mounted app.
+    pub pattern: &'a str,
+    /// Whether it is a middleware.
+    pub is_middleware: bool,
+}
+
+impl<'a> RouteInfo<'a> {
+    fn new<T>(route: &'a Route<T>) -> Self {
+        Self {
+            method: route.method,
+            pattern: &route.pattern,
+            is_middleware: false,
         }
     }
 }
@@ -287,6 +308,42 @@ impl App {
             check(&route.pattern, added);
         }
         self
+    }
+
+    /// Returns all routes and middleware, also those of mounted apps, in matching order.
+    ///
+    /// The first route that matches wins. A middleware runs for the routes after it.
+    ///
+    /// ```
+    /// use raden::App;
+    ///
+    /// let mut app = App::new();
+    /// app.middleware("*", async |c, next| Ok(next.run(c).await));
+    /// app.get("/users/:id", async |c| c.text("One user"));
+    ///
+    /// let mut lines = Vec::new();
+    /// for route in app.routes() {
+    ///     let method = route.method.map_or("ALL", |method| method.as_str());
+    ///     let note = if route.is_middleware { " (middleware)" } else { "" };
+    ///     lines.push(format!("{method} {}{note}", route.pattern));
+    /// }
+    /// assert_eq!(lines, ["ALL /* (middleware)", "GET /users/:id"]);
+    /// ```
+    pub fn routes(&self) -> Vec<RouteInfo<'_>> {
+        let routes = self.router.routes();
+        let mut all = Vec::new();
+        let mut start = 0;
+        for next in self.middleware.routes() {
+            let end = next.handler.routes_before;
+            all.extend(routes[start..end].iter().map(RouteInfo::new));
+            all.push(RouteInfo {
+                is_middleware: true,
+                ..RouteInfo::new(next)
+            });
+            start = end;
+        }
+        all.extend(routes[start..].iter().map(RouteInfo::new));
+        all
     }
 
     /// Puts the base path and the prefix of a mounted app in front of a pattern.

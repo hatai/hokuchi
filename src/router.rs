@@ -220,6 +220,11 @@ impl<T> Router<T> {
         self.routes
     }
 
+    /// Returns the routes in the order in which they were added.
+    pub(crate) fn routes(&self) -> &[Route<T>] {
+        &self.routes
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.routes.len()
     }
