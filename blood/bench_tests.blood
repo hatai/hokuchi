@@ -120,6 +120,23 @@ const ROUTES: [(Method, str); 22] = [
     (.Get, "/static/*"),
 ]
 
+/// Runs a handler that reads a parameter.
+pub fn bench_app_request(mut b: std.perf.Bencher) -> u64 {
+    let app = App.new()
+    let _ = try app.get("/users/:id", { move c => c.text(c.param("id").unwrap_or("")) })
+    let paths = ["/users/42", "/users/7"]
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        match move (try Request.new(.Get, paths[(i % 2u64).black_box()].clone())) {
+            .Ok(request) => { total = total.wrapping_add(app.request(move request).body.len()) }
+            .Err(_) => {}
+        }
+        i = i.wrapping_add(1u64)
+    }
+    total
+}
+
 /// Creates a request with a query.
 pub fn bench_request_new(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64
