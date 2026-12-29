@@ -11,13 +11,14 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 /** Every example listens on this port. */
 export const port = 3000;
 
-/** Runs a command in a folder of the repository, and ends this program if the command fails. */
+/** Runs a command in a folder of the repository, and throws if the command fails. */
 export const run = (command, args, cwd = "", stdout = "inherit") => {
   // The path of a Rust program must not depend on the variables of the user.
   const env = { ...process.env, CARGO_TARGET_DIR: `${root}target` };
   const result = spawnSync(command, args, { cwd: `${root}${cwd}`, env, encoding: "utf8", stdio: ["ignore", stdout, "inherit"] });
   if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(1);
+  // An error, unlike process.exit, lets withServer stop its server.
+  if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed`);
   return result.stdout;
 };
 

@@ -116,5 +116,5 @@ fn answer_length(data: &[u8]) -> Option<usize> {
         .lines()
         .filter_map(|line| line.split_once(": "))
         .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))?;
-    Some(head + body.1.parse::<usize>().ok()?)
+    head.checked_add(body.1.parse().ok()?)
 }
