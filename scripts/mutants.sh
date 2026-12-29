@@ -33,7 +33,13 @@ rust)
 	exec cargo mutants "$@" -- --locked
 	;;
 blood)
-	exec sh scripts/pathogen.sh --break 100 ${since:+--since "$since"}
+	[ -n "$since" ] || exec sh scripts/pathogen.sh --break 100
+	sh scripts/pathogen.sh --break 100 --since "$since"
+	# Pathogen forgets an accepted mutant when the code around it changes, also when its own line stays the
+	# same. So this tests these lines again, or only a push to main would notice it.
+	lines=$(node scripts/accepted-lines.mjs "$(git merge-base "$since" HEAD)")
+	# shellcheck disable=SC2086 # Each line of the list is an argument.
+	[ -z "$lines" ] || exec sh scripts/pathogen.sh --break 100 $lines
 	;;
 *)
 	echo 'usage: mutants.sh rust|blood' >&2
