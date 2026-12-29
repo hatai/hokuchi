@@ -30,6 +30,7 @@ pub fn sleep(duration: Duration) -> Sleep {
     let deadline = Instant::now().checked_add(duration);
     Sleep {
         key: deadline.map(|deadline| (deadline, id)),
+        gave_way: false,
         thread: PhantomData,
     }
 }
@@ -71,11 +72,6 @@ impl<F: Future> Future for Timeout<F> {
     type Output = Result<F::Output, TimedOut>;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        // Without a budget, a read would not even look for data, and the time could end meanwhile.
-        if current().is_some_and(|executor| !executor.has_budget()) {
-            context.waker().wake_by_ref();
-            return Poll::Pending;
-        }
         // SAFETY: nothing moves `future` through this reference. `sleep` is `Unpin`.
         let this = unsafe { self.get_unchecked_mut() };
         // SAFETY: `future` is pinned with `self`. It is only dropped in its place, `Timeout` has no
@@ -104,6 +100,8 @@ impl<F: Future> Future for Timeout<F> {
 pub struct Sleep {
     /// It is `None` if the time is too far away for the clock.
     key: Option<Key>,
+    /// Whether it has let the other tasks run once after its time was over.
+    gave_way: bool,
     /// The timer belongs to the executor of this thread, so it must not leave the thread.
     thread: PhantomData<Rc<()>>,
 }
@@ -111,12 +109,20 @@ pub struct Sleep {
 impl Future for Sleep {
     type Output = ();
 
-    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
         let executor = current().expect("sleep needs a block_on on this thread");
         let Some(key) = self.key else {
             return Poll::Pending;
         };
         if Instant::now() >= key.0 {
+            // Without a budget, a read in a `timeout` did not even look for data, so it gets another
+            // attempt. This also lets the sockets go on when a task repeats a timeout of zero. It
+            // happens only once, because another future can use up the budget every time.
+            if !executor.spend() && !self.gave_way {
+                self.gave_way = true;
+                context.waker().wake_by_ref();
+                return Poll::Pending;
+            }
             executor.cancel_timer(&key);
             return Poll::Ready(());
         }

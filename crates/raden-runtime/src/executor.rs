@@ -163,7 +163,7 @@ pub struct Executor {
     slots: RefCell<Slots>,
     pub timers: RefCell<Timers>,
     pub sources: RefCell<Sources>,
-    /// How many operations on sockets the running task can still do before the other tasks run.
+    /// How many socket operations and ended timers the running task can still have before the others run.
     budget: Cell<u32>,
     shared: Arc<Shared>,
 }
@@ -269,16 +269,11 @@ impl Executor {
         &self.shared.poller
     }
 
-    /// Returns whether the running task can do one more operation on a socket.
+    /// Returns whether the running task can have one more socket operation or ended timer.
     pub fn spend(&self) -> bool {
         let left = self.budget.get().checked_sub(1);
         self.budget.set(left.unwrap_or(0));
         left.is_some()
-    }
-
-    /// Returns whether the running task can still do an operation on a socket.
-    pub fn has_budget(&self) -> bool {
-        self.budget.get() > 0
     }
 
     /// Wakes the tasks that wait for the sockets of these events.

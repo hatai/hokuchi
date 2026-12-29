@@ -4,7 +4,7 @@
 use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{
     cell::Cell,
-    future::poll_fn,
+    future::{pending, poll_fn},
     io::{self, ErrorKind, Read, Write},
     net::{self, Shutdown},
     pin::pin,
@@ -283,6 +283,53 @@ fn a_timeout_of_zero_still_reads_all_the_data_that_is_there() -> io::Result<()> 
             count += result?;
         }
         assert_eq!(count, 1000);
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_repeated_timeout_of_zero_lets_the_data_arrive() -> io::Result<()> {
+    block_on(async {
+        let (stream, mut client) = connect().await?;
+        let writer = thread::spawn(move || {
+            thread::sleep(SHORT);
+            client.write_all(b"a").map(|()| client)
+        });
+        let mut buffer = [0];
+        while timeout(Duration::ZERO, stream.read(&mut buffer))
+            .await
+            .is_err()
+        {}
+        assert_eq!(&buffer, b"a");
+        writer.join().expect("no panic")?;
+        Ok(())
+    })?
+}
+
+#[test]
+fn a_busy_socket_does_not_stop_the_timeouts_of_its_task() -> io::Result<()> {
+    block_on(async {
+        let (stream, mut client) = connect().await?;
+        // It ends when the stream closes.
+        thread::spawn(move || while client.write_all(&[0; 65536]).is_ok() {});
+        let start = Instant::now();
+        // One byte at a time, so that data is always there.
+        let mut busy = pin!(async {
+            let mut buffer = [0];
+            while start.elapsed() < Duration::from_secs(3) {
+                stream.read(&mut buffer).await?;
+            }
+            io::Result::Ok(())
+        });
+        let mut short = pin!(timeout(SHORT, pending::<()>()));
+        let end = poll_fn(|context| {
+            assert!(
+                busy.as_mut().poll(context).is_pending(),
+                "the timeout never ends"
+            );
+            short.as_mut().poll(context)
+        });
+        assert!(end.await.is_err());
         Ok(())
     })?
 }
