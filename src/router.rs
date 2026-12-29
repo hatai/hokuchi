@@ -28,6 +28,8 @@ pub struct Router<T> {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Route<T> {
+    pub(crate) method: Option<Method>,
+    pub(crate) pattern: String,
     pub(crate) params: Arc<[Param]>,
     pub(crate) handler: T,
 }
@@ -105,6 +107,8 @@ impl<T> Router<T> {
         };
         ends.push(End { method, route });
         self.routes.push(Route {
+            method,
+            pattern: pattern.to_owned(),
             params: params.into(),
             handler,
         });
@@ -155,6 +159,11 @@ impl<T> Router<T> {
         self.search(0, methods, path, path.contains('%'), &mut visit);
         found.sort_unstable();
         found
+    }
+
+    /// Returns the routes in the order in which they were added.
+    pub(crate) fn into_routes(self) -> Vec<Route<T>> {
+        self.routes
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -282,7 +291,7 @@ pub(crate) fn find_param<'a>(params: &[Param], path: &'a str, name: &str) -> Opt
 }
 
 /// Checks a pattern and returns its parameters.
-fn parse_params(pattern: &str) -> Result<Vec<Param>, InvalidPattern> {
+pub(crate) fn parse_params(pattern: &str) -> Result<Vec<Param>, InvalidPattern> {
     if !pattern.starts_with('/') {
         return Err(InvalidPattern::Start);
     }
@@ -317,6 +326,8 @@ pub enum InvalidPattern {
     DuplicateParam,
     /// A segment has a `*` beside other text, or a `?` or a `#`.
     Character,
+    /// The path for a mounted app ends with a `*`.
+    Prefix,
 }
 
 impl fmt::Display for InvalidPattern {
@@ -326,6 +337,7 @@ impl fmt::Display for InvalidPattern {
             Self::Param => "a parameter name must have only letters, digits and `_`",
             Self::DuplicateParam => "a route pattern has two parameters with the same name",
             Self::Character => "a segment has a `*` beside other text, or a `?` or a `#`",
+            Self::Prefix => "the path for a mounted app must not end with a `*`",
         })
     }
 }

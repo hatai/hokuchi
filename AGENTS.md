@@ -12,6 +12,8 @@ Never delete the Blood code after step 3. It is a product of its own.
 
 After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it. The Skill tool refuses `retro` because only a person can invoke it. Turn the findings into a lint, a test, or a skill, so that the same mistake cannot happen again.
 
+The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milestones). To add a task, follow `.github/ISSUE_TEMPLATE/task.md`, give the issue a milestone and one label (`core`, `runtime`, `client`, or `release`), and set its dependencies as "blocked by" through the API too.
+
 ## Invariants
 
 - **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
@@ -25,10 +27,12 @@ After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it
 `mise.toml` defines every command. The hooks (`hk.pkl`) and CI call the same tasks.
 
 - `mise run check` runs everything. Run it before you finish.
+- If a cloud container has no `mise`, run `sh scripts/setup-cloud.sh` first. It takes about a minute. `lint:actions-lock` fails there with a 403, because the container can read only this repository through the GitHub API.
 - `mise run test:rust` and `mise run test:blood` run the tests of one edition.
 - `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
 - `test:rust` and `test:blood` also run mutation tests, and `test:rust` needs 95% coverage. Add a test for each surviving mutant. If no test can catch it, accept it as CONTRIBUTING.md describes.
+- A pull request mutates only the lines it changes, and a push to `main` mutates everything. `mise run mutants:changed` does the first locally.
 - After you change a `uses:` line, run `gh-actions-lock`. Never edit `.github/workflows/actions.lock` by hand.
 
 Blood is pre-alpha and changes often. Read `.agents/skills/blood/SKILL.md` before you write Blood.

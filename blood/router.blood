@@ -12,6 +12,8 @@ pub struct Router<T> {
 }
 
 struct Route<T> {
+    method: Option<Method>
+    pattern: str
     params: Vec<RouteParam>
     handler: T
 }
@@ -65,6 +67,8 @@ pub enum InvalidPattern {
     DuplicateParam,
     /// A segment has a `*` beside other text, or a `?` or a `#`.
     Character,
+    /// The path for a mounted app ends with a `*`.
+    Prefix,
 }
 
 /// Creates a router without routes.
@@ -76,7 +80,8 @@ pub fn Router.new<T>() -> Router<T> {
 ///
 /// The pattern `*` is short for `/*`. An error changes nothing.
 pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str, move handler: T) fails { InvalidPattern } {
-    let segments = if pattern == "*" { ["", "*"].to_vec() } else { pattern.split("/") }
+    let full = if pattern == "*" { "/*" } else { pattern }
+    let segments = full.split("/")
     let params = parse_params(segments)?
     let route = router.routes.len()
     let has_tail = segments[segments.len() - 1] == "*"
@@ -91,7 +96,7 @@ pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str
     } else {
         router.nodes[node].ends.push(RouteEnd { method: method, route: route })
     }
-    router.routes.push(Route { params: params, handler: handler })
+    router.routes.push(Route { method: method, pattern: "$full", params: params, handler: handler })
 }
 
 /// Returns the first route that matches.
