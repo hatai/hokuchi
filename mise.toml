@@ -99,6 +99,10 @@ description = "Run the mutation tests of both editions only for the lines that d
 env = { MUTANTS_SINCE = "origin/main" }
 run = ["sh scripts/mutants.sh rust", "sh scripts/mutants.sh blood"]
 
+[tasks."plan:check"]
+description = "Check the milestones, labels, and dependencies of the issues on GitHub"
+run = "node scripts/check-plan.mjs"
+
 [tasks.bench]
 description = "Compare the speed of the Rust and Blood editions"
 run = "node scripts/bench.mjs"
