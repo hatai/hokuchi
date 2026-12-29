@@ -21,7 +21,7 @@ function proseLines(file) {
   return readFileSync(file, "utf8")
     .split(/\r?\n/)
     .map((line) => {
-      const [, mark, rest] = line.match(/^\s*(`{3,}|~{3,})(.*)$/) ?? [];
+      const [, mark, rest] = line.match(/^\s*(`{3,}(?!.*`)|~{3,})(.*)$/) ?? [];
       if (fence) {
         if (mark?.startsWith(fence) && !rest.trim()) fence = undefined;
         return "";
@@ -50,10 +50,19 @@ function anchorsOf(file) {
   return anchors;
 }
 
+/** Decodes `%XX`. A text with an incomplete code stays as it is. */
+function decode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /** Returns what is wrong with a link, or nothing. */
 function problem(file, link) {
   if (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(link)) return;
-  const [, path, anchor] = decodeURIComponent(link).match(/^([^?#]*)[^#]*#?(.*)$/s);
+  const [, path, anchor] = link.match(/^([^?#]*)[^#]*#?(.*)$/s).map(decode);
   // GitHub reads a path that starts with a slash from the root of the repository.
   const joined = path.startsWith("/") ? `.${path}` : posix.join(posix.dirname(file), path);
   const target = path ? posix.normalize(joined).replace(/(.)\/$/, "$1") : file;
@@ -67,11 +76,11 @@ const errors = files
     proseLines(file).flatMap((line, index) => {
       const text = line.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "");
       const links = [
-        ...text.matchAll(/\]\(\s*<?([^)\s>]+)/g),
-        ...text.matchAll(/^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/g),
+        ...text.matchAll(/\]\(\s*(<[^>]+>|[^)\s]+)/g),
+        ...text.matchAll(/^ {0,3}\[(?!\^)[^\]]+\]:\s*(<[^>]+>|\S+)/g),
       ];
       return links
-        .map(([, link]) => problem(file, link))
+        .map(([, link]) => problem(file, link.replace(/^<|>$/g, "")))
         .filter(Boolean)
         .map((message) => `${file}:${index + 1}: ${message}`);
     }),
