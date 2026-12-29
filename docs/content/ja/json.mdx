@@ -56,8 +56,8 @@ use raden::Json;
 let order = Json::parse(r#"{"id": 7, "items": ["pearl"]}"#)?;
 assert_eq!(order.get("id").and_then(Json::as_u64), Some(7));
 
-println!("{order}");   // 1 行で出力
-println!("{order:#}"); // 改行と字下げを付けて出力
+println!("{order}");   // on one line
+println!("{order:#}"); // with line breaks and indentation
 ```
 
 ## 規則
