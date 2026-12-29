@@ -39,4 +39,4 @@ pub use request::{InvalidTarget, Request};
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use server::{Server, serve};
+pub use server::{Server, ServerHandle, serve};

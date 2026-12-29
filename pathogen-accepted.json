@@ -162,11 +162,27 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "std.sys.Token { raw: std.u64.MAX - 1 }",
+      "after": "std.sys.Token { raw: std.u64.MAX - 2 }",
+      "reason": "Every number that no connection can have works as the token.",
+      "key": "06c21652b8e3ff52e64f2dda71535b45"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "EqualityOperator",
       "before": "while connection.out.len() < WRITE_SIZE {",
       "after": "while connection.out.len() <= WRITE_SIZE {",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "4e999c10105302d5b0c1d3d1e48ba150"
+      "key": "268e582f2ef50fbe8d68b60c55275b8f"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "RangeBound",
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 0..=BACKLOG {",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
+      "key": "29b87791d6433bd9c6fa21b2788d1696"
     },
     {
       "file": "blood/server.blood",
@@ -178,19 +194,35 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "priv const BACKLOG: i32 = 4_096",
-      "after": "priv const BACKLOG: i32 = 4097",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "7fca7e359e3fd12c4c055c412ba88fb7"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "EqualityOperator",
       "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
       "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "a0bb8aeeef0d51df4258937b7a9596c4"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const BACKLOG: u64 = 4_096",
+      "after": "priv const BACKLOG: u64 = 4097",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "cab582d0a9db540edcef4987e2bc0a8e"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "FallbackOperator",
+      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
+      "after": "errdefer ()",
+      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
+      "key": "d0a75fea77019c18fefe3a308ed3ab35"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 1..BACKLOG {",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
+      "key": "ec838096cda3aa7be8f2b034805b871b"
     },
     {
       "file": "blood/server.blood",
