@@ -84,6 +84,7 @@ use raden::{App, AppOptions};
 let mut app = App::with_options(AppOptions {
     strict: false,
     base_path: "/api".into(),
+    ..AppOptions::default()
 });
 app.get("/users", async |c| c.text("All users"));
 ```
@@ -92,10 +93,43 @@ app.get("/users", async |c| c.text("All users"));
 | --- | --- | --- |
 | `strict` | `true` | With `false`, `/users` and `/users/` are the same path. raden ignores one `/` at the end of patterns and requests. |
 | `base_path` | empty | raden puts this path in front of all patterns of the app, also those of middleware and mounted apps. |
+| `allowed_hosts` | empty | With names in this list, a request for another host gets the status 400. See [Host names](#host-names). |
 
 The app above answers `/api/users` and `/api/users/`, but not `/users`. Middleware for `*` in that app would run only for `/api` and the paths below it. A base path can have parameters, such as `/:tenant`. A `*` matches one segment in `/files/*/`, with both values of `strict`.
 
-A handler still sees the path that the client sent. When you mount an app in another one, the option `strict` of the outer app counts.
+A handler still sees the path that the client sent. When you mount an app in another one, the options `strict` and `allowed_hosts` of the outer app count.
+
+## Host names
+
+`App::host` adds the routes and the middleware of another app for one host name:
+
+```rust
+use raden::{App, AppOptions};
+
+let mut shop = App::new();
+shop.get("/", async |c| {
+    c.text(format!("Shop of {}", c.param("tenant").unwrap_or_default()))
+});
+
+let mut app = App::with_options(AppOptions {
+    allowed_hosts: vec!["example.com".into(), "*.example.com".into()],
+    ..AppOptions::default()
+});
+app.host(":tenant.example.com", shop);
+app.get("/", async |c| c.text("All shops"));
+```
+
+A request for `red.example.com` gets `Shop of red`. A request for `example.com` gets `All shops`.
+
+| Label | Example | Matches | Does not match |
+| --- | --- | --- | --- |
+| Text | `example.com` | `example.com`, `EXAMPLE.com:8080` | `www.example.com` |
+| Parameter | `:tenant.example.com` | `red.example.com` | `example.com`, `a.red.example.com` |
+| `*` | `*.example.com` | `red.example.com` | `example.com`, `a.red.example.com` |
+
+raden compares host names without case and without the port. The value of a parameter is in small letters. The order in which you add routes counts here too, so add the apps for host names before the routes for all hosts.
+
+**The client controls the `Host` header.** A client can send any name to your server, also one that is not yours. Do not use the host name to decide who the client is, and do not build links from it, such as the one in an email to reset a password, unless you check it. The option `allowed_hosts` does this check before any middleware runs. A request without a host name then gets the status 400 too. The check ignores the port, so the client can still choose the one in the header.
 
 ## List the routes
 
