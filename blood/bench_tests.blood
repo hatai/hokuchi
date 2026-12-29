@@ -39,6 +39,17 @@ pub fn bench_headers_get(mut b: std.perf.Bencher) -> u64 {
     found
 }
 
+/// Parses the body of a typical API request.
+pub fn bench_json_parse(mut b: std.perf.Bencher) -> u64 {
+    let total: u64 = 0u64
+    while b.step() {
+        if (try std.json.Value.parse(JSON_BODY[0..JSON_BODY.len().black_box()])) is .Ok(value) {
+            total = total.wrapping_add(value.len())
+        }
+    }
+    total
+}
+
 /// Finds routes without parameters.
 pub fn bench_router_static(mut b: std.perf.Bencher) -> u64 {
     let router = github_router()
@@ -284,3 +295,5 @@ fn request_headers() -> Headers {
     }
     headers
 }
+
+const JSON_BODY: str = "{\"id\": 48213, \"title\": \"Mother of pearl\", \"draft\": false, \"score\": 4.75, \"author\": {\"id\": 77, \"name\": \"Hanako\", \"email\": \"hanako@example.com\"}, \"tags\": [\"craft\", \"lacquer\", \"inlay\"], \"summary\": \"How a thin layer of shell gets its colors.\\nThe answer is \\\"interference\\\".\", \"comments\": [{\"id\": 1, \"text\": \"Beautiful, and well explained.\", \"likes\": 12}, {\"id\": 2, \"text\": \"螺鈿 is my favorite.\", \"likes\": 3}], \"next\": null}"

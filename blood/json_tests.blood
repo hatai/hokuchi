@@ -1,0 +1,81 @@
+/// raden adds no JSON types to Blood, because `std.json` has them. These tests check that it behaves
+/// like the parser of the Rust edition.
+namespace raden
+
+/// Runs `cases/json_values.tsv`, which the Rust tests also run.
+/// Each line has a text, and its value or the offset of the error.
+test "shared json value cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_values.tsv")?.lines() {
+            let columns = line.split("\t")
+            let found = std.bytes.Bytes.new()
+            match (try std.json.Value.parse_bytes(unescape(columns[0]))) {
+                .Ok(value) => describe_json(value, mut found)
+                .Err(error) => found.push_str("error ${error.offset()}")
+            }
+            assert found.into_vec() == unescape(columns[1])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Describes a value as JSON without escapes.
+fn describe_json(value: std.json.Value, mut out: std.bytes.Bytes) {
+    match value {
+        .Null => out.push_str("null")
+        .Bool { value: is_true } => out.push_str("$is_true")
+        .Number { value: number } => out.push_str(number.text)
+        .Str { value: text } => out.push_str("\"$text\"")
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                describe_json(items.get(i), mut out)
+            }
+            out.push_byte(']')
+        }
+        .Object { keys, values } => {
+            out.push_byte('{')
+            for i in 0..keys.len() {
+                if i > 0 { out.push_byte(',') }
+                out.push_str("\"${keys.get(i)}\":")
+                describe_json(values.get(i), mut out)
+            }
+            out.push_byte('}')
+        }
+    }
+}
+
+/// Runs `cases/json_numbers.tsv`, which the Rust tests also run.
+/// Each line has a value, then the value as an `i64`, as a `u64`, and the bits of the `f64`.
+test "shared json number cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_numbers.tsv")?.lines() {
+            let columns = line.split("\t")
+            let value = std.json.Value.parse(columns[0])?
+            let signed = if value.as_i64() is .Some(number) { "$number" } else { "-" }
+            let unsigned = if value.as_u64() is .Some(number) { "$number" } else { "-" }
+            assert signed == columns[1]
+            assert unsigned == columns[2]
+            if columns[3] == "-" {
+                assert value.as_f64().is_none()
+            } else {
+                let .Some(number) = value.as_f64() else { fail std.NotFound {} }
+                let bits = std.bytes.Bytes.new()
+                bits.push_u64_be(number.to_bits())
+                assert std.enc.hex_str(bits) == columns[3]
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "the last value of a name counts" {
+    let value = std.json.Value.parse("{\"a\": 1, \"a\": 2}")?
+    let .Some(found) = value.get_view("a") else { fail std.NotFound {} }
+    assert found.as_i64() == .Some(2)
+}

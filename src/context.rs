@@ -34,7 +34,8 @@ impl Context {
 
     /// Returns the decoded value of a path parameter, such as `id` for the pattern `/users/:id`.
     ///
-    /// An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
+    /// It is `None` for an optional parameter that the path does not have. An incomplete percent code
+    /// stays as it is, and invalid UTF-8 becomes U+FFFD.
     pub fn param(&self, name: &str) -> Option<Cow<'_, str>> {
         find_param(self.params.as_deref()?, self.request.path(), name)
     }

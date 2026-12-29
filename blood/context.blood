@@ -19,7 +19,8 @@ pub fn Context.take_body(mut context: Context) -> Vec<u8> {
 
 /// Returns the decoded value of a path parameter, such as `id` for the pattern `/users/:id`.
 ///
-/// An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
+/// It is `None` for an optional parameter that the path does not have. An incomplete percent code
+/// stays as it is, and invalid UTF-8 becomes U+FFFD.
 pub fn Context.param(context: Context, name: str) -> Option<str> {
     find_param(context.params, context.request.path(), name)
 }

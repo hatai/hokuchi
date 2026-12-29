@@ -1,3 +1,6 @@
+# The first release that takes a package name without a manager, as in [bootstrap.packages].
+min_version = "2026.11.6"
+
 [tools]
 arbitre = "latest"
 blood = "0.0.26"
@@ -13,10 +16,15 @@ pnpm = "11"
 rust = { version = "latest", components = "clippy,llvm-tools,rustfmt", mr_boxington = true }
 shellcheck = "latest"
 
+# "mise bootstrap" installs these packages and [tools], then runs the bootstrap task.
+# Blood needs Clang 16 or newer, but mise does not check the version. On macOS, Clang comes with the Xcode Command Line Tools.
+[bootstrap.packages]
+clang = { os = "linux" }
+
 # The Git hooks (hk.pkl) and the CI workflows call these tasks.
 # Change a command here, not in those files.
 
-[tasks.setup]
+[tasks.bootstrap]
 description = "Install the Git hooks"
 run = "hk install"
 
@@ -36,9 +44,17 @@ run = "gh-actions-lock --verify"
 description = "Check the layout of the agent skills"
 run = "node scripts/check-skills.mjs"
 
+[tasks."lint:tasks"]
+description = "Check that the files name only tasks that exist, and preview mise bootstrap"
+run = ["node scripts/check-tasks.mjs", "mise bootstrap --dry-run"]
+
 [tasks."lint:editions"]
 description = "Compare the public names and the shared test cases of the two editions"
 run = "node scripts/check-editions.mjs"
+
+[tasks."lint:doc-examples"]
+description = "Compile the Rust examples of the documentation, and compare them between the languages"
+run = "node scripts/check-doc-examples.mjs"
 
 [tasks."lint:conflicts"]
 description = "Refuse the markers of an unresolved merge conflict"
@@ -72,17 +88,19 @@ run = [
 ]
 
 [tasks."test:rust"]
-description = "Run the Rust tests, require 95% coverage, then run the doctests and the mutation tests"
+description = "Run the Rust tests, require 95% coverage, then run the doctests, the tests with optimizations, and the mutation tests"
 run = [
   "node scripts/test-rust.mjs",
   "cargo test --doc --workspace --locked",
+  "cargo nextest run --release --profile release --workspace --locked",
   "sh scripts/mutants.sh rust",
 ]
 
 [tasks."macos:rust"]
-description = "Run the Rust tests on macOS, and the mutation tests of the code for macOS"
+description = "Run the Rust tests on macOS, also with optimizations, and the mutation tests of the code for macOS"
 run = [
   "cargo nextest run --workspace --locked",
+  "cargo nextest run --release --profile release --workspace --locked",
   "sh scripts/mutants.sh rust",
 ]
 
@@ -91,7 +109,7 @@ description = "Run the Blood tests, then the mutation tests"
 run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
 [tasks."test:fuzz"]
-description = "Give random requests to both editions and compare the answers"
+description = "Give random requests and JSON texts to both editions and compare the answers"
 run = "sh scripts/fuzz-editions.sh"
 
 [tasks."mutants:changed"]

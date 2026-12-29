@@ -2,7 +2,7 @@ namespace raden
 
 /// Runs `cases/routes.tsv`, which the Rust tests also run.
 /// Each line has routes, a request, the index of the route that wins, and its parameters.
-/// `ALL` means every method, and `-` means none.
+/// `ALL` means every method, and `-` means none. A parameter without a `=` has no value.
 test "shared route cases" {
     provide { std.sys.Host } {
         let count: u64 = 0
@@ -23,7 +23,8 @@ test "shared route cases" {
                 for param in columns[3].split("|") {
                     if param != "-" {
                         let parts = param.split("=")
-                        assert found.param(parts[0]).unwrap_or("missing") == parts[1]
+                        let value: Option<str> = if parts.len() == 2 { .Some("${parts[1]}") } else { .None }
+                        assert found.param(parts[0]) == value
                     }
                 }
             } else {
@@ -85,6 +86,7 @@ test "shared route pattern cases" {
                 "Start" => .Some(.Start)
                 "Param" => .Some(.Param)
                 "DuplicateParam" => .Some(.DuplicateParam)
+                "Optional" => .Some(.Optional)
                 "Character" => .Some(.Character)
                 _ => .None
             }

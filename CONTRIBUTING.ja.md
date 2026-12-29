@@ -6,14 +6,21 @@ Issue と Pull Request は英語でも日本語でも書けます。すべての
 
 ## 開発環境を用意する
 
-[mise](https://mise.jdx.dev) と Clang 16 以降が必要です。ほかのツールは、`mise.lock` に記録されたバージョンを mise がインストールします。
+[mise](https://mise.jdx.dev) をインストールし、リポジトリで次のコマンドを実行します。
 
 ```sh
-mise install
-mise run setup
+mise bootstrap
 ```
 
-`mise run setup` は、`hk.pkl` で定義した Git hooks をインストールします。
+このコマンドは次の手順を実行します。何度実行してもかまいません。
+
+1. Linux では、`clang` パッケージがなければ、ディストリビューションのものをインストールします。Blood には Clang 16 以降が必要です。ディストリビューションの Clang がそれより古い場合は、新しいものを自分でインストールしてください。macOS では、Clang は Xcode Command Line Tools に含まれています。Windows では、Clang を自分でインストールしてください。
+2. ほかのツールを、`mise.lock` に記録されたバージョンでインストールします。
+3. `hk.pkl` で定義した Git hooks をインストールします。
+
+mise のグローバル設定に `[bootstrap]` がある場合は、その内容も適用されます。`mise bootstrap --dry-run` で、変更内容を事前に確認できます。
+
+Git hooks は次のとおりです。
 
 | Hook | 内容 |
 | --- | --- |
@@ -33,7 +40,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise exec -- roborev tui` | すべてのレビューをターミナルで開く |
 | `mise exec -- roborev job close ID` | 指摘を修正したか、対応しないと決めたレビューを閉じる |
 
-モデルは `.roborev.toml` で、レビューの基準は `REVIEW.md` で決めています。roborev は `main` の `REVIEW.md` を読むため、変更はマージ後に反映されます。`post-commit` が追加される前に hooks をインストールした場合は、`mise install` と `mise run setup` をもう一度実行してください。
+モデルは `.roborev.toml` で、レビューの基準は `REVIEW.md` で決めています。roborev は `main` の `REVIEW.md` を読むため、変更はマージ後に反映されます。`post-commit` が追加される前に hooks をインストールした場合は、`mise bootstrap` をもう一度実行してください。
 
 ## 検査を実行する
 
@@ -44,15 +51,17 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
+| `mise run lint:tasks` | ファイルに書かれた mise のタスクがすべて存在することと、`mise bootstrap --dry-run` が動くこと |
 | `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
+| `mise run lint:doc-examples` | ドキュメントの Rust のコード例がコンパイルでき、英語版と日本語版で同じであること |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
-| `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、mutation test |
+| `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、リリースビルドでの再テスト、mutation test |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
-| `mise run test:fuzz` | ランダムなリクエストに対する両版の答えの一致 |
+| `mise run test:fuzz` | ランダムなリクエストと JSON に対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
@@ -63,7 +72,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 `test:rust` と `test:blood` は、JUnit 形式のレポートも `target/` に書き出します。CI はこれを [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview) に送り、同じコードで成功したり失敗したりするテストを見つけます。
 
-`mise run macos:rust` は、Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも macOS で実行します。
+`mise run macos:rust` は、デバッグビルドとリリースビルドでの Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも、`main` への push のたびと、Rust のコード、そのテストケース、使用するツールのどれかを変更するプルリクエストで、macOS で実行します。空いている macOS のマシンが 15 分間見つからないと、GitHub がジョブを取り消します。そのときは、ジョブを再実行してください。
 
 `mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
 

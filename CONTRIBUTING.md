@@ -6,14 +6,21 @@ You can write issues and pull requests in English or Japanese. The [code of cond
 
 ## Set up your machine
 
-You need [mise](https://mise.jdx.dev) and Clang 16 or newer. mise installs every other tool at the version in `mise.lock`.
+Install [mise](https://mise.jdx.dev), then run this command in the repository:
 
 ```sh
-mise install
-mise run setup
+mise bootstrap
 ```
 
-`mise run setup` installs the Git hooks that `hk.pkl` defines:
+It does these steps, and you can run it again at any time:
+
+1. On Linux, it installs the `clang` package of your distribution if it is missing. Blood needs Clang 16 or newer, so install a newer one yourself if your distribution has an older one. On macOS, Clang comes with the Xcode Command Line Tools. On Windows, install Clang yourself.
+2. It installs every other tool at the version in `mise.lock`.
+3. It installs the Git hooks that `hk.pkl` defines.
+
+If your global mise config has a `[bootstrap]` section, the command applies that too. `mise bootstrap --dry-run` shows every change first.
+
+These are the Git hooks:
 
 | Hook | What it does |
 | --- | --- |
@@ -33,7 +40,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise exec -- roborev tui` | Opens all reviews in the terminal |
 | `mise exec -- roborev job close ID` | Closes a review after you fix its findings or decide against them |
 
-`.roborev.toml` sets the model, and `REVIEW.md` holds the rules for the reviewer. roborev reads `REVIEW.md` from `main`, so a change to it applies after the merge. If you installed the hooks before `post-commit` existed, run `mise install` and `mise run setup` again.
+`.roborev.toml` sets the model, and `REVIEW.md` holds the rules for the reviewer. roborev reads `REVIEW.md` from `main`, so a change to it applies after the merge. If you installed the hooks before `post-commit` existed, run `mise bootstrap` again.
 
 ## Run the checks
 
@@ -44,15 +51,17 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
+| `mise run lint:tasks` | That the files name only mise tasks that exist, and that `mise bootstrap --dry-run` works |
 | `mise run lint:editions` | That both editions have the same public names and read the same test cases |
+| `mise run lint:doc-examples` | That the Rust examples of the documentation compile, and are the same in English and Japanese |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
 | `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
-| `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, and the mutation tests |
+| `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, the tests again in a release build, and the mutation tests |
 | `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
-| `mise run test:fuzz` | That both editions give the same answer to random requests |
+| `mise run test:fuzz` | That both editions give the same answer to random requests and JSON texts |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
@@ -63,7 +72,7 @@ If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. 
 
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 
-`mise run macos:rust` runs the Rust tests on macOS, and the mutation tests of the code that only macOS compiles. CI runs it on macOS.
+`mise run macos:rust` runs the Rust tests on macOS in a debug and a release build, and the mutation tests of the code that only macOS compiles. CI runs it on macOS for each push to `main`, and for a pull request that touches the Rust code, its test cases, or its tools. GitHub cancels the job when it has no free macOS machine for 15 minutes. Then run the job again.
 
 `mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
 
