@@ -1,9 +1,13 @@
 //! The benchmarks of the Rust edition. `blood/bench_tests.blood` has the same ones for Blood.
 //!
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
-//! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
+//! benchmark: its name, a tab, and the median time of one iteration in nanoseconds. An argument
+//! selects the benchmarks whose name contains it.
 
-use raden::{App, Headers, Json, Limits, Method, Request, RequestParser, Response, Router};
+use raden::{
+    App, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request, RequestParser,
+    Response, Router, SameSite, Status,
+};
 use std::{
     hint::black_box,
     pin::pin,
@@ -59,6 +63,16 @@ fn main() {
             if let Ok(Json::Object(members)) = Json::parse(black_box(JSON_BODY)) {
                 total = total.wrapping_add(members.len() as u64);
             }
+        }
+        total
+    });
+
+    // Writes the same body.
+    bench("json_encode", |iterations| {
+        let value = Json::parse(JSON_BODY).expect("valid JSON");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(black_box(&value).to_string().len() as u64);
         }
         total
     });
@@ -185,6 +199,65 @@ fn main() {
         total
     });
 
+    // Looks up the last cookie, then one that is missing.
+    bench("cookie_get", |iterations| {
+        let mut request = Request::new(Method::Get, "/").expect("a valid target");
+        let cookies = "theme=dark; lang=ja; _ga=GA1.1.1234567890.1234567890; session=0123456789abcdef0123456789abcdef";
+        request.headers.append("cookie", cookies).expect("valid");
+        let names = ["session", "missing"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(value) = request.cookie(names[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(value.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Adds a session cookie to a response.
+    bench("cookie_set", |iterations| {
+        let mut cookie = Cookie::new("session", "0123456789abcdef0123456789abcdef");
+        cookie.max_age = Some(3600);
+        cookie.secure = true;
+        cookie.http_only = true;
+        cookie.same_site = Some(SameSite::Lax);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut response = Response::new(Status::OK);
+            if response.set_cookie(black_box(&cookie)).is_ok() {
+                total = total.wrapping_add(black_box(&response).headers.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Writes a date in the preferred format.
+    bench("http_date_format", |iterations| {
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Ok(date) = HttpDate::from_unix_seconds(black_box(784_111_777 + i as i64)) {
+                total = total.wrapping_add(black_box(&date.to_string()).len() as u64);
+            }
+        }
+        total
+    });
+
+    // Parses a date in the preferred format, then the other two formats.
+    bench("http_date_parse", |iterations| {
+        let texts = [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+        ];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Ok(date) = HttpDate::parse(texts[black_box((i % 3) as usize)]) {
+                total = total.wrapping_add(date.unix_seconds() as u64);
+            }
+        }
+        total
+    });
+
     // Creates a request with a query.
     bench("request_new", |iterations| {
         let mut total = 0u64;
@@ -205,6 +278,18 @@ fn main() {
         for i in 0..iterations {
             if let Some(value) = request.query(names[black_box((i % 3) as usize)]) {
                 total = total.wrapping_add(value.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Reads a query string with 4 fields, one of them encoded.
+    bench("request_query_fields", |iterations| {
+        let request = Request::new(Method::Get, TARGETS[0]).expect("a valid target");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(fields) = black_box(&request).query_fields(FieldLimits::default()) {
+                total = total.wrapping_add(black_box(&fields).len() as u64);
             }
         }
         total
@@ -287,6 +372,12 @@ fn request_headers() -> Headers {
 }
 
 fn bench(name: &str, run: impl Fn(u64) -> u64) {
+    // `cargo bench` adds the option `--bench`.
+    let mut filters = std::env::args().skip(1).filter(|arg| !arg.starts_with('-'));
+    if filters.any(|filter| !name.contains(&filter)) {
+        return;
+    }
+
     let time = |iterations| {
         let start = Instant::now();
         black_box(run(black_box(iterations)));

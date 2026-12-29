@@ -95,3 +95,24 @@ GET /a/*/:id?	GET /a/x	0	id
 GET /a/*/:id?	GET /a/x/7	0	id=7
 GET /a/*/:id?	GET /a	-	-
 GET /a/*/:id?	GET /a/x/7/8	-	-
+GET /posts/:id{[0-9]+}	GET /posts/7	0	id=7
+GET /posts/:id{[0-9]+}	GET /posts/new	-	-
+GET /posts/:id{[0-9]+}	GET /posts/	-	-
+GET /posts/:id{[0-9]*}	GET /posts/	-	-
+GET /posts/:id{[0-9]+}	GET /posts/%37	0	id=7
+GET /posts/:id{[0-9]+}/edit	GET /posts/7/edit	0	id=7
+GET /posts/:id{[0-9]+}/edit	GET /posts/7	-	-
+GET /posts/:id{[0-9]+}|GET /posts/:name	GET /posts/7	0	id=7
+GET /posts/:id{[0-9]+}|GET /posts/:name	GET /posts/new	1	name=new
+GET /posts/:name|GET /posts/:id{[0-9]+}	GET /posts/7	0	name=7
+GET /posts/new|GET /posts/:id{[a-z]+}	GET /posts/new	0	-
+GET /posts/:id{[a-z]+}|GET /posts/new	GET /posts/new	0	id=new
+GET /:a{[0-9]+}/x|GET /:b{[0-9]+}/y	GET /7/y	1	b=7
+GET /:a{[0-9]+}/x|GET /:b{[a-z]+}/x	GET /q/x	1	b=q
+GET /posts/:id{[0-9]+}?	GET /posts	0	id
+GET /posts/:id{[0-9]+}?	GET /posts/7	0	id=7
+GET /posts/:id{[0-9]+}?	GET /posts/new	-	-
+GET /:year{[0-9]{4}}/:month{[0-9]{2}}?	GET /2026/12	0	year=2026|month=12
+GET /:year{[0-9]{4}}/:month{[0-9]{2}}?	GET /2026/1	-	-
+GET /files/:name{.+[.]png}	GET /files/a%2Fb.png	0	name=a/b.png
+GET /files/:name{.+[.]png}/*	GET /files/a.png/x/y	0	name=a.png

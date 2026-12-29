@@ -1,6 +1,38 @@
 {
   "accepted": [
     {
+      "file": "blood/cookie.blood",
+      "mutator": "EqualityOperator",
+      "before": "while from < header.len() {",
+      "after": "while from <= header.len() {",
+      "reason": "At the end of the header, one more round finds only an empty pair, which has no name.",
+      "key": "1dfd90e1cb0710ff2cfff1d42102f83a"
+    },
+    {
+      "file": "blood/cookie.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const COOKIE_BYTES: u64 = 128",
+      "after": "const COOKIE_BYTES: u64 = 129",
+      "reason": "The first reservation is a guess at a typical size. One byte more changes no result and no allocation count.",
+      "key": "f7f4e5afa381bdb96112edfa4158c7a4"
+    },
+    {
+      "file": "blood/fields.blood",
+      "mutator": "ConditionalExpression",
+      "before": "if is_encoded(text, true) {",
+      "after": "if true {",
+      "reason": "A plain text decodes to itself. The check only saves time: bench_request_query_fields takes about half as long again without it.",
+      "key": "13c709eb28fa2098fe16d9191c733288"
+    },
+    {
+      "file": "blood/fields.blood",
+      "mutator": "EqualityOperator",
+      "before": "while at < text.len() {",
+      "after": "while at <= text.len() {",
+      "reason": "At the end of the text, one more round finds only an empty field, which is skipped.",
+      "key": "6d74506967168762b55c3212e3f16720"
+    },
+    {
       "file": "blood/headers.blood",
       "mutator": "IntegerLiteral",
       "before": "const FIRST_BYTES: u64 = 512",
@@ -23,14 +55,6 @@
       "after": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 2 } else { 0 })",
       "reason": "is_value only compares the mask with 0, so any other bit means invalid too.",
       "key": "e84d821fd0601cde43989688549979c7"
-    },
-    {
-      "file": "blood/http1.blood",
-      "mutator": "IntegerLiteral",
-      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
-      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
-      "reason": "An empty buffer only grows later.",
-      "key": "3c2a23a499fbc2018c866c2d1f6b94b2"
     },
     {
       "file": "blood/http1.blood",
@@ -62,7 +86,15 @@
       "before": "is_old: false,",
       "after": "is_old: true,",
       "reason": "Each request line sets this before the first use.",
-      "key": "ef851c23207009f9f601160e7a3079d4"
+      "key": "98e2f433eaf6914c8b5cb6f31e6b55d1"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
+      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
+      "reason": "An empty buffer only grows later.",
+      "key": "d94ed0b287b20a31ea9b4b578969e1aa"
     },
     {
       "file": "blood/http1.blood",
@@ -71,6 +103,14 @@
       "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 1 }",
       "reason": "The first request line replaces this placeholder.",
       "key": "f64c126a4004f1a773ba6f7d7092a783"
+    },
+    {
+      "file": "blood/http_date.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let text: Vec<u8> = Vec.with_capacity(29)",
+      "after": "let text: Vec<u8> = Vec.with_capacity(30)",
+      "reason": "The text always has 29 bytes, so one byte more reserved changes no result and no allocation count.",
+      "key": "6f147b9cf0611649cfdc51f2f4977051"
     },
     {
       "file": "blood/request.blood",

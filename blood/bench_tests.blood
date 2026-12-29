@@ -50,6 +50,18 @@ pub fn bench_json_parse(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Writes the same body.
+pub fn bench_json_encode(mut b: std.perf.Bencher) -> u64 {
+    let parsed = try std.json.Value.parse(JSON_BODY)
+    assert parsed.is_ok()
+    let value = parsed.ok().unwrap_or(.Null)
+    let total: u64 = 0u64
+    while b.step() {
+        total = total.wrapping_add(value.encode().len().black_box())
+    }
+    total
+}
+
 /// Finds routes without parameters.
 pub fn bench_router_static(mut b: std.perf.Bencher) -> u64 {
     let router = github_router()
@@ -204,6 +216,68 @@ pub fn bench_http1_encode(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Looks up the last cookie, then one that is missing.
+pub fn bench_cookie_get(mut b: std.perf.Bencher) -> u64 {
+    let names = ["session", "missing"]
+    let cookies = "theme=dark; lang=ja; _ga=GA1.1.1234567890.1234567890; session=0123456789abcdef0123456789abcdef"
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    if (try Request.new(.Get, "/")) is .Ok(request) {
+        let _ = try request.headers.append("cookie", cookies)
+        while b.step() {
+            if request.cookie(names[(i % 2u64).black_box()]) is .Some(value) {
+                total = total.wrapping_add(value.len())
+            }
+            i = i.wrapping_add(1u64)
+        }
+    }
+    total
+}
+
+/// Adds a session cookie to a response.
+pub fn bench_cookie_set(mut b: std.perf.Bencher) -> u64 {
+    let cookie = Cookie.new("session", "0123456789abcdef0123456789abcdef")
+    cookie.max_age = .Some(3600)
+    cookie.secure = true
+    cookie.http_only = true
+    cookie.same_site = .Some(.Lax)
+    let total: u64 = 0u64
+    while b.step() {
+        let response = Response.new(Status.OK)
+        if (try response.set_cookie(cookie)).is_ok() {
+            total = total.wrapping_add(response.headers.len().black_box())
+        }
+    }
+    total
+}
+
+/// Writes a date in the preferred format.
+pub fn bench_http_date_format(mut b: std.perf.Bencher) -> u64 {
+    let total: u64 = 0u64
+    let seconds: i64 = 784_111_777
+    while b.step() {
+        if (try HttpDate.from_unix_seconds(seconds.black_box())) is .Ok(date) {
+            total = total.wrapping_add(date.to_str().len().black_box())
+        }
+        seconds += 1
+    }
+    total
+}
+
+/// Parses a date in the preferred format, then the other two formats.
+pub fn bench_http_date_parse(mut b: std.perf.Bencher) -> u64 {
+    let texts = ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"]
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        if (try HttpDate.parse(texts[(i % 3u64).black_box()])) is .Ok(date) {
+            total = total.wrapping_add(date.unix_seconds().to_u64())
+        }
+        i = i.wrapping_add(1u64)
+    }
+    total
+}
+
 /// Creates a request with a query.
 pub fn bench_request_new(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64
@@ -228,6 +302,19 @@ pub fn bench_request_query(mut b: std.perf.Bencher) -> u64 {
                 total = total.wrapping_add(value.len())
             }
             i = i.wrapping_add(1u64)
+        }
+    }
+    total
+}
+
+/// Reads a query string with 4 fields, one of them encoded.
+pub fn bench_request_query_fields(mut b: std.perf.Bencher) -> u64 {
+    let total: u64 = 0u64
+    if (try Request.new(.Get, TARGETS[0].clone())) is .Ok(request) {
+        while b.step() {
+            if (try request.query_fields(FieldLimits { count: 1000u64.black_box(), size: 4096 })) is .Ok(fields) {
+                total = total.wrapping_add(fields.len().black_box())
+            }
         }
     }
     total

@@ -60,7 +60,7 @@ The server closes a connection whose client is too slow. The other clients do no
 | The client to take the next part of an answer | 60 seconds | It closes the connection |
 | The client to close too, after the last answer | 2 seconds | It closes the connection |
 
-The time for an answer starts again with each part, so a client that reads slowly can still take long for a large answer. You cannot change these times yet. A handler has no time limit.
+The time for an answer starts again with each part, so a client that reads slowly can still take long for a large answer. But the system reports progress only when a third of its buffer is free, so a client that reads only a few kilobytes per second can lose its connection. You cannot change these times yet. A handler has no time limit.
 
 ## Stop a server
 

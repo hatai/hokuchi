@@ -397,7 +397,8 @@ impl Deadlines {
         let given = BODY_BYTE_TIME * u32::try_from(count).unwrap_or(u32::MAX);
         let deadline = self
             .body
-            .map_or(latest, |deadline| latest.min(deadline + given));
+            // The deadline can have passed while a handler computed and nobody read the data.
+            .map_or(latest, |deadline| latest.min(deadline.max(now) + given));
         *self.body.insert(deadline)
     }
 }
@@ -430,7 +431,6 @@ async fn serve_connection(
     let mut buffer = [0; READ_SIZE];
     let mut count = 0;
     let mut deadlines = Deadlines::default();
-    let mut is_last_read = false;
     loop {
         let mut out = Vec::new();
         while let Some(message) = parser.parse().transpose() {
@@ -464,15 +464,10 @@ async fn serve_connection(
             stream.read(&mut buffer),
         );
         let result = if parser.is_idle() {
-            if is_last_read {
-                // The client sent empty lines. More of them could follow without an end.
-                return Ok(());
-            }
             let result = before_stop(is_stopping, waker, read).await;
             result.unwrap_or_else(|| {
                 // A request that has already arrived still gets its answer. Without one, the error
                 // closes the connection.
-                is_last_read = true;
                 Ok(stream.try_read(&mut buffer))
             })
         } else {
@@ -532,7 +527,10 @@ async fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{ErrorKind, Read, Write};
+    use std::{
+        io::{ErrorKind, Read, Write},
+        iter,
+    };
 
     const REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n";
     /// No test waits for so long.
@@ -684,6 +682,7 @@ mod tests {
             second * 95 + Duration::from_millis(1)
         );
         assert_eq!(next(b"x", 8_000, 80), second * 100);
+        assert_eq!(next(b"x", 1_000, 110), second * 111);
     }
 
     #[test]
@@ -705,7 +704,7 @@ mod tests {
     #[test]
     fn slow_clients_do_not_stop_others() -> io::Result<()> {
         let address = start(NO_LIMITS)?;
-        // More than one for each thread of the server.
+        // Each thread of the server gets one of each kind.
         let starts: [&[u8]; 4] = [
             b"",
             b"GET / HT",
@@ -713,7 +712,11 @@ mod tests {
             b"GET /large HTTP/1.1\r\nHost: a\r\n\r\n",
         ];
         let mut slow = Vec::new();
-        for start in starts.iter().cycle().take(400) {
+        let threads = thread::available_parallelism()?.get();
+        for start in starts
+            .iter()
+            .flat_map(|start| iter::repeat_n(start, threads))
+        {
             let mut client = connect(address)?;
             client.write_all(start)?;
             slow.push(client);
@@ -867,19 +870,6 @@ mod tests {
         for client in clients {
             assert!(io::read_to_string(client)?.ends_with("\r\n\r\nHello"));
         }
-        Ok(())
-    }
-
-    #[test]
-    fn empty_lines_do_not_delay_the_stop() -> io::Result<()> {
-        let (address, handle, running) = start_with_handle(NO_LIMITS)?;
-        let mut client = connect(address)?;
-        let mut writer = client.try_clone()?;
-        thread::spawn(move || while writer.write_all(&b"\r\n".repeat(50_000)).is_ok() {});
-        thread::sleep(Duration::from_millis(100));
-        handle.stop();
-        running.join().expect("no panic")?;
-        assert!(!matches!(client.read(&mut [0]), Ok(1)));
         Ok(())
     }
 

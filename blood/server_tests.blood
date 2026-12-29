@@ -202,8 +202,6 @@ struct Probe {
     /// How many of the next calls fail.
     failing_accepts: std.sync.Atomic<i64>
     receive_fails: std.sync.Atomic<bool>
-    /// Each time that the server receives data, 40 seconds pass, like in a handler that computes.
-    receive_is_slow: std.sync.Atomic<bool>
     /// The system takes no data from the server.
     send_blocks: std.sync.Atomic<bool>
     wait_fails: std.sync.Atomic<bool>
@@ -213,7 +211,7 @@ struct Probe {
 
 fn broken() -> std.sys.IoError { std.sys.IoError { kind: .Other { code: std.os.EMFILE }, path: "" } }
 
-layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net, std.sys.Clock.TestControl } {
+layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net } {
     fn accept_nonblocking(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
         let _ = probe.accepts.fetch_add(1, .AcqRel)
         if probe.failing_accepts.load(.Acquire) > 0 {
@@ -224,7 +222,6 @@ layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net, std.sys.Clock.Te
     }
     fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
         if probe.receive_fails.load(.Acquire) { fail broken() }
-        if probe.receive_is_slow.load(.Acquire) { std.sys.Clock.Test.advance(std.time.seconds(40)) }
         std.sys.Net.recv_upto(fd, mut into, max_bytes)?
     }
     fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } {
@@ -271,7 +268,6 @@ fn new_probe() -> Probe {
         deregisters: std.sync.Atomic.new(0),
         failing_accepts: std.sync.Atomic.new(0),
         receive_fails: std.sync.Atomic.new(false),
-        receive_is_slow: std.sync.Atomic.new(false),
         send_blocks: std.sync.Atomic.new(false),
         wait_fails: std.sync.Atomic.new(false),
         register_fails: std.sync.Atomic.new(false),
@@ -307,7 +303,7 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
             8 => check_body_time(app, mut event_loop, port, probe)?
             9 => check_write_time(app, mut event_loop, port, probe)?
             10 => check_empty_lines(app, mut event_loop, port, probe)?
-            11 => check_long_turn(app, mut event_loop, port, probe)?
+            11 => check_long_handler(app, mut event_loop, port, probe)?
             12 => check_timers(app, mut event_loop, port, probe)?
             13 => check_broken_connections(app, mut event_loop, port, probe)?
             14 => check_stop(app, mut event_loop, port, probe)?
@@ -422,8 +418,6 @@ fn check_failed_accept(app: App, mut event_loop: EventLoop, port: u16, probe: Pr
     let client = join(app, mut event_loop, port)?
     defer std.sys.Net.close_quiet(move client)
     assert probe.accepts.load(.Acquire) == 3
-    // This pause uses the clock of the system, so the time that long turns took does not matter.
-    event_loop.lost_time += 5_000_000_000
     assert event_loop.time_left() is .Some(100_000_000)
     // The server waits before it tries again, and serves the others meanwhile.
     std.sys.Net.send(closing, LAST)?
@@ -533,11 +527,11 @@ fn check_broken_connections(app: App, mut event_loop: EventLoop, port: u16, prob
 
 /// Returns how many seconds a connection still has, by its own deadline.
 fn seconds_left(mut event_loop: EventLoop, index: u64) -> u64 needs { std.sys.Clock } {
-    (deadline(mut event_loop, index) - event_loop.now()) / 1_000_000_000
+    (deadline(mut event_loop, index) - std.sys.Clock.now()) / 1_000_000_000
 }
 
 fn deadline(mut event_loop: EventLoop, index: u64) -> u64 needs { std.sys.Clock } {
-    event_loop.slots[index].next_deadline(event_loop.now())
+    event_loop.slots[index].next_deadline(std.sys.Clock.now())
 }
 
 fn check_idle_time(app: App, mut event_loop: EventLoop, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
@@ -608,34 +602,68 @@ fn check_header_time(app: App, mut event_loop: EventLoop, port: u16, _probe: Pro
     check_refusal(mut event_loop, client)?
 }
 
-fn check_long_turn(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+/// Data that comes while a handler computes counts, although the server sees it only after the deadline.
+fn check_long_handler(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, port)?
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.send(client, "G")?
     event_loop.turn(app)?
-    std.sys.Clock.Test.advance(std.time.seconds(10))
-    let start = event_loop.now()
     std.sys.Clock.Test.advance(std.time.seconds(40))
-    event_loop.skip_long_turn(start)
-    assert event_loop.now() == start && event_loop.time_left() is .Some(20_000_000_000)
-    std.sys.Clock.Test.advance(std.time.seconds(1))
-    event_loop.skip_long_turn(start)
-    assert event_loop.now() == start + 1_000_000_000
-    // A second long turn adds to the first one.
-    std.sys.Clock.Test.advance(std.time.nanos(1))
-    event_loop.skip_long_turn(start)
-    assert event_loop.now() == start && event_loop.lost_time == 41_000_000_001
-    // The other clients keep their time while a handler computes.
-    let other = join(app, mut event_loop, port)?
-    defer std.sys.Net.close_quiet(move other)
-    std.sys.Net.send(other, HELLO)?
-    probe.receive_is_slow.store(true, .Release)
+    std.sys.Net.send(client, HELLO[1..])?
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Open && seconds_left(mut event_loop, 0) == 60
+    let answer = std.bytes.Bytes.with_capacity(0)
+    let _ = std.sys.Net.recv_upto(client, mut answer, 1_000)?
+    assert std.text.from_utf8_lossy(answer.view_of()).ends_with("Hello")
+
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 50000\r\n\r\n")?
     event_loop.turn(app)?
-    probe.receive_is_slow.store(false, .Release)
-    assert seconds_left(mut event_loop, 0) == 20
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    std.sys.Net.send(client, "x".repeat(20_000))?
+    end_timers(app, mut event_loop)
+    // The time that the data gives starts now, and not at the deadline.
+    assert event_loop.slots[0].phase == .Open && seconds_left(mut event_loop, 0) == 8
+    event_loop.turn(app)?
+    event_loop.turn(app)?
     std.sys.Clock.Test.advance(std.time.seconds(20))
-    event_loop.turn(app)?
+    std.sys.Net.send(client, "x")?
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Open && event_loop.time_left() is .Some(1_000_000)
+    std.sys.Clock.Test.advance(std.time.millis(1))
+    end_timers(app, mut event_loop)
     check_refusal(mut event_loop, client)?
+
+    let slow = join(app, mut event_loop, port)?
+    defer std.sys.Net.close_quiet(move slow)
+    std.sys.Net.send(slow, "GET /large HTTP/1.1\r\n")?
+    event_loop.turn(app)?
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    std.sys.Net.send(slow, "Host: a\r\nA: ${"x".repeat(20_000)}\r\n\r\n")?
+    probe.send_blocks.store(true, .Release)
+    end_timers(app, mut event_loop)
+    probe.send_blocks.store(false, .Release)
+    // The time for the next request does not start before the client has the answer.
+    assert event_loop.slots[1].waits_to_write && event_loop.slots[1].deadlines.idle is .None
+    assert seconds_left(mut event_loop, 1) == 60
+
+    // A client that has left gets no answer.
+    let gone = join(app, mut event_loop, port)?
+    defer std.sys.Net.close_quiet(move gone)
+    std.sys.Net.send(gone, "G")?
+    event_loop.turn(app)?
+    std.sys.Net.shutdown_write(gone)?
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    let sends = probe.sends.load(.Acquire)
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Closed && probe.sends.load(.Acquire) == sends
+}
+
+/// Ends the timers that are due, as if the server had not looked for events since then.
+fn end_timers(app: App, mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    while event_loop.timers.peek_cloned() is .Some(first) && first.value.time <= std.sys.Clock.now() {
+        let _ = event_loop.timers.pop()
+        event_loop.end_timer(first.value, app)
+    }
 }
 
 fn check_body_time(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
@@ -694,7 +722,7 @@ fn check_write_time(app: App, mut event_loop: EventLoop, port: u16, probe: Probe
     assert event_loop.slots[1].waits_to_write && seconds_left(mut event_loop, 1) == 60
     std.sys.Clock.Test.advance(std.time.seconds(60))
     let timer = Timer { time: event_loop.slots[1].timer ?? 0, index: 1 }
-    assert timer.time == event_loop.now()
+    assert timer.time == std.sys.Clock.now()
     event_loop.end_timer(timer, app)
     assert event_loop.slots[1].phase == .Closed
 }
