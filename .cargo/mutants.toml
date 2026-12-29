@@ -5,4 +5,6 @@ exclude_re = [
     'replace Shared::start_round -> usize with 1',
     # Each flag has a bit of its own, so both operators give the same result.
     'poller/.*: replace \| with \^',
+    # `Some(Default::default())` is the original value `Some(None)`.
+    'impl FromJson for Option<T>>::missing .* with Some\(Default::default\(\)\)',
 ]
