@@ -43,3 +43,10 @@ pub fn yield_now() -> impl Future<Output = ()> {
         }
     })
 }
+
+/// Puts the name of a middleware around the body.
+pub fn wrap(name: &str, mut response: raden::Response) -> raden::Response {
+    let body = String::from_utf8(response.body).expect("UTF-8");
+    response.body = format!("{name}({body})").into_bytes();
+    response
+}

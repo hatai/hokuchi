@@ -2,19 +2,12 @@
 
 mod common;
 
-use common::{block_on, columns, yield_now};
-use raden::{App, Error, Headers, Method, Request, Response, Status};
+use common::{block_on, columns, wrap, yield_now};
+use raden::{App, Error, Headers, Method, Request, Status};
 use std::{
     num::ParseIntError,
     sync::{Arc, Mutex},
 };
-
-/// Puts the name of a middleware around the body.
-fn wrap(name: &str, mut response: Response) -> Response {
-    let body = String::from_utf8(response.body).expect("UTF-8");
-    response.body = format!("{name}({body})").into_bytes();
-    response
-}
 
 fn example_app() -> App {
     let mut app = App::new();
