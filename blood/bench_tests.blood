@@ -271,11 +271,12 @@ pub fn bench_http1_encode(mut b: std.perf.Bencher) -> u64 {
     let _ = try response.headers.append("cache-control", "no-cache")
     let _ = try response.headers.append("x-content-type-options", "nosniff")
     let _ = try response.headers.append("etag", "33a64df551425fcc55e4d42a148795d9f25f89d4")
+    let date: Option<HttpDate> = try HttpDate.from_unix_seconds(784_111_777i64.black_box())
     let out: Vec<u8> = []
     let total: u64 = 0u64
     while b.step() {
         out.clear()
-        let _ = response.encode(.Get, true.black_box(), mut out)
+        let _ = response.encode(.Get, true.black_box(), date, mut out)
         total = total.wrapping_add(out.len())
     }
     total

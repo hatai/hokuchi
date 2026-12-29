@@ -39,6 +39,8 @@ pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
 
 `package.blood` では、raden の `Dep` に `caps: [.Clock, .Net]` が必要です。
 
+[hello の例](https://github.com/hatai/raden/tree/main/examples/hello)は、このようなアプリを両方の言語で書いたもので、そのまま動かせます。
+
 `Server` を使うと、同じことを 2 段階に分けられます。`Server::bind`（Blood では `Server.bind`）の後でポート番号を調べられるので、ポート 0 を指定してシステムに番号を選ばせるテストで役立ちます。その後、`run` でリクエストへの応答を始めます。
 
 ## 接続
@@ -46,6 +48,7 @@ pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
 - 接続は、次のリクエストのために開いたままになります。クライアントかレスポンスに `Connection: close` ヘッダーがあると閉じます。HTTP/1.0 では、クライアントが `Connection: keep-alive` を送らない限り、レスポンスのたびに閉じます。
 - クライアントは、応答を待たずに複数のリクエストを送れます。応答は同じ順序で返ります。
 - サーバーは、解釈できないリクエストを 400 や 413 などのステータスで拒否し、接続を閉じます。
+- サーバーは、`Date` ヘッダーのないレスポンスに、現在の時刻を入れて付けます。
 - ハンドラーは、ボディ全体を一度に受け取ります。受け付けるボディは 2 MiB までです。
 
 ## 時間の制限

@@ -3,7 +3,7 @@
 --data a=1 {url}/echo	a=1
 --data a=1 --header transfer-encoding:chunked {url}/echo	a=1
 --data a=1 --header expect:100-continue {url}/echo	a=1
---head {url}/	HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=UTF-8\r\ncontent-length: 5\r\n\r\n
+--head {url}/	HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=UTF-8\r\ndate: {date}\r\ncontent-length: 5\r\n\r\n
 --output /dev/null --write-out %{http_code}:%{num_connects}:%{size_download}; {url}/large	200:1:3000000;
 --output /dev/null --write-out %{http_code}:%{num_connects}:%{size_download}; {url}/missing	404:1:13;
 --output /dev/null --output /dev/null --write-out %{http_code}:%{num_connects}:%{size_download}; {url}/ {url}/fail	200:1:5;500:0:25;
