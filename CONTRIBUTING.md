@@ -43,6 +43,8 @@ mise run setup
 
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
 
+`mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
+
 To preview the documentation site, run `mise run docs:dev`.
 
 ### Meet the coverage and mutation limits
