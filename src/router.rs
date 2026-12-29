@@ -1,4 +1,4 @@
-use crate::{Method, percent::decode};
+use crate::{Method, expression::Expression, percent::decode};
 use std::{borrow::Cow, error::Error, fmt, sync::Arc};
 
 /// Finds the handler for a method and a path.
@@ -9,6 +9,10 @@ use std::{borrow::Cow, error::Error, fmt, sync::Arc};
 ///
 /// Parameters at the end can be optional, such as `/posts/:id?`. The route then also matches the path
 /// without their segments. A parameter without a segment has no value.
+///
+/// A parameter can have an expression in braces, such as `/posts/:id{[0-9]+}`. The route then matches
+/// only if the expression matches the whole decoded segment. The syntax is a part of the regular
+/// expressions of JavaScript, and the time for a match is linear in the length of the segment.
 ///
 /// ```
 /// use raden::{Method, Router};
@@ -34,6 +38,8 @@ pub(crate) struct Route<T> {
     pub(crate) method: Option<Method>,
     pub(crate) pattern: String,
     pub(crate) params: Arc<[Param]>,
+    /// The expressions of its parameters, and the positions of their segments in the path.
+    expressions: Vec<(Expression, usize)>,
     pub(crate) handler: T,
 }
 
@@ -90,26 +96,43 @@ impl<T> Router<T> {
         handler: T,
     ) -> Result<(), InvalidPattern> {
         let pattern = if pattern == "*" { "/*" } else { pattern };
-        let params = parse_params(pattern)?;
-        let route = self.routes.len();
-        let (path, has_tail) = match pattern.strip_suffix("/*") {
-            Some(path) => (path, true),
-            None => (pattern, false),
-        };
+        let mut segments = parse_pattern(pattern)?;
+        let has_tail = matches!(segments.last(), Some(Segment::Any));
+        if has_tail {
+            segments.pop();
+        }
 
-        let mut node = 0;
+        let route = self.routes.len();
         let method = method.into();
-        for segment in path.split('/').skip(1) {
-            if segment.ends_with('?') {
-                // The shortest path is `/`, which is one empty segment.
-                let end = if node == 0 {
-                    self.next_node(node, "")
-                } else {
-                    node
-                };
-                self.nodes[end].ends.push(End { method, route });
-            }
-            node = self.next_node(node, segment);
+        let mut params = Vec::new();
+        let mut expressions = Vec::new();
+        let mut node = 0;
+        for (index, segment) in segments.into_iter().enumerate() {
+            node = match segment {
+                Segment::Text(text) => self.text_node(node, text),
+                Segment::Any => self.any_node(node),
+                Segment::Param {
+                    name,
+                    expression,
+                    is_optional,
+                } => {
+                    if is_optional {
+                        // The shortest path is `/`, which is one empty segment.
+                        let end = if node == 0 {
+                            self.text_node(node, "")
+                        } else {
+                            node
+                        };
+                        self.nodes[end].ends.push(End { method, route });
+                    }
+                    params.push(Param {
+                        name: name.to_owned(),
+                        segment: index + 1,
+                    });
+                    expressions.extend(expression.map(|expression| (expression, index + 1)));
+                    self.any_node(node)
+                }
+            };
         }
         let node = &mut self.nodes[node];
         let ends = if has_tail {
@@ -122,6 +145,7 @@ impl<T> Router<T> {
             method,
             pattern: pattern.to_owned(),
             params: params.into(),
+            expressions,
             handler,
         });
         Ok(())
@@ -157,7 +181,19 @@ impl<T> Router<T> {
         let mut best = self.routes.len();
         let mut visit = |route| best = best.min(route);
         self.search(0, methods, path, path.contains('%'), &mut visit);
-        (best < self.routes.len()).then_some(best)
+        if best == self.routes.len() {
+            return None;
+        }
+        if self.accepts(best, path) {
+            return Some(best);
+        }
+        self.find_accepted(methods, path)
+    }
+
+    /// Finds the first route again, because the expressions of the best one do not match.
+    #[cold]
+    fn find_accepted(&self, methods: [Method; 2], path: &str) -> Option<usize> {
+        self.find_routes(methods, path).first().copied()
     }
 
     /// Returns the indexes of all routes that match one of the methods, in order.
@@ -169,6 +205,7 @@ impl<T> Router<T> {
         }
         let mut visit = |route| found.push(route);
         self.search(0, methods, path, path.contains('%'), &mut visit);
+        found.retain(|route| self.accepts(*route, path));
         found.sort_unstable();
         found
     }
@@ -186,7 +223,16 @@ impl<T> Router<T> {
         &self.routes[index]
     }
 
-    /// Visits every route below `node` that matches the rest of the path, in no particular order.
+    /// Checks the expressions of a route whose segments match the path.
+    fn accepts(&self, route: usize, path: &str) -> bool {
+        let is_match = |(expression, index): &(Expression, usize)| {
+            segment_at(path, *index).is_none_or(|text| expression.matches(&decode(text, false)))
+        };
+        self.routes[route].expressions.iter().all(is_match)
+    }
+
+    /// Visits every route below `node` that matches the rest of the path, in no particular order. It
+    /// ignores the expressions of parameters.
     fn search(
         &self,
         node: usize,
@@ -215,22 +261,21 @@ impl<T> Router<T> {
         }
     }
 
-    /// Returns the node for the next segment of a pattern, and creates it if it is missing.
-    fn next_node(&mut self, node: usize, segment: &str) -> usize {
+    /// Returns the next node for a text in a pattern, and creates it if it is missing.
+    fn text_node(&mut self, node: usize, text: &str) -> usize {
+        let text = decode(text, false);
+        self.nodes[node].next_text(&text).unwrap_or_else(|| {
+            let new = self.nodes.len();
+            self.nodes[node].texts.push((text.into_owned(), new));
+            self.nodes.push(Node::default());
+            new
+        })
+    }
+
+    /// Returns the next node for any text, and creates it if it is missing.
+    fn any_node(&mut self, node: usize) -> usize {
         let new = self.nodes.len();
-        let node = &mut self.nodes[node];
-        let next = if segment == "*" || segment.starts_with(':') {
-            *node.any.get_or_insert(new)
-        } else {
-            let text = decode(segment, false);
-            match node.next_text(&text) {
-                Some(next) => next,
-                None => {
-                    node.texts.push((text.into_owned(), new));
-                    new
-                }
-            }
-        };
+        let next = *self.nodes[node].any.get_or_insert(new);
         if next == new {
             self.nodes.push(Node::default());
         }
@@ -296,43 +341,99 @@ impl<'a, T> RouteMatch<'a, T> {
 /// Returns the decoded value of a parameter in a path that matched its route.
 pub(crate) fn find_param<'a>(params: &[Param], path: &'a str, name: &str) -> Option<Cow<'a, str>> {
     let param = params.iter().find(|param| param.name == name)?;
-    let mut rest = path;
-    for _ in 0..param.segment {
-        rest = rest.get(segment_len(rest) + 1..)?;
-    }
-    // An optional parameter has no segment, or the empty one of the path `/`.
-    (!rest.is_empty()).then(|| decode(&rest[..segment_len(rest)], false))
+    segment_at(path, param.segment).map(|text| decode(text, false))
 }
 
-/// Checks a pattern and returns its parameters.
-pub(crate) fn parse_params(pattern: &str) -> Result<Vec<Param>, InvalidPattern> {
-    if !pattern.starts_with('/') {
-        return Err(InvalidPattern::Start);
+/// Returns the segment of a parameter. It is missing for an optional parameter without a value.
+fn segment_at(path: &str, index: usize) -> Option<&str> {
+    let mut rest = path;
+    for _ in 0..index {
+        rest = rest.get(segment_len(rest) + 1..)?;
     }
-    let mut params: Vec<Param> = Vec::new();
-    let mut after_optional = false;
-    for (segment, text) in pattern.split('/').enumerate() {
-        let optional = text.ends_with('?');
-        if after_optional && !optional {
+    // The path `/` has an empty segment.
+    (!rest.is_empty()).then(|| &rest[..segment_len(rest)])
+}
+
+/// A segment of a pattern.
+pub(crate) enum Segment<'a> {
+    Text(&'a str),
+    Any,
+    Param {
+        name: &'a str,
+        expression: Option<Expression>,
+        is_optional: bool,
+    },
+}
+
+/// Splits a pattern into its segments.
+pub(crate) fn parse_pattern(pattern: &str) -> Result<Vec<Segment<'_>>, InvalidPattern> {
+    let Some(path) = pattern.strip_prefix('/') else {
+        return Err(InvalidPattern::Start);
+    };
+    let mut segments = Vec::new();
+    for text in path.split('/') {
+        let segment = parse_segment(text)?;
+        if segments.last().is_some_and(Segment::is_optional) && !segment.is_optional() {
             return Err(InvalidPattern::Optional);
         }
-        after_optional = optional;
-        if let Some(name) = text.strip_prefix(':') {
-            let name = name.strip_suffix('?').unwrap_or(name);
-            let is_name = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-            if name.is_empty() || !name.bytes().all(is_name) {
-                return Err(InvalidPattern::Param);
-            }
-            if params.iter().any(|param| param.name == name) {
-                return Err(InvalidPattern::DuplicateParam);
-            }
-            let name = name.to_owned();
-            params.push(Param { name, segment });
-        } else if text != "*" && text.contains(['*', '?', '#']) {
-            return Err(InvalidPattern::Character);
+        let mut names = segments.iter().filter_map(Segment::name);
+        if segment
+            .name()
+            .is_some_and(|name| names.any(|other| other == name))
+        {
+            return Err(InvalidPattern::DuplicateParam);
+        }
+        segments.push(segment);
+    }
+    Ok(segments)
+}
+
+fn parse_segment(text: &str) -> Result<Segment<'_>, InvalidPattern> {
+    let Some(param) = text.strip_prefix(':') else {
+        return match text {
+            "*" => Ok(Segment::Any),
+            _ if text.contains(['*', '?', '#']) => Err(InvalidPattern::Character),
+            _ => Ok(Segment::Text(text)),
+        };
+    };
+    let is_optional = param.ends_with('?');
+    let param = param.strip_suffix('?').unwrap_or(param);
+    let (name, expression) = match param.split_once('{') {
+        Some((name, expression)) => (name, Some(expression)),
+        None => (param, None),
+    };
+    let is_name = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    if name.is_empty() || !name.bytes().all(is_name) {
+        return Err(InvalidPattern::Param);
+    }
+    let expression = expression.map(|text| {
+        let source = text.strip_suffix('}').ok_or(InvalidPattern::Expression)?;
+        Expression::new(source).map_err(|_| InvalidPattern::Expression)
+    });
+    Ok(Segment::Param {
+        name,
+        expression: expression.transpose()?,
+        is_optional,
+    })
+}
+
+impl Segment<'_> {
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Param { name, .. } => Some(name),
+            Self::Text(_) | Self::Any => None,
         }
     }
-    Ok(params)
+
+    fn is_optional(&self) -> bool {
+        matches!(
+            self,
+            Self::Param {
+                is_optional: true,
+                ..
+            }
+        )
+    }
 }
 
 /// The error for a pattern that a route cannot have.
@@ -347,6 +448,8 @@ pub enum InvalidPattern {
     DuplicateParam,
     /// An optional parameter comes before a segment that is not optional.
     Optional,
+    /// raden does not support the expression of a parameter, or it needs too many states.
+    Expression,
     /// A segment has a `*` beside other text, or a `?` or a `#`.
     Character,
     /// The path for a mounted app ends with a `*`.
@@ -360,6 +463,9 @@ impl fmt::Display for InvalidPattern {
             Self::Param => "a parameter name must have only letters, digits and `_`",
             Self::DuplicateParam => "a route pattern has two parameters with the same name",
             Self::Optional => "only optional parameters can follow an optional parameter",
+            Self::Expression => {
+                "the expression of a parameter is too large, or has syntax that raden does not support"
+            }
             Self::Character => "a segment has a `*` beside other text, or a `?` or a `#`",
             Self::Prefix => "the path for a mounted app must not end with a `*`",
         })

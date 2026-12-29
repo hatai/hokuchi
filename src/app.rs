@@ -1,7 +1,7 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
-    router::parse_params,
+    router::parse_pattern,
 };
 use std::{fmt, sync::Arc};
 
@@ -388,7 +388,7 @@ fn join(prefix: &str, pattern: &str) -> std::result::Result<String, InvalidPatte
         "/" if !start.is_empty() => start.to_owned(),
         pattern => format!("{start}{pattern}"),
     };
-    parse_params(&joined)?;
+    parse_pattern(&joined)?;
     Ok(joined)
 }
 

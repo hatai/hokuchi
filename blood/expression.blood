@@ -1,0 +1,336 @@
+namespace raden
+
+/// An expression of a path parameter, such as `[0-9]+` in `/posts/:id{[0-9]+}`, as a table. A text
+/// takes one step in it for each character, so the time for a match is linear in the length of the text.
+///
+/// The syntax is a part of the regular expressions of JavaScript. The page "Routing" of the
+/// documentation lists it.
+struct Expression {
+    /// The first character of each class, in order. All characters of a class have the same effect.
+    classes: Vec<u32>
+    /// The next state for each state and each class. The first state is the start.
+    next: Vec<u64>
+    /// Whether a text can end in each state.
+    ends: Vec<bool>
+}
+
+/// The error for an expression that raden does not support, or that needs too many states.
+@derive(Copy)
+struct InvalidExpression {}
+
+/// The limit for the places and for the states of an expression. It stops an expression such as
+/// `((a{99}){99}){99}` from filling the memory.
+const EXPRESSION_LIMIT: u64 = 500
+
+/// A range of characters, which includes both ends.
+@derive(Copy)
+struct CharRange {
+    from: u32
+    to: u32
+}
+
+/// A place in an expression that takes one character. `a{3}` has three places.
+struct ExpressionPlace {
+    accepts: Vec<CharRange>
+    /// The places that can take the next character.
+    next: Vec<u64>
+}
+
+/// A part of an expression, by its places.
+struct ExpressionPart {
+    first: Vec<u64>
+    last: Vec<u64>
+    can_be_empty: bool
+}
+
+struct ExpressionParser {
+    source: Vec<u32>
+    at: u64
+    places: Vec<ExpressionPlace>
+}
+
+/// The least and the greatest number of copies of an item. `None` means no limit.
+@derive(Copy)
+struct Repetition {
+    min: u64
+    max: Option<u64>
+}
+
+fn Expression.parse(source: str) -> Expression fails { InvalidExpression } {
+    let characters: Vec<u32> = []
+    for character in source.chars() {
+        let scalar: u32 = character
+        characters.push(scalar)
+    }
+    let parser = ExpressionParser { source: characters, at: 0, places: [] }
+    let part = parser.alternatives()?
+    if parser.at < parser.source.len() { fail InvalidExpression {} }
+    // This place takes no character. A text can end when it is next.
+    let end = parser.place([])?
+    let whole = parser.join(move part, move end)
+    from_places(parser.places, whole.first)?
+}
+
+/// Creates a state for each set of places that can be next at the same time.
+fn from_places(places: [ExpressionPlace], start: [u64]) -> Expression fails { InvalidExpression } {
+    let classes: Vec<u32> = [0]
+    for place in places {
+        for range in place.accepts {
+            classes.push(range.from)
+            classes.push(range.to + 1)
+        }
+    }
+    classes.sort()
+    classes.dedup()
+
+    let states: Vec<Vec<u64>> = [start.to_vec()]
+    let next: Vec<u64> = []
+    let state: u64 = 0
+    while state < states.len() {
+        for character in classes {
+            let set: Vec<u64> = []
+            for place in states[state] {
+                if contains(places[place].accepts, character) { set.append_copy(places[place].next) }
+            }
+            set.sort()
+            set.dedup()
+            if states.find_index({ known => known == set }) is .Some(known) {
+                next.push(known)
+            } else {
+                next.push(states.len())
+                states.push(set)
+            }
+        }
+        if states.len() > EXPRESSION_LIMIT { fail InvalidExpression {} }
+        state += 1
+    }
+    let ends: Vec<bool> = []
+    for set in states { ends.push(set.contains(places.len() - 1)) }
+    Expression { classes: classes, next: next, ends: ends }
+}
+
+/// Returns whether the expression matches the whole text.
+fn Expression.matches(expression: Expression, text: str) -> bool {
+    let state: u64 = 0
+    for character in text.chars() {
+        let class = std.slice.partition_point(expression.classes, { first => first <= character }) - 1
+        state = expression.next[state * expression.classes.len() + class]
+    }
+    expression.ends[state]
+}
+
+/// Parses `a|b`, up to a `)` or the end.
+fn ExpressionParser.alternatives(mut parser: ExpressionParser) -> ExpressionPart fails { InvalidExpression } {
+    let part = parser.sequence()?
+    while parser.skip('|') {
+        let other = parser.sequence()?
+        part.first.append_copy(other.first)
+        part.last.append_copy(other.last)
+        part.can_be_empty = part.can_be_empty || other.can_be_empty
+    }
+    part
+}
+
+/// Parses at least one item.
+fn ExpressionParser.sequence(mut parser: ExpressionParser) -> ExpressionPart fails { InvalidExpression } {
+    let part = parser.item()?
+    while parser.at < parser.source.len() && !parser.is_next('|') && !parser.is_next(')') {
+        let next = parser.item()?
+        part = parser.join(move part, move next)
+    }
+    part
+}
+
+/// Parses one item and its repetition.
+fn ExpressionParser.item(mut parser: ExpressionParser) -> ExpressionPart fails { InvalidExpression } {
+    let start = parser.at
+    let copy = parser.single()?
+    let repetition = parser.repetition()?
+    let end = parser.at
+
+    // `a{2,4}` is `aa(a(a)?)?`, from the inside to the outside. Each copy needs its own places.
+    let count = std.num.max(repetition.min, repetition.max ?? 1)
+    if repetition.max.is_none() { parser.connect(copy.last, copy.first) }
+    if repetition.min < count { copy.can_be_empty = true }
+    for done in 1..count {
+        parser.at = start
+        let next = parser.single()?
+        copy = parser.join(move next, move copy)
+        if repetition.min < count - done { copy.can_be_empty = true }
+    }
+    parser.at = end
+    copy
+}
+
+fn ExpressionParser.repetition(mut parser: ExpressionParser) -> Repetition fails { InvalidExpression } {
+    if parser.skip('*') { return Repetition { min: 0, max: .None } }
+    if parser.skip('+') { return Repetition { min: 1, max: .None } }
+    if parser.skip('?') { return Repetition { min: 0, max: .Some(1) } }
+    if !parser.skip('{') { return Repetition { min: 1, max: .Some(1) } }
+    let min = parser.number()?
+    if parser.skip('}') {
+        if min == 0 { fail InvalidExpression {} }
+        return Repetition { min: min, max: .Some(min) }
+    }
+    if !parser.skip(',') { fail InvalidExpression {} }
+    if parser.skip('}') { return Repetition { min: min, max: .None } }
+    let max = parser.number()?
+    if !parser.skip('}') || max == 0 || max < min { fail InvalidExpression {} }
+    Repetition { min: min, max: .Some(max) }
+}
+
+fn ExpressionParser.number(mut parser: ExpressionParser) -> u64 fails { InvalidExpression } {
+    let digits = ""
+    while parser.at < parser.source.len() && contains(DIGITS, parser.source[parser.at]) {
+        digits = "$digits${parser.source[parser.at] - '0'}"
+        parser.at += 1
+    }
+    std.num.parse_u64(digits) catch { _ => fail InvalidExpression {} }
+}
+
+/// Parses a character, a class in brackets, or a group.
+fn ExpressionParser.single(mut parser: ExpressionParser) -> ExpressionPart fails { InvalidExpression } {
+    let character = parser.take()?
+    if character == '(' {
+        if parser.skip('?') && !parser.skip(':') { fail InvalidExpression {} }
+        let part = parser.alternatives()?
+        if !parser.skip(')') { fail InvalidExpression {} }
+        return part
+    }
+    let accepts: Vec<CharRange> = match character {
+        '[' => parser.brackets()?
+        '.' => others([])
+        '\\' => parser.escape()?
+        ')' | ']' | '{' | '}' | '*' | '+' | '?' | '|' | '^' | '$' => fail InvalidExpression {}
+        _ => [CharRange { from: character, to: character }]
+    }
+    parser.place(accepts)?
+}
+
+/// Parses the rest of `[a-z]`.
+fn ExpressionParser.brackets(mut parser: ExpressionParser) -> Vec<CharRange> fails { InvalidExpression } {
+    let is_negated = parser.skip('^')
+    let ranges: Vec<CharRange> = []
+    while ranges.is_empty() || !parser.skip(']') {
+        let set = parser.bracket_item()?
+        // A `-` before the `]` is a plain character.
+        if parser.is_next('-') && !(parser.at + 1 < parser.source.len() && parser.source[parser.at + 1] == ']') {
+            parser.at += 1
+            let end = parser.bracket_item()?
+            let from = one_character(set)?
+            let to = one_character(end)?
+            if from > to { fail InvalidExpression {} }
+            set = [CharRange { from: from, to: to }]
+        }
+        ranges.append_copy(set)
+    }
+    if is_negated { others(ranges) } else { ranges }
+}
+
+fn ExpressionParser.bracket_item(mut parser: ExpressionParser) -> Vec<CharRange> fails { InvalidExpression } {
+    let character = parser.take()?
+    match character {
+        ']' => fail InvalidExpression {}
+        '\\' => parser.escape()?
+        _ => [CharRange { from: character, to: character }]
+    }
+}
+
+/// A set such as `\d` cannot be the end of a range. Its first range has several characters.
+fn one_character(ranges: [CharRange]) -> u32 fails { InvalidExpression } {
+    if ranges[0].from != ranges[0].to { fail InvalidExpression {} }
+    ranges[0].from
+}
+
+/// Parses the character after a `\`.
+fn ExpressionParser.escape(mut parser: ExpressionParser) -> Vec<CharRange> fails { InvalidExpression } {
+    let character = parser.take()?
+    match character {
+        'd' => DIGITS.to_vec()
+        'D' => others(DIGITS)
+        'w' => WORDS.to_vec()
+        'W' => others(WORDS)
+        's' => SPACES.to_vec()
+        'S' => others(SPACES)
+        _ => {
+            if !contains(PUNCTUATION, character) { fail InvalidExpression {} }
+            [CharRange { from: character, to: character }]
+        }
+    }
+}
+
+fn ExpressionParser.is_next(parser: ExpressionParser, character: u32) -> bool {
+    parser.at < parser.source.len() && parser.source[parser.at] == character
+}
+
+fn ExpressionParser.take(mut parser: ExpressionParser) -> u32 fails { InvalidExpression } {
+    if parser.at == parser.source.len() { fail InvalidExpression {} }
+    parser.at += 1
+    parser.source[parser.at - 1]
+}
+
+/// Skips a character if it is the next one.
+fn ExpressionParser.skip(mut parser: ExpressionParser, character: u32) -> bool {
+    let is_next = parser.is_next(character)
+    if is_next { parser.at += 1 }
+    is_next
+}
+
+fn ExpressionParser.place(mut parser: ExpressionParser, move accepts: Vec<CharRange>) -> ExpressionPart fails { InvalidExpression } {
+    let place = parser.places.len()
+    if place == EXPRESSION_LIMIT { fail InvalidExpression {} }
+    parser.places.push(ExpressionPlace { accepts: accepts, next: [] })
+    ExpressionPart { first: [place], last: [place], can_be_empty: false }
+}
+
+/// Puts one part after another.
+fn ExpressionParser.join(mut parser: ExpressionParser, move part: ExpressionPart, move next: ExpressionPart) -> ExpressionPart {
+    parser.connect(part.last, next.first)
+    let first = part.first
+    if part.can_be_empty { first.append_copy(next.first) }
+    let last = next.last
+    if next.can_be_empty { last.append_copy(part.last) }
+    ExpressionPart { first: first, last: last, can_be_empty: part.can_be_empty && next.can_be_empty }
+}
+
+fn ExpressionParser.connect(mut parser: ExpressionParser, last: [u64], first: [u64]) {
+    for place in last {
+        for next in first { parser.places[place].next.push(next) }
+    }
+}
+
+const DIGITS: [CharRange; 1] = [CharRange { from: '0', to: '9' }]
+const WORDS: [CharRange; 4] = [
+    CharRange { from: '0', to: '9' },
+    CharRange { from: 'A', to: 'Z' },
+    CharRange { from: '_', to: '_' },
+    CharRange { from: 'a', to: 'z' },
+]
+const SPACES: [CharRange; 2] = [CharRange { from: '\t', to: '\r' }, CharRange { from: ' ', to: ' ' }]
+const PUNCTUATION: [CharRange; 4] = [
+    CharRange { from: '!', to: '/' },
+    CharRange { from: ':', to: '@' },
+    CharRange { from: '[', to: '`' },
+    CharRange { from: '{', to: '~' },
+]
+
+fn contains(ranges: [CharRange], character: u32) -> bool {
+    for range in ranges {
+        if range.from <= character && character <= range.to { return true }
+    }
+    false
+}
+
+/// Returns all characters outside the ranges.
+fn others(ranges: [CharRange]) -> Vec<CharRange> {
+    let sorted = ranges.to_vec()
+    sorted.sort_by { a, b => a.from.cmp(b.from) }
+    let others: Vec<CharRange> = []
+    let from: u32 = 0
+    for range in sorted {
+        if from < range.from { others.push(CharRange { from: from, to: range.from - 1 }) }
+        from = std.num.max(from, range.to + 1)
+    }
+    others.push(CharRange { from: from, to: 0x10ffff })
+    others
+}
