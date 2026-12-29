@@ -1,5 +1,9 @@
 namespace raden
 
+/// How many empty lines can come before a request. Some old clients send one after a body. Without a
+/// limit, a client could keep a connection busy without a request.
+const MAX_EMPTY_LINES: u64 = 16
+
 /// Turns the bytes of an HTTP/1.1 connection into requests, without I/O.
 ///
 /// It accepts HTTP/1.0 too. It refuses every message that RFC 9112 calls ambiguous, because a proxy
@@ -20,6 +24,8 @@ pub struct RequestParser {
     priv authority: Option<Vec<u8>>
     /// The bytes of the header lines, trailer lines and chunk extensions of this message.
     priv header_bytes: u64
+    /// The number of empty lines before this message.
+    priv empty_lines: u64
     priv expects_continue: bool
 }
 
@@ -115,6 +121,7 @@ pub fn RequestParser.new(limits: Limits) -> RequestParser {
         is_old: false,
         authority: .None,
         header_bytes: 0,
+        empty_lines: 0,
         expects_continue: false,
     }
 }
@@ -154,6 +161,11 @@ pub fn RequestParser.is_idle(parser: RequestParser) -> bool {
     parser.state == .Closed || parser.state == .RequestLine && parser.start == parser.buffer.len()
 }
 
+/// Returns whether the headers of the next request are not complete yet.
+fn RequestParser.is_before_body(parser: RequestParser) -> bool {
+    parser.state == .RequestLine || parser.state == .Headers
+}
+
 /// Returns `true` once for a request whose client waits for the status 100 before it sends the
 /// body. Call it when `parse` returns `None`.
 pub fn RequestParser.take_continue(mut parser: RequestParser) -> bool {
@@ -165,8 +177,11 @@ fn RequestParser.advance(mut parser: RequestParser) -> Option<Message> fails { I
         match parser.state {
             .RequestLine => {
                 if parser.line(parser.limits.request_line, .RequestLineTooLong)? is .Some(line) {
-                    // Some old clients send an empty line after a body.
-                    if line.start < line.end {
+                    if line.start == line.end {
+                        parser.empty_lines += 1
+                        if parser.empty_lines > MAX_EMPTY_LINES { fail InvalidMessage.Syntax }
+                    } else {
+                        parser.empty_lines = 0
                         parser.read_request_line(line)?
                         parser.state = .Headers
                     }

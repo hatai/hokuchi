@@ -6,6 +6,8 @@ GET / HT	wait
 GET / HTTP/1.1\r\nHost: a\r\n	wait
 \r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=a - open | idle
 \r\n	idle
+\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=a - open | GET / host=a - open | idle
+\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	400
 \r	wait
 GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /2 HTTP/1.1\r\nHost: a\r\n\r\nGET	GET / host=a - open | GET /2 host=a - open | wait
 OPTIONS * HTTP/1.1\r\nHost: a\r\n\r\n	OPTIONS * host=a - open | idle
