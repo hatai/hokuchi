@@ -51,7 +51,7 @@ Coverage shows which code the tests run. A mutation test changes the code, such 
 - [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) fails when the tests in Rust cover less than 95% of the lines or of the regions. Doctests do not count. Blood has no coverage check yet.
 - [cargo-mutants](https://mutants.rs) for Rust and [Pathogen](https://github.com/drj613/pathogen) for Blood fail when the tests miss a single mutant. `scripts/pathogen.sh` builds Pathogen on the first run.
 
-A pull request runs the mutation tests only for the lines that it changes. Each push to `main` runs them for all the code, because a change can also leave a mutant uncaught in a line that it does not touch. If that run fails on `main`, fix it in a new pull request.
+A pull request runs the mutation tests only for the lines that it changes. Each push to `main` runs them for all the code, because a change can also leave a mutant uncaught in a line that it does not touch. If a check fails on `main`, CI opens the issue "CI fails on main", or comments on it if it is still open. Fix the failure in a new pull request, then close the issue.
 
 While you work, `mise run mutants:changed` runs only the mutation tests, for the lines that differ from `main`.
 
