@@ -51,6 +51,6 @@ Check the same flaw in the other edition, even if the change touches only one.
 
 ### How to report a finding
 
-Name the input, the path that it takes through the code, and what the attacker gains. Prove it with a test if you can, and add an input that both editions can read to `cases/`.
+Name the input, the path that it takes through the code, and what the attacker gains. The person who fixes the flaw adds a test that fails without the fix. If both editions can read the input, it goes in `cases/`.
 
 If the flaw is only in the pull request, report it there. If it is already on `main`, [report it privately](#report-a-vulnerability) and do not write about it in the pull request.
