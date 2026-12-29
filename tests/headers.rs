@@ -74,6 +74,16 @@ fn an_invalid_set_changes_nothing() {
 }
 
 #[test]
+fn a_failed_append_changes_nothing() {
+    let mut headers = Headers::new();
+    headers.append("a", "1").expect("a valid header");
+    let before = headers.clone();
+    assert_eq!(headers.append("b c", "2"), Err(InvalidHeader::Name));
+    assert_eq!(headers.append("b", "\n"), Err(InvalidHeader::Value));
+    assert!(headers == before);
+}
+
+#[test]
 fn debug_output_shows_each_header() {
     let mut headers = Headers::new();
     headers.append("A", "1").expect("a valid header");

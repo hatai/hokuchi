@@ -1,13 +1,15 @@
 [tools]
 arbitre = "latest"
 blood = "0.0.26"
+"cargo:cargo-mutants" = "latest"
 cargo-nextest = "latest"
 gh-actions-lock = "latest"
+"github:taiki-e/cargo-llvm-cov" = "latest"
 hk = "latest"
 mr-boxington = "latest"
 node = "24"
 pnpm = "11"
-rust = { version = "latest", components = "clippy,rustfmt", mr_boxington = true }
+rust = { version = "latest", components = "clippy,llvm-tools,rustfmt", mr_boxington = true }
 shellcheck = "latest"
 
 # The Git hooks (hk.pkl) and the CI workflows call these tasks.
@@ -59,13 +61,17 @@ run = [
 ]
 
 [tasks."test:rust"]
-description = "Run the Rust tests with nextest, then the doctests"
-run = ["cargo nextest run --locked", "cargo test --doc --locked"]
+description = "Run the Rust tests, require 95% coverage, then run the doctests and the mutation tests"
+run = [
+  "cargo llvm-cov nextest --workspace --locked --fail-under-lines 95 --fail-under-regions 95",
+  "cargo test --doc --workspace --locked",
+  "cargo mutants --workspace --test-tool nextest --output target -- --locked",
+]
 
 [tasks."test:blood"]
-description = "Run the Blood tests"
+description = "Run the Blood tests, then the mutation tests"
 dir = "blood"
-run = "blood test --engine native"
+run = ["blood test --engine native", "sh ../scripts/pathogen.sh --break 100"]
 
 [tasks.bench]
 description = "Compare the speed of the Rust and Blood editions"
