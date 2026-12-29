@@ -270,7 +270,8 @@ fn EventLoop.accept(mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll
     }
 }
 
-/// Takes all connections that wait at the listener. An error can concern only one of them.
+/// Takes all connections that wait at the listener. An error can concern only one of them. While the
+/// system has no descriptor left, the rest of them stay without an answer.
 fn EventLoop.accept_rest(mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let listener = std.os.from_raw(event_loop.listener)
     defer { let _ = std.os.into_raw(move listener) }
