@@ -50,11 +50,10 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 
 ## 開発に参加する
 
-[mise](https://mise.jdx.dev) と Clang 16 以降をインストールし、次のコマンドを実行します。
+[mise](https://mise.jdx.dev) をインストールし、次のコマンドを実行します。Blood には Clang 16 以降も必要です。`mise bootstrap` が Clang をインストールするのは Linux だけです。
 
 ```sh
-mise install      # ツールをインストールする
-mise run setup    # Git hooks をインストールする
+mise bootstrap    # ツールと Git hooks をインストールする。Linux では Clang も入れる
 mise run check    # CI と同じ検査をすべて実行する
 ```
 

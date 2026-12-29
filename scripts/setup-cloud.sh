@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 
 command -v mise >/dev/null || npm install --global @jdxcode/mise
 mise trust
-mise install
+# The bootstrap task installs all Git hooks. They stay off here, because CI runs the same checks.
+mise bootstrap --yes --skip task
 
 # A cloud container clones without origin/HEAD. The code-review and security-review skills compare with it.
 git fetch origin +refs/heads/main:refs/remotes/origin/main
@@ -13,7 +14,6 @@ git remote set-head origin main
 
 # claude is not signed in here, so roborev needs a token of its own to review commits.
 # CLAUDE_CODE_OAUTH_TOKEN could also change how the cloud session signs in, so the variable has another name.
-# The other Git hooks stay off, because CI runs the same checks.
 if [ -n "${ROBOREV_CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
   mkdir -p ~/.roborev
   cat >~/.roborev/claude <<'EOF'
