@@ -6,14 +6,22 @@ fn options_app(strict: bool, base_path: str) -> App fails { InvalidPattern } {
     admin.get("/", { move c => c.text("admin") })?
     admin.get("/users/", { move c => c.text("users") })?
 
+    // The outer app decides whether the `/` at the end of these paths counts.
+    let inner = App.with_options(AppOptions { strict: !strict })?
+    inner.get("/a", { move c => c.text("a") })?
+    inner.get("/b/", { move c => c.text("b") })?
+
     let app = App.with_options(AppOptions { strict: strict, base_path: "$base_path" })?
     app.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
-    app.get("/", { move c => c.text("home") })?
     app.get("/hello", { move c => c.text("hello") })?
     app.get("/slash/", { move c => c.text("slash") })?
     app.get("/tenant", { move c => c.text(c.param("tenant") ?? "") })?
     app.get("/posts/:id?", { move c => c.text("post ${c.param("id") ?? "-"}") })?
+    app.get("/files/*/", { move c => c.text("file") })?
+    app.get("/number/:id{[0-9]+}?", { move c => c.text("number ${c.param("id") ?? "-"}") })?
     app.route("/admin", admin)?
+    app.route("/inner", inner)?
+    app.get("/:page{[0-9]+}?", { move c => c.text("page ${c.param("page") ?? "-"}") })?
     app
 }
 

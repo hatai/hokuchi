@@ -16,6 +16,8 @@ pub struct Router<T> {
     /// A tree of the segments of all patterns. The first node is the root.
     priv nodes: Vec<RouteNode>
     priv routes: Vec<Route<T>>
+    /// Whether a `/` at the end of a path counts.
+    priv strict: bool
 }
 
 struct Route<T> {
@@ -105,7 +107,7 @@ pub enum InvalidPattern {
 
 /// Creates a router without routes.
 pub fn Router.new<T>() -> Router<T> {
-    Router { nodes: [new_node()], routes: [] }
+    Router { nodes: [new_node()], routes: [], strict: true }
 }
 
 /// Adds a route for one method, or for every method with `None`.
@@ -115,7 +117,9 @@ pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str
     let full = if pattern == "*" { "/*" } else { pattern }
     let segments = parse_pattern(full)?
     let has_tail = segments[segments.len() - 1] is .Any
-    let count = if has_tail { segments.len() - 1 } else { segments.len() }
+    // Without `strict`, the search never sees a `/` at the end of the path.
+    let ignores_slash = !router.strict && segments.len() > 1 && full.ends_with("/")
+    let count = if has_tail || ignores_slash { segments.len() - 1 } else { segments.len() }
 
     let route = router.routes.len()
     let params: Vec<RouteParam> = []
@@ -203,7 +207,9 @@ fn match_expressions(expressions: [RouteExpression], path: str) -> bool {
 /// Visits every route that matches one of the methods, in no particular order. It ignores the
 /// expressions of parameters.
 fn Router.visit_matches<T>(router: Router<T>, methods: [Method; 2], path: str, visit: u64 -> ()) {
-    router.search(0, methods, path, is_encoded(path, false), 0, visit)
+    let has_slash = !router.strict && path.len() > 1 && path.ends_with("/")
+    let end = if has_slash { path.len() - 1 } else { path.len() }
+    router.search(0, methods, path[0..end], is_encoded(path, false), 0, visit)
 }
 
 /// Visits every route below a node that matches the path from the byte `at`, in no particular order.
@@ -293,11 +299,11 @@ fn find_param(params: [RouteParam], path: str, name: str) -> Option<str> {
 fn param_at(path: str, index: u64) -> Option<str> {
     let start: u64 = 0
     for _ in 0..index {
-        start = std.bytes.find_byte(path, start, path.len(), '/') + 1
-        // The path `/` has an empty segment.
-        if start >= path.len() { return .None }
+        start = std.num.min(std.bytes.find_byte(path, start, path.len(), '/') + 1, path.len())
     }
     let end = std.bytes.find_byte(path, start, path.len(), '/')
+    // A path that ends with a `/` has an empty segment there.
+    if start == end { return .None }
     .Some(decode(path[start..end], false))
 }
 

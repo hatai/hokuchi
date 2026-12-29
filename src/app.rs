@@ -43,7 +43,7 @@ pub struct App {
     middleware: Router<Middleware>,
     not_found: HandlerFn,
     on_error: Option<ErrorFn>,
-    options: AppOptions,
+    base_path: String,
 }
 
 /// The settings of an [`App`].
@@ -104,13 +104,16 @@ impl App {
     /// Panics if the base path is invalid or ends with a `*`.
     pub fn with_options(options: AppOptions) -> Self {
         check(&options.base_path, join(&options.base_path, "/"));
-        Self {
+        let mut app = Self {
             router: Router::new(),
             middleware: Router::new(),
             not_found: boxed(async |c| c.text("404 Not Found")),
             on_error: None,
-            options,
-        }
+            base_path: options.base_path,
+        };
+        app.router.strict = options.strict;
+        app.middleware.strict = options.strict;
+        app
     }
 
     /// Adds a handler for one method, or for every method with `None`.
@@ -288,17 +291,9 @@ impl App {
 
     /// Puts the base path and the prefix of a mounted app in front of a pattern.
     fn full_pattern(&self, prefix: &str, pattern: &str) -> String {
-        let base = &self.options.base_path;
-        let joined = join(prefix, self.path(pattern)).and_then(|pattern| join(base, &pattern));
+        let base = &self.base_path;
+        let joined = join(prefix, pattern).and_then(|pattern| join(base, &pattern));
         check(&format!("{base}{prefix}{pattern}"), joined)
-    }
-
-    /// Returns the path that the routes see. Without `strict`, it has no `/` at the end.
-    fn path<'a>(&self, path: &'a str) -> &'a str {
-        if self.options.strict || path == "/" {
-            return path;
-        }
-        path.strip_suffix('/').unwrap_or(path)
     }
 
     /// Handles a request in memory, without a server.
@@ -322,8 +317,7 @@ impl App {
             Method::Head => [Method::Head, Method::Get],
             method => [method; 2],
         };
-        let path = self.path(request.path());
-        let found = self.router.find_route(methods, path);
+        let found = self.router.find_route(methods, request.path());
         let (handler, status) = match found.map(|index| self.router.route(index)) {
             Some(route) => {
                 let handler = Step {
@@ -344,7 +338,7 @@ impl App {
         };
 
         let mut middleware = Vec::new();
-        let indexes = self.middleware.find_routes(methods, path);
+        let indexes = self.middleware.find_routes(methods, request.path());
         for index in indexes.into_iter().rev() {
             let route = self.middleware.route(index);
             if found.is_none_or(|found| route.handler.routes_before <= found) {

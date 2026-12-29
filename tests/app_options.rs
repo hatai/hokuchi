@@ -12,12 +12,20 @@ fn example_app(strict: bool, base_path: &str) -> App {
         .get("/", async |c| c.text("admin"))
         .get("/users/", async |c| c.text("users"));
 
+    // The outer app decides whether the `/` at the end of these paths counts.
+    let mut inner = App::with_options(AppOptions {
+        strict: !strict,
+        ..AppOptions::default()
+    });
+    inner
+        .get("/a", async |c| c.text("a"))
+        .get("/b/", async |c| c.text("b"));
+
     let mut app = App::with_options(AppOptions {
         strict,
         base_path: base_path.to_owned(),
     });
     app.middleware("*", async |c, next| Ok(wrap("m", next.run(c).await)))
-        .get("/", async |c| c.text("home"))
         .get("/hello", async |c| c.text("hello"))
         .get("/slash/", async |c| c.text("slash"))
         .get("/tenant", async |c| {
@@ -26,7 +34,15 @@ fn example_app(strict: bool, base_path: &str) -> App {
         .get("/posts/:id?", async |c| {
             c.text(format!("post {}", c.param("id").unwrap_or("-".into())))
         })
-        .route("/admin", admin);
+        .get("/files/*/", async |c| c.text("file"))
+        .get("/number/:id{[0-9]+}?", async |c| {
+            c.text(format!("number {}", c.param("id").unwrap_or("-".into())))
+        })
+        .route("/admin", admin)
+        .route("/inner", inner)
+        .get("/:page{[0-9]+}?", async |c| {
+            c.text(format!("page {}", c.param("page").unwrap_or("-".into())))
+        });
     app
 }
 
