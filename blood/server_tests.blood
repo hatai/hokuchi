@@ -197,6 +197,16 @@ test "a server answers its clients until it stops" {
     }
 }
 
+test "the header date has the time of the clock" {
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        let seconds = std.sys.Clock.wall().ns / 1_000_000_000
+        assert http_now() == .Some(HttpDate.from_unix_seconds(seconds)?)
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert http_now() == .Some(HttpDate.from_unix_seconds(seconds + 1)?)
+    }
+}
+
 test "a used address is an error" {
     provide { std.sys.Host } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
