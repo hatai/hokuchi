@@ -109,7 +109,7 @@ description = "Run the Blood tests, then the mutation tests"
 run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
 [tasks."test:fuzz"]
-description = "Give random requests to both editions and compare the answers"
+description = "Give random requests and JSON texts to both editions and compare the answers"
 run = "sh scripts/fuzz-editions.sh"
 
 [tasks."mutants:changed"]
