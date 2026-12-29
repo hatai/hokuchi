@@ -40,6 +40,6 @@ pub(crate) fn is_encoded(text: &str, plus_is_space: bool) -> bool {
         .any(|byte| byte == b'%' || (plus_is_space && byte == b'+'))
 }
 
-fn hex(byte: u8) -> Option<u8> {
+pub(crate) fn hex(byte: u8) -> Option<u8> {
     char::from(byte).to_digit(16).map(|digit| digit as u8)
 }
