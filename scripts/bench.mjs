@@ -74,13 +74,15 @@ for (const [left, right] of pairs) {
   if (!base && leftNames.join() !== rightNames.join()) {
     throw new Error(`the editions have different benchmarks: ${leftNames} and ${rightNames}`);
   }
-  if (rightNames.length === 0) throw new Error(`no benchmark has ${filter} in its name`);
-  // A new benchmark has no result for the base.
-  const names = rightNames.filter((name) => leftNames.includes(name));
+  if (rightNames.length === 0) throw new Error(`no benchmark has ${filter ?? ""} in its name`);
 
   if (base) console.log(`\n${right[1]}, base ${base}`);
   console.log(`\n| Benchmark | ${left[0]} | ${right[0]} | Result |\n| --- | --- | --- | --- |`);
-  for (const name of names) {
+  for (const name of rightNames) {
+    if (!leftNames.includes(name)) {
+      console.log(`| ${name} | none | ${show(summarize(results.get(right)[name]))} | New |`);
+      continue;
+    }
     const [a, b] = [left, right].map((side) => summarize(results.get(side)[name]));
     const overlap = a.min <= b.max && b.min <= a.max;
     const ratio = Math.max(a.median, b.median) / Math.min(a.median, b.median);

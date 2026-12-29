@@ -102,7 +102,7 @@ fn host_error(host: &str) -> Result<&'static str, String> {
     };
     let message = match panic.downcast::<String>() {
         Ok(message) => *message,
-        Err(other) => format!("{:?}", other.downcast::<&str>()),
+        Err(other) => (*other.downcast::<&str>().expect("a text")).to_owned(),
     };
     let errors = [
         ("a host name must have only labels", "Host"),
