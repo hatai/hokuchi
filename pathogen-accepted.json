@@ -109,7 +109,7 @@
       "mutator": "IntegerLiteral",
       "before": "let text: Vec<u8> = Vec.with_capacity(29)",
       "after": "let text: Vec<u8> = Vec.with_capacity(30)",
-      "reason": "Only the capacity of the buffer changes, not the text",
+      "reason": "The text always has 29 bytes, so one byte more reserved changes no result and no allocation count.",
       "key": "856c7c8156b0d8d1310565abeb82327e"
     },
     {
