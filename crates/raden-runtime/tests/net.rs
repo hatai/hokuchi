@@ -278,7 +278,8 @@ fn a_timeout_of_zero_still_reads_all_the_data_that_is_there() -> io::Result<()> 
         let (stream, mut client) = connect().await?;
         client.write_all(&[1; 1000])?;
         let mut buffer = [0];
-        let mut count = 0;
+        // Data can take a moment to arrive even on one machine, for example in WSL. The first read waits for it.
+        let mut count = stream.read(&mut buffer).await?;
         while let Ok(result) = timeout(Duration::ZERO, stream.read(&mut buffer)).await {
             count += result?;
         }

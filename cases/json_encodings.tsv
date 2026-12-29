@@ -1,0 +1,17 @@
+ null 	null	null
+true	true	true
+false	false	false
+-0.10E+5	-0.10E+5	-0.10E+5
+0	0	0
+-0	-0	-0
+123456789012345678901234567890	123456789012345678901234567890	123456789012345678901234567890
+\x22\x22	\x22\x22	\x22\x22
+"\x5cu0000\x5cu0001\x5cu0002\x5cu0003\x5cu0004\x5cu0005\x5cu0006\x5cu0007\x5cu0008\x5cu0009\x5cu000a\x5cu000b\x5cu000c\x5cu000d\x5cu000e\x5cu000f\x5cu0010\x5cu0011\x5cu0012\x5cu0013\x5cu0014\x5cu0015\x5cu0016\x5cu0017\x5cu0018\x5cu0019\x5cu001a\x5cu001b\x5cu001c\x5cu001d\x5cu001e\x5cu001f"	"\x5cu0000\x5cu0001\x5cu0002\x5cu0003\x5cu0004\x5cu0005\x5cu0006\x5cu0007\x5cb\x5ct\x5cn\x5cu000b\x5cf\x5cr\x5cu000e\x5cu000f\x5cu0010\x5cu0011\x5cu0012\x5cu0013\x5cu0014\x5cu0015\x5cu0016\x5cu0017\x5cu0018\x5cu0019\x5cu001a\x5cu001b\x5cu001c\x5cu001d\x5cu001e\x5cu001f"	"\x5cu0000\x5cu0001\x5cu0002\x5cu0003\x5cu0004\x5cu0005\x5cu0006\x5cu0007\x5cb\x5ct\x5cn\x5cu000b\x5cf\x5cr\x5cu000e\x5cu000f\x5cu0010\x5cu0011\x5cu0012\x5cu0013\x5cu0014\x5cu0015\x5cu0016\x5cu0017\x5cu0018\x5cu0019\x5cu001a\x5cu001b\x5cu001c\x5cu001d\x5cu001e\x5cu001f"
+"\x5c"\x5c\x5c\x5c/\x5cu007f\x5cu00e9\x5cud83d\x5cude00\x5cu2028"	"\x5c"\x5c\x5c/\x7f\xc3\xa9\xf0\x9f\x98\x80\xe2\x80\xa8"	"\x5c"\x5c\x5c/\x7f\xc3\xa9\xf0\x9f\x98\x80\xe2\x80\xa8"
+[ ]	[]	[]
+{ }	{}	{}
+[1, 2]	[1,2]	[\n  1,\n  2\n]
+[[],[[]],{}]	[[],[[]],{}]	[\n  [],\n  [\n    []\n  ],\n  {}\n]
+{"a": 1, "a": {"b": [true, null]}}	{"a":1,"a":{"b":[true,null]}}	{\n  "a": 1,\n  "a": {\n    "b": [\n      true,\n      null\n    ]\n  }\n}
+{"[\x5c"{,:": "]}\x5c\x5c", "b": "\x5c\x5c\x5c""}	{"[\x5c"{,:":"]}\x5c\x5c","b":"\x5c\x5c\x5c""}	{\n  "[\x5c"{,:": "]}\x5c\x5c",\n  "b": "\x5c\x5c\x5c""\n}
+["a b  c"]	["a b  c"]	[\n  "a b  c"\n]

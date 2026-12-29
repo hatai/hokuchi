@@ -1,3 +1,11 @@
 allowBuilds:
   esbuild: true
   sharp: true
+# Patched versions of packages that the dependencies of blume still request at a vulnerable version.
+# Remove a line when "pnpm why" shows the patched version without it.
+overrides:
+  css-select@<7: ^7.0.0
+  css-what@<8.1.0: ^8.1.0
+  domutils@<4.1.0: ^4.1.0
+  postcss-selector-parser@<6.1.6: ^6.1.6
+  tar@<8.0.2: ^8.0.2

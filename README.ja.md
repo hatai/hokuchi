@@ -20,7 +20,7 @@ raden（螺鈿）は、Rust と [Blood](https://github.com/anomalyco/blood) の�
 | パスの下へのアプリのマウント | 動作する | 動作する |
 | HTTP/1.1 のパーサーとシリアライザー（通信なし） | 動作する | 動作する |
 | HTTP/1.1 サーバー（時間の制限なし） | 動作する | 動作する（1 コアのみ） |
-| JSON のパーサー | 動作する | `std.json` |
+| JSON の値の解析、出力、整形 | 動作する | `std.json` |
 
 v1.0 までの計画は[マイルストーン](https://github.com/hatai/raden/milestones)にあります。
 
