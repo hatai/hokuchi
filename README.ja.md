@@ -17,6 +17,8 @@ raden（螺鈿）は、Rust と [Blood](https://github.com/anomalyco/blood) の�
 | ルーターとミドルウェア | 未実装 | 未実装 |
 | 非同期ランタイムと HTTP サーバー | 未実装 | 未実装 |
 
+v1.0 までの計画は[マイルストーン](https://github.com/hatai/raden/milestones)にあります。
+
 ## 設計
 
 - **依存ゼロ。** Rust 版は Rust の標準ライブラリだけを、Blood 版は `std` だけを使います。どちらかに依存が増えると CI が失敗します。

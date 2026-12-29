@@ -12,6 +12,8 @@ Never delete the Blood code after step 3. It is a product of its own.
 
 After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it. The Skill tool refuses `retro` because only a person can invoke it. Turn the findings into a lint, a test, or a skill, so that the same mistake cannot happen again.
 
+The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milestones). To add a task, follow `.github/ISSUE_TEMPLATE/task.md`, give the issue a milestone and one label (`core`, `runtime`, `client`, or `release`), and set its dependencies as "blocked by" through the API too.
+
 ## Invariants
 
 - **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
