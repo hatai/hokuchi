@@ -207,9 +207,12 @@ fn match_expressions(expressions: [RouteExpression], path: str) -> bool {
 /// Visits every route that matches one of the methods, in no particular order. It ignores the
 /// expressions of parameters.
 fn Router.visit_matches<T>(router: Router<T>, methods: [Method; 2], path: str, visit: u64 -> ()) {
-    let has_slash = !router.strict && path.len() > 1 && path.ends_with("/")
-    let end = if has_slash { path.len() - 1 } else { path.len() }
-    router.search(0, methods, path[0..end], is_encoded(path, false), 0, visit)
+    if !router.strict && path.len() > 1 && path.ends_with("/") {
+        let short = path[0..path.len() - 1]
+        router.search(0, methods, short, is_encoded(short, false), 0, visit)
+        return
+    }
+    router.search(0, methods, path, is_encoded(path, false), 0, visit)
 }
 
 /// Visits every route below a node that matches the path from the byte `at`, in no particular order.
