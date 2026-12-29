@@ -33,7 +33,7 @@ pub use headers::{Headers, InvalidHeader};
 pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
 pub use json::{InvalidJson, Json, JsonNumber};
-pub use method::{Method, UnknownMethod};
+pub use method::{CustomMethod, InvalidMethod, Method};
 pub use middleware::Next;
 pub use request::{InvalidTarget, Request};
 pub use response::{InvalidStatus, Response, Status};

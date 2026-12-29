@@ -154,27 +154,48 @@ impl App {
         app
     }
 
-    /// Adds a handler for one method, or for every method with `None`.
+    /// Adds a handler for several methods and patterns.
+    ///
+    /// ```
+    /// use raden::{App, Method};
+    ///
+    /// let mut app = App::new();
+    /// app.on([Method::Put, Method::Patch], ["/users/:id"], async |c| c.text("Changed"));
+    /// app.on(["PURGE".parse()?], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
+    /// # Ok::<(), raden::InvalidMethod>(())
+    /// ```
     ///
     /// # Panics
     ///
-    /// Panics if the pattern is invalid. The other methods that add a handler do the same.
-    pub fn on<F, R>(
+    /// Panics if a pattern is invalid. The other methods that add a handler do the same.
+    pub fn on<'a, F, R>(
         &mut self,
-        method: impl Into<Option<Method>>,
-        pattern: &str,
+        methods: impl IntoIterator<Item = Method>,
+        patterns: impl IntoIterator<Item = &'a str>,
         handler: F,
     ) -> &mut Self
     where
         F: Fn(Context) -> R + Send + Sync + 'static,
         R: Future<Output = Result> + Send + 'static,
     {
-        let handler = Handler {
-            run: boxed(handler),
-            on_error: None,
-        };
-        let pattern = self.full_pattern("", pattern, None);
-        check(&pattern, self.router.add(method, &pattern, handler));
+        let methods: Vec<_> = methods.into_iter().map(Some).collect();
+        let patterns: Vec<_> = patterns.into_iter().collect();
+        self.add(&methods, &patterns, boxed(handler))
+    }
+
+    fn add(&mut self, methods: &[Option<Method>], patterns: &[&str], run: HandlerFn) -> &mut Self {
+        // Checks everything first, so that a panic adds no route.
+        let full = |pattern: &&str| self.full_pattern("", pattern, None);
+        let patterns: Vec<_> = patterns.iter().map(full).collect();
+        for pattern in &patterns {
+            for method in methods {
+                let handler = Handler {
+                    run: Arc::clone(&run),
+                    on_error: None,
+                };
+                check(pattern, self.router.add(*method, pattern, handler));
+            }
+        }
         self
     }
 
@@ -377,7 +398,7 @@ impl App {
     /// The first route that matches wins. A middleware runs for the routes after it.
     ///
     /// ```
-    /// use raden::App;
+    /// use raden::{App, Method};
     ///
     /// let mut app = App::new();
     /// app.middleware("*", async |c, next| Ok(next.run(c).await));
@@ -385,7 +406,7 @@ impl App {
     ///
     /// let mut lines = Vec::new();
     /// for route in app.routes() {
-    ///     let method = route.method.map_or("ALL", |method| method.as_str());
+    ///     let method = route.method.as_ref().map_or("ALL", Method::as_str);
     ///     let note = if route.is_middleware { " (middleware)" } else { "" };
     ///     lines.push(format!("{method} {}{note}", route.pattern));
     /// }
@@ -523,7 +544,7 @@ macro_rules! methods {
                     F: Fn(Context) -> R + Send + Sync + 'static,
                     R: Future<Output = Result> + Send + 'static,
                 {
-                    self.on($method, pattern, handler)
+                    self.add(&[$method], &[pattern], boxed(handler))
                 }
             )*
         }
@@ -531,12 +552,13 @@ macro_rules! methods {
 }
 
 methods! {
-    get Method::Get, "Adds a handler for `GET`.";
-    post Method::Post, "Adds a handler for `POST`.";
-    put Method::Put, "Adds a handler for `PUT`.";
-    delete Method::Delete, "Adds a handler for `DELETE`.";
-    options Method::Options, "Adds a handler for `OPTIONS`.";
-    patch Method::Patch, "Adds a handler for `PATCH`.";
+    get Some(Method::Get), "Adds a handler for `GET`.";
+    post Some(Method::Post), "Adds a handler for `POST`.";
+    put Some(Method::Put), "Adds a handler for `PUT`.";
+    delete Some(Method::Delete), "Adds a handler for `DELETE`.";
+    options Some(Method::Options), "Adds a handler for `OPTIONS`.";
+    patch Some(Method::Patch), "Adds a handler for `PATCH`.";
+    query Some(Method::Query), "Adds a handler for `QUERY`.";
     all None, "Adds a handler for every method.";
 }
 
