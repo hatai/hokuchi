@@ -13,4 +13,4 @@ git ls-files -z --cached --others --exclude-standard blood | xargs -0 tar -cf - 
 FUZZ_CASES=$dir/cases cargo test --locked --test http1 --test json -- --ignored write_random
 cd "$dir/blood"
 blood test --engine native -k 'shared http1 request cases'
-blood test --engine native -k 'shared json value cases'
+blood test --engine native -k 'shared json'
