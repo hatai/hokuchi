@@ -1,4 +1,4 @@
-use crate::{InvalidPattern, Request, router::is_param_name};
+use crate::{Headers, InvalidPattern, router::is_param_name};
 use std::borrow::Cow;
 
 /// A pattern for host names, such as `:tenant.example.com`.
@@ -30,8 +30,11 @@ impl Host {
         Ok(host)
     }
 
-    /// Returns whether the pattern matches a name from [`host_name`].
-    pub(crate) fn matches(&self, name: &str) -> bool {
+    /// Returns whether the pattern matches the host that the client sent.
+    pub(crate) fn matches(&self, headers: &Headers) -> bool {
+        let Some(name) = host_name(headers) else {
+            return false;
+        };
         if is_address(&self.pattern) {
             return self.pattern.eq_ignore_ascii_case(name);
         }
@@ -60,16 +63,11 @@ impl Host {
 }
 
 /// Returns the host name that the client sent, without the port and without the `.` at the end of a
-/// full name. It is `None` if the port is not a number. The client controls it.
-pub(crate) fn host_name(request: &Request) -> Option<&str> {
-    let value = str::from_utf8(request.headers.get("host")?).ok()?;
-    // The colons in an IPv6 address are inside brackets.
-    let end = value.rfind(']').map_or(0, |end| end + 1);
-    let port = value[end..].find(':').map_or(value.len(), |at| end + at);
-    let (name, port) = value.split_at(port);
-    if !port.bytes().skip(1).all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
+/// full name. The client controls it.
+pub(crate) fn host_name(headers: &Headers) -> Option<&str> {
+    let value = str::from_utf8(headers.get("host")?).ok()?;
+    let start = value.trim_end_matches(|character: char| character.is_ascii_digit());
+    let name = start.strip_suffix(':').unwrap_or(value);
     Some(name.strip_suffix('.').unwrap_or(name))
 }
 

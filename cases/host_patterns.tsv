@@ -29,3 +29,10 @@ a.[::1]	Host
 :a.:a	DuplicateParam
 :a.b.:a	DuplicateParam
 :id.test	DuplicateParam
+[a]	ok
+[0::f]	ok
+[::A:F]	ok
+[g::1]	Host
+[::-1]	Host
+[::_]	Host
+[::;]	Host

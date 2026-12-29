@@ -29,7 +29,9 @@ open	a.b.test	/	200	m(any)
 open	a.*.test	/	200	m(all)
 open	b.test	/	200	m(all)
 open	[::1]:3000	/	200	m(local)
-open	[::A]	/	200	m(local a)
+open	[::FFFF:1.2.3.4]:9090	/	200	m(mapped)
+open	[::ffff:1.2.3.4]	/	200	m(mapped)
+open	[::ffff:1.2.3.5]	/	200	m(all)
 open	[::2]	/	200	m(all)
 open	nested.test	/nested	200	m(nested)
 open	example.com	/nested	404	m(404 Not Found)
@@ -43,3 +45,7 @@ limited	a.red.example.com	/	400	400 Bad Request
 limited	evil.test	/	400	400 Bad Request
 limited	example.com:80@evil.test	/	400	400 Bad Request
 limited	[::2]	/	400	400 Bad Request
+open	admin.example.com:8.0	/	200	m(all)
+open	Zoe.example.com	/	200	m(shop zoe)
+open	10.0.0.1	/	200	m(all)
+open	80	/	200	m(all)

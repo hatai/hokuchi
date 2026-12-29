@@ -13,8 +13,6 @@ pub struct App {
     priv error_handler: Option<fn(move Error, move Context) -> Result<Response, Error>>
     priv base_path: str
     priv allowed_hosts: Vec<HostPattern>
-    /// Whether a route or a middleware has a host.
-    priv has_hosts: bool
 }
 
 /// The settings of an `App`, such as `AppOptions { base_path: "/api" }`.
@@ -68,7 +66,6 @@ pub fn App.new() -> App {
         error_handler: .None,
         base_path: "",
         allowed_hosts: [],
-        has_hosts: false,
     }
 }
 
@@ -171,14 +168,15 @@ pub fn App.route(mut app: App, prefix: str, move other: App) fails { InvalidPatt
 /// other app has routes for a host name itself. An error changes nothing.
 pub fn App.host(mut app: App, name: str, move other: App) fails { InvalidPattern } {
     let host = HostPattern.parse(name)?
-    if other.has_hosts { fail InvalidPattern.NestedHost }
+    for route in other.routes() {
+        if route.host.is_some() { fail InvalidPattern.NestedHost }
+    }
     app.mount("", .Some(host), move other)?
 }
 
 fn App.mount(mut app: App, prefix: str, host: Option<HostPattern>, move other: App) fails { InvalidPattern } {
     for route in other.router.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
     for route in other.middlewares.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
-    if other.has_hosts || host.is_some() { app.has_hosts = true }
 
     let routes_before = app.router.routes.len()
     for route in other.router.routes {
@@ -268,13 +266,12 @@ pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response,
 pub fn App.request(app: App, move request: Request) -> Response {
     let method = request.method
     let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
-    let host: Option<str> = if app.has_hosts || !app.allowed_hosts.is_empty() { request.host_name() } else { .None }
-    if !app.allowed_hosts.is_empty() && !app.allows_host(host) {
+    if !app.allows_host(request) {
         let refused = Response.text("400 Bad Request").with_status(Status.BAD_REQUEST)
         if method == .Head { refused.remove_body() }
         return refused
     }
-    let found = app.router.find_route(methods, request.path(), host)
+    let found = app.router.find_route(methods, request.path(), .Some(request))
     let handler = HandlerStep { run: app.fallback, params: [], on_error: add_outer([], app.error_handler), status: .Some(Status.NOT_FOUND) }
     if found is .Some(index) {
         let route = app.router.routes[index]
@@ -286,7 +283,7 @@ pub fn App.request(app: App, move request: Request) -> Response {
         }
     }
     let middleware: Vec<MiddlewareStep> = []
-    let indexes = app.middlewares.find_routes(methods, request.path(), host)
+    let indexes = app.middlewares.find_routes(methods, request.path(), .Some(request))
     for i in 0..indexes.len() {
         let route = app.middlewares.routes[indexes[indexes.len() - 1 - i]]
         if route.handler.routes_before <= (found ?? app.router.routes.len()) {
@@ -307,12 +304,11 @@ pub fn App.request(app: App, move request: Request) -> Response {
     response
 }
 
-fn App.allows_host(app: App, host: Option<str>) -> bool {
-    let .Some(name) = host else { return false }
-    for allowed in app.allowed_hosts {
-        if allowed.matches(name) { return true }
+fn App.allows_host(app: App, request: Request) -> bool {
+    for host in app.allowed_hosts {
+        if host.matches(request) { return true }
     }
-    false
+    app.allowed_hosts.is_empty()
 }
 
 /// Keeps the length that a handler set, because it can know the length without the body.

@@ -37,11 +37,11 @@ fn HostPattern.parse(pattern: str) -> HostPattern fails { InvalidPattern } {
     HostPattern { pattern: "$pattern", labels: labels }
 }
 
-/// Returns whether the pattern matches a name from `Request.host_name`.
-fn HostPattern.matches(host: HostPattern, name: str) -> bool {
-    if name.starts_with("[") {
-        return if host.labels[0] is .Text(address) { address == name } else { false }
-    }
+/// Returns whether the pattern matches the host that the client sent.
+fn HostPattern.matches(host: HostPattern, request: Request) -> bool {
+    let .Some(name) = request.host_name() else { return false }
+    // An IPv6 address can have a `.`, but it is one label.
+    if name.starts_with("[") { return host.labels[0] is .Text(address) && name == address }
     let labels = name.split(".")
     if labels.len() != host.labels.len() { return false }
     for i in 0..labels.len() {
@@ -55,17 +55,13 @@ fn HostPattern.matches(host: HostPattern, name: str) -> bool {
 }
 
 /// Returns the host name that the client sent in small letters, without the port and without the `.`
-/// at the end of a full name. It is `None` if the port is not a number. The client controls it.
+/// at the end of a full name. The client controls it.
 fn Request.host_name(request: Request) -> Option<str> {
     let .Some(value) = request.headers.get("host") else { return .None }
     let .Ok(host) = (try std.text.from_utf8_slice(value)) else { return .None }
-    // The colons in an IPv6 address are inside brackets.
-    let start = if host.starts_with("[") { std.bytes.find_byte(host, 0, host.len(), ']') } else { 0 }
-    let end = std.bytes.find_byte(host, start, host.len(), ':')
-    for i in end + 1..host.len() {
-        if host.byte(i) < '0' || host.byte(i) > '9' { return .None }
-    }
-    let name = host[0..end]
+    let end = host.len()
+    while end > 0 && host.byte(end - 1) >= '0' && host.byte(end - 1) <= '9' { end -= 1 }
+    let name = host[0..end].strip_suffix(":") ?? host
     .Some(lower_case(name.strip_suffix(".") ?? name))
 }
 

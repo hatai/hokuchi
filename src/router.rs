@@ -1,5 +1,5 @@
 use crate::{
-    Method,
+    Headers, Method,
     expression::Expression,
     host::{Host, label_at},
     percent::decode,
@@ -214,7 +214,7 @@ impl<T> Router<T> {
         &self,
         methods: [Method; 2],
         path: &str,
-        host: Option<&str>,
+        headers: Option<&Headers>,
     ) -> Option<usize> {
         let mut best = self.routes.len();
         let mut visit = |route| best = best.min(route);
@@ -222,16 +222,21 @@ impl<T> Router<T> {
         if best == self.routes.len() {
             return None;
         }
-        if self.accepts(best, path, host) {
+        if self.accepts(best, path, headers) {
             return Some(best);
         }
-        self.find_accepted(methods, path, host)
+        self.find_accepted(methods, path, headers)
     }
 
     /// Finds the first route again, because the expressions or the host of the best one do not match.
     #[cold]
-    fn find_accepted(&self, methods: [Method; 2], path: &str, host: Option<&str>) -> Option<usize> {
-        self.find_routes(methods, path, host).first().copied()
+    fn find_accepted(
+        &self,
+        methods: [Method; 2],
+        path: &str,
+        headers: Option<&Headers>,
+    ) -> Option<usize> {
+        self.find_routes(methods, path, headers).first().copied()
     }
 
     /// Returns the indexes of all routes that match one of the methods, in order.
@@ -239,7 +244,7 @@ impl<T> Router<T> {
         &self,
         methods: [Method; 2],
         path: &str,
-        host: Option<&str>,
+        headers: Option<&Headers>,
     ) -> Vec<usize> {
         let mut found = Vec::new();
         // An app without middleware skips the search.
@@ -248,7 +253,7 @@ impl<T> Router<T> {
         }
         let mut visit = |route| found.push(route);
         self.visit_matches(methods, path, &mut visit);
-        found.retain(|route| self.accepts(*route, path, host));
+        found.retain(|route| self.accepts(*route, path, headers));
         found.sort_unstable();
         found
     }
@@ -272,10 +277,10 @@ impl<T> Router<T> {
     }
 
     /// Checks the host and the expressions of a route whose segments match the path.
-    fn accepts(&self, route: usize, path: &str, host: Option<&str>) -> bool {
+    fn accepts(&self, route: usize, path: &str, headers: Option<&Headers>) -> bool {
         let route = &self.routes[route];
         if let Some(pattern) = &route.host
-            && !host.is_some_and(|name| pattern.matches(name))
+            && !headers.is_some_and(|headers| pattern.matches(headers))
         {
             return false;
         }

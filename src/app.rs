@@ -1,6 +1,6 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
-    host::{Host, host_name},
+    host::Host,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
     router::{Route, Segment, parse_pattern},
 };
@@ -46,8 +46,6 @@ pub struct App {
     on_error: Option<ErrorFn>,
     base_path: String,
     allowed_hosts: Vec<Host>,
-    /// Whether a route or a middleware has a host.
-    has_hosts: bool,
 }
 
 /// The settings of an [`App`].
@@ -148,7 +146,6 @@ impl App {
             on_error: None,
             base_path: options.base_path,
             allowed_hosts,
-            has_hosts: false,
         };
         app.router.strict = options.strict;
         app.middleware.strict = options.strict;
@@ -335,7 +332,7 @@ impl App {
     /// the other app has routes for a host name itself.
     pub fn host(&mut self, name: &str, app: App) -> &mut Self {
         let host = check(name, Host::new(name));
-        if app.has_hosts {
+        if app.routes().iter().any(|route| route.host.is_some()) {
             check(name, Err(InvalidPattern::NestedHost))
         }
         self.mount("", Some(host), app)
@@ -357,7 +354,6 @@ impl App {
             route.handler.routes_before += self.router.len();
         }
 
-        self.has_hosts |= app.has_hosts || host.is_some();
         for route in routes {
             let Route { method, host, .. } = route;
             let added = self
@@ -447,9 +443,8 @@ impl App {
     }
 
     fn allows_host(&self, request: &Request) -> bool {
-        let is_allowed =
-            |name: &str| (self.allowed_hosts.iter()).any(|allowed| allowed.matches(name));
-        self.allowed_hosts.is_empty() || host_name(request).is_some_and(is_allowed)
+        let mut hosts = self.allowed_hosts.iter();
+        self.allowed_hosts.is_empty() || hosts.any(|host| host.matches(&request.headers))
     }
 
     /// Finds the middleware and the handler for a request.
@@ -458,12 +453,9 @@ impl App {
             Method::Head => [Method::Head, Method::Get],
             method => [method; 2],
         };
-        let host = if self.has_hosts {
-            host_name(&request)
-        } else {
-            None
-        };
-        let found = self.router.find_route(methods, request.path(), host);
+        let found = self
+            .router
+            .find_route(methods, request.path(), Some(&request.headers));
         let (handler, status) = match found.map(|index| self.router.route(index)) {
             Some(route) => {
                 let handler = Step {
@@ -484,7 +476,9 @@ impl App {
         };
 
         let mut middleware = Vec::new();
-        let indexes = self.middleware.find_routes(methods, request.path(), host);
+        let indexes = self
+            .middleware
+            .find_routes(methods, request.path(), Some(&request.headers));
         for index in indexes.into_iter().rev() {
             let route = self.middleware.route(index);
             if found.is_none_or(|found| route.handler.routes_before <= found) {

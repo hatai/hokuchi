@@ -15,8 +15,8 @@ fn hosts_app(allowed_hosts: [str]) -> App fails { InvalidPattern } {
     any.get("/", { move c => c.text("any") })?
     let local = App.new()
     local.get("/", { move c => c.text("local") })?
-    let local_a = App.new()
-    local_a.get("/", { move c => c.text("local a") })?
+    let mapped = App.new()
+    mapped.get("/", { move c => c.text("mapped") })?
     let inner = App.new()
     inner.get("/", { move c => c.text("nested") })?
     let nested = App.new()
@@ -28,7 +28,7 @@ fn hosts_app(allowed_hosts: [str]) -> App fails { InvalidPattern } {
     app.host(":tenant.example.com", shop)?
     app.host("*.*.test", any)?
     app.host("[::1]", local)?
-    app.host("[::a]", local_a)?
+    app.host("[::ffff:1.2.3.4]", mapped)?
     app.route("/nested", nested)?
     app.get("/", { move c => c.text("all") })?
     app.get("/items/:id", { move c => c.text("item ${c.param("id") ?? ""}") })?
@@ -80,7 +80,9 @@ test "shared host pattern cases" {
 
 test "an invalid host changes nothing" {
     let inner = App.new()
-    inner.host("b.test", App.new())?
+    let nested = App.new()
+    nested.get("/", { move c => c.text("") })?
+    inner.host("b.test", nested)?
     let app = App.new()
     assert (try app.host("a.test", inner)) == .Err(InvalidPattern.NestedHost)
 
@@ -104,9 +106,12 @@ test "the list of routes has the hosts" {
     other.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
     other.get("/", { move c => c.text("") })?
     let app = App.new()
+    let local = App.new()
+    local.get("/", { move c => c.text("") })?
     app.host(":a.test", other)?
+    app.host("[::A]", local)?
     app.get("/", { move c => c.text("") })?
     let hosts: Vec<str> = []
     for route in app.routes() { hosts.push("${route.host ?? "-"}") }
-    assert hosts == [":a.test", ":a.test", "-"]
+    assert hosts == [":a.test", ":a.test", "[::A]", "-"]
 }

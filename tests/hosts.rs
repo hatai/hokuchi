@@ -31,8 +31,8 @@ fn example_app(allowed_hosts: &[&str]) -> App {
     any.get("/", async |c| c.text("any"));
     let mut local = App::new();
     local.get("/", async |c| c.text("local"));
-    let mut local_a = App::new();
-    local_a.get("/", async |c| c.text("local a"));
+    let mut mapped = App::new();
+    mapped.get("/", async |c| c.text("mapped"));
     let mut inner = App::new();
     inner.get("/", async |c| c.text("nested"));
     let mut nested = App::new();
@@ -47,7 +47,7 @@ fn example_app(allowed_hosts: &[&str]) -> App {
         .host(":tenant.example.com", shop)
         .host("*.*.test", any)
         .host("[::1]", local)
-        .host("[::a]", local_a)
+        .host("[::ffff:1.2.3.4]", mapped)
         .route("/nested", nested)
         .get("/", async |c| c.text("all"))
         .get("/items/:id", async |c| {
@@ -107,7 +107,9 @@ fn shared_host_pattern_cases() {
 )]
 fn a_nested_host_panics() {
     let mut inner = App::new();
-    inner.host("b.test", App::new());
+    let mut other = App::new();
+    other.get("/", async |c| c.text(""));
+    inner.host("b.test", other);
     App::new().host("a.test", inner);
 }
 
@@ -141,7 +143,14 @@ fn the_list_of_routes_has_the_hosts() {
         .middleware("*", async |c, next| Ok(next.run(c).await))
         .get("/", async |c| c.text(""));
     let mut app = App::new();
-    app.host(":a.test", other).get("/", async |c| c.text(""));
+    let mut local = App::new();
+    local.get("/", async |c| c.text(""));
+    app.host(":a.test", other)
+        .host("[::A]", local)
+        .get("/", async |c| c.text(""));
     let hosts: Vec<_> = app.routes().iter().map(|route| route.host).collect();
-    assert_eq!(hosts, [Some(":a.test"), Some(":a.test"), None]);
+    assert_eq!(
+        hosts,
+        [Some(":a.test"), Some(":a.test"), Some("[::A]"), None]
+    );
 }

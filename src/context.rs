@@ -40,7 +40,7 @@ impl Context {
     ///
     /// It also returns the parameters of a host name, in small letters. See [`App::host`](crate::App::host).
     pub fn param(&self, name: &str) -> Option<Cow<'_, str>> {
-        let host = || host_name(&self.request);
+        let host = || host_name(&self.request.headers);
         find_param(self.params.as_deref()?, self.request.path(), host, name)
     }
 
