@@ -203,6 +203,7 @@ async fn accept_all(
         .await;
     }
     // The clients that are already there still get their answers. An error can concern only one of them.
+    // While the system has no descriptor left, the rest of them get none.
     (0..BACKLOG)
         .map(|_| listener.try_accept_std())
         .take_while(|result| {
