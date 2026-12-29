@@ -35,11 +35,13 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 - `test:rust` and `test:blood` also run mutation tests, and `test:rust` needs 95% coverage. Add a test for each surviving mutant. If no test can catch it, accept it as CONTRIBUTING.md describes.
 - A pull request mutates only the lines it changes, and a push to `main` mutates everything. `mise run mutants:changed` does the first locally.
 - After you change a `uses:` line, run `gh-actions-lock`. Never edit `.github/workflows/actions.lock` by hand.
+- The `post-commit` hook starts a review by Claude Haiku with roborev. Run `mise exec -- roborev job wait` to read it, and fix the findings that are right.
+- In a cloud container, `scripts/setup-cloud.sh` installs that hook only if `ROBOREV_CLAUDE_CODE_OAUTH_TOKEN` is set. If `.git/hooks/post-commit` does not exist there, start a subagent with the model `haiku` after each commit. Tell it to read `REVIEW.md`, to review the commit by its hash, and to change nothing. Fix the findings that are right before you push.
 
 Blood is pre-alpha and changes often. Read `.agents/skills/blood/SKILL.md` before you write Blood.
 
 ## Documents
 
-- English is the source. Update the Japanese version in the same change: `X.md` and `X.ja.md` at the root, `docs/content/` and `docs/content/ja/` for the site.
+- English is the source. Update the Japanese version in the same change: `X.md` and `X.ja.md` at the root, `docs/content/` and `docs/content/ja/` for the site. `AGENTS.md` and `REVIEW.md` are for agents and have no Japanese version.
 - Commit messages follow Conventional Commits. The subject can be in Japanese.
 - `.agents/skills/` and `.claude/skills/` hold third-party skills. Do not edit them.
