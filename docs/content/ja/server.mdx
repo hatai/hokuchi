@@ -62,6 +62,53 @@ pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
 
 応答を送る時間は、続きを送るたびに計り直します。そのため、大きな応答をゆっくり受け取るクライアントは、長く接続を保つことがあります。ただし、システムは送信バッファーの 3 分の 1 が空くまで進み具合を知らせないため、毎秒数キロバイトしか受け取らないクライアントの接続は切れることがあります。これらの時間はまだ変更できません。ハンドラーには時間の制限がありません。
 
+## サーバーを止める
+
+`ServerHandle` を使うと、別のスレッドからサーバーを止められます。たとえば、テストの最後に使います。
+
+Rust の場合:
+
+```rust
+use raden::{App, Server};
+use std::thread;
+
+let server = Server::bind(App::new(), "127.0.0.1:0")?;
+let handle = server.handle();
+let running = thread::spawn(|| server.run());
+handle.stop();
+running.join().expect("no panic")?;
+```
+
+Blood では、`Server.run` を元のタスクで動かし、別のタスクから `stop` を呼びます。使い終わったハンドルは `release` で返します。
+
+```blood
+namespace stop
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let server = raden.Server.bind(raden.App.new(), std.sys.SocketAddr.localhost(0))?
+        let handle = server.handle()
+        defer raden.ServerHandle.release(move handle)
+        scope {
+            let stopping = fork { handle.stop() }
+            let result = try raden.Server.run(move server)
+            std.tasks.Task.join_ok(move stopping)
+            result?
+        }
+    }
+}
+```
+
+`stop` の後、サーバーは次のように動作します。
+
+1. 新しい接続の受け付けを止め、リクエストのない接続を終了します。
+2. その時点で受信中または応答中のリクエストには最後まで応答し、その応答の後で接続を終了します。クライアントがその後ろに続けて送ったリクエストには応答しません。
+3. 接続がすべてなくなると `run` が戻ります。30 秒たつと、残っている接続を閉じます。
+
+スレッドが `stop` に気付くのは、そのスレッドでハンドラーが計算していないときだけです。そのため、`await` せずに計算を続けるハンドラーと Blood 版のハンドラーは、これらの動作をすべて遅らせます。
+
+SIGTERM などのシグナルによる停止には、まだ対応していません。
+
 ## スレッド
 
 2 つの版では、プロセッサーの使い方が異なります。
