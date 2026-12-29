@@ -24,6 +24,7 @@ fn example_app(strict: bool, base_path: &str) -> App {
     let mut app = App::with_options(AppOptions {
         strict,
         base_path: base_path.to_owned(),
+        ..AppOptions::default()
     });
     app.middleware("*", async |c, next| Ok(wrap("m", next.run(c).await)))
         .post("/", async |c| c.text("home"))
@@ -71,6 +72,7 @@ fn the_default_options_change_nothing() {
     let options = AppOptions::default();
     assert!(options.strict);
     assert_eq!(options.base_path, "");
+    assert!(options.allowed_hosts.is_empty());
 }
 
 #[test]
@@ -78,6 +80,7 @@ fn a_handler_sees_the_whole_path() {
     let mut app = App::with_options(AppOptions {
         strict: false,
         base_path: "/api".to_owned(),
+        ..AppOptions::default()
     });
     app.get("/hello", async |c| c.text(c.request().path().to_owned()));
     let request = Request::new(Method::Get, "/api/hello/").expect("a valid path");
