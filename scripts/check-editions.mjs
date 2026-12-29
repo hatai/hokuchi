@@ -20,7 +20,14 @@ const comparisons = [
 
 // Types of std that Blood uses instead of a type of its own. The shared cases check that they behave
 // like the ones in Rust.
-const inBloodStd = { InvalidJson: "std.json.Bad", Json: "std.json.Value", JsonNumber: "std.json.Number" };
+const inBloodStd = {
+  FromJson: "std.Json",
+  InvalidJson: "std.json.Bad",
+  Json: "std.json.Value",
+  JsonNumber: "std.json.Number",
+  JsonReader: "std.json.Pull",
+  ToJson: "std.Json",
+};
 for (const [name, type] of Object.entries(inBloodStd)) {
   if (comparisons[0][2].has(name)) throw new Error(`Blood has ${name}, so remove ${type} from this script`);
   comparisons[0][2].add(name);

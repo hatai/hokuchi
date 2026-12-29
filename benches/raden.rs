@@ -22,6 +22,44 @@ const BROWSER_REQUEST: &[u8] = b"GET /search?q=blood HTTP/1.1\r\nHost: example.c
 
 const JSON_BODY: &str = r#"{"id": 48213, "title": "Mother of pearl", "draft": false, "score": 4.75, "author": {"id": 77, "name": "Hanako", "email": "hanako@example.com"}, "tags": ["craft", "lacquer", "inlay"], "summary": "How a thin layer of shell gets its colors.\nThe answer is \"interference\".", "comments": [{"id": 1, "text": "Beautiful, and well explained.", "likes": 12}, {"id": 2, "text": "螺鈿 is my favorite.", "likes": 3}], "next": null}"#;
 
+struct Article {
+    id: u64,
+    title: String,
+    draft: bool,
+    score: f64,
+    author: Author,
+    tags: Vec<String>,
+    summary: String,
+    comments: Vec<Comment>,
+    next: Option<u64>,
+}
+
+struct Author {
+    id: u64,
+    name: String,
+    email: String,
+}
+
+struct Comment {
+    id: u64,
+    text: String,
+    likes: u32,
+}
+
+raden::json_object!(Article {
+    id,
+    title,
+    draft,
+    score,
+    author,
+    tags,
+    summary,
+    comments,
+    next
+});
+raden::json_object!(Author { id, name, email });
+raden::json_object!(Comment { id, text, likes });
+
 fn main() {
     bench("method_parse", |iterations| {
         let names = ["GET", "POST", "DELETE", "BREW"];
@@ -73,6 +111,27 @@ fn main() {
         let mut total = 0u64;
         for _ in 0..iterations {
             total = total.wrapping_add(black_box(&value).to_string().len() as u64);
+        }
+        total
+    });
+
+    // Reads the same body into structs.
+    bench("json_read_struct", |iterations| {
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(article) = raden::from_json::<Article>(black_box(JSON_BODY)) {
+                total = total.wrapping_add(black_box(&article).comments.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Writes the same structs.
+    bench("json_write_struct", |iterations| {
+        let article: Article = raden::from_json(JSON_BODY).expect("valid JSON");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(raden::to_json(black_box(&article)).len() as u64);
         }
         total
     });

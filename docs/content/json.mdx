@@ -1,0 +1,86 @@
+---
+title: JSON
+description: Read and write JSON as values or as your own types.
+---
+
+raden reads and writes JSON in both editions. The Blood edition uses `std.json`, and the Rust edition has its own code, because the Rust standard library has no JSON. Both accept and refuse the same texts.
+
+## Your own types
+
+In Rust, list the fields of a struct with `json_object!`. In Blood, derive `std.Json`.
+
+```rust
+use raden::{from_json, json_object, to_json};
+
+struct User {
+    id: u32,
+    full_name: String,
+    email: Option<String>,
+}
+
+json_object!(User { id, full_name => "fullName", email });
+
+let user: User = from_json(r#"{"id": 7, "fullName": "Mio"}"#)?;
+assert_eq!(to_json(&user), r#"{"id":7,"fullName":"Mio","email":null}"#);
+```
+
+```blood
+namespace users
+
+@derive(std.Json)
+struct User {
+    id: u32
+    @std.Json(rename: "fullName")
+    full_name: str
+    email: Option<str>
+}
+
+pub fn main() fails { std.json.Bad } {
+    let user = std.json.decode<User>("{\"id\": 7, \"fullName\": \"Mio\"}")?
+    assert std.json.encode(user) == "{\"id\":7,\"fullName\":\"Mio\",\"email\":null}"
+}
+```
+
+- A missing `Option` is `None`. Any other missing field is an error.
+- A name that the struct does not have is skipped.
+- A field that occurs twice is an error.
+- An integer type refuses numbers with a fraction or an exponent, and numbers that do not fit.
+
+An error has the name of the innermost wrong field and the offset in bytes: `` invalid JSON: field `id`: expected an integer at byte 6 ``. If there are blanks before the error, the Blood edition can give the offset of the first blank instead.
+
+For an enum in Rust, implement `ToJson` and `FromJson` by hand. Their documentation has an example.
+
+## Any value
+
+`Json` holds any JSON value in Rust. In Blood, that type is `std.json.Value`.
+
+```rust
+use raden::Json;
+
+let order = Json::parse(r#"{"id": 7, "items": ["pearl"]}"#)?;
+assert_eq!(order.get("id").and_then(Json::as_u64), Some(7));
+
+println!("{order}");   // on one line
+println!("{order:#}"); // with line breaks and indentation
+```
+
+## Rules
+
+Both editions follow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259). The RFC leaves some cases open, and raden decides them like this:
+
+| Case | Result |
+| --- | --- |
+| A name occurs twice in an object | A `Json` value keeps both, and `get` returns the last one |
+| A number is too large or too precise for a type | A `Json` value keeps all digits |
+| An escaped surrogate has no other half | It becomes U+FFFD |
+| The text is not UTF-8 | Error |
+| Arrays and objects nest more than 128 levels deep | Error |
+| A float to write is NaN or infinite | It becomes `null` |
+
+## Why Rust has no derive
+
+A derive macro in Rust needs a crate of its own with `proc-macro = true`. Every user of raden would have to compile that crate, and it would have to parse Rust code without the usual crates `syn` and `quote`, because raden has no dependencies.
+
+`json_object!` is an ordinary macro inside raden, so it needs neither. You write the names of the fields twice, but the compiler reports a field that is missing from the list. Blood has a derive in `std`, so the Blood edition uses that.
+
+Traits that build a `Json` value first would be simpler to implement by hand. raden reads the text directly into the struct instead, because that needs fewer allocations.
