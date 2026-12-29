@@ -43,6 +43,38 @@ pub struct App {
     middleware: Router<Middleware>,
     not_found: HandlerFn,
     on_error: Option<ErrorFn>,
+    base_path: String,
+}
+
+/// The settings of an [`App`].
+///
+/// ```
+/// use raden::{App, AppOptions};
+///
+/// let mut app = App::with_options(AppOptions {
+///     strict: false,
+///     base_path: "/api".into(),
+/// });
+/// // Answers `/api/users` and `/api/users/`.
+/// app.get("/users", async |c| c.text("All users"));
+/// ```
+#[derive(Clone, Debug)]
+pub struct AppOptions {
+    /// Whether `/hello` and `/hello/` are different paths, both in patterns and in requests. The
+    /// default is `true`. An app that is mounted in another one follows the other one.
+    pub strict: bool,
+    /// The path in front of all patterns of the app, such as `/api`. It can have parameters. The
+    /// default is empty.
+    pub base_path: String,
+}
+
+impl Default for AppOptions {
+    fn default() -> Self {
+        Self {
+            strict: true,
+            base_path: String::new(),
+        }
+    }
 }
 
 struct Handler {
@@ -62,12 +94,26 @@ struct Middleware {
 impl App {
     /// Creates an app without routes.
     pub fn new() -> Self {
-        Self {
+        Self::with_options(AppOptions::default())
+    }
+
+    /// Creates an app without routes, with other settings than the default ones.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the base path is invalid or ends with a `*`.
+    pub fn with_options(options: AppOptions) -> Self {
+        check(&options.base_path, join(&options.base_path, "/"));
+        let mut app = Self {
             router: Router::new(),
             middleware: Router::new(),
             not_found: boxed(async |c| c.text("404 Not Found")),
             on_error: None,
-        }
+            base_path: options.base_path,
+        };
+        app.router.strict = options.strict;
+        app.middleware.strict = options.strict;
+        app
     }
 
     /// Adds a handler for one method, or for every method with `None`.
@@ -89,7 +135,8 @@ impl App {
             run: boxed(handler),
             on_error: None,
         };
-        check(pattern, self.router.add(method, pattern, handler));
+        let pattern = self.full_pattern("", pattern);
+        check(&pattern, self.router.add(method, &pattern, handler));
         self
     }
 
@@ -149,7 +196,8 @@ impl App {
             on_error: None,
             routes_before: self.router.len(),
         };
-        check(pattern, self.middleware.add(None, pattern, middleware));
+        let pattern = self.full_pattern("", pattern);
+        check(&pattern, self.middleware.add(None, &pattern, middleware));
         self
     }
 
@@ -217,17 +265,15 @@ impl App {
     /// parameter in it.
     pub fn route(&mut self, prefix: &str, app: App) -> &mut Self {
         // Checks everything first, so that a panic leaves no route without its middleware.
-        let join = |pattern: &str| join(prefix, pattern);
-        check(prefix, join("/").map(drop));
-        let joined = |pattern: &str| check(&format!("{prefix}{pattern}"), join(pattern));
+        check(prefix, join(prefix, "/"));
         let mut routes = app.router.into_routes();
         for route in &mut routes {
-            route.pattern = joined(&route.pattern);
+            route.pattern = self.full_pattern(prefix, &route.pattern);
             add_outer(&mut route.handler.on_error, &app.on_error);
         }
         let mut middleware = app.middleware.into_routes();
         for route in &mut middleware {
-            route.pattern = joined(&route.pattern);
+            route.pattern = self.full_pattern(prefix, &route.pattern);
             add_outer(&mut route.handler.on_error, &app.on_error);
             route.handler.routes_before += self.router.len();
         }
@@ -241,6 +287,13 @@ impl App {
             check(&route.pattern, added);
         }
         self
+    }
+
+    /// Puts the base path and the prefix of a mounted app in front of a pattern.
+    fn full_pattern(&self, prefix: &str, pattern: &str) -> String {
+        let base = &self.base_path;
+        let joined = join(prefix, pattern).and_then(|pattern| join(base, &pattern));
+        check(&format!("{base}{prefix}{pattern}"), joined)
     }
 
     /// Handles a request in memory, without a server.
@@ -378,12 +431,15 @@ fn check<T>(pattern: &str, result: std::result::Result<T, InvalidPattern>) -> T 
     }
 }
 
-/// Puts the prefix of a mounted app in front of a pattern. Only `/` itself ends with a `/` there.
+/// Puts a prefix in front of a pattern. Only `/` itself ends with a `/` there.
 fn join(prefix: &str, pattern: &str) -> std::result::Result<String, InvalidPattern> {
     let start = prefix.strip_suffix('/').unwrap_or(prefix);
     if start.ends_with("/*") {
         return Err(InvalidPattern::Prefix);
     }
+    // A pattern without a `/` at the start would become a part of the last segment of the prefix.
+    let pattern = if pattern == "*" { "/*" } else { pattern };
+    parse_pattern(pattern)?;
     let joined = match pattern {
         "/" if !start.is_empty() => start.to_owned(),
         pattern => format!("{start}{pattern}"),
