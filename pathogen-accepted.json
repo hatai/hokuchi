@@ -1,6 +1,14 @@
 {
   "accepted": [
     {
+      "file": "blood/app.blood",
+      "mutator": "LogicalOperand",
+      "before": "let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {",
+      "after": "let allowed: Vec<Method> = if found.is_none() {",
+      "reason": "Without middleware nothing reads the list, so the check only saves the search.",
+      "key": "79b881ac0bfe0bf35be817cf0d3dda54"
+    },
+    {
       "file": "blood/cookie.blood",
       "mutator": "EqualityOperator",
       "before": "while from < header.len() {",
