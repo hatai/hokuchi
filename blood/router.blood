@@ -5,6 +5,9 @@ namespace raden
 /// A pattern is a path whose segments are text, `:name` for a parameter, or `*` for any text. A
 /// parameter and a `*` match one segment that is not empty. A `*` at the end also matches any
 /// number of segments, including none. When several routes match, the first one that was added wins.
+///
+/// Parameters at the end can be optional, such as `/posts/:id?`. The route then also matches the path
+/// without their segments. A parameter without a segment has no value.
 pub struct Router<T> {
     /// A tree of the segments of all patterns. The first node is the root.
     priv nodes: Vec<RouteNode>
@@ -65,6 +68,8 @@ pub enum InvalidPattern {
     Param,
     /// Two parameters have the same name.
     DuplicateParam,
+    /// An optional parameter comes before a segment that is not optional.
+    Optional,
     /// A segment has a `*` beside other text, or a `?` or a `#`.
     Character,
     /// The path for a mounted app ends with a `*`.
@@ -89,6 +94,11 @@ pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str
 
     let node: u64 = 0
     for i in 1..end {
+        if segments[i].ends_with("?") {
+            // The shortest path is `/`, which is one empty segment.
+            let last = if node == 0 { router.next_node(node, "") } else { node }
+            router.nodes[last].ends.push(RouteEnd { method: method, route: route })
+        }
         node = router.next_node(node, segments[i])
     }
     if has_tail {
@@ -204,7 +214,8 @@ fn new_node() -> RouteNode {
 
 /// Returns the decoded value of a parameter.
 ///
-/// An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
+/// It is `None` for an optional parameter that the path does not have. An incomplete percent code
+/// stays as it is, and invalid UTF-8 becomes U+FFFD.
 pub fn RouteMatch.param<T>(found: RouteMatch<T>, name: str) -> Option<str> {
     find_param(found.params, found.path, name)
 }
@@ -216,6 +227,8 @@ fn find_param(params: [RouteParam], path: str, name: str) -> Option<str> {
             let start: u64 = 0
             for _ in 0..param.segment {
                 start = std.bytes.find_byte(path, start, path.len(), '/') + 1
+                // An optional parameter has no segment, or the empty one of the path `/`.
+                if start >= path.len() { return .None }
             }
             let end = std.bytes.find_byte(path, start, path.len(), '/')
             return .Some(decode(path[start..end], false))
@@ -228,10 +241,15 @@ fn find_param(params: [RouteParam], path: str, name: str) -> Option<str> {
 fn parse_params(segments: [str]) -> Vec<RouteParam> fails { InvalidPattern } {
     if segments.len() < 2 || !segments[0].is_empty() { fail InvalidPattern.Start }
     let params: Vec<RouteParam> = []
+    let after_optional = false
     for i in 1..segments.len() {
         let text = segments[i]
+        let optional = text.ends_with("?")
+        if after_optional && !optional { fail InvalidPattern.Optional }
+        after_optional = optional
         if text.starts_with(":") {
-            let name = text[1..text.len()]
+            let end = if optional { text.len() - 1 } else { text.len() }
+            let name = text[1..end]
             if name.is_empty() || !is_param_name(name) { fail InvalidPattern.Param }
             for param in params {
                 if param.name == name { fail InvalidPattern.DuplicateParam }

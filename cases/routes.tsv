@@ -71,3 +71,27 @@ GET /a+b%20c	GET /a+b%20c	0	-
 GET /a+b	GET /a+b	0	-
 OPTIONS /	OPTIONS *	-	-
 GET /:id/a|GET /:name/b	GET /42/a	0	id=42
+GET /posts/:id?	GET /posts	0	id
+GET /posts/:id?	GET /posts/7	0	id=7
+GET /posts/:id?	GET /posts/	-	-
+GET /posts/:id?	GET /posts/7/8	-	-
+GET /:id?	GET /	0	id
+GET /:id?	GET /7	0	id=7
+GET /:id?	GET //	-	-
+GET /:year/:month?/:day?	GET /2026	0	year=2026|month|day
+GET /:year/:month?/:day?	GET /2026/12	0	year=2026|month=12|day
+GET /:year/:month?/:day?	GET /2026/12/29	0	year=2026|month=12|day=29
+GET /:year/:month?/:day?	GET /2026//29	-	-
+GET /:a?/:b?	GET /	0	a|b
+GET /posts/:id?|GET /posts	GET /posts	0	id
+GET /posts|GET /posts/:id?	GET /posts	0	-
+GET /posts/:id?|GET /posts/new	GET /posts/new	0	id=new
+GET /posts/new|GET /posts/:id?	GET /posts/new	0	-
+GET /posts/new|GET /posts/:id?	GET /posts	1	id
+GET /*|GET /posts/:id?	GET /posts	0	-
+GET /posts/:id?|GET /	GET /	1	-
+POST /posts/:id?|GET /posts	GET /posts	1	-
+GET /a/*/:id?	GET /a/x	0	id
+GET /a/*/:id?	GET /a/x/7	0	id=7
+GET /a/*/:id?	GET /a	-	-
+GET /a/*/:id?	GET /a/x/7/8	-	-
