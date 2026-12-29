@@ -33,7 +33,7 @@ pub fn Context.param(context: Context, name: str) -> Option<str> {
     find_param(context.params, context.request.path(), name)
 }
 
-/// Sets the status of the response that `text`, `html` or `json` creates.
+/// Sets the status of the response that `text`, `html`, `json` or `json_text` creates.
 pub fn Context.status(mut context: Context, status: Status) {
     context.response_status = status
 }
@@ -48,9 +48,14 @@ pub fn Context.html(context: Context, move body: str) -> Result<Response, Error>
     .Ok(Response.html(move body).with_status(context.response_status))
 }
 
-/// Creates a JSON response. The body must be JSON already.
-pub fn Context.json(context: Context, move body: str) -> Result<Response, Error> {
-    .Ok(Response.json(move body).with_status(context.response_status))
+/// Creates a JSON response from a value. See `Request.json` for the opposite.
+pub fn Context.json<T: std.Json>(context: Context, value: T) -> Result<Response, Error> {
+    .Ok(Response.json(value).with_status(context.response_status))
+}
+
+/// Creates a JSON response from a text that is JSON already.
+pub fn Context.json_text(context: Context, move body: str) -> Result<Response, Error> {
+    .Ok(Response.json_text(move body).with_status(context.response_status))
 }
 
 /// Creates a response with the status 302 that sends the client to another URL.

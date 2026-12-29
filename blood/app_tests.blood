@@ -6,7 +6,7 @@ fn example_app() -> App fails { InvalidPattern, InvalidMethod } {
     app.get("/users/:id", { move c => c.text("user ${c.param("id").unwrap_or("")}") })?
     app.post("/users/:id", { move c =>
         c.status(Status.CREATED)
-        c.json("{\"id\":42}")
+        c.json_text("{\"id\":42}")
     })?
     app.put("/users/:id", { move c => c.html("<p>put</p>") })?
     app.patch("/users/:id", { move c => c.text("patch") })?

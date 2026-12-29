@@ -1,4 +1,4 @@
-use crate::{Headers, InvalidHeader};
+use crate::{Headers, InvalidHeader, ToJson, to_json};
 use std::{error::Error, fmt};
 
 /// An HTTP response.
@@ -41,8 +41,16 @@ impl Response {
         Self::with_type("text/html; charset=UTF-8", body.into())
     }
 
-    /// Creates a JSON response with the status 200. The body must be JSON already.
-    pub fn json(body: impl Into<String>) -> Self {
+    /// Creates a JSON response with the status 200 from a value.
+    ///
+    /// A string becomes a JSON string. For a text that is JSON already, use
+    /// [`json_text`](Self::json_text).
+    pub fn json(value: &(impl ToJson + ?Sized)) -> Self {
+        Self::json_text(to_json(value))
+    }
+
+    /// Creates a JSON response with the status 200 from a text that is JSON already.
+    pub fn json_text(body: impl Into<String>) -> Self {
         Self::with_type("application/json", body.into())
     }
 
