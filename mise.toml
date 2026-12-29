@@ -1,0 +1,6 @@
+[tools]
+arbitre = "latest"
+blood = "0.0.26"
+hk = "latest"
+mr-boxington = "latest"
+rust = { version = "latest", mr_boxington = true }

@@ -1,0 +1,9 @@
+# 改行コードを LF に統一する
+* text=auto eol=lf
+
+# Rust の diff で関数名などを hunk header に表示する
+*.rs diff=rust
+
+# 自動生成の lockfile は GitHub の diff で折りたたむ
+Cargo.lock linguist-generated
+mise.lock linguist-generated

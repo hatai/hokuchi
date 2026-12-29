@@ -1,0 +1,15 @@
+# Rust のビルド成果物
+/target/
+
+# rustfmt のバックアップ
+*.rs.bk
+
+# マシンごとのローカル設定
+mise.local.toml
+mise.local.lock
+.claude/settings.local.json
+
+# 秘密情報を含む環境変数ファイル
+.env
+.env.*
+!.env.example
