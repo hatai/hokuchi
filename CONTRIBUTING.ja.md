@@ -40,13 +40,15 @@ mise run setup
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
 
+`mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
+
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
 
 ## コードを変更する
 
 1. 機能の追加や API の変更をする場合は、先に Issue を作成します。
-2. `src/` に Rust で変更を書き、テストを付けます。
-3. `blood/` に Blood で移植し、同じテストケースを付けます。
+2. `src/` に Rust で変更を書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
+3. `blood/` に Blood で移植し、同じテストケースを読み込みます。
 4. Blood 版からより良い設計が見つかったら、Rust に戻します。
 5. 新しい部分を追加した場合は、README の状態の表を更新します。
 
