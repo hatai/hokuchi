@@ -96,3 +96,31 @@ app.get("/users", async |c| c.text("All users"));
 上のアプリは `/api/users` と `/api/users/` に応答し、`/users` には応答しません。このアプリに `*` のミドルウェアを追加すると、`/api` とその下のパスでだけ実行されます。`/:tenant` のように、ベースパスにパラメーターも使えます。`/files/*/` の `*` は、`strict` の値にかかわらず 1 つのセグメントと一致します。
 
 ハンドラーから見えるパスは、クライアントが送ったままです。アプリを別のアプリにマウントすると、外側のアプリの `strict` が使われます。
+
+## ルートの一覧
+
+`App::routes` は、マウントしたアプリのものも含めて、すべてのルートとミドルウェアを照合する順に返します。次の例は一覧を出力します。
+
+```rust
+use raden::App;
+
+let mut users = App::new();
+users.get("/:id", async |c| c.text("One user"));
+
+let mut app = App::new();
+app.middleware("*", async |c, next| Ok(next.run(c).await));
+app.route("/users", users);
+
+for route in app.routes() {
+    let method = route.method.map_or("ALL", |method| method.as_str());
+    let note = if route.is_middleware { " (middleware)" } else { "" };
+    println!("{method} {}{note}", route.pattern);
+}
+```
+
+出力は次のとおりです。
+
+```text
+ALL /* (middleware)
+GET /users/:id
+```

@@ -1,0 +1,32 @@
+namespace raden
+
+/// `cases/app_routes.tsv` has the routes of the app in matching order. The Rust tests also read it.
+test "shared app route cases" {
+    let users = App.new()
+    users.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
+    users.get("/", { move c => c.text("") })?
+    users.middleware("/:id/*", { move c, move next => .Ok(next.run(move c)) })?
+    users.post("/:id", { move c => c.text("") })?
+
+    let app = App.with_options(AppOptions { base_path: "/v1" })?
+    app.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
+    app.get("/", { move c => c.text("") })?
+    app.route("/users", users)?
+    app.all("/last/", { move c => c.text("") })?
+    app.middleware("/after", { move c, move next => .Ok(next.run(move c)) })?
+    app.middleware("/after/:id?", { move c, move next => .Ok(next.run(move c)) })?
+
+    let lines = ""
+    for route in app.routes() {
+        let method = if route.method is .Some(method) { method.as_str() } else { "ALL" }
+        let kind = if route.is_middleware { "middleware" } else { "route" }
+        lines = "$lines$method ${route.pattern}\t$kind\n"
+    }
+    provide { std.sys.Host } {
+        assert lines == std.sys.Fs.read_text("../cases/app_routes.tsv")?
+    }
+}
+
+test "an empty app has no routes" {
+    assert App.new().routes().is_empty()
+}

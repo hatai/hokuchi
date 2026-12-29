@@ -77,6 +77,17 @@ impl Default for AppOptions {
     }
 }
 
+/// A route or a middleware of an [`App`], from [`App::routes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteInfo<'a> {
+    /// `None` means every method. A middleware always has `None`.
+    pub method: Option<Method>,
+    /// The whole pattern, with the base path and the prefix of a mounted app.
+    pub pattern: &'a str,
+    /// Whether it is a middleware.
+    pub is_middleware: bool,
+}
+
 struct Handler {
     run: HandlerFn,
     /// The error handlers of the mounted apps around the route, from the inside to the outside.
@@ -287,6 +298,47 @@ impl App {
             check(&route.pattern, added);
         }
         self
+    }
+
+    /// Returns all routes and middleware, also those of mounted apps, in matching order.
+    ///
+    /// The first route that matches wins. A middleware runs for the routes after it.
+    ///
+    /// ```
+    /// use raden::App;
+    ///
+    /// let mut app = App::new();
+    /// app.middleware("*", async |c, next| Ok(next.run(c).await));
+    /// app.get("/users/:id", async |c| c.text("One user"));
+    ///
+    /// let mut lines = Vec::new();
+    /// for route in app.routes() {
+    ///     let method = route.method.map_or("ALL", |method| method.as_str());
+    ///     let note = if route.is_middleware { " (middleware)" } else { "" };
+    ///     lines.push(format!("{method} {}{note}", route.pattern));
+    /// }
+    /// assert_eq!(lines, ["ALL /* (middleware)", "GET /users/:id"]);
+    /// ```
+    pub fn routes(&self) -> Vec<RouteInfo<'_>> {
+        let mut all = Vec::new();
+        let mut middleware = self.middleware.routes().iter().peekable();
+        for index in 0..=self.router.len() {
+            while let Some(next) = middleware.next_if(|next| next.handler.routes_before <= index) {
+                all.push(RouteInfo {
+                    method: None,
+                    pattern: &next.pattern,
+                    is_middleware: true,
+                });
+            }
+            if let Some(route) = self.router.routes().get(index) {
+                all.push(RouteInfo {
+                    method: route.method,
+                    pattern: &route.pattern,
+                    is_middleware: false,
+                });
+            }
+        }
+        all
     }
 
     /// Puts the base path and the prefix of a mounted app in front of a pattern.
