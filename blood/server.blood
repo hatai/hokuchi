@@ -318,7 +318,7 @@ fn new_connection(generation: u64) -> Connection {
 
 /// Reads, answers and writes. It returns `false` when the connection is over.
 fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net } {
-    if !connection.waits_to_write {
+    if connection.out.len() == 0 {
         buffer.clear()
         match connection.receive(mut buffer) {
             .Ok(0) => return false
