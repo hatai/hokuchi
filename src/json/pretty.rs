@@ -7,8 +7,8 @@ const MAX_BYTES: usize = 67_108_864;
 /// Middleware that indents JSON responses if the query of the request has the name `pretty`.
 ///
 /// It works for the content type `application/json` and for types that end with `+json`. A body that
-/// is not valid JSON stays as it is, and so does one that would become much longer: more than 32
-/// times its length and 64 KiB, or more than 64 MiB.
+/// is not valid JSON stays as it is, and so does one that would become much longer. The limit is 32
+/// times its length plus 64 KiB, and at most 64 MiB.
 ///
 /// ```
 /// use raden::{App, pretty_json};
@@ -25,7 +25,7 @@ pub async fn pretty_json(context: Context, next: Next) -> Result {
         && let Some(body) = indent_body(&response.body)
     {
         response.body = body.into_bytes();
-        // The server writes the new length.
+        // raden computes the length again when it sends the response.
         response.headers.remove("content-length");
     }
     Ok(response)
