@@ -287,6 +287,10 @@ async fn serve_connection(app: &App, stream: &TcpStream, limits: TimeLimits) -> 
         send(stream, &out, limits.write).await?;
         let now = Instant::now();
         let deadline = deadlines.next(&parser, &limits, count, now);
+        if parser.is_idle() && deadline <= now {
+            // The client goes on to send empty lines.
+            return Ok(());
+        }
         let time = deadline.saturating_duration_since(now);
         match timeout(time, stream.read(&mut buffer)).await {
             Ok(result) => {
@@ -342,7 +346,10 @@ async fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{ErrorKind, Read, Write};
+    use std::{
+        io::{ErrorKind, Read, Write},
+        iter,
+    };
 
     const REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n";
     /// No test waits for so long.
@@ -401,6 +408,20 @@ mod tests {
         assert_eq!(answers.matches("Hello").count(), 3, "{answers}");
         assert!(answers.ends_with("Hello"), "{answers}");
         assert!(begin.elapsed() >= idle / 2 * 3 + idle);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_lines_do_not_keep_a_connection() -> io::Result<()> {
+        let idle = Duration::from_millis(300);
+        let address = start(TimeLimits { idle, ..NO_LIMITS })?;
+        let mut client = connect(address)?;
+        let begin = Instant::now();
+        // The server always finds more of them.
+        while client.write_all(&b"\r\n".repeat(50_000)).is_ok() {
+            assert!(begin.elapsed() < idle * 10);
+        }
+        assert!(begin.elapsed() >= idle);
         Ok(())
     }
 
@@ -514,7 +535,7 @@ mod tests {
     #[test]
     fn slow_clients_do_not_stop_others() -> io::Result<()> {
         let address = start(NO_LIMITS)?;
-        // More than one for each thread of the server.
+        // Each thread of the server gets one of each kind.
         let starts: [&[u8]; 4] = [
             b"",
             b"GET / HT",
@@ -522,7 +543,11 @@ mod tests {
             b"GET /large HTTP/1.1\r\nHost: a\r\n\r\n",
         ];
         let mut slow = Vec::new();
-        for start in starts.iter().cycle().take(400) {
+        let threads = thread::available_parallelism()?.get();
+        for start in starts
+            .iter()
+            .flat_map(|start| iter::repeat_n(start, threads))
+        {
             let mut client = connect(address)?;
             client.write_all(start)?;
             slow.push(client);
