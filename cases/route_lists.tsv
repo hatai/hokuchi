@@ -6,3 +6,5 @@ GET /a,POST /a,GET /a	GET /a	0 2
 GET /a,POST /a,GET /a	POST /a	1
 GET /a,POST /a,GET /a	HEAD /a	-
 GET /b,GET /a	GET /c	-
+GET /a/:id?,GET /a,ANY *	GET /a	0 1 2
+GET /a/:id?,GET /a,ANY *	GET /a/7	0 2
