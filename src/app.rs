@@ -516,10 +516,17 @@ impl App {
         let handles_errors = steps.any(|on_error| on_error.iter().next().is_some())
             || handler.on_error.iter().next().is_some();
         let head = handles_errors.then(|| Arc::new(request.head()));
+        // Only a middleware can use these, so the other requests do not pay for the search.
+        let allowed = if status.is_some() && !middleware.is_empty() {
+            self.router.find_methods(request.path(), &request.headers)
+        } else {
+            Vec::new()
+        };
         let next = Next {
             middleware,
             handler,
             status,
+            allowed,
             request: head,
         };
         (next, Context::new(request, None, Status::OK))
