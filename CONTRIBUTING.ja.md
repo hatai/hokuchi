@@ -49,6 +49,8 @@ mise run setup
 
 `mise run macos:rust` は、Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも macOS で実行します。
 
+`mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
+
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
 
 ### カバレッジと mutation test の条件を満たす
