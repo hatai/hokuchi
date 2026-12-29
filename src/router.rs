@@ -116,31 +116,68 @@ impl<T> Router<T> {
     /// The path is the one that the client sent. Each segment is decoded after the path is split,
     /// so `%2F` never separates segments.
     pub fn find<'a>(&'a self, method: Method, path: &'a str) -> Option<RouteMatch<'a, T>> {
-        let route = &self.routes[self.find_route(method, path)?];
-        Some(RouteMatch {
+        let index = self.find_route([method; 2], path)?;
+        Some(self.route_match(index, path))
+    }
+
+    /// Returns every route that matches, in the order in which they were added.
+    pub fn find_all<'a>(&'a self, method: Method, path: &'a str) -> Vec<RouteMatch<'a, T>> {
+        let indexes = self.find_routes([method; 2], path);
+        let matches = indexes.into_iter();
+        matches.map(|index| self.route_match(index, path)).collect()
+    }
+
+    fn route_match<'a>(&'a self, index: usize, path: &'a str) -> RouteMatch<'a, T> {
+        let route = &self.routes[index];
+        RouteMatch {
             handler: &route.handler,
             params: &route.params,
             path,
-        })
+        }
     }
 
-    /// Returns the index of the first route that matches.
-    pub(crate) fn find_route(&self, method: Method, path: &str) -> Option<usize> {
+    /// Returns the index of the first route that matches one of the methods.
+    pub(crate) fn find_route(&self, methods: [Method; 2], path: &str) -> Option<usize> {
         let mut best = self.routes.len();
-        self.search(0, method, path, path.contains('%'), &mut best);
+        let mut visit = |route| best = best.min(route);
+        self.search(0, methods, path, path.contains('%'), &mut visit);
         (best < self.routes.len()).then_some(best)
+    }
+
+    /// Returns the indexes of all routes that match one of the methods, in order.
+    pub(crate) fn find_routes(&self, methods: [Method; 2], path: &str) -> Vec<usize> {
+        let mut found = Vec::new();
+        // An app without middleware skips the search.
+        if self.routes.is_empty() {
+            return found;
+        }
+        let mut visit = |route| found.push(route);
+        self.search(0, methods, path, path.contains('%'), &mut visit);
+        found.sort_unstable();
+        found
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.routes.len()
     }
 
     pub(crate) fn route(&self, index: usize) -> &Route<T> {
         &self.routes[index]
     }
 
-    /// Lowers `best` to the first route below `node` that matches the rest of the path.
-    fn search(&self, node: usize, method: Method, path: &str, encoded: bool, best: &mut usize) {
+    /// Visits every route below `node` that matches the rest of the path, in no particular order.
+    fn search(
+        &self,
+        node: usize,
+        methods: [Method; 2],
+        path: &str,
+        encoded: bool,
+        visit: &mut impl FnMut(usize),
+    ) {
         let node = &self.nodes[node];
-        pick(&node.tails, method, best);
+        visit_ends(&node.tails, methods, visit);
         let Some(path) = path.strip_prefix('/') else {
-            pick(&node.ends, method, best);
+            visit_ends(&node.ends, methods, visit);
             return;
         };
         let (segment, rest) = path.split_at(segment_len(path));
@@ -150,10 +187,10 @@ impl<T> Router<T> {
             node.next_text(segment)
         };
         if let Some(next) = next {
-            self.search(next, method, rest, encoded, best);
+            self.search(next, methods, rest, encoded, visit);
         }
         if let (Some(next), false) = (node.any, segment.is_empty()) {
-            self.search(next, method, rest, encoded, best);
+            self.search(next, methods, rest, encoded, visit);
         }
     }
 
@@ -198,11 +235,14 @@ fn segment_len(path: &str) -> usize {
     slash.unwrap_or(path.len())
 }
 
-/// Lowers `best` to the first of `ends` that accepts the method.
-fn pick(ends: &[End], method: Method, best: &mut usize) {
+/// Visits the routes of `ends` that accept one of the methods.
+fn visit_ends(ends: &[End], methods: [Method; 2], visit: &mut impl FnMut(usize)) {
     for end in ends {
-        if end.method.is_none_or(|accepted| accepted == method) {
-            *best = end.route.min(*best);
+        if end
+            .method
+            .is_none_or(|accepted| methods.contains(&accepted))
+        {
+            visit(end.route);
         }
     }
 }

@@ -6,13 +6,18 @@ pub type Result<T = crate::Response> = std::result::Result<T, Error>;
 /// Any error that a handler returns.
 ///
 /// Every type that implements [`std::error::Error`] converts into it, so `?` works in handlers. The
-/// client never sees the message.
+/// client sees the message only if the handler of [`App::on_error`](crate::App::on_error) sends it.
 pub struct Error(Box<dyn std::error::Error + Send + Sync>);
 
 impl Error {
     /// Creates an error from a message or from a boxed error.
     pub fn new(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         Self(error.into())
+    }
+
+    /// Returns the original error if it has the type `E`, for example to choose a status for it.
+    pub fn downcast_ref<E: std::error::Error + 'static>(&self) -> Option<&E> {
+        self.0.downcast_ref()
     }
 }
 

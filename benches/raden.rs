@@ -110,6 +110,33 @@ fn main() {
         total
     });
 
+    // Runs a handler behind two middlewares, of which one changes the response.
+    bench("app_middleware", |iterations| {
+        let mut app = App::new();
+        app.middleware("*", async |c, next| {
+            let mut response = next.run(c).await;
+            response.headers.set("x-frame-options", "DENY")?;
+            Ok(response)
+        });
+        app.middleware("/users/*", async |c, next| Ok(next.run(c).await));
+        app.get("/users/:id", async |c| {
+            c.text(c.param("id").unwrap_or_default())
+        });
+        let paths = ["/users/42", "/users/7"];
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let path = paths[black_box((i % 2) as usize)];
+            if let Ok(request) = Request::new(Method::Get, path) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
     // Creates a request with a query.
     bench("request_new", |iterations| {
         let mut total = 0u64;

@@ -35,6 +35,43 @@ test "shared route cases" {
     }
 }
 
+/// Runs `cases/route_lists.tsv`, which the Rust tests also run.
+/// Each line has the routes, a request, and the indexes of all routes that match. `-` means none.
+test "shared route list cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/route_lists.tsv")?.lines() {
+            let columns = line.split("\t")
+            let router: Router<u64> = Router.new()
+            let index: u64 = 0
+            for route in columns[0].split(",") {
+                let parts = route.split(" ")
+                let method: Option<Method> = if parts[0] == "ANY" { .None } else { .Some(Method.parse(parts[0])?) }
+                router.add(method, parts[1], index)?
+                index += 1
+            }
+            let request = columns[1].split(" ")
+            let found = ""
+            for route in router.find_all(Method.parse(request[0])?, request[1]) {
+                found = "$found ${route.handler}"
+            }
+            assert (if found.is_empty() { "-" } else { found.trim() }) == columns[2]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "every match has its own parameters" {
+    let router: Router<u64> = Router.new()
+    router.add(.None, "/:first/*", 0)?
+    router.add(.None, "/a/:second", 1)?
+    let found = router.find_all(.Get, "/a/b")
+    assert found[0].param("first") == .Some("a")
+    assert found[1].param("second") == .Some("b")
+    assert found[1].param("first") == .None
+}
+
 /// Runs `cases/route_patterns.tsv`, which the Rust tests also run.
 /// Each line has a pattern, and `ok` or the error.
 test "shared route pattern cases" {

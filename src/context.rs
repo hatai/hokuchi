@@ -8,12 +8,13 @@ use std::{borrow::Cow, mem, sync::Arc};
 #[derive(Debug)]
 pub struct Context {
     request: Request,
-    params: Arc<[Param]>,
+    /// `None` until the first middleware or handler gets the context.
+    pub(crate) params: Option<Arc<[Param]>>,
     status: Status,
 }
 
 impl Context {
-    pub(crate) fn new(request: Request, params: Arc<[Param]>, status: Status) -> Self {
+    pub(crate) fn new(request: Request, params: Option<Arc<[Param]>>, status: Status) -> Self {
         Self {
             request,
             params,
@@ -35,7 +36,7 @@ impl Context {
     ///
     /// An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
     pub fn param(&self, name: &str) -> Option<Cow<'_, str>> {
-        find_param(&self.params, self.request.path(), name)
+        find_param(self.params.as_deref()?, self.request.path(), name)
     }
 
     /// Sets the status of the response that [`text`](Self::text), [`html`](Self::html) or

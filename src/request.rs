@@ -27,6 +27,17 @@ pub struct Request {
 }
 
 impl Request {
+    /// Returns a copy without the body.
+    pub(crate) fn head(&self) -> Self {
+        Self {
+            method: self.method,
+            headers: self.headers.clone(),
+            body: Vec::new(),
+            target: self.target.clone(),
+            path_len: self.path_len,
+        }
+    }
+
     /// Creates a request without headers and body.
     ///
     /// The target is a path that starts with `/`, and an optional query after `?`. Characters
