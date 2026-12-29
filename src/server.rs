@@ -6,6 +6,8 @@ use std::{
     io,
     net::{self, Shutdown, SocketAddr, ToSocketAddrs},
     num::NonZero,
+    panic::{AssertUnwindSafe, catch_unwind},
+    pin::pin,
     sync::{Arc, Mutex, PoisonError, mpsc},
     task::{Poll, Waker},
     thread,
@@ -40,8 +42,8 @@ pub fn serve(app: App, address: impl ToSocketAddrs) -> io::Result<()> {
 
 /// An HTTP/1.1 server for an [`App`]. It works on Linux and macOS.
 ///
-/// It has no time limits for clients yet, and a handler that panics stops one of its threads. So do not
-/// open it to the internet.
+/// It has no time limits for clients yet, so do not open it to the internet. When a handler panics, its
+/// client gets no answer, and the other connections go on.
 pub struct Server {
     app: Arc<App>,
     listener: net::TcpListener,
@@ -170,10 +172,22 @@ async fn serve_inbox(app: &Arc<App>, inbox: &Inbox) {
         };
         spawn(async {
             // An error means that the client is gone, so nobody needs to know it.
-            let _ = serve.await;
+            let _ = without_panic(serve).await;
         })
         .detach();
     }
+}
+
+/// Ends a future that panics, so that the panic does not stop the thread and its other connections.
+/// The panic hook has already reported it.
+async fn without_panic<T>(future: impl Future<Output = T>) -> Option<T> {
+    let mut future = pin!(future);
+    poll_fn(|context| {
+        // Nothing polls the future again, and the app is only shared through `&`.
+        let poll = AssertUnwindSafe(|| future.as_mut().poll(context));
+        catch_unwind(poll).map_or(Poll::Ready(None), |poll| poll.map(Some))
+    })
+    .await
 }
 
 async fn serve_connection(app: &App, stream: &TcpStream) -> io::Result<()> {

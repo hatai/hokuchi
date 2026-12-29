@@ -30,6 +30,7 @@ fn start() -> io::Result<SocketAddr> {
         Ok(response)
     });
     app.get("/large", async |c| c.text("x".repeat(3_000_000)));
+    app.get("/panic", async |_| panic!("a handler panics on purpose"));
     app.get("/thread", async |c| {
         c.text(format!("{:?}", thread::current().id()))
     });
@@ -204,6 +205,25 @@ fn the_threads_share_the_connections() -> io::Result<()> {
             .or_insert(0) += 1;
     }
     assert_eq!(counts.into_values().collect::<Vec<_>>(), vec![2; threads]);
+    Ok(())
+}
+
+#[test]
+fn a_handler_that_panics_ends_only_its_connection() -> io::Result<()> {
+    let address = start()?;
+    let mut other = TcpStream::connect(address)?;
+    // Every thread gets one of these connections, and `other` is on the first thread.
+    for _ in 0..thread::available_parallelism()?.get() {
+        let request = b"GET /panic HTTP/1.1\r\nHost: a\r\n\r\n";
+        assert_eq!(exchange(address, [&request[..]])?, b"");
+    }
+    for _ in 0..thread::available_parallelism()?.get() {
+        let answer = exchange(address, [&b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"[..]])?;
+        assert!(answer.ends_with(b"Hello"));
+    }
+    other.write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")?;
+    other.shutdown(Shutdown::Write)?;
+    assert!(io::read_to_string(other)?.ends_with("Hello"));
     Ok(())
 }
 

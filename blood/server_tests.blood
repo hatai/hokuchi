@@ -185,8 +185,12 @@ test "a used address is an error" {
 struct Probe {
     accepts: std.sync.Atomic<i64>
     closes: std.sync.Atomic<i64>
+    deregisters: std.sync.Atomic<i64>
     accept_fails: std.sync.Atomic<bool>
     receive_fails: std.sync.Atomic<bool>
+    /// The system takes no data from the server.
+    send_blocks: std.sync.Atomic<bool>
+    wait_fails: std.sync.Atomic<bool>
     register_fails: std.sync.Atomic<bool>
     modify_fails: std.sync.Atomic<bool>
 }
@@ -202,6 +206,10 @@ layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net } {
     fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
         if probe.receive_fails.load(.Acquire) { fail broken() }
         std.sys.Net.recv_upto(fd, mut into, max_bytes)?
+    }
+    fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } {
+        if probe.send_blocks.load(.Acquire) { fail std.sys.IoError { kind: .WouldBlock, path: "" } }
+        std.sys.Net.send_vectored2(fd, a, b)?
     }
     fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
         let _ = probe.closes.fetch_add(1, .AcqRel)
@@ -219,6 +227,18 @@ layer ProbedPoll(probe: Probe): std.sys.Poll needs { std.sys.Poll } {
         if probe.modify_fails.load(.Acquire) { fail broken() }
         std.sys.Poll.modify(mut p, fd, token, interest)?
     }
+    fn deregister(mut p: std.sys.Poller, fd: i32) fails { std.sys.IoError } {
+        let _ = probe.deregisters.fetch_add(1, .AcqRel)
+        std.sys.Poll.deregister(mut p, fd)?
+    }
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        if probe.wait_fails.load(.Acquire) { fail broken() }
+        std.sys.Poll.wait(mut p, mut out, timeout_ns)?
+    }
+    fn close(mut p: std.sys.Poller) fails { std.sys.IoError } {
+        let _ = probe.closes.fetch_add(1, .AcqRel)
+        std.sys.Poll.close(mut p)?
+    }
     ..
 }
 
@@ -226,8 +246,11 @@ fn new_probe() -> Probe {
     Probe {
         accepts: std.sync.Atomic.new(0),
         closes: std.sync.Atomic.new(0),
+        deregisters: std.sync.Atomic.new(0),
         accept_fails: std.sync.Atomic.new(false),
         receive_fails: std.sync.Atomic.new(false),
+        send_blocks: std.sync.Atomic.new(false),
+        wait_fails: std.sync.Atomic.new(false),
         register_fails: std.sync.Atomic.new(false),
         modify_fails: std.sync.Atomic.new(false),
     }
@@ -253,6 +276,7 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
             2 => check_failed_accept(app, mut event_loop, listener, port, probe)?
             3 => check_many_clients(app, mut event_loop, listener, port, probe)?
             4 => check_slow_client(app, mut event_loop, listener, port, probe)?
+            5 => check_blocked_answers(app, mut event_loop, listener, port, probe)?
             _ => check_broken_connections(app, mut event_loop, listener, port, probe)?
         }
     }
@@ -293,8 +317,8 @@ fn check_reused_slot(app: App, mut event_loop: EventLoop, listener: std.os.Fd, p
     check_first_client(app, mut event_loop, listener, port, probe)?
     let closes = probe.closes.load(.Acquire)
     event_loop.turn(app, listener)?
-    assert probe.closes.load(.Acquire) == closes + 1
-    assert event_loop.slots[0].phase == .Closed && event_loop.free == [0]
+    assert probe.closes.load(.Acquire) == closes + 1 && probe.deregisters.load(.Acquire) == 1
+    assert event_loop.slots[0].phase == .Closed && event_loop.slots[0].fd == -1 && event_loop.free == [0]
 
     let second = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move second)
@@ -311,7 +335,9 @@ fn check_reused_slot(app: App, mut event_loop: EventLoop, listener: std.os.Fd, p
 
     let closes = probe.closes.load(.Acquire)
     event_loop.close()
-    assert probe.closes.load(.Acquire) == closes + 2
+    // Two connections and the poller.
+    assert probe.closes.load(.Acquire) == closes + 3
+    event_loop.close()
     assert event_loop.free.len() == 2
 }
 
@@ -401,6 +427,32 @@ fn check_slow_client(app: App, mut event_loop: EventLoop, listener: std.os.Fd, p
     assert event_loop.slots[0].out.cap() > 0
 }
 
+fn check_blocked_answers(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, listener, port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, HELLO)?
+    probe.send_blocks.store(true, .Release)
+    event_loop.turn(app, listener)?
+    assert event_loop.slots[0].waits_to_write
+    probe.send_blocks.store(false, .Release)
+    event_loop.turn(app, listener)?
+    assert !event_loop.slots[0].waits_to_write
+    // Now it waits for data again, and nothing else wakes the server.
+    assert std.sys.Poll.wait(mut event_loop.poller, mut event_loop.events, .Some(0))? == 0
+
+    // The server ignores what follows the last request, also when it has to wait before it sends.
+    std.sys.Net.send(client, LAST)?
+    std.sys.Net.send(client, HELLO)?
+    probe.send_blocks.store(true, .Release)
+    event_loop.turn(app, listener)?
+    assert event_loop.slots[0].phase == .Ending
+    probe.send_blocks.store(false, .Release)
+    event_loop.turn(app, listener)?
+    assert event_loop.slots[0].phase == .Closing
+    let answers = receive_all(client)?
+    assert answers.ends_with("Bye") && answers.split("HTTP/1.1 200 OK").len() == 3
+}
+
 fn check_broken_connections(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     probe.register_fails.store(true, .Release)
     let refused = join(app, mut event_loop, listener, port)?
@@ -411,9 +463,11 @@ fn check_broken_connections(app: App, mut event_loop: EventLoop, listener: std.o
     let client = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move client)
     assert event_loop.slots.len() == 1 && event_loop.slots[0].phase == .Open
-    // An event without data changes nothing.
+    // An event without data changes nothing, and needs no call of the poller.
+    probe.modify_fails.store(true, .Release)
     event_loop.advance(0, app)
     assert event_loop.slots[0].phase == .Open
+    probe.modify_fails.store(false, .Release)
     probe.receive_fails.store(true, .Release)
     event_loop.advance(0, app)
     assert event_loop.slots[0].phase == .Closed
@@ -433,8 +487,17 @@ fn check_broken_connections(app: App, mut event_loop: EventLoop, listener: std.o
     assert event_loop.slots[0].phase == .Closed && event_loop.slots[0].generation == 3
 }
 
+fn run_with_broken_poller(probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    probe.wait_fails.store(true, .Release)
+    provide { ProbedPoll(probe) } { serve(App.new(), std.sys.SocketAddr.localhost(0))? }
+}
+
+test "a server that cannot wait returns the error" {
+    provide { std.sys.Host } { assert (try run_with_broken_poller(new_probe())) is .Err(_) }
+}
+
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..6 { run_stepped(check, new_probe())? }
+        for check in 0..7 { run_stepped(check, new_probe())? }
     }
 }

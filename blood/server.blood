@@ -252,8 +252,9 @@ fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.byte
         }
     }
     if connection.phase == .Closing { return true }
-    while true {
-        let needs_data = connection.phase == .Open && !connection.answer(app)
+    let needs_data = false
+    while !needs_data {
+        needs_data = connection.phase == .Open && connection.answer(app)
         match (try connection.send()) {
             .Ok(_) => {}
             .Err(error) => return error.kind == .WouldBlock
@@ -262,13 +263,12 @@ fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.byte
             connection.phase = .Closing
             return connection.shut_down()
         }
-        if needs_data { return true }
     }
     true
 }
 
-/// Answers the requests that are complete. It returns whether there can be more of them, because it
-/// stopped only to send the answers first.
+/// Answers the requests that are complete. It returns whether it needs more data. Otherwise it stopped
+/// to send the answers, and there can be more requests.
 fn Connection.answer(mut connection: Connection, app: App) -> bool {
     while connection.out.len() < WRITE_SIZE {
         match move (try connection.parser.parse()) {
@@ -278,23 +278,23 @@ fn Connection.answer(mut connection: Connection, app: App) -> bool {
                 let response = app.request(move request)
                 if !response.encode(method, keep_alive, mut connection.out) {
                     connection.phase = .Ending
-                    return false
+                    break
                 }
             }
             .Ok(.None) => {
                 if connection.parser.take_continue() { connection.out.push_bytes("HTTP/1.1 100 Continue\r\n\r\n") }
-                return false
+                return true
             }
             .Err(error) => {
                 let status = error.status()
                 let response = Response.text("${status.code()} ${status.reason()}").with_status(status)
                 let _ = response.encode(.Get, false, mut connection.out)
                 connection.phase = .Ending
-                return false
+                break
             }
         }
     }
-    true
+    false
 }
 
 fn Connection.receive(connection: Connection, mut buffer: std.bytes.Bytes) -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
@@ -324,7 +324,7 @@ fn Connection.shut_down(connection: Connection) -> bool needs { std.sys.Net } {
 
 /// Tells the poller what the connection waits for. It returns `false` if that is impossible.
 fn Connection.watch(mut connection: Connection, mut poller: std.sys.Poller, token: u64) -> bool needs { std.sys.Poll } {
-    let waits_to_write = connection.out.len() > 0
+    let waits_to_write = connection.out.len() != 0
     if waits_to_write == connection.waits_to_write { return true }
     connection.waits_to_write = waits_to_write
     let interest = std.sys.Interest.of(if waits_to_write { .Writable } else { .Readable })
