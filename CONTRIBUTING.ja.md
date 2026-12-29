@@ -33,7 +33,7 @@ mise run setup
 | `mise run lint:rust` | Clippy と、依存がないことの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | 行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
+| `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
 | `mise run test:rust` | cargo-nextest によるテストと doctest |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテスト |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |

@@ -33,7 +33,7 @@ mise run setup
 | `mise run lint:rust` | Clippy, and that raden has no dependencies |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | Trailing whitespace and final newlines, because Blood has no formatter yet |
+| `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
 | `mise run test:rust` | The tests with cargo-nextest, and the doctests |
 | `mise run test:blood` | The Blood tests on the native engine |
 | `mise run docs:build` | The links and the build of the documentation site |
