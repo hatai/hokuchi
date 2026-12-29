@@ -16,6 +16,11 @@ rust)
 		git diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$base" -- '*.rs' >target/mutants.diff
 		set -- "$@" --in-diff target/mutants.diff
 	fi
+	# Each system compiles only its own poller. macOS tests no other file, because Linux does.
+	case $(uname) in
+	Darwin) set -- "$@" --file '**/kqueue.rs' ;;
+	*) set -- "$@" --exclude '**/kqueue.rs' ;;
+	esac
 	exec cargo mutants "$@" -- --locked
 	;;
 blood)

@@ -3,9 +3,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-tree=$(cargo tree --locked --edges normal,build --target all --all-features --prefix none)
-if [ "$(printf '%s\n' "$tree" | wc -l)" -ne 1 ]; then
-	printf 'raden must have no Rust dependencies, but cargo tree reports:\n%s\n' "$tree" >&2
+# cargo tree prints the folder of each crate that has one. The crates of this workspace are allowed.
+tree=$(cargo tree --workspace --locked --edges normal,build --target all --all-features --prefix none)
+others=$(printf '%s\n' "$tree" | grep -vF -e "($PWD)" -e "($PWD/crates/" | grep . || true)
+if [ -n "$others" ]; then
+	printf 'raden must have no Rust dependencies, but cargo tree reports:\n%s\n' "$others" >&2
 	exit 1
 fi
 

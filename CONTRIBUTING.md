@@ -30,7 +30,7 @@ mise run setup
 | `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
-| `mise run lint:rust` | Clippy, and that raden has no dependencies |
+| `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
@@ -44,6 +44,8 @@ mise run setup
 If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. `FUZZ_SEED=2 mise run test:fuzz` tries other requests.
 
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
+
+`mise run macos:rust` runs the Rust tests on macOS, and the mutation tests of the code that only macOS compiles. CI runs it on macOS.
 
 To preview the documentation site, run `mise run docs:dev`.
 
@@ -66,7 +68,7 @@ When a mutant survives, add a test that catches it. If the mutant behaves exactl
 ## Change the code
 
 1. Open an issue first if you want to add a feature or change the API.
-2. Write the change in Rust in `src/`. Put its test cases in `cases/`, and read them from a test in `tests/`.
+2. Write the change in Rust in `src/`, or in `crates/raden-runtime/` if it calls the operating system. Put its test cases in `cases/`, and read them from a test in `tests/`.
 3. Port the change to Blood in `blood/`, and read the same test cases.
 4. If the Blood version leads to a better design, bring it back to Rust.
 5. Update the status table in the README if the change adds a part.

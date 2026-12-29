@@ -40,10 +40,11 @@ description = "Compare the public names and the shared test cases of the two edi
 run = "node scripts/check-editions.mjs"
 
 [tasks."lint:rust"]
-description = "Run Clippy and refuse runtime dependencies"
+description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in raden-runtime"
 run = [
-  "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
   "sh scripts/check-zero-deps.sh",
+  "sh scripts/check-unsafe.sh",
 ]
 
 [tasks."lint:blood"]
@@ -69,6 +70,13 @@ description = "Run the Rust tests, require 95% coverage, then run the doctests a
 run = [
   "cargo llvm-cov nextest --workspace --locked --fail-under-lines 95 --fail-under-regions 95",
   "cargo test --doc --workspace --locked",
+  "sh scripts/mutants.sh rust",
+]
+
+[tasks."macos:rust"]
+description = "Run the Rust tests on macOS, and the mutation tests of the code for macOS"
+run = [
+  "cargo nextest run --workspace --locked",
   "sh scripts/mutants.sh rust",
 ]
 
