@@ -4,8 +4,10 @@
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds. An argument
 //! selects the benchmarks whose name contains it.
 
-// A list of names would conflict in each pair of branches that add a benchmark.
-use raden::*;
+use raden::{
+    App, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request, RequestParser,
+    Response, Router, SameSite, Status,
+};
 use std::{
     hint::black_box,
     pin::pin,
@@ -44,7 +46,7 @@ struct Comment {
     likes: u32,
 }
 
-json_object!(Article {
+raden::json_object!(Article {
     id,
     title,
     draft,
@@ -55,8 +57,8 @@ json_object!(Article {
     comments,
     next
 });
-json_object!(Author { id, name, email });
-json_object!(Comment { id, text, likes });
+raden::json_object!(Author { id, name, email });
+raden::json_object!(Comment { id, text, likes });
 
 fn main() {
     bench("method_parse", |iterations| {
@@ -117,7 +119,7 @@ fn main() {
     bench("json_read_struct", |iterations| {
         let mut total = 0u64;
         for _ in 0..iterations {
-            if let Ok(article) = from_json::<Article>(black_box(JSON_BODY)) {
+            if let Ok(article) = raden::from_json::<Article>(black_box(JSON_BODY)) {
                 total = total.wrapping_add(black_box(&article).comments.len() as u64);
             }
         }
@@ -126,10 +128,10 @@ fn main() {
 
     // Writes the same structs.
     bench("json_write_struct", |iterations| {
-        let article: Article = from_json(JSON_BODY).expect("valid JSON");
+        let article: Article = raden::from_json(JSON_BODY).expect("valid JSON");
         let mut total = 0u64;
         for _ in 0..iterations {
-            total = total.wrapping_add(to_json(black_box(&article)).len() as u64);
+            total = total.wrapping_add(raden::to_json(black_box(&article)).len() as u64);
         }
         total
     });
