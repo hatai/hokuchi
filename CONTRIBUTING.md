@@ -29,6 +29,7 @@ mise run setup
 | --- | --- |
 | `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
+| `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
 | `mise run lint:rust` | Clippy, and that raden has no dependencies |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
