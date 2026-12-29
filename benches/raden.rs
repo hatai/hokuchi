@@ -63,6 +63,16 @@ fn main() {
         total
     });
 
+    // Writes the same body.
+    bench("json_encode", |iterations| {
+        let value = Json::parse(JSON_BODY).expect("valid JSON");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(black_box(&value).to_string().len() as u64);
+        }
+        total
+    });
+
     // Finds routes without parameters.
     bench("router_static", |iterations| {
         let router = github_router();

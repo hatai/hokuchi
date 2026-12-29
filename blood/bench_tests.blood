@@ -50,6 +50,18 @@ pub fn bench_json_parse(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Writes the same body.
+pub fn bench_json_encode(mut b: std.perf.Bencher) -> u64 {
+    let parsed = try std.json.Value.parse(JSON_BODY)
+    assert parsed.is_ok()
+    let value = parsed.ok().unwrap_or(.Null)
+    let total: u64 = 0u64
+    while b.step() {
+        total = total.wrapping_add(value.encode().len().black_box())
+    }
+    total
+}
+
 /// Finds routes without parameters.
 pub fn bench_router_static(mut b: std.perf.Bencher) -> u64 {
     let router = github_router()
