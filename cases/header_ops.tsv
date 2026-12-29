@@ -1,4 +1,4 @@
-	a	-	
+	a	-	-
 append A=1	a	1	a=1
 append Set-Cookie=x; append B=2; append set-cookie=y	SET-COOKIE	x|y	set-cookie=x, b=2, set-cookie=y
 append a=1; append b=2; append A=3; set a=4	a	4	a=4, b=2

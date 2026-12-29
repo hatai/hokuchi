@@ -1,10 +1,10 @@
 Content-Type	text/plain	content-type: text/plain
-X-Empty		x-empty: 
+X-Empty		x-empty:\x20
 x!#$%&'*+-.^_`|~09	1	x!#$%&'*+-.^_`|~09: 1
 a	 \x09 padded \x09 	a: padded
 a	in\x09side	a: in\x09side
 a	caf\xe9	a: caf\xe9
-a	 	a: 
+a	 	a:\x20
 	v	InvalidName
 a b	v	InvalidName
 a:	v	InvalidName

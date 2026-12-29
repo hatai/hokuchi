@@ -27,7 +27,7 @@ fn shared_header_field_cases() {
     }
 }
 
-/// Each line has commands, a name to look up, its values, and all headers.
+/// Each line has commands, a name to look up, its values, and all headers. `-` means none.
 #[test]
 fn shared_header_op_cases() {
     for line in include_str!("../cases/header_ops.tsv").lines() {
@@ -56,7 +56,12 @@ fn shared_header_op_cases() {
             .iter()
             .map(|(name, value)| format!("{name}={}", text(value)))
             .collect();
-        assert_eq!(stored.join(", "), all, "{line}");
+        let stored = if headers.is_empty() {
+            "-".into()
+        } else {
+            stored.join(", ")
+        };
+        assert_eq!(stored, all, "{line}");
     }
 }
 
