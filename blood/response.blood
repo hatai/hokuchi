@@ -26,8 +26,15 @@ pub fn Response.html(move body: str) -> Response {
     response_with_type("text/html; charset=UTF-8", move body)
 }
 
-/// Creates a JSON response with the status 200. The body must be JSON already.
-pub fn Response.json(move body: str) -> Response {
+/// Creates a JSON response with the status 200 from a value.
+///
+/// A `str` becomes a JSON string. For a text that is JSON already, use `json_text`.
+pub fn Response.json<T: std.Json>(value: T) -> Response {
+    Response.json_text(std.json.encode(value))
+}
+
+/// Creates a JSON response with the status 200 from a text that is JSON already.
+pub fn Response.json_text(move body: str) -> Response {
     response_with_type("application/json", move body)
 }
 

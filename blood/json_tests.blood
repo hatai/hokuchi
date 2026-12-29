@@ -150,3 +150,86 @@ test "the last value of a name counts" {
     let .Some(found) = value.get_view("a") else { fail std.NotFound {} }
     assert found.as_i64() == .Some(2)
 }
+
+fn json_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
+    app.post("/user", { move c =>
+        match (try c.request().json<JsonUser>()) {
+            .Ok(user) => {
+                c.status(Status.CREATED)
+                c.json(user)
+            }
+            .Err(error) => {
+                c.status(Status.BAD_REQUEST)
+                c.text(error.path() ?? "-")
+            }
+        }
+    })?
+    app.post("/value", { move c =>
+        match (try c.request().json<std.json.Value>()) {
+            .Ok(value) => c.json(value)
+            .Err(_) => .Err(Error.new("invalid JSON"))
+        }
+    })?
+    app.post("/text", { move c => c.json_text(std.text.from_utf8_lossy(c.take_body())) })?
+    app.post("/type", { move c =>
+        let response = Response.new(Status.OK)
+        if (try response.headers.set("content-type", c.request().query("is") ?? "")).is_err() {
+            return .Err(Error.new("invalid type"))
+        }
+        response.body = c.take_body()
+        .Ok(response)
+    })?
+    app.post("/none", { move c =>
+        let response = Response.new(Status.OK)
+        response.body = c.take_body()
+        .Ok(response)
+    })?
+    app
+}
+
+/// Runs `cases/json_bodies.tsv`, which the Rust tests also run.
+/// Each line has a request, its body, and the status, the content type and the body of the response.
+test "shared json body cases" {
+    let app = json_app()?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_bodies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Post, "${columns[0].split(" ")[1]}")?
+            request.body = unescape(columns[1])
+            let response = app.request(move request)
+            assert "${response.status.code()}" == columns[2]
+            let content_type = if response.headers.get("content-type") is .Some(found) { found.to_vec() } else { [] }
+            assert content_type == unescape(columns[3])
+            assert response.body == unescape(columns[4])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// The text has `items` zeros and a string of `letters` in 128 arrays, and `blanks` after them.
+fn nested_json(items: u64, letters: u64, blanks: u64) -> Vec<u8> {
+    let text = std.bytes.Bytes.new()
+    for _ in 0..128 { text.push_byte('[') }
+    text.push_byte('"')
+    for _ in 0..letters { text.push_byte('a') }
+    text.push_byte('"')
+    for _ in 0..items { text.push_str(",0") }
+    for _ in 0..128 { text.push_byte(']') }
+    for _ in 0..blanks { text.push_byte(' ') }
+    text.into_vec()
+}
+
+test "a body that would become much longer is not indented" {
+    let app = json_app()?
+    let request = Request.new(.Post, "/text?pretty")?
+    request.body = nested_json(300, 26, 537)
+    let limit = request.body.len() * 32 + 65_536
+    assert app.request(move request).body.len() == limit
+    let too_long = Request.new(.Post, "/text?pretty")?
+    too_long.body = nested_json(300, 27, 536)
+    assert app.request(move too_long).body == nested_json(300, 27, 536)
+}

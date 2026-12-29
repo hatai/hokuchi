@@ -5,7 +5,7 @@
 
 use raden::{
     App, Headers, Json, Limits, Method, Request, RequestParser, Response, Router, from_json,
-    json_object, to_json,
+    json_object, pretty_json, to_json,
 };
 use std::{
     hint::black_box,
@@ -215,6 +215,24 @@ fn main() {
         for i in 0..iterations {
             let path = paths[black_box((i % 2) as usize)];
             if let Ok(request) = Request::new(Method::Get, path) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
+    // Sends the body of a typical API response with indentation.
+    bench("pretty_json", |iterations| {
+        let mut app = App::new();
+        app.middleware("*", pretty_json)
+            .get("/article", async |c| c.json_text(JSON_BODY));
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(request) = Request::new(Method::Get, black_box("/article?pretty")) {
                 let response = pin!(app.request(request)).poll(&mut context);
                 if let Poll::Ready(response) = response {
                     total = total.wrapping_add(response.body.len() as u64);

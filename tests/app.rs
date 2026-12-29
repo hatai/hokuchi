@@ -17,7 +17,7 @@ fn example_app() -> App {
         })
         .post("/users/:id", async |mut c| {
             c.status(Status::CREATED);
-            c.json(r#"{"id":42}"#)
+            c.json_text(r#"{"id":42}"#)
         })
         .put("/users/:id", async |c| c.html("<p>put</p>"))
         .patch("/users/:id", async |c| c.text("patch"))

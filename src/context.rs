@@ -1,5 +1,5 @@
 use crate::{
-    Request, Response, Result, Status,
+    Request, Response, Result, Status, ToJson,
     router::{Param, find_param},
 };
 use std::{borrow::Cow, mem, sync::Arc};
@@ -40,8 +40,8 @@ impl Context {
         find_param(self.params.as_deref()?, self.request.path(), name)
     }
 
-    /// Sets the status of the response that [`text`](Self::text), [`html`](Self::html) or
-    /// [`json`](Self::json) creates.
+    /// Sets the status of the response that [`text`](Self::text), [`html`](Self::html),
+    /// [`json`](Self::json) or [`json_text`](Self::json_text) creates.
     pub fn status(&mut self, status: Status) {
         self.status = status;
     }
@@ -56,9 +56,14 @@ impl Context {
         Ok(Response::html(body).with_status(self.status))
     }
 
-    /// Creates a JSON response. The body must be JSON already.
-    pub fn json(&self, body: impl Into<String>) -> Result {
-        Ok(Response::json(body).with_status(self.status))
+    /// Creates a JSON response from a value. See [`Request::json`] for the opposite.
+    pub fn json(&self, value: &(impl ToJson + ?Sized)) -> Result {
+        Ok(Response::json(value).with_status(self.status))
+    }
+
+    /// Creates a JSON response from a text that is JSON already.
+    pub fn json_text(&self, body: impl Into<String>) -> Result {
+        Ok(Response::json_text(body).with_status(self.status))
     }
 
     /// Creates a response with the status 302 that sends the client to another URL.

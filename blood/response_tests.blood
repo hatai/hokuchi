@@ -13,7 +13,7 @@ test "shared response cases" {
                 match columns[0] {
                     "text" => Response.text(move input)
                     "html" => Response.html(move input)
-                    "json" => Response.json(move input)
+                    "json" => Response.json_text(move input)
                     "redirect" => Response.redirect(input)?
                     _ => Response.new(Status.NOT_IMPLEMENTED)
                 }
