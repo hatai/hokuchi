@@ -1,0 +1,40 @@
+namespace raden
+
+/// Runs `cases/http_dates.tsv`, which the Rust tests also run.
+/// Each line has a text, and its seconds since 1970 or the error.
+test "shared http date cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/http_dates.tsv")?.lines() {
+            let columns = line.split("\t")
+            let date = try HttpDate.parse(unescape(columns[0]))
+            if columns[1] == "InvalidDate" {
+                assert date.is_err()
+            } else {
+                assert date?.unix_seconds() == std.num.parse_i64(columns[1])?
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/http_date_formats.tsv`, which the Rust tests also run.
+/// Each line has the seconds since 1970, and the preferred format or the error.
+test "shared http date format cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/http_date_formats.tsv")?.lines() {
+            let columns = line.split("\t")
+            let date = try HttpDate.from_unix_seconds(std.num.parse_i64(columns[0])?)
+            if columns[1] == "InvalidDate" {
+                assert date.is_err()
+            } else {
+                assert date?.to_str() == columns[1]
+                assert HttpDate.parse(columns[1])? == date?
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
