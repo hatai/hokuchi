@@ -110,7 +110,7 @@ pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
 - `json` は、`content-type` が何であっても本文を読みます。
 - ほかのライブラリの出力など、すでに JSON になっているテキストを送るには `json_text` を使います。`json` に渡すと、JSON の文字列に変換されます。
 
-`pretty_json` は、`/users?pretty` のようにクエリに `pretty` という名前があるとき、JSON のレスポンスに改行と字下げを付けるミドルウェアです。本文が正しい JSON でない場合と、字下げで大幅に長くなる場合は、本文を変えません。
+`pretty_json` は、`/users?pretty` のようにクエリに `pretty` という名前があるとき、JSON のレスポンスに改行と字下げを付けるミドルウェアです。本文が正しい JSON でない場合、本文が一部だけの場合（`content-range`）、字下げで大幅に長くなる場合は、本文を変えません。
 
 ## 任意の値
 

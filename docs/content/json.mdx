@@ -110,7 +110,7 @@ pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
 - `json` reads the body whatever its `content-type` is.
 - To send a text that is JSON already, for example from another library, use `json_text`. `json` would turn it into a JSON string.
 
-`pretty_json` is middleware that indents JSON responses if the query has the name `pretty`, as in `/users?pretty`. It leaves a body as it is if the body is not valid JSON or would become much longer.
+`pretty_json` is middleware that indents JSON responses if the query has the name `pretty`, as in `/users?pretty`. It leaves a body as it is if the body is not valid JSON, is only a part (`content-range`), or would become much longer.
 
 ## Any value
 

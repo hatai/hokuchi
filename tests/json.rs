@@ -433,3 +433,15 @@ fn a_body_with_indentation_loses_the_headers_of_the_old_one() {
         assert_eq!(response.headers.get("etag"), Some(&b"old"[..]));
     }
 }
+
+#[test]
+fn a_part_of_a_body_gets_no_indentation() {
+    let mut app = App::new();
+    app.middleware("*", pretty_json).get("/", async |c| {
+        let mut response = c.json_text("[1]")?;
+        response.headers.set("content-range", "bytes 0-2/3")?;
+        Ok(response)
+    });
+    let request = Request::new(Method::Get, "/?pretty").expect("a valid target");
+    assert_eq!(block_on(app.request(request)).body, b"[1]");
+}

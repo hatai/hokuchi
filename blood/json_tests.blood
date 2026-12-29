@@ -255,3 +255,14 @@ test "a body with indentation loses the headers of the old one" {
     assert pretty.headers.get("repr-digest") == .None
     assert pretty.headers.get("etag") == .Some(b"old")
 }
+
+test "a part of a body gets no indentation" {
+    let app = App.new()
+    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
+    app.get("/", { move c =>
+        let .Ok(response) = c.json_text("[1]") else { return .Err(Error.new("no response")) }
+        if (try response.headers.set("content-range", "bytes 0-2/3")).is_err() { return .Err(Error.new("no range")) }
+        .Ok(response)
+    })?
+    assert app.request(Request.new(.Get, "/?pretty")?).body == b"[1]"
+}
