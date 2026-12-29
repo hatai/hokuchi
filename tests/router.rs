@@ -34,6 +34,44 @@ fn shared_route_cases() {
     }
 }
 
+/// Each line has the routes, a request, and the indexes of all routes that match. `-` means none.
+#[test]
+fn shared_route_list_cases() {
+    for line in include_str!("../cases/route_lists.tsv").lines() {
+        let [routes, request, expected] = columns(line);
+        let mut router = Router::new();
+        for (index, route) in routes.split(',').enumerate() {
+            let (method, pattern) = route.split_once(' ').expect("a method and a pattern");
+            router
+                .add(method.parse::<Method>().ok(), pattern, index)
+                .expect(line);
+        }
+        let (method, path) = request.split_once(' ').expect("a method and a path");
+        let found = router.find_all(method.parse().expect("a method"), path);
+        let found: Vec<_> = found
+            .iter()
+            .map(|found| found.handler.to_string())
+            .collect();
+        let found = if found.is_empty() {
+            "-".into()
+        } else {
+            found.join(" ")
+        };
+        assert_eq!(found, expected, "{line}");
+    }
+}
+
+#[test]
+fn every_match_has_its_own_parameters() {
+    let mut router = Router::new();
+    router.add(None, "/:first/*", "").expect("a valid pattern");
+    router.add(None, "/a/:second", "").expect("a valid pattern");
+    let found = router.find_all(Method::Get, "/a/b");
+    assert_eq!(found[0].param("first").as_deref(), Some("a"));
+    assert_eq!(found[1].param("second").as_deref(), Some("b"));
+    assert_eq!(found[1].param("first"), None);
+}
+
 /// Each line has a pattern, and `ok` or the error.
 #[test]
 fn shared_route_pattern_cases() {
@@ -114,6 +152,13 @@ fn random_routes_match_like_a_scan() {
         let expected = patterns.iter().position(|pattern| scan(pattern, &path));
         let found = router.find(Method::Get, &path).map(|found| *found.handler);
         assert_eq!(found, expected, "{path} in {patterns:?}");
+
+        let matches = (0..patterns.len()).filter(|index| scan(&patterns[*index], &path));
+        let all = router.find_all(Method::Get, &path).into_iter();
+        assert!(
+            all.map(|found| *found.handler).eq(matches),
+            "{path} in {patterns:?}"
+        );
         hits += usize::from(found.is_some());
     }
     assert!(hits > 5_000, "only {hits} paths matched");

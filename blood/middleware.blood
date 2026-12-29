@@ -1,0 +1,75 @@
+namespace raden
+
+/// The rest of the work for a request: the middleware that was added later, and the handler.
+///
+/// See `App.middleware`.
+pub struct Next {
+    /// The middleware in reverse order, so that the next one is at the end.
+    priv middleware: Vec<MiddlewareStep>
+    priv handler: fn(move Context) -> Result<Response, Error>
+    priv handler_params: Vec<RouteParam>
+    /// The status that the handler starts with, if the middleware must not choose it.
+    priv handler_status: Option<Status>
+    /// `None` answers every error with the default response.
+    priv on_error: Option<OnError>
+}
+
+struct MiddlewareStep {
+    run: fn(move Context, move Next) -> Result<Response, Error>
+    params: Vec<RouteParam>
+}
+
+/// The error handler, and what it can see of the request. The handler of the route owns the rest.
+struct OnError {
+    handler: fn(move Error, move Context) -> Result<Response, Error>
+    /// The request without its body.
+    request: Request
+    /// The parameters of the step that failed.
+    params: Vec<RouteParam>
+}
+
+/// Returns a copy for one step. Each middleware pays for a copy of the headers, because a shared
+/// value must be released by hand, also in a middleware that never uses its `Next`.
+fn copy_for_step(on_error: Option<OnError>, params: [RouteParam]) -> Option<OnError> {
+    match on_error {
+        .Some(found) => .Some(OnError { handler: found.handler, request: found.request.head(), params: params.to_vec() })
+        .None => .None
+    }
+}
+
+/// Runs the rest and returns its response.
+///
+/// An error in the rest is a response already, so the caller can change every response.
+pub fn Next.run(move next: Next, move context: Context) -> Response {
+    let rest = move next
+    let current = move context
+    if (try rest.middleware.pop()) is .Ok(step) {
+        let run = step.run
+        let on_error = copy_for_step(rest.on_error, step.params)
+        current.params = step.params
+        return match run(move current, move rest) {
+            .Ok(response) => response
+            .Err(error) => respond_to(move error, move on_error)
+        }
+    }
+
+    let run = rest.handler
+    let on_error = copy_for_step(rest.on_error, rest.handler_params)
+    current.params = rest.handler_params
+    if rest.handler_status is .Some(status) { current.response_status = status }
+    match run(move current) {
+        .Ok(response) => response
+        .Err(error) => respond_to(move error, move on_error)
+    }
+}
+
+/// Turns the error of a handler or of a middleware into a response.
+fn respond_to(move error: Error, move on_error: Option<OnError>) -> Response {
+    let status = Status.INTERNAL_SERVER_ERROR
+    if move on_error is .Some(found) {
+        let handler = found.handler
+        let context = Context { request: found.request, params: found.params, response_status: status }
+        if handler(move error, move context) is .Ok(response) { return response }
+    }
+    Response.text("500 Internal Server Error").with_status(status)
+}

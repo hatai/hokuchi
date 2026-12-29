@@ -117,3 +117,14 @@ fn dot_len(path: [u8]) -> u64 {
     let is_encoded = path.len() > 2 && path[0] == '%' && path[1] == '2' && (path[2] == 'e' || path[2] == 'E')
     if is_encoded { 3 } else { 0 }
 }
+
+/// Returns a copy without the body.
+fn Request.head(request: Request) -> Request {
+    Request {
+        method: request.method,
+        headers: request.headers.clone(),
+        body: [],
+        target: "${request.target}",
+        path_len: request.path_len,
+    }
+}

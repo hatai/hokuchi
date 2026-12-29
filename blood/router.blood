@@ -99,34 +99,56 @@ pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str
 /// The path is the one that the client sent. Each segment is decoded after the path is split, so
 /// `%2F` never separates segments.
 pub fn Router.find<T>(router: Router<T>, method: Method, path: str) -> Option<RouteMatch<T>> from { router, path } {
-    if router.find_route(method, path) is .Some(index) {
+    if router.find_route([method, method], path) is .Some(index) {
         return .Some(RouteMatch { handler: router.routes[index].handler, params: router.routes[index].params, path: path })
     }
     .None
 }
 
-/// Returns the index of the first route that matches.
-fn Router.find_route<T>(router: Router<T>, method: Method, path: str) -> Option<u64> {
+/// Returns every route that matches, in the order in which they were added.
+pub fn Router.find_all<T>(router: Router<T>, method: Method, path: str) -> Vec<RouteMatch<T>> from { router, path } {
+    let matches: Vec<RouteMatch<T>> = []
+    for index in router.find_routes([method, method], path) {
+        matches.push(RouteMatch { handler: router.routes[index].handler, params: router.routes[index].params, path: path })
+    }
+    matches
+}
+
+/// Returns the index of the first route that matches one of the methods.
+fn Router.find_route<T>(router: Router<T>, methods: [Method; 2], path: str) -> Option<u64> {
     let best = router.routes.len()
-    router.search(0, method, path, is_encoded(path, false), 0, mut best)
+    router.visit_matches(methods, path, { route => best = std.num.min(best, route) })
     if best == router.routes.len() { .None } else { .Some(best) }
 }
 
-/// Lowers `best` to the first route below a node that matches the path from the byte `at`.
-fn Router.search<T>(router: Router<T>, index: u64, method: Method, path: str, encoded: bool, at: u64, mut best: u64) {
+/// Returns the indexes of all routes that match one of the methods, in order.
+fn Router.find_routes<T>(router: Router<T>, methods: [Method; 2], path: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    router.visit_matches(methods, path, { route => found.push(route) })
+    found.sort()
+    found
+}
+
+/// Visits every route that matches one of the methods, in no particular order.
+fn Router.visit_matches<T>(router: Router<T>, methods: [Method; 2], path: str, visit: u64 -> ()) {
+    router.search(0, methods, path, is_encoded(path, false), 0, visit)
+}
+
+/// Visits every route below a node that matches the path from the byte `at`, in no particular order.
+fn Router.search<T>(router: Router<T>, index: u64, methods: [Method; 2], path: str, encoded: bool, at: u64, visit: u64 -> ()) {
     let node = router.nodes[index]
-    pick_route(node.tails, method, mut best)
+    visit_ends(node.tails, methods, visit)
     if at == path.len() || path.byte(at) != '/' {
-        pick_route(node.ends, method, mut best)
+        visit_ends(node.ends, methods, visit)
         return
     }
     let end = std.bytes.find_byte(path, at + 1, path.len(), '/')
     let bytes: [u8] = path
     let segment = bytes[at + 1..end]
     let next = if encoded { node.next_text(decode(path[at + 1..end], false)) } else { node.next_text(segment) }
-    if next is .Some(next) { router.search(next, method, path, encoded, end, mut best) }
+    if next is .Some(next) { router.search(next, methods, path, encoded, end, visit) }
     if node.any is .Some(next) {
-        if !segment.is_empty() { router.search(next, method, path, encoded, end, mut best) }
+        if !segment.is_empty() { router.search(next, methods, path, encoded, end, visit) }
     }
 }
 
@@ -145,10 +167,14 @@ fn same_bytes(a: [u8], b: [u8]) -> bool {
     true
 }
 
-/// Lowers `best` to the first of `ends` that accepts the method.
-fn pick_route(ends: [RouteEnd], method: Method, mut best: u64) {
+/// Visits the routes of `ends` that accept one of the methods.
+fn visit_ends(ends: [RouteEnd], methods: [Method; 2], visit: u64 -> ()) {
     for end in ends {
-        if (end.method ?? method) == method { best = std.num.min(best, end.route) }
+        let accepts = match end.method {
+            .Some(method) => method == methods[0] || method == methods[1]
+            .None => true
+        }
+        if accepts { visit(end.route) }
     }
 }
 
