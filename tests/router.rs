@@ -1,4 +1,4 @@
-//! Runs `cases/routes.tsv` and `cases/route_patterns.tsv`, which the Blood tests also run.
+//! Runs `cases/routes.tsv` and other files in `cases/`, which the Blood tests also run.
 
 mod common;
 
@@ -87,6 +87,19 @@ fn shared_route_pattern_cases() {
     }
 }
 
+/// Each line has the expression of a parameter, a path segment, and whether they match.
+#[test]
+fn shared_expression_cases() {
+    for line in include_str!("../cases/expressions.tsv").lines() {
+        let [expression, segment, expected] = columns(line);
+        let mut router = Router::new();
+        let pattern = format!("/:x{{{expression}}}");
+        router.add(None, &pattern, ()).expect(line);
+        let is_match = router.find(Method::Get, &format!("/{segment}")).is_some();
+        assert_eq!(if is_match { "yes" } else { "no" }, expected, "{line}");
+    }
+}
+
 #[test]
 fn an_invalid_pattern_changes_nothing() {
     let mut router = Router::default();
@@ -111,6 +124,7 @@ fn errors_explain_the_pattern() {
         (InvalidPattern::Param, "letters"),
         (InvalidPattern::DuplicateParam, "same name"),
         (InvalidPattern::Optional, "follow"),
+        (InvalidPattern::Expression, "expression"),
         (InvalidPattern::Character, "beside"),
         (InvalidPattern::Prefix, "mounted"),
     ] {
