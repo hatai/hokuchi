@@ -36,14 +36,15 @@ test "shared request query cases" {
         for line in std.sys.Fs.read_text("../cases/request_queries.tsv")?.lines() {
             let columns = line.split("\t")
             let request = Request.new(.Get, "/?${columns[0]}")?
-            let found = request.query_all(columns[1])
+            let name = unescape_text(columns[1])?
+            let found = request.query_all(name)
             if columns[2] == "-" {
                 assert found.is_empty()
-                assert request.query(columns[1]).is_none()
+                assert request.query(name).is_none()
             } else {
                 assert !found.is_empty()
                 assert std.text.join(found, "|") == unescape_text(columns[2])?
-                assert request.query(columns[1]).unwrap_or("missing") == found[0]
+                assert request.query(name).unwrap_or("missing") == found[0]
             }
             count += 1
         }
@@ -53,4 +54,26 @@ test "shared request query cases" {
 
 test "a request without a query has no parameters" {
     assert Request.new(.Get, "/")?.query("").is_none()
+}
+
+// Short strings need no allocation, so these tests use long ones.
+
+test "a plain name is compared without a copy" {
+    let request = Request.new(.Get, "/?a_name_that_is_longer_than_a_short_string=1")?
+    assert !has_missing(request)
+}
+
+@budget(max_heap_allocs: 0)
+fn has_missing(request: Request) -> bool {
+    request.query("missing").is_some()
+}
+
+test "a plain value is copied once" {
+    let request = Request.new(.Get, "/?q=a_value_that_is_longer_than_a_short_string")?
+    assert long_value(request).unwrap_or("missing") == "a_value_that_is_longer_than_a_short_string"
+}
+
+@budget(max_heap_allocs: 1)
+fn long_value(request: Request) -> Option<str> {
+    request.query("q")
 }

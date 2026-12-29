@@ -4,3 +4,4 @@ json	{"a":1}	200	content-type: application/json	{"a":1}
 redirect	/login?next=/	302	location: /login?next=/	-
 redirect	/\x0d\x0aset-cookie: a=1	InvalidValue	-	-
 redirect	/\xe6\x97\xa5?q=%20	302	location: /%E6%97%A5?q=%20	-
+redirect	/\xe3\x80\x80	302	location: /%E3%80%80	-

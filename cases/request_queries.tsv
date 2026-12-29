@@ -19,3 +19,7 @@ a=%4a%4A	a	JJ
 a=%E8%9E%BA%E9%88%BF	a	\xe8\x9e\xba\xe9\x88\xbf
 a=x%FFy	a	x\xef\xbf\xbdy
 a=%E8%9Ey	a	\xef\xbf\xbdy
+&&a=1&	""	-
+=1&a=2	""	1
+a=+abcd	a	\x20abcd
+a=%2g%2f	a	%2g/

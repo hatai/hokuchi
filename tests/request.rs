@@ -33,8 +33,8 @@ fn shared_request_query_cases() {
     for line in include_str!("../cases/request_queries.tsv").lines() {
         let [query, name, values] = columns(line);
         let request = Request::new(Method::Get, format!("/?{query}")).expect(line);
-        let found: Vec<_> = request.query_all(name).collect();
-        assert_eq!(request.query(name).as_ref(), found.first(), "{line}");
+        let found: Vec<_> = request.query_all(&text(name)).collect();
+        assert_eq!(request.query(&text(name)).as_ref(), found.first(), "{line}");
         if values == "-" {
             assert!(found.is_empty(), "{line}");
         } else {

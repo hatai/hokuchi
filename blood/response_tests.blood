@@ -109,3 +109,17 @@ test "a new response is empty" {
     assert response.status.code() == 204
     assert response.headers.is_empty() && response.body.is_empty()
 }
+
+test "the headers of a response reserve their space once" {
+    assert response_with_headers()?.headers.len() == 4
+}
+
+/// One allocation for the body, and two for the headers.
+@budget(max_heap_allocs: 3)
+fn response_with_headers() -> Response fails { InvalidHeader } {
+    let response = Response.text("hello")
+    response.headers.append("cache-control", "no-cache, no-store, must-revalidate")?
+    response.headers.append("x-content-type-options", "nosniff")?
+    response.headers.append("etag", "33a64df551425fcc55e4d42a148795d9f25f89d4")?
+    response
+}
