@@ -17,6 +17,14 @@
       "key": "f7f4e5afa381bdb96112edfa4158c7a4"
     },
     {
+      "file": "blood/etag.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let tag: Vec<u8> = Vec.with_capacity(40)",
+      "after": "let tag: Vec<u8> = Vec.with_capacity(41)",
+      "reason": "A tag has at most 35 bytes, so one byte more reserved changes no result and no allocation count.",
+      "key": "81827020f7daeaeb74caa7a71254c236"
+    },
+    {
       "file": "blood/fields.blood",
       "mutator": "ConditionalExpression",
       "before": "if is_encoded(text, true) {",
@@ -111,6 +119,14 @@
       "after": "let text: Vec<u8> = Vec.with_capacity(30)",
       "reason": "The text always has 29 bytes, so one byte more reserved changes no result and no allocation count.",
       "key": "6f147b9cf0611649cfdc51f2f4977051"
+    },
+    {
+      "file": "blood/method.blood",
+      "mutator": "IntegerLiteral",
+      "before": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 0, 23, 0)])",
+      "after": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 1, 23, 0)])",
+      "reason": "A method name is never empty, so its first byte is never the zero after it.",
+      "key": "6ac8b8d7f2082da6d12294dc2ee07c45"
     },
     {
       "file": "blood/request.blood",
