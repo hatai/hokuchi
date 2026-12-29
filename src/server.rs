@@ -287,10 +287,6 @@ async fn serve_connection(app: &App, stream: &TcpStream, limits: TimeLimits) -> 
         send(stream, &out, limits.write).await?;
         let now = Instant::now();
         let deadline = deadlines.next(&parser, &limits, count, now);
-        if parser.is_idle() && deadline <= now {
-            // The client goes on to send empty lines.
-            return Ok(());
-        }
         let time = deadline.saturating_duration_since(now);
         match timeout(time, stream.read(&mut buffer)).await {
             Ok(result) => {
@@ -408,20 +404,6 @@ mod tests {
         assert_eq!(answers.matches("Hello").count(), 3, "{answers}");
         assert!(answers.ends_with("Hello"), "{answers}");
         assert!(begin.elapsed() >= idle / 2 * 3 + idle);
-        Ok(())
-    }
-
-    #[test]
-    fn empty_lines_do_not_keep_a_connection() -> io::Result<()> {
-        let idle = Duration::from_millis(300);
-        let address = start(TimeLimits { idle, ..NO_LIMITS })?;
-        let mut client = connect(address)?;
-        let begin = Instant::now();
-        // The server always finds more of them.
-        while client.write_all(&b"\r\n".repeat(50_000)).is_ok() {
-            assert!(begin.elapsed() < idle * 10);
-        }
-        assert!(begin.elapsed() >= idle);
         Ok(())
     }
 
