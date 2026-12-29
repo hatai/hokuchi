@@ -1,5 +1,5 @@
 use crate::{
-    Headers, Method, Request, Response, Status,
+    Headers, HttpDate, Method, Request, Response, Status,
     headers::{is_name, is_value},
 };
 use std::{error::Error, fmt, mem, ops::Range};
@@ -571,12 +571,12 @@ impl Response {
     /// client would take the next response for the final one.
     ///
     /// `date` is the value for the header `date`, unless the response has one. RFC 9110, section 6.6.1,
-    /// asks every server with a clock to send it. [`HttpDate`](crate::HttpDate) has the format.
+    /// asks every server with a clock to send it.
     pub fn encode(
         &self,
         method: Method,
         keep_alive: bool,
-        date: Option<&str>,
+        date: Option<HttpDate>,
         out: &mut Vec<u8>,
     ) -> bool {
         let is_final = self.status.code() >= 200;
@@ -598,7 +598,7 @@ impl Response {
         if let Some(date) = date
             && self.headers.get("date").is_none()
         {
-            write_header(out, "date", date.as_bytes());
+            write_header(out, "date", &date.to_bytes());
         }
         if has_body {
             let length = self.body.len().to_string();

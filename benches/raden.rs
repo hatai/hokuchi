@@ -189,16 +189,12 @@ fn main() {
         ] {
             response.headers.append(name, value).expect("valid");
         }
+        let date = HttpDate::from_unix_seconds(784_111_777).ok();
         let mut out = Vec::new();
         let mut total = 0u64;
         for _ in 0..iterations {
             out.clear();
-            response.encode(
-                Method::Get,
-                black_box(true),
-                Some(black_box("Sun, 06 Nov 1994 08:49:37 GMT")),
-                &mut out,
-            );
+            response.encode(Method::Get, black_box(true), black_box(date), &mut out);
             total = total.wrapping_add(out.len() as u64);
         }
         total

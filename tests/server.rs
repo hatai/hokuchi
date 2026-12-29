@@ -62,7 +62,7 @@ fn exchange<'a>(
 /// Escapes an answer, and replaces each date that is about now by `{date}`.
 fn hide_dates(answer: &[u8]) -> String {
     let answer = escape(answer);
-    let mut parts = answer.split("date: ");
+    let mut parts = answer.split("\\r\\ndate: ");
     let mut hidden = parts.next().unwrap_or("").to_owned();
     for part in parts {
         let (date, rest) = part.split_at(29);
@@ -70,7 +70,7 @@ fn hide_dates(answer: &[u8]) -> String {
         let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.unsigned_abs());
         let age = time.elapsed().expect("a time before now");
         assert!(age < Duration::from_secs(10), "{answer}");
-        hidden += "date: {date}";
+        hidden += "\\r\\ndate: {date}";
         hidden += rest;
     }
     hidden

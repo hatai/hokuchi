@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, escape, random_inputs, unescape, write_cases};
-use raden::{InvalidMessage, Limits, Message, RequestParser, Response, Status};
+use raden::{HttpDate, InvalidMessage, Limits, Message, RequestParser, Response, Status};
 
 fn new_parser() -> RequestParser {
     let mut limits = Limits::default();
@@ -94,7 +94,9 @@ fn shared_http1_response_cases() {
     for line in include_str!("../cases/http1_responses.tsv").lines() {
         let [request, status, headers, body, expected, connection] = columns(line);
         let request: Vec<_> = request.split(' ').collect();
-        let date = request.get(2).map(|_| "Sun, 06 Nov 1994 08:49:37 GMT");
+        let date = request
+            .get(2)
+            .map(|_| HttpDate::from_unix_seconds(784_111_777).expect("a date"));
         let status = Status::new(status.parse().expect("a number")).expect("a status");
         let mut response = Response::new(status);
         for header in headers.split(';').filter(|header| *header != "-") {
