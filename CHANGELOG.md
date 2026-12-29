@@ -15,13 +15,13 @@ The first version. Everything below works in the Rust crate and in the Blood pac
 - Middleware that runs before and after handlers, a handler for errors, and a handler for missing routes.
 - Other apps mounted under a path, a base path, and an option that ignores a `/` at the end.
 - Routes by host name, and a list of allowed hosts.
-- Middleware for `ETag`, and middleware that answers with 405 and `Allow`.
+- Middleware for `ETag`, and middleware that answers with 405 and `Allow`, and answers `OPTIONS`.
 - `App::request` answers a request without a server, so tests need no network.
 
 ### Requests and responses
 
 - Headers, query strings, URL-encoded forms, cookies, HTTP dates and conditional requests.
-- JSON values that you can parse, write and indent in Rust. In Blood, `std.json` does this.
+- JSON for your own types and for any value. The Rust edition brings the code for it, and in Blood, `std.json` does this.
 
 ### Server
 
