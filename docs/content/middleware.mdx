@@ -1,0 +1,116 @@
+---
+title: Middleware and errors
+description: How to run code around handlers, stop a request early, and answer errors.
+---
+
+A middleware runs around the handlers whose path matches its pattern. It gets the context and `next`, which stands for the rest: the middleware that you added later, and the handler.
+
+```rust
+use raden::App;
+
+let mut app = App::new();
+app.middleware("*", async |c, next| {
+    let start = std::time::Instant::now();
+    let mut response = next.run(c).await;
+    let time = format!("total;dur={}", start.elapsed().as_millis());
+    response.headers.set("server-timing", time)?;
+    Ok(response)
+});
+app.get("/", async |c| c.text("Hello"));
+```
+
+The code before `next.run` sees the request. The code after it can change the response.
+
+In Blood, a handler or a middleware is a closure that cannot capture variables. Put longer code in a function:
+
+```blood
+namespace headers
+
+fn no_sniffing(move c: raden.Context, move next: raden.Next) -> Result<raden.Response, raden.Error> {
+    let response = next.run(move c)
+    match (try response.headers.set("x-content-type-options", "nosniff")) {
+        .Ok(_) => .Ok(response)
+        .Err(_) => .Err(raden.Error.new("invalid header"))
+    }
+}
+
+pub fn create_app() -> raden.App fails { raden.InvalidPattern } {
+    let app = raden.App.new()
+    app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
+    app.get("/", { move c => c.text("Hello") })?
+    app
+}
+```
+
+## Order
+
+Middleware runs in the order in which you added it. After the handler, the code behind `next.run` runs in the reverse order. So the first middleware sees the request first and the response last.
+
+A middleware does not run for routes that you added before it. It does run for matching requests without a route. The [patterns](./routing.mdx#patterns) are the same as the ones of routes.
+
+## Stop early
+
+A middleware that does not call `next.run` answers the request itself. The handler then does not run:
+
+```rust
+use raden::{App, Status};
+
+let mut app = App::new();
+app.get("/status", async |c| c.text("ok"));
+app.middleware("/admin/*", async |mut c, next| {
+    if c.request().headers.get("authorization").is_none() {
+        c.status(Status::UNAUTHORIZED);
+        return c.text("Sign in first");
+    }
+    Ok(next.run(c).await)
+});
+app.get("/admin/users", async |c| c.text("All users"));
+```
+
+`/status` is outside the pattern, so it needs no header. This example only checks that the header is there. A real app must also check its value.
+
+## Errors
+
+A handler or a middleware can return an error. In Rust, `?` turns any error type into a `raden::Error`. In Blood, you create one from a message, such as `.Err(raden.Error.new("no such user"))`.
+
+The client gets the status 500 without details, because the message can contain secrets. To choose another answer, use `on_error`:
+
+```rust
+use raden::{App, Status};
+
+let mut app = App::new();
+app.get("/double/:number", async |c| {
+    let number: u32 = c.param("number").unwrap_or_default().parse()?;
+    c.text((u64::from(number) * 2).to_string())
+});
+app.on_error(async |error, mut c| {
+    if error.downcast_ref::<std::num::ParseIntError>().is_some() {
+        c.status(Status::BAD_REQUEST);
+        return c.text("Not a number");
+    }
+    eprintln!("{}: {error}", c.request().path());
+    c.text("Something went wrong")
+});
+app.not_found(async |c| c.text("No such page"));
+```
+
+- The status of an answer from `on_error` is 500, unless you set another one.
+- The request in `on_error` has no body, because the handler that failed already owns it.
+- `next.run` never returns an error. An error of a later handler is a response at that point, so a middleware can change it like any other.
+- An error of a [mounted app](./routing.mdx#mount-an-app) goes to the `on_error` of that app first. If that one returns an error too, the outer app answers.
+- In Blood, `on_error` can read the text with `error.message()`, because an error has no other type there.
+
+`not_found` sets the answer for requests without a route. Its status is 404, unless you set another one.
+
+## Middleware in raden
+
+`raden::etag` adds an `ETag` header to responses, and answers 304 when the client already has the content:
+
+```rust
+use raden::{App, etag};
+
+let mut app = App::new();
+app.middleware("*", etag);
+```
+
+In Blood, write `app.middleware("*", raden.etag)?`. Add it before a middleware that changes the body.

@@ -48,7 +48,8 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
     counts.rust += 1;
     writeFileSync(
       `${crate}/src/bin/${name}-${counts.rust}.rs`,
-      `fn main() -> Result<(), Box<dyn std::error::Error>> {\n${code}\nOk(())\n}\n`,
+      // An example with a `main` is a whole program.
+      code.includes("fn main()") ? code : `fn main() -> Result<(), Box<dyn std::error::Error>> {\n${code}\nOk(())\n}\n`,
     );
   }
   for (const code of examples(page, "blood")) {

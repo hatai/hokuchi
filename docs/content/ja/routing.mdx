@@ -94,6 +94,27 @@ raden は、ルートを追加するときに式を表に変換します。照�
 
 ミドルウェアも、追加した順に実行されます。実行の対象は、そのミドルウェアより後に追加したルートと、ルートのないリクエストだけです。
 
+## アプリをマウントする
+
+`App::route` は、別のアプリのルートとミドルウェアを、あるパスの下に追加します。大きなアプリを、部分ごとの関数に分けて書けます。
+
+```rust
+use raden::App;
+
+let mut users = App::new();
+users.get("/", async |c| c.text("All users"));
+users.get("/:id", async |c| {
+    c.text(format!("User {}", c.param("id").unwrap_or_default()))
+});
+
+let mut app = App::new();
+app.route("/api/users", users);
+```
+
+このアプリは `/api/users` と `/api/users/7` に応答します。`/:team/users` のように、前に付けるパスにもパラメーターを使えます。値は、マウントしたアプリのハンドラーから読めます。
+
+マウントしたアプリのルートの順番は、`route` を呼び出した位置で決まります。[エラーハンドラー](./middleware.mdx#エラー)は、そのアプリのルートに対して働きます。ルートのないリクエストのためのハンドラーは使われません。
+
 ## アプリのオプション
 
 `App::with_options` は、設定を変えたアプリを作ります。Blood 版では `App.with_options` で、ベースパスが無効なら失敗します。

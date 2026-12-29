@@ -1,0 +1,116 @@
+---
+title: ミドルウェアとエラー
+description: ハンドラーの前後で処理を実行し、途中で応答し、エラーに応答する方法。
+---
+
+ミドルウェアは、パスがパターンに一致するハンドラーの前後で実行されます。引数はコンテキストと `next` です。`next` は残りの処理、つまり後から追加したミドルウェアとハンドラーを表します。
+
+```rust
+use raden::App;
+
+let mut app = App::new();
+app.middleware("*", async |c, next| {
+    let start = std::time::Instant::now();
+    let mut response = next.run(c).await;
+    let time = format!("total;dur={}", start.elapsed().as_millis());
+    response.headers.set("server-timing", time)?;
+    Ok(response)
+});
+app.get("/", async |c| c.text("Hello"));
+```
+
+`next.run` より前のコードはリクエストを参照できます。後のコードはレスポンスを変更できます。
+
+Blood 版のハンドラーとミドルウェアは、変数をキャプチャできないクロージャです。長いコードは関数に書きます。
+
+```blood
+namespace headers
+
+fn no_sniffing(move c: raden.Context, move next: raden.Next) -> Result<raden.Response, raden.Error> {
+    let response = next.run(move c)
+    match (try response.headers.set("x-content-type-options", "nosniff")) {
+        .Ok(_) => .Ok(response)
+        .Err(_) => .Err(raden.Error.new("invalid header"))
+    }
+}
+
+pub fn create_app() -> raden.App fails { raden.InvalidPattern } {
+    let app = raden.App.new()
+    app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
+    app.get("/", { move c => c.text("Hello") })?
+    app
+}
+```
+
+## 順番
+
+ミドルウェアは、追加した順に実行されます。ハンドラーの後は、`next.run` より後のコードが逆の順に実行されます。最初のミドルウェアは、リクエストを最初に、レスポンスを最後に受け取ります。
+
+ミドルウェアより前に追加したルートでは、そのミドルウェアは実行されません。パターンに一致するリクエストなら、ルートがなくても実行されます。[パターン](./routing.mdx#パターン)の書き方はルートと同じです。
+
+## 途中で応答する
+
+`next.run` を呼ばないミドルウェアは、自分でリクエストに応答します。このとき、ハンドラーは実行されません。
+
+```rust
+use raden::{App, Status};
+
+let mut app = App::new();
+app.get("/status", async |c| c.text("ok"));
+app.middleware("/admin/*", async |mut c, next| {
+    if c.request().headers.get("authorization").is_none() {
+        c.status(Status::UNAUTHORIZED);
+        return c.text("Sign in first");
+    }
+    Ok(next.run(c).await)
+});
+app.get("/admin/users", async |c| c.text("All users"));
+```
+
+`/status` はパターンの範囲外なので、ヘッダーは不要です。この例は、ヘッダーがあることだけを確かめます。実際のアプリでは、値も検証してください。
+
+## エラー
+
+ハンドラーとミドルウェアは、エラーを返せます。Rust 版では、`?` がどのエラー型も `raden::Error` に変換します。Blood 版では、`.Err(raden.Error.new("no such user"))` のように、メッセージからエラーを作ります。
+
+メッセージには秘密の情報が含まれることがあるため、クライアントには詳細のない 500 を返します。別の応答を返すには `on_error` を使います。
+
+```rust
+use raden::{App, Status};
+
+let mut app = App::new();
+app.get("/double/:number", async |c| {
+    let number: u32 = c.param("number").unwrap_or_default().parse()?;
+    c.text((u64::from(number) * 2).to_string())
+});
+app.on_error(async |error, mut c| {
+    if error.downcast_ref::<std::num::ParseIntError>().is_some() {
+        c.status(Status::BAD_REQUEST);
+        return c.text("Not a number");
+    }
+    eprintln!("{}: {error}", c.request().path());
+    c.text("Something went wrong")
+});
+app.not_found(async |c| c.text("No such page"));
+```
+
+- `on_error` の応答のステータスは、別の値を設定しない限り 500 です。
+- `on_error` で参照するリクエストには、本文がありません。失敗したハンドラーが本文を受け取っているためです。
+- `next.run` はエラーを返しません。後のハンドラーのエラーは、この時点でレスポンスになっています。ミドルウェアは、ほかのレスポンスと同じように変更できます。
+- [マウントしたアプリ](./routing.mdx#アプリをマウントする)のエラーは、まずそのアプリの `on_error` が受け取ります。それもエラーを返すと、外側のアプリが応答します。
+- Blood 版のエラーには型の区別がないため、`on_error` では `error.message()` で内容を読みます。
+
+`not_found` は、ルートのないリクエストへの応答を決めます。ステータスは、別の値を設定しない限り 404 です。
+
+## raden に含まれるミドルウェア
+
+`raden::etag` は、レスポンスに `ETag` ヘッダーを付けます。クライアントがすでに同じ内容を持っていれば、304 を返します。
+
+```rust
+use raden::{App, etag};
+
+let mut app = App::new();
+app.middleware("*", etag);
+```
+
+Blood 版では `app.middleware("*", raden.etag)?` と書きます。本文を変更するミドルウェアより前に追加してください。
