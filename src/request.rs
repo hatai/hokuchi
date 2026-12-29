@@ -1,4 +1,7 @@
-use crate::{Headers, Method};
+use crate::{
+    Headers, Method,
+    percent::{decode, decodes_to},
+};
 use std::{borrow::Cow, error::Error, fmt};
 
 /// An HTTP request.
@@ -29,6 +32,9 @@ impl Request {
     /// The target is a path that starts with `/`, and an optional query after `?`. Characters
     /// outside visible ASCII must be percent-encoded. `OPTIONS` also accepts the target `*`.
     ///
+    /// A segment `.` or `..` is refused, also when it is encoded. Clients resolve these before they send
+    /// a request, and a path that keeps them could pass a check for another path.
+    ///
     /// A full URL, which clients send to proxies, is refused. An HTTP parser takes the path and the
     /// query out of it first.
     pub fn new(method: Method, target: impl Into<String>) -> Result<Self, InvalidTarget> {
@@ -37,12 +43,16 @@ impl Request {
         if !is_asterisk && !(target.starts_with('/') && is_target(&target)) {
             return Err(InvalidTarget);
         }
+        let path_len = target.find('?').unwrap_or(target.len());
+        if has_dot_segment(&target[..path_len]) {
+            return Err(InvalidTarget);
+        }
         Ok(Self {
             method,
             headers: Headers::new(),
             body: Vec::new(),
-            path_len: target.find('?').unwrap_or(target.len()),
             target,
+            path_len,
         })
     }
 
@@ -74,8 +84,8 @@ impl Request {
             .split('&')
             .filter(|field| !field.is_empty())
             .map(|field| field.split_once('=').unwrap_or((field, "")))
-            .filter(move |(key, _)| is_name(key, name))
-            .map(|(_, value)| decode(value))
+            .filter(move |(key, _)| decodes_to(key, name, true))
+            .map(|(_, value)| decode(value, true))
     }
 }
 
@@ -87,44 +97,22 @@ fn is_target(target: &str) -> bool {
     })
 }
 
-/// Most names are not encoded, so they compare without a copy.
-fn is_name(encoded: &str, name: &str) -> bool {
-    if is_encoded(encoded) {
-        decode(encoded) == name
-    } else {
-        encoded == name
-    }
+fn has_dot_segment(path: &str) -> bool {
+    let mut bytes = path.bytes().enumerate();
+    bytes.any(|(at, byte)| byte == b'/' && is_dot_segment(&path.as_bytes()[at + 1..]))
 }
 
-fn is_encoded(text: &str) -> bool {
-    text.bytes().any(|byte| byte == b'%' || byte == b'+')
-}
-
-fn decode(text: &str) -> Cow<'_, str> {
-    if !is_encoded(text) {
-        return Cow::Borrowed(text);
-    }
-    let mut decoded = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let [byte, tail @ ..] = rest {
-        rest = tail;
-        decoded.push(match (byte, tail) {
-            (b'+', _) => b' ',
-            (b'%', [high, low, after @ ..]) => match (hex(*high), hex(*low)) {
-                (Some(high), Some(low)) => {
-                    rest = after;
-                    high * 16 + low
-                }
-                _ => b'%',
-            },
-            _ => *byte,
-        });
-    }
-    Cow::Owned(String::from_utf8_lossy_owned(decoded))
-}
-
-fn hex(byte: u8) -> Option<u8> {
-    char::from(byte).to_digit(16).map(|digit| digit as u8)
+/// Returns whether the path starts with a segment of one or two dots, which can be encoded.
+fn is_dot_segment(path: &[u8]) -> bool {
+    let after_dot = |path: &[u8]| match path {
+        [b'.', ..] => 1,
+        [b'%', b'2', b'e' | b'E', ..] => 3,
+        _ => 0,
+    };
+    let first = after_dot(path);
+    let rest = &path[first..];
+    let rest = &rest[after_dot(rest)..];
+    first > 0 && matches!(rest, [] | [b'/', ..])
 }
 
 /// The error for a request target that is not a path.
