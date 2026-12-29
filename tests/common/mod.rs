@@ -97,10 +97,14 @@ pub fn random_inputs(inputs: &[Vec<u8>], parts: &[&[u8]]) -> Vec<Vec<u8>> {
 /// Writes a shared case file with the answers of the Rust edition to the folder `FUZZ_CASES`.
 /// `scripts/fuzz-editions.sh` then gives them to the Blood edition.
 pub fn write_cases<const N: usize>(file: &str, cases: impl Iterator<Item = [Vec<u8>; N]>) {
-    let folder = std::env::var("FUZZ_CASES").expect("the folder to write to");
     let lines = cases.map(|columns| columns.map(|column| escape(&column)).join("\t") + "\n");
-    let text: String = lines.collect();
-    assert!(!text.is_empty(), "{file} needs a case");
+    write_lines(file, &lines.collect::<String>());
+}
+
+/// Does the same as [`write_cases`] with lines that need no escapes.
+pub fn write_lines(file: &str, text: &str) {
+    let folder = std::env::var("FUZZ_CASES").expect("the folder to write to");
+    assert!(text.lines().count() > 1000, "{file} needs more cases");
     std::fs::write(format!("{folder}/{file}"), text).expect("the file is written");
 }
 

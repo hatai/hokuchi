@@ -170,14 +170,6 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "while connection.out.len() < WRITE_SIZE {",
-      "after": "while connection.out.len() <= WRITE_SIZE {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "268e582f2ef50fbe8d68b60c55275b8f"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "RangeBound",
       "before": "for _ in 0..BACKLOG {",
       "after": "for _ in 0..=BACKLOG {",
@@ -231,6 +223,14 @@
       "after": "priv const WRITE_SIZE: u64 = 65537",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f62ba1e2df8ce40186b42629a14c31b0"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "while connection.out.len() < WRITE_SIZE {",
+      "after": "while connection.out.len() <= WRITE_SIZE {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "f9ca9754100824008e401b3247da9b59"
     }
   ]
 }

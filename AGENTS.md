@@ -18,7 +18,7 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 
 - **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
 - **`unsafe` only in `crates/raden-runtime`.** Every other crate forbids it. `scripts/check-unsafe.sh` enforces this. The runtime needs no Blood port, because the `std` of Blood has one.
-- **Same behavior in both editions.** Give both the same type names and behavior. Put test cases in `cases/*.tsv`, which the tests of both editions read. `scripts/check-editions.mjs` compares the names of types and constants, and the use of the cases. Idioms may differ, such as `Result` in Rust and `fails` in Blood. If `std` of Blood has the type already, use it and list it in that script.
+- **Same behavior in both editions.** Give both the same type names and behavior. Put test cases in `cases/*.tsv`, which the tests of both editions read. If a client can choose the input, also add random cases to `scripts/fuzz-editions.sh`. `scripts/check-editions.mjs` compares the names of types and constants, and the use of the cases. Idioms may differ, such as `Result` in Rust and `fails` in Blood. If `std` of Blood has the type already, use it and list it in that script.
 - **Few Blood capabilities.** `blood/package.blood` lists them, and only `server.blood` may use them. Keep parsing and routing pure.
 - **Honest claims.** Do not document a feature before it works. Do not claim a speedup without a benchmark.
 - **References are for design.** Read Hono for the API, Tokio for the runtime, and [blood-web](https://github.com/anomalyco/blood-web) for Blood web code. If you copy code, keep its license notice.
@@ -31,7 +31,7 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 - `mise run check` runs everything. Run it before you finish.
 - If a cloud container has no `mise`, run `sh scripts/setup-cloud.sh` first. It takes about a minute. `lint:actions-lock` fails there with a 403, because the container can read only this repository through the GitHub API. That failure cancels the other tasks, so run `MUTANTS_SINCE=origin/main mise run --continue-on-error check` there. It mutates only the lines that differ from `main`. Accept only that one failure.
 - `mise run test:rust` and `mise run test:blood` run the tests of one edition.
-- `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`.
+- `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`. After you change code that runs for each request, run `BENCH_BASE=origin/main mise run bench` to compare it with `main`.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
 - `test:rust` and `test:blood` also run mutation tests, and `test:rust` needs 95% coverage. Add a test for each surviving mutant. If no test can catch it, accept it as CONTRIBUTING.md describes.
 - A pull request mutates only the lines it changes, and a push to `main` mutates everything. `mise run mutants:changed` does the first locally.
