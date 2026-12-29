@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: ${{ matrix.task }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
     strategy:
       fail-fast: false
@@ -64,7 +64,7 @@ jobs:
     name: report a failure on main
     needs: check
     if: ${{ !cancelled() && github.event_name == 'push' && needs.check.result != 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     # This job does not check out the code, so nothing in the repository runs with this permission.
     permissions:
