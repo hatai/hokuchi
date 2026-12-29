@@ -15,7 +15,7 @@ fn shared_response_cases() {
         let response = match helper {
             "text" => Response::text(input),
             "html" => Response::html(input),
-            "json" => Response::json(input),
+            "json" => Response::json_text(input),
             "redirect" => match Response::redirect(&input) {
                 Ok(response) => response,
                 Err(error) => {

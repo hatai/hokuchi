@@ -225,6 +225,24 @@ fn main() {
         total
     });
 
+    // Sends the body of a typical API response with indentation.
+    bench("pretty_json", |iterations| {
+        let mut app = App::new();
+        app.middleware("*", raden::pretty_json)
+            .get("/article", async |c| c.json_text(JSON_BODY));
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(request) = Request::new(Method::Get, black_box("/article?pretty")) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
     // Parses the request of a browser.
     bench("http1_parse", |iterations| {
         let mut parser = RequestParser::new(Limits::default());

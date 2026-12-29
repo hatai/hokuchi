@@ -50,6 +50,68 @@ pub fn main() fails { std.json.Bad } {
 
 Rust の enum では、`ToJson` と `FromJson` を自分で実装します。例は各トレイトのドキュメントにあります。
 
+## リクエストとレスポンス
+
+リクエストの `json` は本文を型として読み込み、コンテキストの `json` は値を送ります。
+
+```rust
+use raden::{App, Status, json_object, pretty_json};
+
+struct User {
+    name: String,
+}
+
+json_object!(User { name });
+
+let mut app = App::new();
+app.middleware("*", pretty_json);
+app.post("/users", async |mut c| match c.request().json::<User>() {
+    Ok(user) => {
+        c.status(Status::CREATED);
+        c.json(&user)
+    }
+    Err(error) => {
+        c.status(Status::BAD_REQUEST);
+        c.text(error.to_string())
+    }
+});
+```
+
+```blood
+namespace users
+
+@derive(std.Json)
+struct User {
+    name: str
+}
+
+fn create_user(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+    match (try c.request().json<User>()) {
+        .Ok(user) => {
+            c.status(raden.Status.CREATED)
+            c.json(user)
+        }
+        .Err(error) => {
+            c.status(raden.Status.BAD_REQUEST)
+            c.text("Wrong JSON at byte ${error.offset()}")
+        }
+    }
+}
+
+pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
+    let app = raden.App.new()
+    app.middleware("*", raden.pretty_json)?
+    app.post("/users", create_user)?
+    app
+}
+```
+
+- 本文が間違っていても、レスポンスは自動では決まりません。上のようにステータスを選んでください。Rust では `?` も使えます。その場合は、`App::on_error` のハンドラーで `downcast_ref` を使うと `InvalidJson` を取り出せます。
+- `json` は、`content-type` が何であっても本文を読みます。
+- ほかのライブラリの出力など、すでに JSON になっているテキストを送るには `json_text` を使います。`json` に渡すと、JSON の文字列に変換されます。
+
+`pretty_json` は、`/users?pretty` のようにクエリに `pretty` という名前があるとき、JSON のレスポンスに改行と字下げを付けるミドルウェアです。本文が正しい JSON でない場合、本文が一部だけの場合（`content-range`）、字下げで大幅に長くなる場合は、本文を変えません。
+
 ## 任意の値
 
 Rust の `Json` は、どの JSON の値でも持てます。Blood でこれに当たる型は `std.json.Value` です。
