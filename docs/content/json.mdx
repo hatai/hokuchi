@@ -42,7 +42,7 @@ assert std.json.encode(user) == "{\"id\":7,\"fullName\":\"Mio\",\"email\":null}"
 - A field that occurs twice is an error.
 - An integer type refuses numbers with a fraction or an exponent, and numbers that do not fit.
 
-An error has the name of the innermost wrong field and the offset in bytes: `` invalid JSON: field `id`: expected an integer at byte 6 ``.
+An error has the name of the innermost wrong field and the offset in bytes: `` invalid JSON: field `id`: expected an integer at byte 6 ``. If there are blanks before the error, the Blood edition can give the offset of the first blank instead.
 
 For an enum in Rust, implement `ToJson` and `FromJson` by hand. Their documentation has an example.
 

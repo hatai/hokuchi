@@ -42,7 +42,7 @@ assert std.json.encode(user) == "{\"id\":7,\"fullName\":\"Mio\",\"email\":null}"
 - 同じフィールドが 2 回あるとエラーです。
 - 整数の型は、小数部や指数のある数と、範囲に収まらない数を拒否します。
 
-エラーは、間違っているフィールドのうち最も内側の名前と、バイト単位の位置を示します。例: `` invalid JSON: field `id`: expected an integer at byte 6 ``
+エラーは、間違っているフィールドのうち最も内側の名前と、バイト単位の位置を示します。例: `` invalid JSON: field `id`: expected an integer at byte 6 ``。エラーの前に空白がある場合、Blood 版は最初の空白の位置を示すことがあります。
 
 Rust の enum では、`ToJson` と `FromJson` を自分で実装します。例は各トレイトのドキュメントにあります。
 
