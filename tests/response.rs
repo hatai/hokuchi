@@ -71,6 +71,7 @@ fn shared_status_name_cases() {
             "FORBIDDEN" => Status::FORBIDDEN,
             "NOT_FOUND" => Status::NOT_FOUND,
             "METHOD_NOT_ALLOWED" => Status::METHOD_NOT_ALLOWED,
+            "REQUEST_TIMEOUT" => Status::REQUEST_TIMEOUT,
             "CONFLICT" => Status::CONFLICT,
             "PRECONDITION_FAILED" => Status::PRECONDITION_FAILED,
             "CONTENT_TOO_LARGE" => Status::CONTENT_TOO_LARGE,

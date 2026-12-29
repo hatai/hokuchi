@@ -4,6 +4,10 @@ use crate::{
 };
 use std::{error::Error, fmt, mem, ops::Range};
 
+/// How many empty lines can come before a request. Some old clients send one after a body. Without a
+/// limit, a client could keep a connection busy without a request.
+const MAX_EMPTY_LINES: usize = 16;
+
 /// Turns the bytes of an HTTP/1.1 connection into requests, without I/O.
 ///
 /// It accepts HTTP/1.0 too. It refuses every message that RFC 9112 calls ambiguous, because a proxy
@@ -38,6 +42,8 @@ pub struct RequestParser {
     authority: Option<String>,
     /// The bytes of the header lines, trailer lines and chunk extensions of this message.
     header_bytes: usize,
+    /// The number of empty lines before this message.
+    empty_lines: usize,
     expects_continue: bool,
 }
 
@@ -98,6 +104,7 @@ impl RequestParser {
             version: Version::Http11,
             authority: None,
             header_bytes: 0,
+            empty_lines: 0,
             expects_continue: false,
         }
     }
@@ -133,6 +140,11 @@ impl RequestParser {
             || self.state == State::RequestLine && self.start == self.buffer.len()
     }
 
+    /// Returns whether the headers of the next request are not complete yet.
+    pub(crate) fn is_before_body(&self) -> bool {
+        matches!(self.state, State::RequestLine | State::Headers)
+    }
+
     /// Returns `true` once for a request whose client waits for the status 100 before it sends the
     /// body. Call it when [`parse`](Self::parse) returns `None`.
     pub fn take_continue(&mut self) -> bool {
@@ -147,8 +159,13 @@ impl RequestParser {
                     let Some(line) = self.line(limit, InvalidMessage::RequestLineTooLong)? else {
                         return Ok(None);
                     };
-                    // Some old clients send an empty line after a body.
-                    if !line.is_empty() {
+                    if line.is_empty() {
+                        self.empty_lines += 1;
+                        if self.empty_lines > MAX_EMPTY_LINES {
+                            return Err(InvalidMessage::Syntax);
+                        }
+                    } else {
+                        self.empty_lines = 0;
                         self.read_request_line(line)?;
                         self.state = State::Headers;
                     }
