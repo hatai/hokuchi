@@ -1,4 +1,9 @@
-use crate::{Method, expression::Expression, percent::decode};
+use crate::{
+    Headers, Method,
+    expression::Expression,
+    host::{HostPattern, label_at},
+    percent::decode,
+};
 use std::{borrow::Cow, error::Error, fmt, sync::Arc};
 
 /// Finds the handler for a method and a path.
@@ -39,6 +44,8 @@ pub struct Router<T> {
 pub(crate) struct Route<T> {
     pub(crate) method: Option<Method>,
     pub(crate) pattern: String,
+    /// Only requests for this host match, if there is one.
+    pub(crate) host: Option<HostPattern>,
     pub(crate) params: Arc<[Param]>,
     /// The expressions of its parameters, and the positions of their segments in the path.
     expressions: Vec<(Expression, usize)>,
@@ -48,8 +55,9 @@ pub(crate) struct Route<T> {
 #[derive(Debug)]
 pub(crate) struct Param {
     name: String,
-    /// The position of its segment in the path.
-    segment: usize,
+    /// The position of its segment in the path, or of its label in the host name.
+    index: usize,
+    is_in_host: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -98,6 +106,17 @@ impl<T> Router<T> {
         pattern: &str,
         handler: T,
     ) -> Result<(), InvalidPattern> {
+        self.add_for_host(method, pattern, None, handler)
+    }
+
+    /// Adds a route that only requests for a host match.
+    pub(crate) fn add_for_host(
+        &mut self,
+        method: impl Into<Option<Method>>,
+        pattern: &str,
+        host: Option<HostPattern>,
+        handler: T,
+    ) -> Result<(), InvalidPattern> {
         let pattern = if pattern == "*" { "/*" } else { pattern };
         let mut segments = parse_pattern(pattern)?;
         let has_tail = matches!(segments.last(), Some(Segment::Any));
@@ -132,7 +151,8 @@ impl<T> Router<T> {
                     }
                     params.push(Param {
                         name: name.to_owned(),
-                        segment: index + 1,
+                        index: index + 1,
+                        is_in_host: false,
                     });
                     expressions.extend(expression.map(|expression| (expression, index + 1)));
                     self.any_node(node)
@@ -146,9 +166,17 @@ impl<T> Router<T> {
             &mut node.ends
         };
         ends.push(End { method, route });
+        for (name, index) in host.iter().flat_map(HostPattern::params) {
+            params.push(Param {
+                name: name.to_owned(),
+                index,
+                is_in_host: true,
+            });
+        }
         self.routes.push(Route {
             method,
             pattern: pattern.to_owned(),
+            host,
             params: params.into(),
             expressions,
             handler,
@@ -161,13 +189,13 @@ impl<T> Router<T> {
     /// The path is the one that the client sent. Each segment is decoded after the path is split,
     /// so `%2F` never separates segments.
     pub fn find<'a>(&'a self, method: Method, path: &'a str) -> Option<RouteMatch<'a, T>> {
-        let index = self.find_route([method; 2], path)?;
+        let index = self.find_route([method; 2], path, None)?;
         Some(self.route_match(index, path))
     }
 
     /// Returns every route that matches, in the order in which they were added.
     pub fn find_all<'a>(&'a self, method: Method, path: &'a str) -> Vec<RouteMatch<'a, T>> {
-        let indexes = self.find_routes([method; 2], path);
+        let indexes = self.find_routes([method; 2], path, None);
         let matches = indexes.into_iter();
         matches.map(|index| self.route_match(index, path)).collect()
     }
@@ -182,27 +210,42 @@ impl<T> Router<T> {
     }
 
     /// Returns the index of the first route that matches one of the methods.
-    pub(crate) fn find_route(&self, methods: [Method; 2], path: &str) -> Option<usize> {
+    pub(crate) fn find_route(
+        &self,
+        methods: [Method; 2],
+        path: &str,
+        headers: Option<&Headers>,
+    ) -> Option<usize> {
         let mut best = self.routes.len();
         let mut visit = |route| best = best.min(route);
         self.visit_matches(methods, path, &mut visit);
         if best == self.routes.len() {
             return None;
         }
-        if self.accepts(best, path) {
+        if self.accepts(best, path, headers) {
             return Some(best);
         }
-        self.find_accepted(methods, path)
+        self.find_accepted(methods, path, headers)
     }
 
-    /// Finds the first route again, because the expressions of the best one do not match.
+    /// Finds the first route again, because the expressions or the host of the best one do not match.
     #[cold]
-    fn find_accepted(&self, methods: [Method; 2], path: &str) -> Option<usize> {
-        self.find_routes(methods, path).first().copied()
+    fn find_accepted(
+        &self,
+        methods: [Method; 2],
+        path: &str,
+        headers: Option<&Headers>,
+    ) -> Option<usize> {
+        self.find_routes(methods, path, headers).first().copied()
     }
 
     /// Returns the indexes of all routes that match one of the methods, in order.
-    pub(crate) fn find_routes(&self, methods: [Method; 2], path: &str) -> Vec<usize> {
+    pub(crate) fn find_routes(
+        &self,
+        methods: [Method; 2],
+        path: &str,
+        headers: Option<&Headers>,
+    ) -> Vec<usize> {
         let mut found = Vec::new();
         // An app without middleware skips the search.
         if self.routes.is_empty() {
@@ -210,7 +253,7 @@ impl<T> Router<T> {
         }
         let mut visit = |route| found.push(route);
         self.visit_matches(methods, path, &mut visit);
-        found.retain(|route| self.accepts(*route, path));
+        found.retain(|route| self.accepts(*route, path, headers));
         found.sort_unstable();
         found
     }
@@ -233,12 +276,18 @@ impl<T> Router<T> {
         &self.routes[index]
     }
 
-    /// Checks the expressions of a route whose segments match the path.
-    fn accepts(&self, route: usize, path: &str) -> bool {
+    /// Checks the host and the expressions of a route whose segments match the path.
+    fn accepts(&self, route: usize, path: &str, headers: Option<&Headers>) -> bool {
+        let route = &self.routes[route];
+        if let Some(pattern) = &route.host
+            && !headers.is_some_and(|headers| pattern.matches(headers))
+        {
+            return false;
+        }
         let is_match = |(expression, index): &(Expression, usize)| {
             segment_at(path, *index).is_none_or(|text| expression.matches(&decode(text, false)))
         };
-        self.routes[route].expressions.iter().all(is_match)
+        route.expressions.iter().all(is_match)
     }
 
     /// Visits every route that matches one of the methods, in no particular order. It ignores the
@@ -354,14 +403,22 @@ impl<'a, T> RouteMatch<'a, T> {
     /// It is `None` for an optional parameter that the path does not have. An incomplete percent code
     /// stays as it is, and invalid UTF-8 becomes U+FFFD.
     pub fn param(&self, name: &str) -> Option<Cow<'a, str>> {
-        find_param(self.params, self.path, name)
+        find_param(self.params, self.path, || None, name)
     }
 }
 
-/// Returns the decoded value of a parameter in a path that matched its route.
-pub(crate) fn find_param<'a>(params: &[Param], path: &'a str, name: &str) -> Option<Cow<'a, str>> {
+/// Returns the decoded value of a parameter in a path or a host name that matched its route.
+pub(crate) fn find_param<'a>(
+    params: &[Param],
+    path: &'a str,
+    host: impl FnOnce() -> Option<&'a str>,
+    name: &str,
+) -> Option<Cow<'a, str>> {
     let param = params.iter().find(|param| param.name == name)?;
-    segment_at(path, param.segment).map(|text| decode(text, false))
+    if param.is_in_host {
+        return label_at(host()?, param.index);
+    }
+    segment_at(path, param.index).map(|text| decode(text, false))
 }
 
 /// Returns the segment of a parameter. It is missing for an optional parameter without a value.
@@ -372,6 +429,11 @@ fn segment_at(path: &str, index: usize) -> Option<&str> {
     }
     // A path that ends with a `/` has an empty segment there.
     Some(&rest[..segment_len(rest)]).filter(|segment| !segment.is_empty())
+}
+
+pub(crate) fn is_param_name(name: &str) -> bool {
+    let is_allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    !name.is_empty() && name.bytes().all(is_allowed)
 }
 
 /// A segment of a pattern.
@@ -422,8 +484,7 @@ fn parse_segment(text: &str) -> Result<Segment<'_>, InvalidPattern> {
         Some((name, expression)) => (name, Some(expression)),
         None => (param, None),
     };
-    let is_name = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-    if name.is_empty() || !name.bytes().all(is_name) {
+    if !is_param_name(name) {
         return Err(InvalidPattern::Param);
     }
     let expression = expression.map(|text| {
@@ -474,6 +535,10 @@ pub enum InvalidPattern {
     Character,
     /// The path for a mounted app ends with a `*`.
     Prefix,
+    /// A host name has a port, or a label that is not text, `:name` or `*`.
+    Host,
+    /// An app for a host name contains another app for a host name.
+    NestedHost,
 }
 
 impl fmt::Display for InvalidPattern {
@@ -488,6 +553,10 @@ impl fmt::Display for InvalidPattern {
             }
             Self::Character => "a segment has a `*` beside other text, or a `?` or a `#`",
             Self::Prefix => "the path for a mounted app must not end with a `*`",
+            Self::Host => {
+                "a host name must have only labels with letters, digits, `-` and `_`, or `:name`, or `*`"
+            }
+            Self::NestedHost => "an app for a host name must not contain another one",
         })
     }
 }

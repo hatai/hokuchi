@@ -38,6 +38,16 @@ pub fn escape(bytes: &[u8]) -> String {
     escaped.collect()
 }
 
+/// Reads headers with a `|` between them. `-` means none.
+pub fn headers(text: &str) -> raden::Headers {
+    let mut headers = raden::Headers::new();
+    for header in text.split('|').filter(|header| *header != "-") {
+        let (name, value) = header.split_once(": ").expect("a name and a value");
+        headers.append(name, unescape(value)).expect("valid");
+    }
+    headers
+}
+
 /// The random numbers for the cases that `scripts/fuzz-editions.sh` runs. `FUZZ_SEED` selects others.
 pub struct Random(u64);
 

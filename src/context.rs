@@ -1,5 +1,6 @@
 use crate::{
     Request, Response, Result, Status, ToJson,
+    host::host_name,
     router::{Param, find_param},
 };
 use std::{borrow::Cow, mem, sync::Arc};
@@ -36,8 +37,11 @@ impl Context {
     ///
     /// It is `None` for an optional parameter that the path does not have. An incomplete percent code
     /// stays as it is, and invalid UTF-8 becomes U+FFFD.
+    ///
+    /// It also returns the parameters of a host name, in small letters. See [`App::host`](crate::App::host).
     pub fn param(&self, name: &str) -> Option<Cow<'_, str>> {
-        find_param(self.params.as_deref()?, self.request.path(), name)
+        let host = || host_name(&self.request.headers);
+        find_param(self.params.as_deref()?, self.request.path(), host, name)
     }
 
     /// Sets the status of the response that [`text`](Self::text), [`html`](Self::html),

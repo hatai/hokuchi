@@ -21,7 +21,15 @@ pub fn Context.take_body(mut context: Context) -> Vec<u8> {
 ///
 /// It is `None` for an optional parameter that the path does not have. An incomplete percent code
 /// stays as it is, and invalid UTF-8 becomes U+FFFD.
+///
+/// It also returns the parameters of a host name, in small letters. See `App.host`.
 pub fn Context.param(context: Context, name: str) -> Option<str> {
+    for param in context.params {
+        if param.is_in_host && param.name == name {
+            let host = host_name(context.request.headers)?
+            return .Some("${host.split(".")[param.index]}")
+        }
+    }
     find_param(context.params, context.request.path(), name)
 }
 

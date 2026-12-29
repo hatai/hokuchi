@@ -299,6 +299,36 @@ pub fn bench_cookie_get(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Answers 304, because the second tag of the client is the current one.
+pub fn bench_conditions_not_modified(mut b: std.perf.Bencher) -> u64 {
+    let total: u64 = 0u64
+    if (try Request.new(.Get, "/")) is .Ok(request) {
+        let _ = try request.headers.append("if-none-match", "\"5f1d3b2c-1a0\", \"5f1d3b2c-1a4\"")
+        while b.step() {
+            let response = Response.html("<p>Hello</p>")
+            let _ = try response.headers.append("etag", "\"5f1d3b2c-1a4\"")
+            let answer = Conditions.of(request).apply(move response)
+            total = total.wrapping_add(answer.status.code().to_u64().black_box())
+        }
+    }
+    total
+}
+
+/// Hashes a body of 10 KiB in the middleware.
+pub fn bench_etag_middleware(mut b: std.perf.Bencher) -> u64 {
+    let app = App.new()
+    let _ = try app.middleware("*", etag)
+    let _ = try app.get("/", { move c => c.text("0123456789abcdef".repeat(640)) })
+    let total: u64 = 0u64
+    while b.step() {
+        match move (try Request.new(.Get, "/")) {
+            .Ok(request) => { total = total.wrapping_add(app.request(move request).headers.len().black_box()) }
+            .Err(_) => {}
+        }
+    }
+    total
+}
+
 /// Adds a session cookie to a response.
 pub fn bench_cookie_set(mut b: std.perf.Bencher) -> u64 {
     let cookie = Cookie.new("session", "0123456789abcdef0123456789abcdef")

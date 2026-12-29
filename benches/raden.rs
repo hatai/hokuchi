@@ -5,8 +5,8 @@
 //! selects the benchmarks whose name contains it.
 
 use raden::{
-    App, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request, RequestParser,
-    Response, Router, SameSite, Status,
+    App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request,
+    RequestParser, Response, Router, SameSite, Status, etag,
 };
 use std::{
     hint::black_box,
@@ -286,6 +286,43 @@ fn main() {
         for i in 0..iterations {
             if let Some(value) = request.cookie(names[black_box((i % 2) as usize)]) {
                 total = total.wrapping_add(value.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Answers 304, because the second tag of the client is the current one.
+    bench("conditions_not_modified", |iterations| {
+        let mut request = Request::new(Method::Get, "/").expect("a valid target");
+        let tags = r#""5f1d3b2c-1a0", "5f1d3b2c-1a4""#;
+        request
+            .headers
+            .append("if-none-match", tags)
+            .expect("valid");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut response = Response::html("<p>Hello</p>");
+            let tag = response.headers.append("etag", r#""5f1d3b2c-1a4""#);
+            tag.expect("a valid header");
+            let response = Conditions::of(black_box(&request)).apply(response);
+            total = total.wrapping_add(u64::from(black_box(&response).status.code()));
+        }
+        total
+    });
+
+    // Hashes a body of 10 KiB in the middleware.
+    bench("etag_middleware", |iterations| {
+        let mut app = App::new();
+        app.middleware("*", etag);
+        app.get("/", async |c| c.text("0123456789abcdef".repeat(640)));
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(request) = Request::new(Method::Get, black_box("/")) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.headers.len() as u64);
+                }
             }
         }
         total
