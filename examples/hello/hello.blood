@@ -1,0 +1,9 @@
+namespace hello
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+    let app = raden.App.new()
+    app.get("/", { move c => c.text("Hello, world!") })?
+    provide { std.sys.Host } {
+        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    }
+}
