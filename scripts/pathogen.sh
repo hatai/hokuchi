@@ -1,0 +1,18 @@
+#!/bin/sh
+# Runs Pathogen, a mutation tester for Blood, and builds it on the first run.
+# Pathogen publishes no binaries, so this pins the commit of v0.3.2.
+# It runs in blood/, because the tests read files relative to that folder.
+set -eu
+cd "$(dirname "$0")/../blood"
+commit=70c290036ad5e35118f796083cf0e4dc96bc1e93
+dir=$(cd .. && pwd)/target/pathogen/$commit
+
+if [ ! -x "$dir/pathogen" ]; then
+	rm -rf "$dir"
+	git init --quiet "$dir"
+	git -C "$dir" fetch --quiet --depth 1 https://github.com/drj613/pathogen "$commit"
+	git -C "$dir" checkout --quiet FETCH_HEAD
+	(cd "$dir" && blood build pathogen_cli.main --release -o pathogen)
+fi
+
+exec "$dir/pathogen" "$@"

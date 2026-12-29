@@ -19,7 +19,7 @@ mise run setup
 | --- | --- |
 | `pre-commit` | Formats the staged files, then runs the linters |
 | `commit-msg` | Checks that the message follows [Conventional Commits](https://www.conventionalcommits.org) |
-| `pre-push` | Runs the Rust and Blood tests |
+| `pre-push` | Runs `test:rust` and `test:blood` |
 
 ## Run the checks
 
@@ -34,8 +34,8 @@ mise run setup
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
-| `mise run test:rust` | The tests with cargo-nextest, and the doctests |
-| `mise run test:blood` | The Blood tests on the native engine |
+| `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, and the mutation tests |
+| `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
@@ -43,6 +43,18 @@ mise run setup
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
 
 To preview the documentation site, run `mise run docs:dev`.
+
+### Meet the coverage and mutation limits
+
+Coverage shows which code the tests run. A mutation test changes the code, such as the value that a function returns, and expects a test to fail.
+
+- [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) fails when the tests in Rust cover less than 95% of the lines or of the regions. Doctests do not count. Blood has no coverage check yet.
+- [cargo-mutants](https://mutants.rs) for Rust and [Pathogen](https://github.com/drj613/pathogen) for Blood fail when the tests miss a single mutant. `scripts/pathogen.sh` builds Pathogen on the first run.
+
+When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
+
+- In Rust, add a pattern to `exclude_re` in `.cargo/mutants.toml`, with the reason in a comment.
+- In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`.
 
 ## Change the code
 
