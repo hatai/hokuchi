@@ -1,6 +1,14 @@
 {
   "accepted": [
     {
+      "file": "blood/app.blood",
+      "mutator": "LogicalOperand",
+      "before": "let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {",
+      "after": "let allowed: Vec<Method> = if found.is_none() {",
+      "reason": "Without middleware nothing reads the list, so the check only saves the search.",
+      "key": "79b881ac0bfe0bf35be817cf0d3dda54"
+    },
+    {
       "file": "blood/cookie.blood",
       "mutator": "EqualityOperator",
       "before": "while from < header.len() {",
@@ -66,14 +74,6 @@
     },
     {
       "file": "blood/http1.blood",
-      "mutator": "IntegerLiteral",
-      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
-      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
-      "reason": "An empty buffer only grows later.",
-      "key": "3c2a23a499fbc2018c866c2d1f6b94b2"
-    },
-    {
-      "file": "blood/http1.blood",
       "mutator": "BooleanLiteral",
       "before": "Message { request: request, keep_alive: false }",
       "after": "Message { request: request, keep_alive: true }",
@@ -102,7 +102,15 @@
       "before": "is_old: false,",
       "after": "is_old: true,",
       "reason": "Each request line sets this before the first use.",
-      "key": "ef851c23207009f9f601160e7a3079d4"
+      "key": "98e2f433eaf6914c8b5cb6f31e6b55d1"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
+      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
+      "reason": "An empty buffer only grows later.",
+      "key": "d94ed0b287b20a31ea9b4b578969e1aa"
     },
     {
       "file": "blood/http1.blood",
@@ -119,6 +127,14 @@
       "after": "let text: Vec<u8> = Vec.with_capacity(30)",
       "reason": "The text always has 29 bytes, so one byte more reserved changes no result and no allocation count.",
       "key": "6f147b9cf0611649cfdc51f2f4977051"
+    },
+    {
+      "file": "blood/method.blood",
+      "mutator": "IntegerLiteral",
+      "before": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 0, 23, 0)])",
+      "after": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 1, 23, 0)])",
+      "reason": "A method name is never empty, so its first byte is never the zero after it.",
+      "key": "6ac8b8d7f2082da6d12294dc2ee07c45"
     },
     {
       "file": "blood/request.blood",
@@ -146,11 +162,11 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
-      "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "00d915ba6d8dfde31a4052d5b7bfe4aa"
+      "mutator": "IntegerLiteral",
+      "before": "std.sys.Token { raw: std.u64.MAX - 1 }",
+      "after": "std.sys.Token { raw: std.u64.MAX - 2 }",
+      "reason": "Every number that no connection can have works as the token.",
+      "key": "06c21652b8e3ff52e64f2dda71535b45"
     },
     {
       "file": "blood/server.blood",
@@ -158,7 +174,15 @@
       "before": "while connection.out.len() < WRITE_SIZE {",
       "after": "while connection.out.len() <= WRITE_SIZE {",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "06e7c1fcbe6bef34a8417ea9ffd7f1bc"
+      "key": "268e582f2ef50fbe8d68b60c55275b8f"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "RangeBound",
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 0..=BACKLOG {",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
+      "key": "29b87791d6433bd9c6fa21b2788d1696"
     },
     {
       "file": "blood/server.blood",
@@ -170,11 +194,35 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "priv const BACKLOG: i32 = 4_096",
-      "after": "priv const BACKLOG: i32 = 4097",
+      "mutator": "EqualityOperator",
+      "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
+      "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "7fca7e359e3fd12c4c055c412ba88fb7"
+      "key": "a0bb8aeeef0d51df4258937b7a9596c4"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const BACKLOG: u64 = 4_096",
+      "after": "priv const BACKLOG: u64 = 4097",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "cab582d0a9db540edcef4987e2bc0a8e"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "FallbackOperator",
+      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
+      "after": "errdefer ()",
+      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
+      "key": "d0a75fea77019c18fefe3a308ed3ab35"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 1..BACKLOG {",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
+      "key": "ec838096cda3aa7be8f2b034805b871b"
     },
     {
       "file": "blood/server.blood",

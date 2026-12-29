@@ -116,6 +116,7 @@ impl Status {
     pub const FORBIDDEN: Self = Self(403);
     pub const NOT_FOUND: Self = Self(404);
     pub const METHOD_NOT_ALLOWED: Self = Self(405);
+    pub const REQUEST_TIMEOUT: Self = Self(408);
     pub const CONFLICT: Self = Self(409);
     pub const PRECONDITION_FAILED: Self = Self(412);
     pub const CONTENT_TOO_LARGE: Self = Self(413);
@@ -162,6 +163,7 @@ impl Status {
             Self::FORBIDDEN => "Forbidden",
             Self::NOT_FOUND => "Not Found",
             Self::METHOD_NOT_ALLOWED => "Method Not Allowed",
+            Self::REQUEST_TIMEOUT => "Request Timeout",
             Self::CONFLICT => "Conflict",
             Self::PRECONDITION_FAILED => "Precondition Failed",
             Self::CONTENT_TOO_LARGE => "Content Too Large",

@@ -36,10 +36,10 @@ pub use json::{
     FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
     pretty_json, to_json, write_json_object,
 };
-pub use method::{Method, UnknownMethod};
-pub use middleware::Next;
+pub use method::{CustomMethod, InvalidMethod, Method};
+pub use middleware::{Next, method_not_allowed};
 pub use request::{InvalidTarget, Request};
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use server::{Server, serve};
+pub use server::{Server, ServerHandle, serve};

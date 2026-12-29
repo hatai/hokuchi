@@ -82,44 +82,58 @@ pub fn App.with_options(move options: AppOptions) -> App fails { InvalidPattern 
     app
 }
 
-/// Adds a handler for one method, or for every method with `None`.
-pub fn App.on(mut app: App, method: Option<Method>, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+/// Adds a handler for several methods and patterns, such as `[.Put, .Patch]` and `["/users/:id"]`.
+///
+/// Fails if a pattern is invalid. An error changes nothing.
+pub fn App.on(mut app: App, methods: [Method], patterns: [str], handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    for pattern in patterns { let _ = app.full_pattern("", pattern, .None)? }
+    for pattern in patterns {
+        for method in methods { app.add(.Some(method), pattern, handler)? }
+    }
+}
+
+fn App.add(mut app: App, method: Option<Method>, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
     app.router.add(method, app.full_pattern("", pattern, .None)?, Handler { run: handler, on_error: [] })?
 }
 
 /// Adds a handler for `GET`.
 pub fn App.get(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Get), pattern, handler)?
+    app.add(.Some(.Get), pattern, handler)?
 }
 
 /// Adds a handler for `POST`.
 pub fn App.post(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Post), pattern, handler)?
+    app.add(.Some(.Post), pattern, handler)?
 }
 
 /// Adds a handler for `PUT`.
 pub fn App.put(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Put), pattern, handler)?
+    app.add(.Some(.Put), pattern, handler)?
 }
 
 /// Adds a handler for `DELETE`.
 pub fn App.delete(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Delete), pattern, handler)?
+    app.add(.Some(.Delete), pattern, handler)?
 }
 
 /// Adds a handler for `OPTIONS`.
 pub fn App.options(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Options), pattern, handler)?
+    app.add(.Some(.Options), pattern, handler)?
 }
 
 /// Adds a handler for `PATCH`.
 pub fn App.patch(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Patch), pattern, handler)?
+    app.add(.Some(.Patch), pattern, handler)?
+}
+
+/// Adds a handler for `QUERY`.
+pub fn App.query(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.add(.Some(.Query), pattern, handler)?
 }
 
 /// Adds a handler for every method.
 pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.None, pattern, handler)?
+    app.add(.None, pattern, handler)?
 }
 
 /// Adds a middleware, which runs before and after the handlers whose path matches the pattern.
@@ -297,7 +311,13 @@ pub fn App.request(app: App, move request: Request) -> Response {
     }
     let head: Option<Request> = if handles_errors { .Some(request.head()) } else { .None }
 
-    let next = Next { middleware: middleware, handler: handler, request: head }
+    // Only a middleware can use these, so the other requests do not pay for the search.
+    let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {
+        app.router.find_methods(request.path(), request.headers)
+    } else {
+        []
+    }
+    let next = Next { middleware: middleware, handler: handler, allowed: allowed, request: head }
     let context = Context { request: request, params: [], response_status: Status.OK }
     let response = next.run(move context)
     if method == .Head { response.remove_body() }

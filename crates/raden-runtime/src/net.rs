@@ -81,12 +81,21 @@ impl TcpListener {
     /// Does the same as [`accept`](Self::accept), but returns a connection of the standard library. It
     /// can move to another thread, which passes it to [`TcpStream::from_std`].
     pub async fn accept_std(&self) -> io::Result<(net::TcpStream, SocketAddr)> {
-        let accept = |listener: &net::TcpListener| listener.accept();
-        let (stream, address) = self.socket.run(|source| &source.read, accept).await?;
-        // Small writes go out at once. It fails only if the connection is already gone.
-        let _ = stream.set_nodelay(true);
-        Ok((stream, address))
+        self.socket.run(|source| &source.read, accept).await
     }
+
+    /// Takes a connection that is already there, and does not wait. Without one, the error is
+    /// [`WouldBlock`](io::ErrorKind::WouldBlock).
+    pub fn try_accept_std(&self) -> io::Result<(net::TcpStream, SocketAddr)> {
+        accept(&self.socket.inner)
+    }
+}
+
+fn accept(listener: &net::TcpListener) -> io::Result<(net::TcpStream, SocketAddr)> {
+    let (stream, address) = listener.accept()?;
+    // Small writes go out at once. It fails only if the connection is already gone.
+    let _ = stream.set_nodelay(true);
+    Ok((stream, address))
 }
 
 /// A TCP connection that does not block the thread.
@@ -123,13 +132,27 @@ impl TcpStream {
         self.socket.run(|source| &source.read, read).await
     }
 
+    /// Reads data that is already there, and does not wait. Without data, the error is
+    /// [`WouldBlock`](io::ErrorKind::WouldBlock).
+    ///
+    /// Unlike a [`read`](Self::read) in a [`timeout`](crate::timeout) of zero, it also finds data that
+    /// came since the thread last looked for events.
+    pub fn try_read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        (&self.socket.inner).read(buffer)
+    }
+
+    /// Sends a part of `data`, and returns how many bytes that is. It waits while the other side is slower.
+    pub async fn write(&self, data: &[u8]) -> io::Result<usize> {
+        let write = |mut stream: &net::TcpStream| stream.write(data);
+        self.socket.run(|source| &source.write, write).await
+    }
+
     /// Sends all of `data`. It waits while the other side is slower.
     ///
     /// If the future is dropped before its end, a part of the data can be sent.
     pub async fn write_all(&self, mut data: &[u8]) -> io::Result<()> {
         while !data.is_empty() {
-            let write = |mut stream: &net::TcpStream| stream.write(data);
-            let count = self.socket.run(|source| &source.write, write).await?;
+            let count = self.write(data).await?;
             data = &data[count..];
         }
         Ok(())

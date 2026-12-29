@@ -15,6 +15,47 @@ app.get("/posts/:id?", async |c| match c.param("id") {
 });
 ```
 
+## Methods
+
+`get`, `post`, `put`, `patch`, `delete`, `options`, and `query` add a route for one method, and `all` adds one for every method. A `HEAD` request also matches the routes for `GET`.
+
+`App::on` adds a handler for several methods and patterns. It also accepts methods that raden does not know:
+
+```rust
+use raden::{App, Method};
+
+let mut app = App::new();
+app.on([Method::Put, Method::Patch], ["/users/:id"], async |c| c.text("Changed"));
+
+let purge: Method = "PURGE".parse().expect("a valid method");
+app.on([purge], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
+```
+
+A method name has at most 23 characters, and upper and lower case differ. The server answers a request with a longer name with the status 501. In Blood, `Method.parse("PURGE")` creates such a method.
+
+`QUERY` is like `GET`, but the request has a body with the query. The handler reads it with `take_body`.
+
+### Tell the client which methods a path has
+
+A request gets the status 404 if its path has routes, but none for its method. The middleware `method_not_allowed` changes that:
+
+```rust
+use raden::{App, method_not_allowed};
+
+let mut app = App::new();
+app.middleware("*", method_not_allowed);
+app.get("/users", async |c| c.text("All users"));
+app.post("/users", async |c| c.text("Created"));
+```
+
+| Request | Status | `Allow` |
+| --- | --- | --- |
+| `DELETE /users` | 405 | `GET, POST, HEAD, OPTIONS` |
+| `OPTIONS /users` | 204 | `GET, POST, HEAD, OPTIONS` |
+| `DELETE /missing` | 404 | none |
+
+Your own route for `OPTIONS` runs instead, if the path has one. All other middleware still runs, whether you add it before or after this one. Middleware for CORS can therefore answer a preflight request.
+
 ## Patterns
 
 Each segment of a pattern matches one segment of the path:
@@ -136,7 +177,7 @@ raden compares host names without case and without the port. The value of a para
 `App::routes` returns all routes and middleware in matching order, also those of mounted apps. This example prints them:
 
 ```rust
-use raden::App;
+use raden::{App, Method};
 
 let mut users = App::new();
 users.get("/:id", async |c| c.text("One user"));
@@ -146,7 +187,7 @@ app.middleware("*", async |c, next| Ok(next.run(c).await));
 app.route("/users", users);
 
 for route in app.routes() {
-    let method = route.method.map_or("ALL", |method| method.as_str());
+    let method = route.method.as_ref().map_or("ALL", Method::as_str);
     let note = if route.is_middleware { " (middleware)" } else { "" };
     println!("{method} {}{note}", route.pattern);
 }
