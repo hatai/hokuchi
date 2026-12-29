@@ -38,7 +38,7 @@
       "before": "while at < target.len() {",
       "after": "while at <= target.len() {",
       "reason": "At the end of the target, the field is empty and the loop skips it.",
-      "key": "5a16ac827af5380b140fdf0d051b6efc"
+      "key": "389819817e0b7a4b57d88d5ab8c714ab"
     },
     {
       "file": "blood/request.blood",
@@ -46,7 +46,7 @@
       "before": "let path_len = std.bytes.find_byte(target, 0, target.len(), '?')",
       "after": "let path_len = std.bytes.find_byte(target, 1, target.len(), '?')",
       "reason": "A valid target starts with / or is *, so the first byte is never a question mark.",
-      "key": "f4b0db60f8eb1d65828cbc449acabe3a"
+      "key": "bdb08db334f06a3ab2870562a6d91529"
     }
   ]
 }

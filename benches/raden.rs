@@ -3,7 +3,7 @@
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
-use raden::{Headers, Method, Request, Response};
+use raden::{Headers, Method, Request, Response, Router};
 use std::{
     hint::black_box,
     time::{Duration, Instant},
@@ -46,6 +46,47 @@ fn main() {
         found
     });
 
+    // Finds routes without parameters.
+    bench("router_static", |iterations| {
+        let router = github_router();
+        let paths = ["/user", "/search/users"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(*found.handler);
+            }
+        }
+        total
+    });
+
+    // Finds routes with parameters, and reads the last one.
+    bench("router_param", |iterations| {
+        let router = github_router();
+        let paths = ["/repos/hatai/raden/issues/42", "/repos/hatai/raden/pulls/7"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(
+                    *found.handler + found.param("number").map_or(0, |value| value.len() as u64),
+                );
+            }
+        }
+        total
+    });
+
+    // Looks for paths without a route.
+    bench("router_missing", |iterations| {
+        let router = github_router();
+        let paths = ["/repos/hatai/raden/wiki", "/favicon.ico"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(*found.handler);
+            }
+        }
+        total
+    });
+
     // Creates a request with a query.
     bench("request_new", |iterations| {
         let mut total = 0u64;
@@ -86,6 +127,42 @@ fn main() {
 const TARGETS: [&str; 2] = [
     "/api/v1/articles/2026/12/search?q=mother+of%20pearl&page=3&sort=newest&lang=en",
     "/api/v1/articles/2026/12/29/how-to-write-a-web-framework?utm_source=feed",
+];
+
+fn github_router() -> Router<u64> {
+    let mut router = Router::new();
+    for (index, (method, pattern)) in ROUTES.into_iter().enumerate() {
+        router
+            .add(method, pattern, index as u64)
+            .expect("a valid pattern");
+    }
+    router
+}
+
+/// A part of the GitHub API.
+const ROUTES: [(Method, &str); 22] = [
+    (Method::Get, "/"),
+    (Method::Get, "/user"),
+    (Method::Get, "/users/:user"),
+    (Method::Get, "/users/:user/repos"),
+    (Method::Get, "/users/:user/followers"),
+    (Method::Get, "/repos/:owner/:repo"),
+    (Method::Patch, "/repos/:owner/:repo"),
+    (Method::Delete, "/repos/:owner/:repo"),
+    (Method::Get, "/repos/:owner/:repo/branches"),
+    (Method::Get, "/repos/:owner/:repo/branches/:branch"),
+    (Method::Get, "/repos/:owner/:repo/commits"),
+    (Method::Get, "/repos/:owner/:repo/commits/:sha"),
+    (Method::Get, "/repos/:owner/:repo/issues"),
+    (Method::Post, "/repos/:owner/:repo/issues"),
+    (Method::Get, "/repos/:owner/:repo/issues/:number"),
+    (Method::Get, "/repos/:owner/:repo/issues/:number/comments"),
+    (Method::Get, "/repos/:owner/:repo/pulls"),
+    (Method::Get, "/repos/:owner/:repo/pulls/:number"),
+    (Method::Get, "/search/code"),
+    (Method::Get, "/search/repositories"),
+    (Method::Get, "/search/users"),
+    (Method::Get, "/static/*"),
 ];
 
 fn request_headers() -> Headers {

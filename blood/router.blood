@@ -1,0 +1,216 @@
+namespace raden
+
+/// Finds the handler for a method and a path.
+///
+/// A pattern is a path whose segments are text, `:name` for a parameter, or `*` for any text. A
+/// parameter and a `*` match one segment that is not empty. A `*` at the end also matches any
+/// number of segments, including none. When several routes match, the first one that was added wins.
+pub struct Router<T> {
+    /// A tree of the segments of all patterns. The first node is the root.
+    priv nodes: Vec<RouteNode>
+    priv routes: Vec<Route<T>>
+}
+
+struct Route<T> {
+    params: Vec<RouteParam>
+    handler: T
+}
+
+struct RouteParam {
+    name: str
+    /// The position of its segment in the path.
+    segment: u64
+}
+
+struct RouteNode {
+    /// The next nodes by the decoded text of their segment.
+    texts: Vec<RouteText>
+    /// The next node for a parameter or a `*`.
+    any: Option<u64>
+    /// The routes whose pattern ends here.
+    ends: Vec<RouteEnd>
+    /// The routes whose pattern continues with a `*` at the end.
+    tails: Vec<RouteEnd>
+}
+
+@derive(Copy)
+struct RouteEnd {
+    /// `None` means every method.
+    method: Option<Method>
+    route: u64
+}
+
+struct RouteText {
+    text: Vec<u8>
+    node: u64
+}
+
+/// The route that matches a path.
+@derive(Copy)
+pub struct RouteMatch<T> {
+    /// The handler of the route.
+    handler: view T
+    priv params: [RouteParam]
+    priv path: view str
+}
+
+/// The error for a pattern that a route cannot have.
+@derive(Copy, Eq)
+pub enum InvalidPattern {
+    /// The pattern does not start with `/`.
+    Start,
+    /// The name of a parameter is empty or has a character other than letters, digits and `_`.
+    Param,
+    /// Two parameters have the same name.
+    DuplicateParam,
+    /// A segment has a `*` beside other text, or a `?` or a `#`.
+    Character,
+}
+
+/// Creates a router without routes.
+pub fn Router.new<T>() -> Router<T> {
+    Router { nodes: [new_node()], routes: [] }
+}
+
+/// Adds a route for one method, or for every method with `None`.
+///
+/// The pattern `*` is short for `/*`. An error changes nothing.
+pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str, move handler: T) fails { InvalidPattern } {
+    let segments = if pattern == "*" { ["", "*"].to_vec() } else { pattern.split("/") }
+    let params = parse_params(segments)?
+    let route = router.routes.len()
+    let has_tail = segments[segments.len() - 1] == "*"
+    let end = if has_tail { segments.len() - 1 } else { segments.len() }
+
+    let node: u64 = 0
+    for i in 1..end {
+        node = router.next_node(node, segments[i])
+    }
+    if has_tail {
+        router.nodes[node].tails.push(RouteEnd { method: method, route: route })
+    } else {
+        router.nodes[node].ends.push(RouteEnd { method: method, route: route })
+    }
+    router.routes.push(Route { params: params, handler: handler })
+}
+
+/// Returns the first route that matches.
+///
+/// The path is the one that the client sent. Each segment is decoded after the path is split, so
+/// `%2F` never separates segments.
+pub fn Router.find<T>(router: Router<T>, method: Method, path: str) -> Option<RouteMatch<T>> from { router, path } {
+    let best = router.routes.len()
+    router.search(0, method, path, is_encoded(path, false), 0, mut best)
+    if best == router.routes.len() { return .None }
+    .Some(RouteMatch { handler: router.routes[best].handler, params: router.routes[best].params, path: path })
+}
+
+/// Lowers `best` to the first route below a node that matches the path from the byte `at`.
+fn Router.search<T>(router: Router<T>, index: u64, method: Method, path: str, encoded: bool, at: u64, mut best: u64) {
+    let node = router.nodes[index]
+    pick_route(node.tails, method, mut best)
+    if at == path.len() || path.byte(at) != '/' {
+        pick_route(node.ends, method, mut best)
+        return
+    }
+    let end = std.bytes.find_byte(path, at + 1, path.len(), '/')
+    let bytes: [u8] = path
+    let segment = bytes[at + 1..end]
+    let next = if encoded { node.next_text(decode(path[at + 1..end], false)) } else { node.next_text(segment) }
+    if next is .Some(next) { router.search(next, method, path, encoded, end, mut best) }
+    if node.any is .Some(next) {
+        if !segment.is_empty() { router.search(next, method, path, encoded, end, mut best) }
+    }
+}
+
+/// Segments are short, so comparing the bytes in a plain loop beats `==`.
+fn RouteNode.next_text(node: RouteNode, segment: [u8]) -> Option<u64> {
+    for next in node.texts {
+        if next.text.len() == segment.len() && same_bytes(next.text, segment) { return .Some(next.node) }
+    }
+    .None
+}
+
+fn same_bytes(a: [u8], b: [u8]) -> bool {
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+/// Lowers `best` to the first of `ends` that accepts the method.
+fn pick_route(ends: [RouteEnd], method: Method, mut best: u64) {
+    for end in ends {
+        if (end.method ?? method) == method { best = std.num.min(best, end.route) }
+    }
+}
+
+/// Returns the node for the next segment of a pattern, and creates it if it is missing.
+fn Router.next_node<T>(mut router: Router<T>, node: u64, segment: str) -> u64 {
+    let new = router.nodes.len()
+    if segment == "*" || segment.starts_with(":") {
+        if router.nodes[node].any is .Some(next) { return next }
+        router.nodes[node].any = .Some(new)
+    } else {
+        let text = decode(segment, false)
+        if router.nodes[node].next_text(text) is .Some(next) { return next }
+        router.nodes[node].texts.push(RouteText { text: std.bytes.of_str(text), node: new })
+    }
+    router.nodes.push(new_node())
+    new
+}
+
+fn new_node() -> RouteNode {
+    RouteNode { texts: [], any: .None, ends: [], tails: [] }
+}
+
+/// Returns the decoded value of a parameter.
+///
+/// An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
+pub fn RouteMatch.param<T>(found: RouteMatch<T>, name: str) -> Option<str> {
+    for param in found.params {
+        if param.name == name {
+            let start: u64 = 0
+            for _ in 0..param.segment {
+                start = std.bytes.find_byte(found.path, start, found.path.len(), '/') + 1
+            }
+            let end = std.bytes.find_byte(found.path, start, found.path.len(), '/')
+            return .Some(decode(found.path[start..end], false))
+        }
+    }
+    .None
+}
+
+/// Checks the segments of a pattern and returns its parameters.
+fn parse_params(segments: [str]) -> Vec<RouteParam> fails { InvalidPattern } {
+    if segments.len() < 2 || !segments[0].is_empty() { fail InvalidPattern.Start }
+    let params: Vec<RouteParam> = []
+    for i in 1..segments.len() {
+        let text = segments[i]
+        if text.starts_with(":") {
+            let name = text[1..text.len()]
+            if name.is_empty() || !is_param_name(name) { fail InvalidPattern.Param }
+            for param in params {
+                if param.name == name { fail InvalidPattern.DuplicateParam }
+            }
+            params.push(RouteParam { name: "$name", segment: i })
+        } else if text != "*" && (text.contains("*") || text.contains("?") || text.contains("#")) {
+            fail InvalidPattern.Character
+        }
+    }
+    params
+}
+
+fn is_param_name(name: [u8]) -> bool {
+    for byte in name {
+        let valid = match byte {
+            x if x >= 'a' && x <= 'z' => true
+            x if x >= 'A' && x <= 'Z' => true
+            x if x >= '0' && x <= '9' => true
+            '_' => true
+            _ => false
+        }
+        if !valid { return false }
+    }
+    true
+}

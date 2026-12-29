@@ -22,6 +22,9 @@ pub struct InvalidTarget {}
 /// The target is a path that starts with `/`, and an optional query after `?`. Characters outside
 /// visible ASCII must be percent-encoded. `OPTIONS` also accepts the target `*`.
 ///
+/// A segment `.` or `..` is refused, also when it is encoded. Clients resolve these before they send
+/// a request, and a path that keeps them could pass a check for another path.
+///
 /// A full URL, which clients send to proxies, is refused. An HTTP parser takes the path and the
 /// query out of it first.
 pub fn Request.new(method: Method, move target: str) -> Request fails { InvalidTarget } {
@@ -30,6 +33,7 @@ pub fn Request.new(method: Method, move target: str) -> Request fails { InvalidT
         fail InvalidTarget {}
     }
     let path_len = std.bytes.find_byte(target, 0, target.len(), '?')
+    if has_dot_segment(target[0..path_len]) { fail InvalidTarget {} }
     Request { method: method, headers: Headers.new(), body: [], target: target, path_len: path_len }
 }
 
@@ -75,8 +79,8 @@ fn Request.next_query(request: Request, name: str, mut at: u64) -> Option<str> {
         at = end + 1
         if start == end { continue }
         let name_end = std.bytes.find_byte(target, start, end, '=')
-        if is_name(target[start..name_end], name) {
-            return .Some(decode(target[std.num.min(name_end + 1, end)..end]))
+        if decodes_to(target[start..name_end], name, true) {
+            return .Some(decode(target[std.num.min(name_end + 1, end)..end], true))
         }
     }
     .None
@@ -92,47 +96,24 @@ fn is_target(target: [u8]) -> bool {
     invalid == 0
 }
 
-/// Most names are not encoded, so they compare without a copy.
-fn is_name(encoded: str, name: str) -> bool {
-    if is_encoded(encoded) { decode(encoded) == name } else { encoded == name }
-}
-
-fn is_encoded(text: [u8]) -> bool {
-    for byte in text {
-        if byte == '%' || byte == '+' { return true }
+fn has_dot_segment(path: [u8]) -> bool {
+    for at in 0..path.len() {
+        if path[at] == '/' && is_dot_segment(path[at + 1..path.len()]) { return true }
     }
     false
 }
 
-fn decode(encoded: str) -> str {
-    if !is_encoded(encoded) { return "$encoded" }
-    let text: [u8] = encoded
-    let decoded: Vec<u8> = Vec.with_capacity(text.len())
-    let at: u64 = 0
-    while at < text.len() {
-        let byte = text[at]
-        at += 1
-        if byte == '+' {
-            decoded.push(' ')
-        } else if byte == '%' && at + 2 <= text.len() && is_hex(text[at]) && is_hex(text[at + 1]) {
-            decoded.push(hex(text[at]) * 16 + hex(text[at + 1]))
-            at += 2
-        } else {
-            decoded.push(byte)
-        }
-    }
-    std.text.from_utf8_lossy(decoded)
+/// Returns whether the path starts with a segment of one or two dots, which can be encoded.
+fn is_dot_segment(path: [u8]) -> bool {
+    let first = dot_len(path)
+    let end = first + dot_len(path[first..path.len()])
+    first > 0 && (end == path.len() || path[end] == '/')
 }
 
-fn is_hex(byte: u8) -> bool {
-    match byte {
-        x if x >= '0' && x <= '9' => true
-        x if x >= 'a' && x <= 'f' => true
-        x if x >= 'A' && x <= 'F' => true
-        _ => false
-    }
-}
-
-fn hex(byte: u8) -> u8 {
-    if byte <= '9' { byte - '0' } else { (byte | 32) - 'a' + 10 }
+/// Returns the length of the dot that the path starts with, or 0.
+fn dot_len(path: [u8]) -> u64 {
+    if path.is_empty() { return 0 }
+    if path[0] == '.' { return 1 }
+    let is_encoded = path.len() > 2 && path[0] == '%' && path[1] == '2' && (path[2] == 'e' || path[2] == 'E')
+    if is_encoded { 3 } else { 0 }
 }
