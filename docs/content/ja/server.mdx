@@ -39,6 +39,8 @@ pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
 
 `package.blood` では、raden の `Dep` に `caps: [.Clock, .Net]` が必要です。
 
+[hello の例](https://github.com/hatai/raden/tree/main/examples/hello)は、このようなアプリを両方の言語で書いたもので、そのまま動かせます。
+
 `Server` を使うと、同じことを 2 段階に分けられます。`Server::bind`（Blood では `Server.bind`）の後でポート番号を調べられるので、ポート 0 を指定してシステムに番号を選ばせるテストで役立ちます。その後、`run` でリクエストへの応答を始めます。
 
 ## 接続

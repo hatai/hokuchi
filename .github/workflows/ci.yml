@@ -66,6 +66,7 @@ jobs:
           {"task": "format:blood", "tools": "hk"},
           {"task": "test:rust", "tools": "rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov node"},
           {"task": "test:blood", "tools": "blood node"},
+          {"task": "test:examples", "tools": "blood node rust mr-boxington"},
           {"task": "test:fuzz", "tools": "blood rust mr-boxington"}
         ]}') }}
     steps:
