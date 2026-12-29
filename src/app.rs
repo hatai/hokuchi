@@ -1,7 +1,8 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
+    host::{Host, host_name},
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
-    router::{Route, parse_pattern},
+    router::{Route, Segment, parse_pattern},
 };
 use std::{fmt, sync::Arc};
 
@@ -44,6 +45,9 @@ pub struct App {
     not_found: HandlerFn,
     on_error: Option<ErrorFn>,
     base_path: String,
+    allowed_hosts: Vec<Host>,
+    /// Whether a route or a middleware has a host.
+    has_hosts: bool,
 }
 
 /// The settings of an [`App`].
@@ -54,6 +58,7 @@ pub struct App {
 /// let mut app = App::with_options(AppOptions {
 ///     strict: false,
 ///     base_path: "/api".into(),
+///     ..AppOptions::default()
 /// });
 /// // Answers `/api/users` and `/api/users/`.
 /// app.get("/users", async |c| c.text("All users"));
@@ -66,6 +71,11 @@ pub struct AppOptions {
     /// The path in front of all patterns of the app, such as `/api`. It can have parameters. The
     /// default is empty.
     pub base_path: String,
+    /// The host names that the app answers, such as `example.com` or `*.example.com`. They have the
+    /// syntax of [`App::host`]. A request for another host, or without one, gets the status 400
+    /// before any middleware runs. The default is empty, which allows all hosts. An app that is
+    /// mounted in another one follows the other one.
+    pub allowed_hosts: Vec<String>,
 }
 
 impl Default for AppOptions {
@@ -73,6 +83,7 @@ impl Default for AppOptions {
         Self {
             strict: true,
             base_path: String::new(),
+            allowed_hosts: Vec::new(),
         }
     }
 }
@@ -82,6 +93,8 @@ impl Default for AppOptions {
 pub struct RouteInfo<'a> {
     /// `None` means every method. A middleware always has `None`.
     pub method: Option<Method>,
+    /// The pattern of the host name from [`App::host`].
+    pub host: Option<&'a str>,
     /// The whole pattern, with the base path and the prefix of a mounted app.
     pub pattern: &'a str,
     /// Whether it is a middleware.
@@ -92,6 +105,7 @@ impl<'a> RouteInfo<'a> {
     fn new<T>(route: &'a Route<T>) -> Self {
         Self {
             method: route.method,
+            host: route.host.as_ref().map(|host| host.pattern.as_str()),
             pattern: &route.pattern,
             is_middleware: false,
         }
@@ -122,15 +136,19 @@ impl App {
     ///
     /// # Panics
     ///
-    /// Panics if the base path is invalid or ends with a `*`.
+    /// Panics if the base path is invalid or ends with a `*`, or if a host name is invalid.
     pub fn with_options(options: AppOptions) -> Self {
         check(&options.base_path, join(&options.base_path, "/"));
+        let hosts = options.allowed_hosts.iter();
+        let allowed_hosts = hosts.map(|host| check(host, Host::new(host))).collect();
         let mut app = Self {
             router: Router::new(),
             middleware: Router::new(),
             not_found: boxed(async |c| c.text("404 Not Found")),
             on_error: None,
             base_path: options.base_path,
+            allowed_hosts,
+            has_hosts: false,
         };
         app.router.strict = options.strict;
         app.middleware.strict = options.strict;
@@ -156,7 +174,7 @@ impl App {
             run: boxed(handler),
             on_error: None,
         };
-        let pattern = self.full_pattern("", pattern);
+        let pattern = self.full_pattern("", pattern, None);
         check(&pattern, self.router.add(method, &pattern, handler));
         self
     }
@@ -217,7 +235,7 @@ impl App {
             on_error: None,
             routes_before: self.router.len(),
         };
-        let pattern = self.full_pattern("", pattern);
+        let pattern = self.full_pattern("", pattern, None);
         check(&pattern, self.middleware.add(None, &pattern, middleware));
         self
     }
@@ -285,26 +303,72 @@ impl App {
     /// Panics if the prefix is invalid or ends with a `*`, or if a pattern repeats the name of a
     /// parameter in it.
     pub fn route(&mut self, prefix: &str, app: App) -> &mut Self {
-        // Checks everything first, so that a panic leaves no route without its middleware.
         check(prefix, join(prefix, "/"));
+        self.mount(prefix, None, app)
+    }
+
+    /// Adds the routes and the middleware of another app for the requests to a host name.
+    ///
+    /// Each label of the name is text, `:name` for a parameter, or `*` for any label. Upper case and
+    /// the port in the request have no meaning. Everything else is like [`route`](Self::route) with
+    /// the prefix `/`, so a route that was added to this app before wins.
+    ///
+    /// The client controls the header `Host`. Do not trust it as a proof of anything, and list the
+    /// names that you serve in [`AppOptions::allowed_hosts`].
+    ///
+    /// ```
+    /// use raden::App;
+    ///
+    /// let mut tenant = App::new();
+    /// tenant.get("/", async |c| {
+    ///     c.text(format!("Shop of {}", c.param("tenant").unwrap_or_default()))
+    /// });
+    ///
+    /// let mut app = App::new();
+    /// app.host(":tenant.example.com", tenant);
+    /// app.get("/", async |c| c.text("All shops"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the host name is invalid, if a pattern repeats the name of a parameter in it, or if
+    /// the other app has routes for a host name itself.
+    pub fn host(&mut self, name: &str, app: App) -> &mut Self {
+        let host = check(name, Host::new(name));
+        if app.has_hosts {
+            check(name, Err(InvalidPattern::NestedHost))
+        }
+        self.mount("", Some(host), app)
+    }
+
+    fn mount(&mut self, prefix: &str, host: Option<Host>, app: App) -> &mut Self {
+        // Checks everything first, so that a panic leaves no route without its middleware.
         let mut routes = app.router.into_routes();
         for route in &mut routes {
-            route.pattern = self.full_pattern(prefix, &route.pattern);
+            route.host = route.host.take().or_else(|| host.clone());
+            route.pattern = self.full_pattern(prefix, &route.pattern, route.host.as_ref());
             add_outer(&mut route.handler.on_error, &app.on_error);
         }
         let mut middleware = app.middleware.into_routes();
         for route in &mut middleware {
-            route.pattern = self.full_pattern(prefix, &route.pattern);
+            route.host = route.host.take().or_else(|| host.clone());
+            route.pattern = self.full_pattern(prefix, &route.pattern, route.host.as_ref());
             add_outer(&mut route.handler.on_error, &app.on_error);
             route.handler.routes_before += self.router.len();
         }
 
+        self.has_hosts |= app.has_hosts || host.is_some();
         for route in routes {
-            let added = self.router.add(route.method, &route.pattern, route.handler);
+            let Route { method, host, .. } = route;
+            let added = self
+                .router
+                .add_for_host(method, &route.pattern, host, route.handler);
             check(&route.pattern, added);
         }
         for route in middleware {
-            let added = self.middleware.add(None, &route.pattern, route.handler);
+            let added =
+                self.middleware
+                    .add_for_host(None, &route.pattern, route.host, route.handler);
             check(&route.pattern, added);
         }
         self
@@ -347,10 +411,20 @@ impl App {
     }
 
     /// Puts the base path and the prefix of a mounted app in front of a pattern.
-    fn full_pattern(&self, prefix: &str, pattern: &str) -> String {
+    fn full_pattern(&self, prefix: &str, pattern: &str, host: Option<&Host>) -> String {
         let base = &self.base_path;
         let joined = join(prefix, pattern).and_then(|pattern| join(base, &pattern));
-        check(&format!("{base}{prefix}{pattern}"), joined)
+        let checked = joined.and_then(|joined| {
+            for segment in parse_pattern(&joined)? {
+                if let Segment::Param { name, .. } = segment
+                    && host.is_some_and(|host| host.params().any(|(other, _)| other == name))
+                {
+                    return Err(InvalidPattern::DuplicateParam);
+                }
+            }
+            Ok(joined)
+        });
+        check(&format!("{base}{prefix}{pattern}"), checked)
     }
 
     /// Handles a request in memory, without a server.
@@ -360,12 +434,22 @@ impl App {
     /// details, unless [`on_error`](Self::on_error) sets a handler for it.
     pub async fn request(&self, request: Request) -> Response {
         let method = request.method;
-        let (next, context) = self.prepare(request);
-        let mut response = next.run(context).await;
+        let mut response = if self.allows_host(&request) {
+            let (next, context) = self.prepare(request);
+            next.run(context).await
+        } else {
+            Response::text("400 Bad Request").with_status(Status::BAD_REQUEST)
+        };
         if method == Method::Head {
             remove_body(&mut response);
         }
         response
+    }
+
+    fn allows_host(&self, request: &Request) -> bool {
+        let is_allowed =
+            |name: &str| (self.allowed_hosts.iter()).any(|allowed| allowed.matches(name));
+        self.allowed_hosts.is_empty() || host_name(request).is_some_and(is_allowed)
     }
 
     /// Finds the middleware and the handler for a request.
@@ -374,7 +458,12 @@ impl App {
             Method::Head => [Method::Head, Method::Get],
             method => [method; 2],
         };
-        let found = self.router.find_route(methods, request.path());
+        let host = if self.has_hosts {
+            host_name(&request)
+        } else {
+            None
+        };
+        let found = self.router.find_route(methods, request.path(), host);
         let (handler, status) = match found.map(|index| self.router.route(index)) {
             Some(route) => {
                 let handler = Step {
@@ -395,7 +484,7 @@ impl App {
         };
 
         let mut middleware = Vec::new();
-        let indexes = self.middleware.find_routes(methods, request.path());
+        let indexes = self.middleware.find_routes(methods, request.path(), host);
         for index in indexes.into_iter().rev() {
             let route = self.middleware.route(index);
             if found.is_none_or(|found| route.handler.routes_before <= found) {
