@@ -1,0 +1,86 @@
+---
+title: JSON
+description: JSON を値または自分の型として読み書きする方法。
+---
+
+raden は両方の版で JSON を読み書きできます。Blood 版は `std.json` を使います。Rust の標準ライブラリには JSON がないため、Rust 版は独自のコードを持ちます。受け付けるテキストと拒否するテキストは、両方の版で同じです。
+
+## 自分の型
+
+Rust では、構造体のフィールドを `json_object!` に並べます。Blood では `std.Json` を derive します。
+
+```rust
+use raden::{from_json, json_object, to_json};
+
+struct User {
+    id: u32,
+    full_name: String,
+    email: Option<String>,
+}
+
+json_object!(User { id, full_name => "fullName", email });
+
+let user: User = from_json(r#"{"id": 7, "fullName": "Mio"}"#)?;
+assert_eq!(to_json(&user), r#"{"id":7,"fullName":"Mio","email":null}"#);
+```
+
+```blood
+namespace users
+
+@derive(std.Json)
+struct User {
+    id: u32
+    @std.Json(rename: "fullName")
+    full_name: str
+    email: Option<str>
+}
+
+pub fn main() fails { std.json.Bad } {
+    let user = std.json.decode<User>("{\"id\": 7, \"fullName\": \"Mio\"}")?
+    assert std.json.encode(user) == "{\"id\":7,\"fullName\":\"Mio\",\"email\":null}"
+}
+```
+
+- `Option` のフィールドがなければ `None` になります。ほかのフィールドがなければエラーです。
+- 構造体にない名前は読み飛ばします。
+- 同じフィールドが 2 回あるとエラーです。
+- 整数の型は、小数部や指数のある数と、範囲に収まらない数を拒否します。
+
+エラーは、間違っているフィールドのうち最も内側の名前と、バイト単位の位置を示します。例: `` invalid JSON: field `id`: expected an integer at byte 6 ``。エラーの前に空白がある場合、Blood 版は最初の空白の位置を示すことがあります。
+
+Rust の enum では、`ToJson` と `FromJson` を自分で実装します。例は各トレイトのドキュメントにあります。
+
+## 任意の値
+
+Rust の `Json` は、どの JSON の値でも持てます。Blood でこれに当たる型は `std.json.Value` です。
+
+```rust
+use raden::Json;
+
+let order = Json::parse(r#"{"id": 7, "items": ["pearl"]}"#)?;
+assert_eq!(order.get("id").and_then(Json::as_u64), Some(7));
+
+println!("{order}");   // on one line
+println!("{order:#}"); // with line breaks and indentation
+```
+
+## 規則
+
+両方の版が [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) に従います。RFC が決めていない場合は、次のように扱います。
+
+| 場合 | 結果 |
+| --- | --- |
+| オブジェクトに同じ名前が 2 回ある | `Json` の値は両方を保持し、`get` は最後の値を返す |
+| 数が型に対して大きすぎるか、桁が多すぎる | `Json` の値はすべての桁を保持する |
+| エスケープされたサロゲートの片方しかない | U+FFFD になる |
+| テキストが UTF-8 でない | エラー |
+| 配列とオブジェクトの入れ子が 128 段を超える | エラー |
+| 出力する浮動小数点数が NaN か無限大 | `null` になる |
+
+## Rust 版に derive がない理由
+
+Rust の derive マクロには、`proc-macro = true` を指定した専用のクレートが必要です。raden の利用者全員がそのクレートもコンパイルすることになります。また、raden は依存を持たないため、一般に使われる `syn` と `quote` なしで Rust のコードを解析しなければなりません。
+
+`json_object!` は raden に含まれる通常のマクロなので、どちらも不要です。フィールド名を 2 回書くことになりますが、並べ忘れたフィールドはコンパイラーが報告します。Blood では `std` に derive があるため、Blood 版はそれを使います。
+
+先に `Json` の値を作るトレイトにすれば、手での実装は簡単になります。それでも raden は、メモリ確保が少なく済むように、テキストを構造体へ直接読み込みます。

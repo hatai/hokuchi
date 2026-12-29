@@ -20,7 +20,7 @@ rust)
 		exit 1
 	fi
 
-	set -- --workspace --test-tool nextest --output target
+	set -- --workspace --test-tool nextest --profile mutants --output target
 	if [ -n "$since" ]; then
 		base=$(git merge-base "$since" HEAD)
 		# cargo-mutants needs the a/ and b/ prefixes, which a Git setting can remove.
