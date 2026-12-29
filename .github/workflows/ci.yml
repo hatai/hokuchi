@@ -39,7 +39,7 @@ jobs:
           - task: format:blood
             tools: hk
           - task: test:rust
-            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov
+            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov node
           - task: macos:rust
             tools: rust mr-boxington cargo-nextest cargo:cargo-mutants
             os: macos-15
