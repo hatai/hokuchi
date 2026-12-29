@@ -93,6 +93,9 @@ impl TcpListener {
 ///
 /// It works only in the [`block_on`](crate::block_on) in which it was made. One task can read while
 /// another one writes. Dropping it closes the connection.
+///
+/// The futures of one task share a limit of 128 operations before the other tasks run. If the first one
+/// is always busy, the next ones can wait for a long time, so give independent work its own task.
 #[derive(Debug)]
 pub struct TcpStream {
     socket: Socket<net::TcpStream>,

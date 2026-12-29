@@ -57,6 +57,11 @@ hooks {
             ["conventional-commit"] = Builtins.check_conventional_commit
         }
     }
+    ["post-commit"] {
+        steps {
+            ["roborev"] { check = "roborev post-commit" }
+        }
+    }
     ["pre-push"] {
         steps {
             ["test-rust"] { check = "MUTANTS_SINCE=origin/main mise run test:rust" }
