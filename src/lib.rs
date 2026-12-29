@@ -3,8 +3,10 @@
 mod app;
 mod context;
 mod error;
+mod expression;
 mod headers;
 mod http1;
+mod http_date;
 mod json;
 mod method;
 mod middleware;
@@ -19,6 +21,7 @@ pub use app::App;
 pub use context::Context;
 pub use error::{Error, Result};
 pub use headers::{Headers, InvalidHeader};
+pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
 pub use json::{InvalidJson, Json, JsonNumber};
 pub use method::{Method, UnknownMethod};
