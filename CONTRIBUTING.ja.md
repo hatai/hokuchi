@@ -19,7 +19,21 @@ mise run setup
 | --- | --- |
 | `pre-commit` | ステージしたファイルを整形し、linter を実行する |
 | `commit-msg` | メッセージが [Conventional Commits](https://www.conventionalcommits.org) に従っているか検査する |
+| `post-commit` | [roborev](https://roborev.io) によるコミットのレビューをバックグラウンドで始める |
 | `pre-push` | `test:rust` と `test:blood` を実行する。mutation test の対象は `main` と差がある行だけ |
+
+### コミットのレビューを読む
+
+roborev は、コミットごとに Claude Haiku でレビューします。手元のマシンの [Claude Code](https://code.claude.com/docs) をあなたのアカウントで動かすため、先に `claude` をインストールしてログインしてください。`claude` がなくてもコミットはできますが、レビューは失敗します。
+
+| コマンド | 内容 |
+| --- | --- |
+| `mise exec -- roborev job wait` | 最後のコミットのレビューを待って表示する |
+| `mise exec -- roborev job list --open` | まだ閉じていないレビューを一覧にする |
+| `mise exec -- roborev tui` | すべてのレビューをターミナルで開く |
+| `mise exec -- roborev job close ID` | 指摘を修正したか、対応しないと決めたレビューを閉じる |
+
+モデルは `.roborev.toml` で、レビューの基準は `REVIEW.md` で決めています。roborev は `main` の `REVIEW.md` を読むため、変更はマージ後に反映されます。`post-commit` が追加される前に hooks をインストールした場合は、`mise install` と `mise run setup` をもう一度実行してください。
 
 ## 検査を実行する
 

@@ -19,7 +19,21 @@ mise run setup
 | --- | --- |
 | `pre-commit` | Formats the staged files, then runs the linters |
 | `commit-msg` | Checks that the message follows [Conventional Commits](https://www.conventionalcommits.org) |
+| `post-commit` | Starts a review of the commit in the background, with [roborev](https://roborev.io) |
 | `pre-push` | Runs `test:rust` and `test:blood`, with the mutation tests only for the lines that differ from `main` |
+
+### Read the reviews of your commits
+
+roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://code.claude.com/docs) on your machine with your account, so install `claude` and sign in first. Without it, commits still work, but their reviews fail.
+
+| Command | What it does |
+| --- | --- |
+| `mise exec -- roborev job wait` | Waits for the review of the last commit and prints it |
+| `mise exec -- roborev job list --open` | Lists the reviews that nobody has closed |
+| `mise exec -- roborev tui` | Opens all reviews in the terminal |
+| `mise exec -- roborev job close ID` | Closes a review after you fix its findings or decide against them |
+
+`.roborev.toml` sets the model, and `REVIEW.md` holds the rules for the reviewer. roborev reads `REVIEW.md` from `main`, so a change to it applies after the merge. If you installed the hooks before `post-commit` existed, run `mise install` and `mise run setup` again.
 
 ## Run the checks
 

@@ -1,0 +1,4 @@
+# roborev reviews each commit in the background. The post-commit hook in hk.pkl calls it.
+# Put the rules for the reviewer in REVIEW.md, not here.
+agent = "claude-code"
+model = "haiku"
