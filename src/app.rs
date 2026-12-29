@@ -295,10 +295,10 @@ impl App {
 
     /// Returns the path that the routes see. Without `strict`, it has no `/` at the end.
     fn path<'a>(&self, path: &'a str) -> &'a str {
-        match path.strip_suffix('/') {
-            Some(start) if !self.options.strict && !start.is_empty() => start,
-            _ => path,
+        if self.options.strict || path == "/" {
+            return path;
         }
+        path.strip_suffix('/').unwrap_or(path)
     }
 
     /// Handles a request in memory, without a server.
