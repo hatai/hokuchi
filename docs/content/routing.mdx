@@ -35,6 +35,27 @@ A method name has at most 23 characters, and upper and lower case differ. The se
 
 `QUERY` is like `GET`, but the request has a body with the query. The handler reads it with `take_body`.
 
+### Tell the client which methods a path has
+
+A request gets the status 404 if its path has routes, but none for its method. The middleware `method_not_allowed` changes that:
+
+```rust
+use raden::{App, method_not_allowed};
+
+let mut app = App::new();
+app.middleware("*", method_not_allowed);
+app.get("/users", async |c| c.text("All users"));
+app.post("/users", async |c| c.text("Created"));
+```
+
+| Request | Status | `Allow` |
+| --- | --- | --- |
+| `DELETE /users` | 405 | `GET, POST, HEAD, OPTIONS` |
+| `OPTIONS /users` | 204 | `GET, POST, HEAD, OPTIONS` |
+| `DELETE /missing` | 404 | none |
+
+Your own route for `OPTIONS` runs instead, if the path has one. All other middleware still runs, whether you add it before or after this one. Middleware for CORS can therefore answer a preflight request.
+
 ## Patterns
 
 Each segment of a pattern matches one segment of the path:
