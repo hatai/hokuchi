@@ -1,6 +1,12 @@
 namespace raden
 
 /// A cookie for `Response.set_cookie`.
+///
+/// Browsers ignore a cookie without the attributes that it needs, so these cookies are errors:
+///
+/// - A name that starts with `__Host-` needs `secure`, the path `/`, and no domain.
+/// - A name that starts with `__Secure-` needs `secure`.
+/// - `SameSite.None` and `partitioned` need `secure`.
 @derive(Eq)
 pub struct Cookie {
     /// The name, which has the same characters as the name of a header.
@@ -47,11 +53,19 @@ pub enum InvalidCookie {
     /// The value has a character that values cannot have, such as a space or a semicolon.
     Value,
     /// The path does not start with `/`, or it has a character that is not visible ASCII, or a
-    /// semicolon.
+    /// semicolon. The path of a `__Host-` cookie is not `/`.
     Path,
-    /// The domain is empty, or it has a character that is not visible ASCII, or a semicolon.
+    /// The domain is empty, or it has a character that is not visible ASCII, or a semicolon. A
+    /// `__Host-` cookie has a domain.
     Domain,
+    /// The date is before the year 1601.
+    Expires,
+    /// The cookie needs `secure`.
+    Secure,
 }
+
+/// The first second of the year 1601. Browsers ignore an earlier `Expires`.
+const YEAR_1601: i64 = -11_644_473_600
 
 /// The space that a header reserves. It fits most cookies, so they allocate once.
 const COOKIE_BYTES: u64 = 128
@@ -72,7 +86,8 @@ pub fn Cookie.new(move name: str, move value: str) -> Cookie {
     }
 }
 
-/// Refuses a character that could end the attribute or the header.
+/// Refuses a character that could end the attribute or the header, and a cookie that browsers
+/// ignore.
 fn Cookie.check(cookie: Cookie) fails { InvalidCookie } {
     if !is_header_name(cookie.name) { fail InvalidCookie.Name }
     if !is_cookie_value(cookie.value) { fail InvalidCookie.Value }
@@ -82,6 +97,20 @@ fn Cookie.check(cookie: Cookie) fails { InvalidCookie } {
     if cookie.domain is .Some(domain) {
         if domain.is_empty() || !is_cookie_attribute(domain) { fail InvalidCookie.Domain }
     }
+    if cookie.expires is .Some(expires) {
+        if expires.unix_seconds() < YEAR_1601 { fail InvalidCookie.Expires }
+    }
+
+    let is_host = has_cookie_prefix(cookie.name, b"__host-")
+    if is_host && cookie.path != .Some("/") { fail InvalidCookie.Path }
+    if is_host && cookie.domain.is_some() { fail InvalidCookie.Domain }
+    let needs_secure = is_host || has_cookie_prefix(cookie.name, b"__secure-") || cookie.same_site == .Some(.None) || cookie.partitioned
+    if needs_secure && !cookie.secure { fail InvalidCookie.Secure }
+}
+
+/// Compares without case, as browsers do. The prefix is in lower case.
+fn has_cookie_prefix(name: [u8], prefix: [u8]) -> bool {
+    name.len() >= prefix.len() && is_same_token(name[0..prefix.len()], prefix)
 }
 
 /// The `cookie-octet` of RFC 6265, section 4.1.1.
@@ -137,6 +166,18 @@ fn Cookie.to_header(cookie: Cookie) -> Vec<u8> {
 pub fn Response.set_cookie(mut response: Response, cookie: Cookie) fails { InvalidCookie } {
     cookie.check()?
     response.headers.push_valid("set-cookie", cookie.to_header())
+}
+
+/// Adds a `Set-Cookie` header that deletes a cookie. An error changes nothing.
+///
+/// Give it the cookie that you set. The browser deletes only a cookie with the same name, path and
+/// domain. The value does not matter.
+pub fn Response.delete_cookie(mut response: Response, cookie: Cookie) fails { InvalidCookie } {
+    let deleted = cookie.clone()
+    deleted.value = ""
+    deleted.max_age = .Some(0)
+    deleted.expires = .None
+    response.set_cookie(deleted)?
 }
 
 /// Returns the value of a cookie, without decoding.

@@ -1,48 +1,72 @@
-a	1	-	a=1; Path=/
-a	""	-	a=; Path=/
-session	0123456789abcdef	max-age=3600|secure|http-only|same-site=lax	session=0123456789abcdef; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax
-a	1	no-path	a=1
-a	1	path=/admin	a=1; Path=/admin
-a	1	path=/a%20b,c	a=1; Path=/a%20b,c
-a	1	domain=example.com	a=1; Path=/; Domain=example.com
-a	1	max-age=0	a=1; Path=/; Max-Age=0
-a	1	max-age=18446744073709551615	a=1; Path=/; Max-Age=18446744073709551615
-a	1	expires=784111777	a=1; Path=/; Expires=Sun, 06 Nov 1994 08:49:37 GMT
-a	1	secure	a=1; Path=/; Secure
-a	1	http-only	a=1; Path=/; HttpOnly
-a	1	same-site=strict	a=1; Path=/; SameSite=Strict
-a	1	same-site=lax	a=1; Path=/; SameSite=Lax
-a	1	secure|same-site=none	a=1; Path=/; Secure; SameSite=None
-a	1	secure|partitioned	a=1; Path=/; Secure; Partitioned
-a	1	path=/x|domain=example.com|max-age=60|expires=0|secure|http-only|same-site=none|partitioned	a=1; Path=/x; Domain=example.com; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=None; Partitioned
-!#$%&'*+-.^_`|~9Z	!#$%&'()*+-./09:<=>?@AZ[]^_`az{|}~	-	!#$%&'*+-.^_`|~9Z=!#$%&'()*+-./09:<=>?@AZ[]^_`az{|}~; Path=/
-""	1	-	InvalidName
-a b	1	-	InvalidName
-a=b	1	-	InvalidName
-a;b	1	-	InvalidName
-a,b	1	-	InvalidName
-a\r\nb	1	-	InvalidName
-a\x00	1	-	InvalidName
-\xe3\x81\x82	1	-	InvalidName
-a	1 2	-	InvalidValue
-a	 1	-	InvalidValue
-a	1;Path=/x	-	InvalidValue
-a	1,2	-	InvalidValue
-a	"1"	-	InvalidValue
-a	1\x5c2	-	InvalidValue
-a	1\r\nset-cookie: b=2	-	InvalidValue
-a	1\x7f	-	InvalidValue
-a	1\x09	-	InvalidValue
-a	\xe3\x81\x82	-	InvalidValue
-a	1	path=	InvalidPath
-a	1	path=admin	InvalidPath
-a	1	path=/a;Domain=example.com	InvalidPath
-a	1	path=/a b	InvalidPath
-a	1	path=/a\r\nb	InvalidPath
-a	1	path=/\xe3\x81\x82	InvalidPath
-a	1	path=/\x7f	InvalidPath
-a	1	domain=	InvalidDomain
-a	1	domain=a;b	InvalidDomain
-a	1	domain=a b	InvalidDomain
-a	1	domain=a\r\nb	InvalidDomain
-a	1	domain=\xe3\x81\x82	InvalidDomain
+a	1	-	a=1; Path=/	a=; Path=/; Max-Age=0
+a	""	-	a=; Path=/	a=; Path=/; Max-Age=0
+session	0123456789abcdef	max-age=3600|secure|http-only|same-site=lax	session=0123456789abcdef; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax	session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
+a	1	no-path	a=1	a=; Max-Age=0
+a	1	path=/admin	a=1; Path=/admin	a=; Path=/admin; Max-Age=0
+a	1	path=/a%20b,c	a=1; Path=/a%20b,c	a=; Path=/a%20b,c; Max-Age=0
+a	1	domain=example.com	a=1; Path=/; Domain=example.com	a=; Path=/; Domain=example.com; Max-Age=0
+a	1	max-age=0	a=1; Path=/; Max-Age=0	a=; Path=/; Max-Age=0
+a	1	max-age=18446744073709551615	a=1; Path=/; Max-Age=18446744073709551615	a=; Path=/; Max-Age=0
+a	1	expires=784111777	a=1; Path=/; Expires=Sun, 06 Nov 1994 08:49:37 GMT	a=; Path=/; Max-Age=0
+a	1	secure	a=1; Path=/; Secure	a=; Path=/; Max-Age=0; Secure
+a	1	http-only	a=1; Path=/; HttpOnly	a=; Path=/; Max-Age=0; HttpOnly
+a	1	same-site=strict	a=1; Path=/; SameSite=Strict	a=; Path=/; Max-Age=0; SameSite=Strict
+a	1	same-site=lax	a=1; Path=/; SameSite=Lax	a=; Path=/; Max-Age=0; SameSite=Lax
+a	1	secure|same-site=none	a=1; Path=/; Secure; SameSite=None	a=; Path=/; Max-Age=0; Secure; SameSite=None
+a	1	secure|partitioned	a=1; Path=/; Secure; Partitioned	a=; Path=/; Max-Age=0; Secure; Partitioned
+a	1	path=/x|domain=example.com|max-age=60|expires=0|secure|http-only|same-site=none|partitioned	a=1; Path=/x; Domain=example.com; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=None; Partitioned	a=; Path=/x; Domain=example.com; Max-Age=0; Secure; HttpOnly; SameSite=None; Partitioned
+!#$%&'*+-.^_`|~9Z	!#$%&'()*+-./09:<=>?@AZ[]^_`az{|}~	-	!#$%&'*+-.^_`|~9Z=!#$%&'()*+-./09:<=>?@AZ[]^_`az{|}~; Path=/	!#$%&'*+-.^_`|~9Z=; Path=/; Max-Age=0
+""	1	-	InvalidName	InvalidName
+a b	1	-	InvalidName	InvalidName
+a=b	1	-	InvalidName	InvalidName
+a;b	1	-	InvalidName	InvalidName
+a,b	1	-	InvalidName	InvalidName
+a\r\nb	1	-	InvalidName	InvalidName
+a\x00	1	-	InvalidName	InvalidName
+\xe3\x81\x82	1	-	InvalidName	InvalidName
+a	1 2	-	InvalidValue	a=; Path=/; Max-Age=0
+a	 1	-	InvalidValue	a=; Path=/; Max-Age=0
+a	1;Path=/x	-	InvalidValue	a=; Path=/; Max-Age=0
+a	1,2	-	InvalidValue	a=; Path=/; Max-Age=0
+a	"1"	-	InvalidValue	a=; Path=/; Max-Age=0
+a	1\x5c2	-	InvalidValue	a=; Path=/; Max-Age=0
+a	1\r\nset-cookie: b=2	-	InvalidValue	a=; Path=/; Max-Age=0
+a	1\x7f	-	InvalidValue	a=; Path=/; Max-Age=0
+a	1\x09	-	InvalidValue	a=; Path=/; Max-Age=0
+a	\xe3\x81\x82	-	InvalidValue	a=; Path=/; Max-Age=0
+a	1	path=	InvalidPath	InvalidPath
+a	1	path=admin	InvalidPath	InvalidPath
+a	1	path=/a;Domain=example.com	InvalidPath	InvalidPath
+a	1	path=/a b	InvalidPath	InvalidPath
+a	1	path=/a\r\nb	InvalidPath	InvalidPath
+a	1	path=/\xe3\x81\x82	InvalidPath	InvalidPath
+a	1	path=/\x7f	InvalidPath	InvalidPath
+a	1	domain=	InvalidDomain	InvalidDomain
+a	1	domain=a;b	InvalidDomain	InvalidDomain
+a	1	domain=a b	InvalidDomain	InvalidDomain
+a	1	domain=a\r\nb	InvalidDomain	InvalidDomain
+a	1	domain=\xe3\x81\x82	InvalidDomain	InvalidDomain
+a	1	expires=-11644473600	a=1; Path=/; Expires=Mon, 01 Jan 1601 00:00:00 GMT	a=; Path=/; Max-Age=0
+a	1	expires=-11644473601	InvalidExpires	a=; Path=/; Max-Age=0
+__Host-id	1	secure	__Host-id=1; Path=/; Secure	__Host-id=; Path=/; Max-Age=0; Secure
+__host-id	1	secure	__host-id=1; Path=/; Secure	__host-id=; Path=/; Max-Age=0; Secure
+__HOST-id	1	secure	__HOST-id=1; Path=/; Secure	__HOST-id=; Path=/; Max-Age=0; Secure
+__Host-id	1	-	InvalidSecure	InvalidSecure
+__host-id	1	-	InvalidSecure	InvalidSecure
+__Host-	1	-	InvalidSecure	InvalidSecure
+__Host-id	1	secure|path=/a	InvalidPath	InvalidPath
+__Host-id	1	secure|no-path	InvalidPath	InvalidPath
+__hOsT-id	1	secure|path=/a	InvalidPath	InvalidPath
+__Host-id	1	secure|domain=example.com	InvalidDomain	InvalidDomain
+__Secure-id	1	-	InvalidSecure	InvalidSecure
+__Secure-id	1	secure	__Secure-id=1; Path=/; Secure	__Secure-id=; Path=/; Max-Age=0; Secure
+__secure-id	1	-	InvalidSecure	InvalidSecure
+__secure-id	1	secure	__secure-id=1; Path=/; Secure	__secure-id=; Path=/; Max-Age=0; Secure
+__Secure-id	1	secure|path=/a|domain=example.com	__Secure-id=1; Path=/a; Domain=example.com; Secure	__Secure-id=; Path=/a; Domain=example.com; Max-Age=0; Secure
+__Secure-id	1	secure|no-path	__Secure-id=1; Secure	__Secure-id=; Max-Age=0; Secure
+__Host	1	-	__Host=1; Path=/	__Host=; Path=/; Max-Age=0
+__Secure	1	-	__Secure=1; Path=/	__Secure=; Path=/; Max-Age=0
+x__Host-id	1	-	x__Host-id=1; Path=/	x__Host-id=; Path=/; Max-Age=0
+__Hosts-id	1	-	__Hosts-id=1; Path=/	__Hosts-id=; Path=/; Max-Age=0
+a	1	same-site=none	InvalidSecure	InvalidSecure
+a	1	partitioned	InvalidSecure	InvalidSecure
