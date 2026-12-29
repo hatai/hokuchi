@@ -1,0 +1,78 @@
+---
+title: テスト
+description: サーバーを使わずにアプリをテストする方法。
+---
+
+`App::request` は、メモリー上でリクエストに応答します。テストにポートやネットワークは不要です。ミドルウェア、ハンドラー、エラーハンドラーは、サーバーと同じように実行されます。
+
+## Rust 版
+
+`request` は async なので、テストではランタイムの `block_on` で実行します。テスト用にランタイムを追加します。
+
+```sh
+cargo add --dev raden-runtime --git https://github.com/hatai/raden
+```
+
+`main` とテストの両方で使えるように、アプリは専用の関数で作ります。この例の最後の部分は、`#[test]` を付けた関数に書きます。
+
+```rust
+use raden::{App, Method, Request, Status};
+use raden_runtime::block_on;
+
+fn create_app() -> App {
+    let mut app = App::new();
+    app.post("/echo", async |mut c| {
+        let body = String::from_utf8(c.take_body())?;
+        c.text(body)
+    });
+    app
+}
+
+let mut request = Request::new(Method::Post, "/echo")?;
+request.headers.set("content-type", "text/plain")?;
+request.body = b"Hello".to_vec();
+
+let response = block_on(create_app().request(request))?;
+assert_eq!(response.status, Status::OK);
+assert_eq!(response.body, b"Hello");
+```
+
+## Blood 版
+
+```blood
+namespace echo
+
+fn echo(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+    let body = std.text.from_utf8_lossy(c.take_body())
+    c.text(body)
+}
+
+fn create_app() -> raden.App fails { raden.InvalidPattern } {
+    let app = raden.App.new()
+    app.post("/echo", { move c => echo(move c) })?
+    app
+}
+
+test "echo returns the body" {
+    let app = create_app()?
+    let request = raden.Request.new(.Post, "/echo")?
+    request.headers.set("content-type", "text/plain")?
+    request.body = std.bytes.of_str("Hello")
+
+    let response = app.request(move request)
+    assert response.status == raden.Status.OK
+    assert std.text.from_utf8_lossy(response.body) == "Hello"
+}
+```
+
+`blood test` で実行します。
+
+## このテストで確かめられないこと
+
+`request` が扱うのは、サーバーがリクエストを読み終えてから、レスポンスを送り始めるまでの処理です。次の点は確かめられません。
+
+- リクエストの大きさと時間の制限
+- `date` や `connection` など、サーバーだけが付けるヘッダー
+- panic するハンドラー（Rust 版のサーバーは 500 を返します）
+
+これらをテストするには、ポート 0 で[サーバーを起動し](./server.mdx#サーバーを止める)、テストの最後に停止します。ポート 0 を指定すると、空いているポートをシステムが選びます。
