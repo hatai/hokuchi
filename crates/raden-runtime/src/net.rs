@@ -415,6 +415,13 @@ mod linux_tests {
         fn send(fd: RawFd, data: *const c_void, len: usize, flags: c_int) -> isize;
     }
 
+    fn send_urgent_byte(client: &net::TcpStream) {
+        // SAFETY: `client` keeps the descriptor open, and the kernel only reads one byte, which lives
+        // until the end of the call.
+        let sent = unsafe { send(client.as_raw_fd(), b"!".as_ptr().cast(), 1, MSG_OOB) };
+        assert_eq!(sent, 1);
+    }
+
     #[test]
     fn a_read_that_takes_all_data_makes_the_next_one_wait() {
         block_on(async {
@@ -449,9 +456,7 @@ mod linux_tests {
             let mut client = net::TcpStream::connect(listener.local_addr()?)?;
             let (stream, _) = listener.accept().await?;
             client.write_all(b"12")?;
-            // SAFETY: The kernel reads one byte, which lives until the end of the call.
-            let sent = unsafe { send(client.as_raw_fd(), b"!".as_ptr().cast(), 1, MSG_OOB) };
-            assert_eq!(sent, 1);
+            send_urgent_byte(&client);
             client.write_all(b"34")?;
             // One event reports all of it.
             sleep(Duration::from_millis(20)).await;
@@ -461,6 +466,27 @@ mod linux_tests {
             let rest = timeout(Duration::from_secs(2), stream.read(&mut buffer));
             assert_eq!(rest.await.expect("the data is there")?, 2);
             assert_eq!(&buffer[..2], b"34");
+            io::Result::Ok(())
+        })
+        .expect("no error")
+        .expect("no error");
+    }
+
+    #[test]
+    fn an_urgent_byte_does_not_delay_the_data_of_a_waiting_read() {
+        block_on(async {
+            let listener = TcpListener::bind(([127, 0, 0, 1], 0).into())?;
+            let mut client = net::TcpStream::connect(listener.local_addr()?)?;
+            let (stream, _) = listener.accept().await?;
+            let mut buffer = [0; 8];
+            client.write_all(b"1")?;
+            assert_eq!(stream.read(&mut buffer).await?, 1);
+
+            send_urgent_byte(&client);
+            client.write_all(b"2")?;
+            let next = timeout(Duration::from_secs(2), stream.read(&mut buffer));
+            assert_eq!(next.await.expect("the data is there")?, 1);
+            assert_eq!(buffer[0], b'2');
             io::Result::Ok(())
         })
         .expect("no error")

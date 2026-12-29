@@ -24,8 +24,9 @@ const EPOLLET: u32 = 1 << 31;
 const SOURCE: u32 = EPOLLIN | EPOLLPRI | EPOLLOUT | EPOLLRDHUP | EPOLLET;
 /// An eventfd is always ready to write, so only reading is of interest.
 const NOTIFIER: u32 = EPOLLIN | EPOLLET;
-/// The kernel always reports errors and closed connections. Reading and writing then make progress.
-const READABLE: u32 = EPOLLIN | EPOLLRDHUP | EPOLLERR | EPOLLHUP;
+/// An urgent byte (`EPOLLPRI`) can come with data. The kernel always reports errors and closed
+/// connections, and then reading and writing make progress.
+const READABLE: u32 = EPOLLIN | EPOLLPRI | EPOLLRDHUP | EPOLLERR | EPOLLHUP;
 const WRITABLE: u32 = EPOLLOUT | EPOLLERR | EPOLLHUP;
 /// A read stops at an urgent byte (`EPOLLPRI`), and before the end or an error.
 const MORE_AFTER_SHORT_READ: u32 = EPOLLPRI | EPOLLRDHUP | EPOLLERR | EPOLLHUP;
@@ -138,7 +139,7 @@ mod tests {
             )
         };
         assert_eq!(ready(EPOLLIN), (true, false, false));
-        assert_eq!(ready(EPOLLIN | EPOLLPRI), (true, false, true));
+        assert_eq!(ready(EPOLLPRI), (true, false, true));
         assert_eq!(ready(EPOLLRDHUP), (true, false, true));
         assert_eq!(ready(EPOLLOUT), (false, true, false));
         assert_eq!(ready(EPOLLERR), (true, true, true));

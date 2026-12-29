@@ -311,7 +311,13 @@ pub fn App.request(app: App, move request: Request) -> Response {
     }
     let head: Option<Request> = if handles_errors { .Some(request.head()) } else { .None }
 
-    let next = Next { middleware: middleware, handler: handler, request: head }
+    // Only a middleware can use these, so the other requests do not pay for the search.
+    let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {
+        app.router.find_methods(request.path(), request.headers)
+    } else {
+        []
+    }
+    let next = Next { middleware: middleware, handler: handler, allowed: allowed, request: head }
     let context = Context { request: request, params: [], response_status: Status.OK }
     let response = next.run(move context)
     if method == .Head { response.remove_body() }

@@ -1,0 +1,22 @@
+plain	POST /posts	-	404	-	404 Not Found
+plain	OPTIONS /posts	-	404	-	404 Not Found
+allow	GET /posts	-	200	-	m(posts)
+allow	POST /posts	-	405	GET, HEAD, OPTIONS	m(405 Method Not Allowed)
+allow	OPTIONS /posts	-	204	GET, HEAD, OPTIONS	m()
+allow	BREW /posts	-	405	GET, HEAD, OPTIONS	m(405 Method Not Allowed)
+allow	GET /missing	-	404	-	m(404 Not Found)
+allow	OPTIONS /missing	-	404	-	m(404 Not Found)
+allow	GET /users/7	-	405	PUT, PURGE, OPTIONS	m(405 Method Not Allowed)
+allow	GET /users/x	-	404	-	m(404 Not Found)
+allow	PURGE /users/7	-	200	-	m(user)
+allow	GET /both	-	405	PUT, HEAD, OPTIONS	m(405 Method Not Allowed)
+allow	POST /head	-	405	GET, HEAD, OPTIONS	m(405 Method Not Allowed)
+allow	OPTIONS /own	-	200	-	m(own)
+allow	GET /own	-	405	OPTIONS, DELETE	m(405 Method Not Allowed)
+allow	BREW /all	-	200	-	m(all)
+allow	OPTIONS /posts	access-control-request-method: POST	200	-	m(preflight)
+allow	OPTIONS /missing	access-control-request-method: POST	200	-	m(preflight)
+allow	POST /api/items	-	405	GET, HEAD, OPTIONS	m(405 Method Not Allowed)
+allow	POST /posts	host: admin.test	405	GET, DELETE, HEAD, OPTIONS	m(405 Method Not Allowed)
+only	POST /api/items	-	405	GET, HEAD, OPTIONS	405 Method Not Allowed
+only	POST /posts	-	404	-	404 Not Found
