@@ -25,6 +25,7 @@ After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it
 `mise.toml` defines every command. The hooks (`hk.pkl`) and CI call the same tasks.
 
 - `mise run check` runs everything. Run it before you finish.
+- If a cloud container has no `mise`, run `sh scripts/setup-cloud.sh` first. It takes about a minute. `lint:actions-lock` fails there with a 403, because the container can read only this repository through the GitHub API.
 - `mise run test:rust` and `mise run test:blood` run the tests of one edition.
 - `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
