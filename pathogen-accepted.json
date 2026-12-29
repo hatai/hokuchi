@@ -117,7 +117,7 @@
       "mutator": "RangeBound",
       "before": "for _ in 0..BACKLOG {",
       "after": "for _ in 0..=BACKLOG {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
       "key": "29b87791d6433bd9c6fa21b2788d1696"
     },
     {
@@ -149,7 +149,7 @@
       "mutator": "IntegerLiteral",
       "before": "for _ in 0..BACKLOG {",
       "after": "for _ in 1..BACKLOG {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
       "key": "ec838096cda3aa7be8f2b034805b871b"
     },
     {
