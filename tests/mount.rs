@@ -64,6 +64,11 @@ fn example_app() -> App {
             let person = c.param("person").unwrap_or_default();
             c.text(format!("{person} {}", c.param("id").unwrap_or_default()))
         });
+    let mut teams = App::new();
+    teams.get("/members/:id{[0-9]+}", async |c| {
+        let team = c.param("team").unwrap_or_default();
+        c.text(format!("{team} {}", c.param("id").unwrap_or_default()))
+    });
     let mut root = App::new();
     root.get("/", async |c| c.text("home"))
         .get("/root", async |c| c.text("root"));
@@ -75,6 +80,7 @@ fn example_app() -> App {
         .get("/api/late", async |c| c.text("late"))
         .get("/apiary", async |c| c.text("apiary"))
         .route("/people/:person", posts)
+        .route("/teams/:team{[a-z]+}", teams)
         .route("/", root)
         .route("/bare", bare())
         .get("/fail", async |_| Err(Error::new("app")));
@@ -119,6 +125,12 @@ fn an_optional_parameter_before_a_mounted_route_panics() {
     let mut posts = App::new();
     posts.get("/posts", async |c| c.text(""));
     App::new().route("/api/:version?", posts);
+}
+
+#[test]
+#[should_panic(expected = "invalid route pattern \"/:id{[}\"")]
+fn an_invalid_expression_in_a_prefix_panics() {
+    App::new().route("/:id{[}", App::new());
 }
 
 #[test]

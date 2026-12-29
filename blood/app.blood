@@ -137,7 +137,7 @@ fn join_pattern(prefix: str, pattern: str) -> str fails { InvalidPattern } {
     let start = prefix.strip_suffix("/") ?? prefix
     if start.ends_with("/*") { fail InvalidPattern.Prefix }
     let joined = if pattern == "/" && !start.is_empty() { "$start" } else { "$start$pattern" }
-    let _ = parse_params(joined.split("/"))?
+    let _ = parse_pattern(joined)?
     joined
 }
 

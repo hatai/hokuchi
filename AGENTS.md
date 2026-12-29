@@ -29,7 +29,7 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 
 - `mise bootstrap` installs the tools and the Git hooks, and Clang on Linux. To add a step to the setup of a machine, add it to `[bootstrap]` or the `bootstrap` task in `mise.toml`.
 - `mise run check` runs everything. Run it before you finish.
-- If a cloud container has no `mise`, run `sh scripts/setup-cloud.sh` first. It takes about a minute. `lint:actions-lock` fails there with a 403, because the container can read only this repository through the GitHub API.
+- If a cloud container has no `mise`, run `sh scripts/setup-cloud.sh` first. It takes about a minute. `lint:actions-lock` fails there with a 403, because the container can read only this repository through the GitHub API. That failure cancels the other tasks, so run `MUTANTS_SINCE=origin/main mise run --continue-on-error check` there. It mutates only the lines that differ from `main`. Accept only that one failure.
 - `mise run test:rust` and `mise run test:blood` run the tests of one edition.
 - `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
