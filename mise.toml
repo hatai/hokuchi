@@ -70,9 +70,14 @@ run = [
 ]
 
 [tasks."lint:blood"]
-description = "Type-check and lint the Blood package"
+description = "Type-check and lint the Blood package, and refuse calls of dbg"
 dir = "blood"
-run = ["blood check", "blood lint"]
+run = [
+  "blood check",
+  "blood lint",
+  # "blood lint" accepts dbg, which is only for debugging.
+  "! git grep -nw --untracked 'dbg(' -- '*.blood'",
+]
 
 [tasks."format:rust"]
 description = "Check the Rust formatting"

@@ -8,6 +8,7 @@ Look for these problems first:
 
 - One edition behaves differently from the other. `src/` is Rust and `blood/` is Blood. A commit can change only one edition, because the port can come later. Report a commit that claims to port a change but changes the behavior.
 - Code panics, reads out of bounds, or loops without a limit on bytes from the network.
+- Middleware replaces the body but keeps a header that describes the old one, such as `content-length` or `etag`.
 - A test case is missing for new behavior. Shared cases are in `cases/*.tsv`.
 - `unsafe` code in `crates/raden-runtime` has no `SAFETY` comment, or its comment is wrong.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.
