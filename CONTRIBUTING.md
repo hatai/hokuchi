@@ -45,6 +45,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
 | `mise run lint:editions` | That both editions have the same public names and read the same test cases |
+| `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
 | `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
