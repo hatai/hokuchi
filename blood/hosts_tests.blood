@@ -115,3 +115,9 @@ test "the list of routes has the hosts" {
     for route in app.routes() { hosts.push("${route.host ?? "-"}") }
     assert hosts == [":a.test", ":a.test", "[::A]", "-"]
 }
+
+test "a port without a host name leaves an empty name" {
+    let headers = Headers.new()
+    headers.set("host", ":80")?
+    assert host_name(headers) == .Some("")
+}
