@@ -1,34 +1,53 @@
 //! A small REST API for a list of books. Run it with `cargo run --example books`, and open
 //! `http://localhost:3000/api/books`.
 
-use raden::{App, Status, serve};
+use raden::{App, Context, Status, json_object, serve};
 
 const TITLES: [&str; 3] = ["Snow Country", "Kokoro", "The Pillow Book"];
 
-fn book_json(index: usize) -> String {
-    format!(r#"{{"id":{},"title":"{}"}}"#, index + 1, TITLES[index])
+struct Book {
+    id: usize,
+    title: String,
+}
+
+json_object!(Book { id, title });
+
+struct Failure {
+    error: String,
+}
+
+json_object!(Failure { error });
+
+fn book(index: usize) -> Book {
+    Book {
+        id: index + 1,
+        title: TITLES[index].into(),
+    }
+}
+
+fn failure(mut c: Context, status: Status, error: &str) -> raden::Result {
+    c.status(status);
+    c.json(&Failure {
+        error: error.into(),
+    })
 }
 
 fn books() -> App {
     let mut books = App::new();
     books.get("/", async |c| {
-        let list: Vec<_> = (0..TITLES.len()).map(book_json).collect();
-        c.json(format!("[{}]", list.join(",")))
+        let list: Vec<_> = (0..TITLES.len()).map(book).collect();
+        c.json(&list)
     });
-    books.get("/:id", async |mut c| {
+    books.get("/:id", async |c| {
         // An error goes to the handler of `on_error`.
         let id: usize = c.param("id").unwrap_or_default().parse()?;
         if id == 0 || id > TITLES.len() {
-            c.status(Status::NOT_FOUND);
-            return c.json(r#"{"error":"no such book"}"#);
+            return failure(c, Status::NOT_FOUND, "no such book");
         }
-        c.json(book_json(id - 1))
+        c.json(&book(id - 1))
     });
     // The only errors of these handlers come from an `id` that is not a number.
-    books.on_error(async |_error, mut c| {
-        c.status(Status::BAD_REQUEST);
-        c.json(r#"{"error":"the id must be a number"}"#)
-    });
+    books.on_error(async |_error, c| failure(c, Status::BAD_REQUEST, "the id must be a number"));
     books
 }
 
@@ -41,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(response)
     });
     app.route("/api/books", books());
-    app.not_found(async |c| c.json(r#"{"error":"not found"}"#));
+    app.not_found(async |c| failure(c, Status::NOT_FOUND, "not found"));
     serve(app, "127.0.0.1:3000")?;
     Ok(())
 }
