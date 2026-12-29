@@ -23,6 +23,30 @@
       "after": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 2 } else { 0 })",
       "reason": "is_value only compares the mask with 0, so any other bit means invalid too.",
       "key": "e84d821fd0601cde43989688549979c7"
+    },
+    {
+      "file": "blood/request.blood",
+      "mutator": "IntegerLiteral",
+      "before": "invalid = invalid | (if byte <= 32 || byte >= 127 || byte == '#' { 1 } else { 0 })",
+      "after": "invalid = invalid | (if byte <= 32 || byte >= 127 || byte == '#' { 2 } else { 0 })",
+      "reason": "is_target only compares the mask with 0, so any other bit means invalid too.",
+      "key": "0f7e6344d55e2d30fe0a73cb8c5fe405"
+    },
+    {
+      "file": "blood/request.blood",
+      "mutator": "EqualityOperator",
+      "before": "while at < target.len() {",
+      "after": "while at <= target.len() {",
+      "reason": "At the end of the target, the field is empty and the loop skips it.",
+      "key": "5a16ac827af5380b140fdf0d051b6efc"
+    },
+    {
+      "file": "blood/request.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let path_len = std.bytes.find_byte(target, 0, target.len(), '?')",
+      "after": "let path_len = std.bytes.find_byte(target, 1, target.len(), '?')",
+      "reason": "A valid target starts with / or is *, so the first byte is never a question mark.",
+      "key": "f4b0db60f8eb1d65828cbc449acabe3a"
     }
   ]
 }

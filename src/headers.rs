@@ -140,7 +140,8 @@ impl Headers {
         self.push(name.iter().copied(), value);
     }
 
-    fn push(&mut self, name: impl Iterator<Item = u8>, value: &[u8]) {
+    /// Adds a header whose name is valid and in lower case, and whose value is valid and trimmed.
+    pub(crate) fn push(&mut self, name: impl Iterator<Item = u8>, value: &[u8]) {
         if self.spans.is_empty() {
             self.bytes.reserve(FIRST_BYTES);
             self.spans.reserve(FIRST_SPANS);

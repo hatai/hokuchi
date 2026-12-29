@@ -1,0 +1,25 @@
+a=1	a	1
+a=1	b	-
+a=1&b=2&a=3	a	1|3
+a=1&b=2&a=3	b	2
+a	a	""
+a=	a	""
+a=b=c	a	b=c
+&&a=1&	a	1
+ab=1&a=2	a	2
+a=1	A	-
+a=x+y%20z	a	x y z
+a=%2B%26%3d	a	+&=
+a+b=1	a b	1
+%61=1	a	1
+a=%zz%2	a	%zz%2
+a=%	a	%
+a=%+1	a	% 1
+a=%4a%4A	a	JJ
+a=%E8%9E%BA%E9%88%BF	a	\xe8\x9e\xba\xe9\x88\xbf
+a=x%FFy	a	x\xef\xbf\xbdy
+a=%E8%9Ey	a	\xef\xbf\xbdy
+&&a=1&	""	-
+=1&a=2	""	1
+a=+abcd	a	\x20abcd
+a=%2g%2f	a	%2g/
