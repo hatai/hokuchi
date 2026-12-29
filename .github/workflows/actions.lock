@@ -6,6 +6,7 @@ workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7.0.1'
         - 'jdx/mise-action@v5.8.0'
+        - 'trunk-io/analytics-uploader@v3.0.1'
     '.github/workflows/docs.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/deploy-pages@v5.0.1'
@@ -39,3 +40,8 @@ dependencies:
         commit: 'sha1-52c224d3fd1306f28093070a2459b5ad26d3fcf7'
         owner_id: 216188
         repo_id: 738284564
+    'trunk-io/analytics-uploader@v3.0.1':
+        ref: 'v3.0.1'
+        commit: 'sha1-c0ad426226d6f3fe31f1e26f400ee9a7b470882a'
+        owner_id: 74779146
+        repo_id: 734080967
