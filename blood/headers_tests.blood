@@ -1,0 +1,117 @@
+namespace raden
+
+/// Runs `cases/header_fields.tsv`, which the Rust tests also run.
+/// Each line has a name, a value, and the stored header or the error.
+test "shared header field cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/header_fields.tsv")?.lines() {
+            let columns = line.split("\t")
+            let headers = Headers.new()
+            let result = try headers.append(unescape(columns[0]), unescape(columns[1]))
+            match columns[2] {
+                "InvalidName" => {
+                    assert result.err() == .Some(InvalidHeader.Name)
+                    assert headers.is_empty()
+                }
+                "InvalidValue" => {
+                    assert result.err() == .Some(InvalidHeader.Value)
+                    assert headers.is_empty()
+                }
+                _ => {
+                    assert result.is_ok()
+                    assert headers.len() == 1 && !headers.is_empty()
+                    let stored = std.bytes.Bytes.new()
+                    stored.push_bytes(headers.name_at(0))
+                    stored.push_str(": ")
+                    stored.push_bytes(headers.value_at(0))
+                    assert stored.into_vec() == unescape(columns[2])
+                }
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/header_ops.tsv`, which the Rust tests also run.
+/// Each line has commands, a name to look up, its values, and all headers.
+test "shared header op cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/header_ops.tsv")?.lines() {
+            let columns = line.split("\t")
+            let headers = Headers.new()
+            for command in columns[0].split("; ") {
+                if command.is_empty() { continue }
+                let space = command.find(" ")?
+                let rest = command[space + 1..command.len()]
+                let equals = (try rest.find("=")).ok().unwrap_or(rest.len())
+                let name = rest[0..equals]
+                match command[0..space] {
+                    "append" => headers.append(name, rest[equals + 1..rest.len()])?
+                    "set" => headers.set(name, rest[equals + 1..rest.len()])?
+                    "remove" => headers.remove(name)
+                    _ => { assert false }
+                }
+            }
+
+            let found = headers.get_all(columns[1])
+            if columns[2] == "-" {
+                assert found.is_empty()
+                assert headers.get(columns[1]).is_none()
+            } else {
+                assert joined(found)? == columns[2]
+                let .Some(first) = headers.get(columns[1]) else { fail std.NotFound {} }
+                assert std.bytes.to_str(first)? == std.bytes.to_str(found[0])?
+            }
+            let all = std.bytes.Bytes.new()
+            for i in 0..headers.len() {
+                if i > 0 { all.push_str(", ") }
+                all.push_bytes(headers.name_at(i))
+                all.push_byte('=')
+                all.push_bytes(headers.value_at(i))
+            }
+            assert all.to_str()? == columns[3]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "an invalid set changes nothing" {
+    let headers = Headers.new()
+    headers.append("a", "1")?
+    assert (try headers.set("a", "\n")).err() == .Some(InvalidHeader.Value)
+    let .Some(value) = headers.get("a") else { fail std.NotFound {} }
+    assert std.bytes.to_str(value)? == "1"
+}
+
+fn joined(values: Vec<[u8]>) -> str fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    for i in 0..values.len() {
+        if i > 0 { out.push_byte('|') }
+        out.push_bytes(values[i])
+    }
+    out.to_str()?
+}
+
+/// Replaces each `\xHH` with the byte that it names.
+fn unescape(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) == '\\' {
+            out.push(hex_digit(text.byte(at + 2)) * 16 + hex_digit(text.byte(at + 3)))
+            at += 4
+        } else {
+            out.push(text.byte(at))
+            at += 1
+        }
+    }
+    out
+}
+
+fn hex_digit(byte: u8) -> u8 {
+    if byte <= '9' { byte - '0' } else { byte - 'a' + 10 }
+}

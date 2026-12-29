@@ -3,7 +3,7 @@
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
-use raden::Method;
+use raden::{Headers, Method};
 use std::{
     hint::black_box,
     time::{Duration, Instant},
@@ -23,6 +23,51 @@ fn main() {
         }
         known
     });
+
+    // Builds the headers of a typical browser request.
+    bench("headers_append", |iterations| {
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(black_box(&request_headers()).len() as u64);
+        }
+        total
+    });
+
+    // Looks up the last header, then one that is missing.
+    bench("headers_get", |iterations| {
+        let headers = request_headers();
+        let names = ["Cookie", "Authorization"];
+        let mut found = 0u64;
+        for i in 0..iterations {
+            if headers.get(names[black_box((i % 2) as usize)]).is_some() {
+                found = found.wrapping_add(1);
+            }
+        }
+        found
+    });
+}
+
+fn request_headers() -> Headers {
+    let mut headers = Headers::new();
+    for (name, value) in [
+        ("Host", "example.com"),
+        (
+            "User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+        ),
+        (
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        ),
+        ("Accept-Language", "en-US,en;q=0.5"),
+        ("Accept-Encoding", "gzip, deflate, br, zstd"),
+        ("Connection", "keep-alive"),
+        ("Cache-Control", "no-cache"),
+        ("Cookie", "session=0123456789abcdef0123456789abcdef"),
+    ] {
+        headers.append(name, value).expect("a valid header");
+    }
+    headers
 }
 
 fn bench(name: &str, run: impl Fn(u64) -> u64) {
