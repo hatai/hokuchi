@@ -46,6 +46,8 @@ If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. 
 
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
 
+`test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
+
 `mise run macos:rust` runs the Rust tests on macOS, and the mutation tests of the code that only macOS compiles. CI runs it on macOS.
 
 `mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
