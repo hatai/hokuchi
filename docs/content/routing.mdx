@@ -1,0 +1,46 @@
+---
+title: Routing
+description: The patterns of routes and middleware, and the route that wins.
+---
+
+A route has a method and a pattern. A pattern starts with `/`, and `*` is short for `/*`.
+
+```rust
+use raden::App;
+
+let mut app = App::new();
+app.get("/posts/:id?", async |c| match c.param("id") {
+    Some(id) => c.text(format!("Post {id}")),
+    None => c.text("All posts"),
+});
+```
+
+## Patterns
+
+Each segment of a pattern matches one segment of the path:
+
+| Segment | Example | Matches | Does not match |
+| --- | --- | --- | --- |
+| Text | `/posts` | `/posts` | `/posts/`, `/Posts` |
+| Parameter | `/posts/:id` | `/posts/7` | `/posts`, `/posts/`, `/posts/7/edit` |
+| Optional parameter | `/posts/:id?` | `/posts`, `/posts/7` | `/posts/`, `/posts/7/edit` |
+| `*` between other segments | `/users/*/posts` | `/users/7/posts` | `/users/posts` |
+| `*` at the end | `/files/*` | `/files`, `/files/a`, `/files/a/b` | `/filesystem` |
+
+A pattern can end with several optional parameters, such as `/:year/:month?/:day?`. Only other optional parameters can follow an optional parameter.
+
+raden splits the path before it decodes percent codes. `/posts/a%2Fb` therefore matches `/posts/:id`, and `id` is `a/b`.
+
+An invalid pattern stops the program in Rust, when you add the route. In Blood, the call fails with `InvalidPattern`.
+
+## The route that wins
+
+When several routes match, the first one that you added wins. A route with an optional parameter follows the same rule, with and without the parameter.
+
+| Routes, in this order | Request | Winner |
+| --- | --- | --- |
+| `/posts/new`, `/posts/:id?` | `/posts/new` | `/posts/new` |
+| `/posts/:id?`, `/posts/new` | `/posts/new` | `/posts/:id?` |
+| `/posts/:id?`, `/posts` | `/posts` | `/posts/:id?` |
+
+Middleware also runs in the order in which you added it. It runs only for the routes that you add after it, and for requests without a route.

@@ -106,11 +106,19 @@ fn an_invalid_prefix_panics() {
 }
 
 #[test]
-#[should_panic(expected = "\"/x/:id\": a route pattern has two parameters with the same name")]
+#[should_panic(expected = "\"/:id/x/:id\": a route pattern has two parameters with the same name")]
 fn a_repeated_parameter_panics() {
     let mut posts = App::new();
     posts.get("/x/:id", async |c| c.text(""));
     App::new().route("/:id", posts);
+}
+
+#[test]
+#[should_panic(expected = "\"/api/:version?/posts\": only optional parameters")]
+fn an_optional_parameter_before_a_mounted_route_panics() {
+    let mut posts = App::new();
+    posts.get("/posts", async |c| c.text(""));
+    App::new().route("/api/:version?", posts);
 }
 
 #[test]
