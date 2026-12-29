@@ -18,14 +18,18 @@ use std::{
 const READ_SIZE: usize = 8_192;
 /// Answers to several requests go out together, up to about this size.
 const WRITE_SIZE: usize = 65_536;
-/// How long a connection stays open without a request.
+/// How long the server waits for the first byte of the next request.
 const IDLE_TIME: Duration = Duration::from_secs(60);
 /// How long a client has for the headers of a request, from their first byte to their last one.
 const HEADER_TIME: Duration = Duration::from_secs(30);
 /// How long the server waits for the next part of a body.
 const BODY_TIME: Duration = Duration::from_secs(30);
-/// How long the server waits until the client takes the next part of an answer.
-const WRITE_TIME: Duration = Duration::from_secs(30);
+/// How much of the time for a body each of its bytes gives back. So a client that sends less than
+/// 1000 bytes per second for a long time is too slow, although it never stops.
+const BODY_BYTE_TIME: Duration = Duration::from_millis(1);
+/// How long the server waits until the client takes the next part of an answer. A part can be large,
+/// because the system asks for more only when a third of its buffer is free.
+const WRITE_TIME: Duration = Duration::from_secs(60);
 /// How long a closing connection waits for the client to close too.
 const CLOSE_TIME: Duration = Duration::from_secs(2);
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
@@ -215,15 +219,50 @@ async fn without_panic<T>(future: impl Future<Output = T>) -> Option<T> {
     .await
 }
 
+/// The times when the server stops to wait for the next request. They start when the request before it
+/// has its answer.
+#[derive(Default)]
+struct Deadlines {
+    idle: Option<Instant>,
+    header: Option<Instant>,
+    body: Option<Instant>,
+}
+
+impl Deadlines {
+    /// Returns when the server stops to wait for more data, after it has read `count` bytes.
+    fn next(
+        &mut self,
+        parser: &RequestParser,
+        limits: &TimeLimits,
+        count: usize,
+        now: Instant,
+    ) -> Instant {
+        if parser.is_idle() {
+            // Empty lines can come before a request. They do not give more time.
+            self.header = None;
+            return *self.idle.get_or_insert(now + limits.idle);
+        }
+        if parser.is_before_body() {
+            return *self.header.get_or_insert(now + limits.header);
+        }
+        let latest = now + limits.body;
+        let given = BODY_BYTE_TIME * u32::try_from(count).unwrap_or(u32::MAX);
+        let deadline = self
+            .body
+            .map_or(latest, |deadline| latest.min(deadline + given));
+        *self.body.insert(deadline)
+    }
+}
+
 async fn serve_connection(app: &App, stream: &TcpStream, limits: TimeLimits) -> io::Result<()> {
     let mut parser = RequestParser::new(Limits::default());
     let mut buffer = [0; READ_SIZE];
-    // When the headers that have begun must be complete.
-    let mut header_deadline = None;
+    let mut count = 0;
+    let mut deadlines = Deadlines::default();
     loop {
         let mut out = Vec::new();
         while let Some(message) = parser.parse().transpose() {
-            header_deadline = None;
+            deadlines = Deadlines::default();
             let stays_open = match message {
                 Ok(message) => {
                     let method = message.request.method;
@@ -246,20 +285,17 @@ async fn serve_connection(app: &App, stream: &TcpStream, limits: TimeLimits) -> 
             out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
         }
         send(stream, &out, limits.write).await?;
-        let time = if parser.is_idle() {
-            limits.idle
-        } else if parser.is_before_body() {
-            let now = Instant::now();
-            let deadline = *header_deadline.get_or_insert(now + limits.header);
-            deadline.saturating_duration_since(now)
-        } else {
-            limits.body
-        };
+        let now = Instant::now();
+        let deadline = deadlines.next(&parser, &limits, count, now);
+        let time = deadline.saturating_duration_since(now);
         match timeout(time, stream.read(&mut buffer)).await {
-            Ok(count) => match count? {
-                0 => return Ok(()),
-                count => parser.push(&buffer[..count]),
-            },
+            Ok(result) => {
+                count = result?;
+                if count == 0 {
+                    return Ok(());
+                }
+                parser.push(&buffer[..count]);
+            }
             Err(_) if parser.is_idle() => return Ok(()),
             Err(_) => {
                 out.clear();
@@ -406,20 +442,57 @@ mod tests {
         let address = start(TimeLimits { body, ..NO_LIMITS })?;
         let mut client = connect(address)?;
         let begin = Instant::now();
-        // Each part gets the whole time again.
-        client.write_all(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\n")?;
+        // The bytes of a part give enough time for the next one.
+        client.write_all(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2500\r\n\r\n")?;
         for _ in 0..5 {
             thread::sleep(body / 4);
-            client.write_all(b"x")?;
+            client.write_all(&[b'x'; 500])?;
         }
         client.write_all(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nxx")?;
         let answers = io::read_to_string(client)?;
         assert!(begin.elapsed() >= body / 4 * 5 + body);
         let (first, last) = answers.split_at(answers.rfind("HTTP/1.1").expect("an answer"));
         assert!(first.starts_with("HTTP/1.1 200 OK\r\n"), "{answers}");
-        assert!(first.ends_with("\r\n\r\n5"), "{answers}");
+        assert!(first.ends_with("\r\n\r\n2500"), "{answers}");
         assert!(is_timeout_answer(last), "{answers}");
         Ok(())
+    }
+
+    #[test]
+    fn deadlines_move_only_for_enough_data() {
+        let second = Duration::from_secs(1);
+        let limits = TimeLimits {
+            idle: second * 60,
+            header: second * 30,
+            body: second * 20,
+            ..NO_LIMITS
+        };
+        let start = Instant::now();
+        let mut parser = RequestParser::new(Limits::default());
+        let mut deadlines = Deadlines::default();
+        let mut next = |data: &[u8], count, seconds| {
+            parser.push(data);
+            assert_eq!(parser.parse(), Ok(None));
+            deadlines.next(&parser, &limits, count, start + second * seconds) - start
+        };
+        assert_eq!(next(b"", 0, 0), second * 60);
+        // Empty lines do not give more time, also when they come in two parts.
+        assert_eq!(next(b"\r\n", 2, 10), second * 60);
+        assert_eq!(next(b"\r", 1, 20), second * 50);
+        assert_eq!(next(b"\n", 1, 25), second * 60);
+        assert_eq!(next(b"POST / HTTP/1.1\r\n", 17, 55), second * 85);
+        assert_eq!(
+            next(b"Host: a\r\nContent-Length: 9\r\n", 28, 60),
+            second * 85
+        );
+        assert_eq!(next(b"\r\n", 2, 70), second * 90);
+        // Each byte of the body gives a millisecond, up to the whole time.
+        assert_eq!(next(b"x", 1, 80), second * 90 + Duration::from_millis(1));
+        assert_eq!(
+            next(b"x", 5_000, 80),
+            second * 95 + Duration::from_millis(1)
+        );
+        assert_eq!(next(b"x", 8_000, 80), second * 100);
     }
 
     #[test]
