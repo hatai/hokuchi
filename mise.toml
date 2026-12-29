@@ -1,3 +1,6 @@
+# The first release that takes a package name without a manager, as in [bootstrap.packages].
+min_version = "2026.11.6"
+
 [tools]
 arbitre = "latest"
 blood = "0.0.26"
@@ -13,10 +16,15 @@ pnpm = "11"
 rust = { version = "latest", components = "clippy,llvm-tools,rustfmt", mr_boxington = true }
 shellcheck = "latest"
 
+# "mise bootstrap" installs these packages and [tools], then runs the bootstrap task.
+# Blood needs Clang 16 or newer, but mise does not check the version. On macOS, Clang comes with the Xcode Command Line Tools.
+[bootstrap.packages]
+clang = { os = "linux" }
+
 # The Git hooks (hk.pkl) and the CI workflows call these tasks.
 # Change a command here, not in those files.
 
-[tasks.setup]
+[tasks.bootstrap]
 description = "Install the Git hooks"
 run = "hk install"
 
@@ -35,6 +43,10 @@ run = "gh-actions-lock --verify"
 [tasks."lint:skills"]
 description = "Check the layout of the agent skills"
 run = "node scripts/check-skills.mjs"
+
+[tasks."lint:tasks"]
+description = "Check that the files name only tasks that exist, and preview mise bootstrap"
+run = ["node scripts/check-tasks.mjs", "mise bootstrap --dry-run"]
 
 [tasks."lint:editions"]
 description = "Compare the public names and the shared test cases of the two editions"
