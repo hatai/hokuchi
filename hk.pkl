@@ -17,6 +17,10 @@ local lint = new Mapping<String, Step> {
         glob = List(".github/**/*.yml")
         check = "mise run lint:workflows"
     }
+    ["skills"] {
+        glob = List(".agents/skills/**", ".claude/skills/**", "skills-lock.json")
+        check = "mise run lint:skills"
+    }
     ["rust"] {
         glob = List("**/*.rs", "Cargo.toml", "Cargo.lock")
         depends = List("rustfmt")
