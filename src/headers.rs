@@ -118,6 +118,17 @@ impl Headers {
         *self = next;
     }
 
+    /// Keeps only the headers whose name in lower case passes the test.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&[u8]) -> bool) {
+        let mut next = Self::new();
+        for span in &self.spans {
+            if keep(&self.bytes[span.start..span.name_end]) {
+                next.copy_from(self, span);
+            }
+        }
+        *self = next;
+    }
+
     /// Returns each name with its value, in insertion order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &[u8])> {
         self.spans.iter().map(|span| {
