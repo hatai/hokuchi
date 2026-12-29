@@ -448,7 +448,7 @@ pub enum InvalidPattern {
     DuplicateParam,
     /// An optional parameter comes before a segment that is not optional.
     Optional,
-    /// raden does not support the expression of a parameter, or it needs too many states.
+    /// raden does not support the expression of a parameter, or it is too large.
     Expression,
     /// A segment has a `*` beside other text, or a `?` or a `#`.
     Character,

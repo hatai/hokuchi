@@ -86,7 +86,8 @@ a/b	Start
 /:a{\x5c}	Expression
 /:a{[\x5cq]}	Expression
 /:a{[^/]+}	Expression
-/:a{.*a.{9}}	Expression
+/:a{.*a.{10}}	ok
+/:a{.*a.{11}}	Expression
 /:a{a{500}}	Expression
 /:a{((a{99}){99}){99}}	Expression
 /:a{x}?	ok
@@ -97,11 +98,12 @@ a/b	Start
 /:{x}	Param
 /:a-b{x}	Param
 /:a{(?:x)}	ok
-/:a{a{498}}	ok
-/:a{a{499}}	Expression
-/:a{.*a.{7}}	ok
+/:a{a{499}}	ok
 /:a?/:a	Optional
-/:a{(a*){300}}	ok
-/:a{(a*){600}}	Expression
+/:a{(a*){90}}	ok
+/:a{(a*){200}}	Expression
+/:a{((((((((((((((((((((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))))))))))))))))))))}	ok
+/:a{(((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))}	Expression
+/:a{(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)}	ok
 /:a{[a-}	Expression
 /:a{[]a]}	Expression

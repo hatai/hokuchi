@@ -59,7 +59,7 @@ These parts differ from JavaScript or are missing:
 - raden has no lookahead, no lookbehind, no backreferences, no `\b`, and no lazy repetitions such as `a+?`.
 - `.` also matches a line break.
 
-raden turns each expression into a table when you add the route. A match then takes one step for each character, so no request can make it slow. The table has at most 500 states. An expression that needs more is an error, such as `[a-z]{500}`.
+raden turns each expression into a table when you add the route. A match then takes one step for each character, so no request can make it slow. An expression that needs a large table is an error, such as `[a-z]{500}`.
 
 ## The route that wins
 

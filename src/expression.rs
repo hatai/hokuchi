@@ -3,7 +3,7 @@
 //! The syntax is a part of the regular expressions of JavaScript. The page "Routing" of the
 //! documentation lists it.
 
-/// The error for an expression that raden does not support, or that needs too many states.
+/// The error for an expression that raden does not support, or that is too large.
 #[derive(Debug)]
 pub(crate) struct InvalidExpression;
 
@@ -19,9 +19,12 @@ pub(crate) struct Expression {
     ends: Vec<bool>,
 }
 
-/// The limit for the places and for the states of an expression. It stops an expression such as
-/// `((a{99}){99}){99}` from filling the memory.
-const LIMIT: usize = 500;
+/// These limits keep the time and the memory for an expression such as `((a{99}){99}){99}` small.
+const MAX_PLACES: usize = 500;
+const MAX_LINKS: usize = 5_000;
+const MAX_TABLE: usize = 10_000;
+/// Each group in another one takes space on the stack.
+const MAX_DEPTH: usize = 50;
 
 /// Ranges of characters, which include both ends.
 type Ranges = Vec<(u32, u32)>;
@@ -48,6 +51,10 @@ struct Parser {
     source: Vec<char>,
     at: usize,
     places: Vec<Place>,
+    /// The number of all `next` in the places.
+    links: usize,
+    /// The number of groups around the current character.
+    depth: usize,
 }
 
 impl Expression {
@@ -56,6 +63,8 @@ impl Expression {
             source: source.chars().collect(),
             at: 0,
             places: Vec::new(),
+            links: 0,
+            depth: 0,
         };
         let part = parser.alternatives()?;
         if parser.at < parser.source.len() {
@@ -63,7 +72,7 @@ impl Expression {
         }
         // This place takes no character. A text can end when it is next.
         let end = parser.place(Ranges::new())?;
-        let part = parser.join(part, end);
+        let part = parser.join(part, end)?;
         Self::from_places(&parser.places, part.first)
     }
 
@@ -91,7 +100,7 @@ impl Expression {
                     states.push(set);
                 }
             }
-            if states.len() > LIMIT {
+            if next.len() > MAX_TABLE {
                 return Err(InvalidExpression);
             }
             state += 1;
@@ -135,7 +144,7 @@ impl Parser {
         let mut part = self.item()?;
         while !matches!(self.peek(), None | Some('|' | ')')) {
             let next = self.item()?;
-            part = self.join(part, next);
+            part = self.join(part, next)?;
         }
         Ok(part)
     }
@@ -150,13 +159,13 @@ impl Parser {
         // `a{2,4}` is `aa(a(a)?)?`, from the inside to the outside. Each copy needs its own places.
         let count = min.max(max.unwrap_or(1));
         if max.is_none() {
-            self.connect(&copy.last, &copy.first);
+            self.connect(&copy.last, &copy.first)?;
         }
         copy.can_be_empty |= min < count;
         for done in 1..count {
             self.at = start;
             let next = self.single()?;
-            copy = self.join(next, copy);
+            copy = self.join(next, copy)?;
             copy.can_be_empty |= min < count - done;
         }
         self.at = end;
@@ -207,7 +216,12 @@ impl Parser {
                 if self.skip('?') && !self.skip(':') {
                     return Err(InvalidExpression);
                 }
+                if self.depth == MAX_DEPTH {
+                    return Err(InvalidExpression);
+                }
+                self.depth += 1;
                 let part = self.alternatives()?;
+                self.depth -= 1;
                 return if self.skip(')') {
                     Ok(part)
                 } else {
@@ -287,7 +301,7 @@ impl Parser {
 
     fn place(&mut self, accepts: Ranges) -> Result<Part, InvalidExpression> {
         let place = self.places.len();
-        if place == LIMIT {
+        if place == MAX_PLACES {
             return Err(InvalidExpression);
         }
         self.places.push(Place {
@@ -302,8 +316,8 @@ impl Parser {
     }
 
     /// Puts one part after another.
-    fn join(&mut self, mut part: Part, next: Part) -> Part {
-        self.connect(&part.last, &next.first);
+    fn join(&mut self, mut part: Part, next: Part) -> Result<Part, InvalidExpression> {
+        self.connect(&part.last, &next.first)?;
         if part.can_be_empty {
             part.first.extend(next.first);
         }
@@ -313,13 +327,18 @@ impl Parser {
             part.last = next.last;
         }
         part.can_be_empty &= next.can_be_empty;
-        part
+        Ok(part)
     }
 
-    fn connect(&mut self, last: &[usize], first: &[usize]) {
+    fn connect(&mut self, last: &[usize], first: &[usize]) -> Result<(), InvalidExpression> {
+        self.links += last.len() * first.len();
+        if self.links > MAX_LINKS {
+            return Err(InvalidExpression);
+        }
         for place in last {
             self.places[*place].next.extend(first);
         }
+        Ok(())
     }
 }
 

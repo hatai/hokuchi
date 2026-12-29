@@ -14,13 +14,16 @@ struct Expression {
     ends: Vec<bool>
 }
 
-/// The error for an expression that raden does not support, or that needs too many states.
+/// The error for an expression that raden does not support, or that is too large.
 @derive(Copy)
 struct InvalidExpression {}
 
-/// The limit for the places and for the states of an expression. It stops an expression such as
-/// `((a{99}){99}){99}` from filling the memory.
-const EXPRESSION_LIMIT: u64 = 500
+/// These limits keep the time and the memory for an expression such as `((a{99}){99}){99}` small.
+const MAX_PLACES: u64 = 500
+const MAX_LINKS: u64 = 5000
+const MAX_TABLE: u64 = 10000
+/// Each group in another one takes space on the stack.
+const MAX_DEPTH: u64 = 50
 
 /// A range of characters, which includes both ends.
 @derive(Copy)
@@ -47,6 +50,10 @@ struct ExpressionParser {
     source: Vec<u32>
     at: u64
     places: Vec<ExpressionPlace>
+    /// The number of all `next` in the places.
+    links: u64
+    /// The number of groups around the current character.
+    depth: u64
 }
 
 /// The least and the greatest number of copies of an item. `None` means no limit.
@@ -62,12 +69,12 @@ fn Expression.parse(source: str) -> Expression fails { InvalidExpression } {
         let scalar: u32 = character
         characters.push(scalar)
     }
-    let parser = ExpressionParser { source: characters, at: 0, places: [] }
+    let parser = ExpressionParser { source: characters, at: 0, places: [], links: 0, depth: 0 }
     let part = parser.alternatives()?
     if parser.at < parser.source.len() { fail InvalidExpression {} }
     // This place takes no character. A text can end when it is next.
     let end = parser.place([])?
-    let whole = parser.join(move part, move end)
+    let whole = parser.join(move part, move end)?
     from_places(parser.places, whole.first)?
 }
 
@@ -101,7 +108,7 @@ fn from_places(places: [ExpressionPlace], start: [u64]) -> Expression fails { In
                 states.push(set)
             }
         }
-        if states.len() > EXPRESSION_LIMIT { fail InvalidExpression {} }
+        if next.len() > MAX_TABLE { fail InvalidExpression {} }
         state += 1
     }
     let ends: Vec<bool> = []
@@ -136,7 +143,7 @@ fn ExpressionParser.sequence(mut parser: ExpressionParser) -> ExpressionPart fai
     let part = parser.item()?
     while parser.at < parser.source.len() && !parser.is_next('|') && !parser.is_next(')') {
         let next = parser.item()?
-        part = parser.join(move part, move next)
+        part = parser.join(move part, move next)?
     }
     part
 }
@@ -150,12 +157,12 @@ fn ExpressionParser.item(mut parser: ExpressionParser) -> ExpressionPart fails {
 
     // `a{2,4}` is `aa(a(a)?)?`, from the inside to the outside. Each copy needs its own places.
     let count = std.num.max(repetition.min, repetition.max ?? 1)
-    if repetition.max.is_none() { parser.connect(copy.last, copy.first) }
+    if repetition.max.is_none() { parser.connect(copy.last, copy.first)? }
     if repetition.min < count { copy.can_be_empty = true }
     for done in 1..count {
         parser.at = start
         let next = parser.single()?
-        copy = parser.join(move next, move copy)
+        copy = parser.join(move next, move copy)?
         if repetition.min < count - done { copy.can_be_empty = true }
     }
     parser.at = end
@@ -193,7 +200,10 @@ fn ExpressionParser.single(mut parser: ExpressionParser) -> ExpressionPart fails
     let character = parser.take()?
     if character == '(' {
         if parser.skip('?') && !parser.skip(':') { fail InvalidExpression {} }
+        if parser.depth == MAX_DEPTH { fail InvalidExpression {} }
+        parser.depth += 1
         let part = parser.alternatives()?
+        parser.depth -= 1
         if !parser.skip(')') { fail InvalidExpression {} }
         return part
     }
@@ -278,14 +288,14 @@ fn ExpressionParser.skip(mut parser: ExpressionParser, character: u32) -> bool {
 
 fn ExpressionParser.place(mut parser: ExpressionParser, move accepts: Vec<CharRange>) -> ExpressionPart fails { InvalidExpression } {
     let place = parser.places.len()
-    if place == EXPRESSION_LIMIT { fail InvalidExpression {} }
+    if place == MAX_PLACES { fail InvalidExpression {} }
     parser.places.push(ExpressionPlace { accepts: accepts, next: [] })
     ExpressionPart { first: [place], last: [place], can_be_empty: false }
 }
 
 /// Puts one part after another.
-fn ExpressionParser.join(mut parser: ExpressionParser, move part: ExpressionPart, move next: ExpressionPart) -> ExpressionPart {
-    parser.connect(part.last, next.first)
+fn ExpressionParser.join(mut parser: ExpressionParser, move part: ExpressionPart, move next: ExpressionPart) -> ExpressionPart fails { InvalidExpression } {
+    parser.connect(part.last, next.first)?
     let first = part.first
     if part.can_be_empty { first.append_copy(next.first) }
     let last = next.last
@@ -293,7 +303,9 @@ fn ExpressionParser.join(mut parser: ExpressionParser, move part: ExpressionPart
     ExpressionPart { first: first, last: last, can_be_empty: part.can_be_empty && next.can_be_empty }
 }
 
-fn ExpressionParser.connect(mut parser: ExpressionParser, last: [u64], first: [u64]) {
+fn ExpressionParser.connect(mut parser: ExpressionParser, last: [u64], first: [u64]) fails { InvalidExpression } {
+    parser.links += last.len() * first.len()
+    if parser.links > MAX_LINKS { fail InvalidExpression {} }
     for place in last {
         for next in first { parser.places[place].next.push(next) }
     }
