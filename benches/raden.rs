@@ -3,7 +3,7 @@
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
-use raden::{Headers, Method};
+use raden::{Headers, Method, Request, Response};
 use std::{
     hint::black_box,
     time::{Duration, Instant},
@@ -45,7 +45,48 @@ fn main() {
         }
         found
     });
+
+    // Creates a request with a query.
+    bench("request_new", |iterations| {
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let target = TARGETS[black_box((i % 2) as usize)];
+            if let Ok(request) = Request::new(Method::Get, target) {
+                total = total.wrapping_add(black_box(&request).path().len() as u64);
+            }
+        }
+        total
+    });
+
+    // Looks up a plain parameter, an encoded one, and one that is missing.
+    bench("request_query", |iterations| {
+        let request = Request::new(Method::Get, TARGETS[0]).expect("a valid target");
+        let names = ["page", "q", "missing"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(value) = request.query(names[black_box((i % 3) as usize)]) {
+                total = total.wrapping_add(value.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Creates a short text response.
+    bench("response_text", |iterations| {
+        let bodies = ["Hello, World!", "Not Found"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let response = Response::text(bodies[black_box((i % 2) as usize)]);
+            total = total.wrapping_add(black_box(&response).body.len() as u64);
+        }
+        total
+    });
 }
+
+const TARGETS: [&str; 2] = [
+    "/api/v1/articles/2026/12/search?q=mother+of%20pearl&page=3&sort=newest&lang=en",
+    "/api/v1/articles/2026/12/29/how-to-write-a-web-framework?utm_source=feed",
+];
 
 fn request_headers() -> Headers {
     let mut headers = Headers::new();

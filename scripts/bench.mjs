@@ -19,7 +19,16 @@ const editions = {
   },
   blood() {
     const args = ["bench", "--json", "--samples", "5", "--min-ms", "20"];
-    const report = JSON.parse(run("blood", args, `${root}/blood`, { BLOOD_CPU: "native" }));
+    let output;
+    try {
+      output = run("blood", args, `${root}/blood`, { BLOOD_CPU: "native" });
+    } catch (error) {
+      // Blood reports a compile error in the JSON, which is unreadable in the default message.
+      const diagnostics = /^\{/.test(error.stdout ?? "") ? JSON.parse(error.stdout).diagnostics : undefined;
+      console.error(diagnostics?.join("\n\n") ?? error);
+      process.exit(1);
+    }
+    const report = JSON.parse(output);
     return report.benchmarks.map(({ name, stats }) => [name.replace("raden.bench_", ""), stats.median_ns_per_iter]);
   },
 };
