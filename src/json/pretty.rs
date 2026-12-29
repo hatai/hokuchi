@@ -25,8 +25,11 @@ pub async fn pretty_json(context: Context, next: Next) -> Result {
         && let Some(body) = indent_body(&response.body)
     {
         response.body = body.into_bytes();
-        // raden computes the length again when it sends the response.
-        response.headers.remove("content-length");
+        // They describe the old body. raden computes the length again when it sends the response. An
+        // `etag` can stay, because a URL with `pretty` always gets the same indentation.
+        for name in ["content-length", "content-digest", "repr-digest"] {
+            response.headers.remove(name);
+        }
     }
     Ok(response)
 }

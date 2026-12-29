@@ -411,19 +411,25 @@ fn a_body_that_would_become_much_longer_is_not_indented() {
 }
 
 #[test]
-fn a_body_with_indentation_gets_a_new_length() {
+fn a_body_with_indentation_loses_the_headers_of_the_old_one() {
     let mut app = App::new();
     app.middleware("*", pretty_json).get("/", async |c| {
         let mut response = c.json_text("[1]")?;
         response.headers.set("content-length", "3")?;
+        for name in ["content-digest", "repr-digest", "etag"] {
+            response.headers.set(name, "old")?;
+        }
         Ok(response)
     });
-    for (target, length) in [("/", "3"), ("/?pretty", "7")] {
+    for (target, length, digest) in [("/", "3", Some(&b"old"[..])), ("/?pretty", "7", None)] {
         let request = Request::new(Method::Head, target).expect("a valid target");
         let response = block_on(app.request(request));
         assert_eq!(
             response.headers.get("content-length"),
             Some(length.as_bytes())
         );
+        assert_eq!(response.headers.get("content-digest"), digest);
+        assert_eq!(response.headers.get("repr-digest"), digest);
+        assert_eq!(response.headers.get("etag"), Some(&b"old"[..]));
     }
 }

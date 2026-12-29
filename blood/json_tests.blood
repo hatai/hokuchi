@@ -234,14 +234,24 @@ test "a body that would become much longer is not indented" {
     assert app.request(move too_long).body == nested_json(300, 27, 536)
 }
 
-test "a body with indentation gets a new length" {
+test "a body with indentation loses the headers of the old one" {
     let app = App.new()
     app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
     app.get("/", { move c =>
         let .Ok(response) = c.json_text("[1]") else { return .Err(Error.new("no response")) }
         if (try response.headers.set("content-length", "3")).is_err() { return .Err(Error.new("no length")) }
+        for name in ["content-digest", "repr-digest", "etag"] {
+            if (try response.headers.set(name, "old")).is_err() { return .Err(Error.new("no header")) }
+        }
         .Ok(response)
     })?
-    assert app.request(Request.new(.Head, "/")?).headers.get("content-length") == .Some(b"3")
-    assert app.request(Request.new(.Head, "/?pretty")?).headers.get("content-length") == .Some(b"7")
+    let compact = app.request(Request.new(.Head, "/")?)
+    assert compact.headers.get("content-length") == .Some(b"3")
+    assert compact.headers.get("content-digest") == .Some(b"old")
+    assert compact.headers.get("repr-digest") == .Some(b"old")
+    let pretty = app.request(Request.new(.Head, "/?pretty")?)
+    assert pretty.headers.get("content-length") == .Some(b"7")
+    assert pretty.headers.get("content-digest") == .None
+    assert pretty.headers.get("repr-digest") == .None
+    assert pretty.headers.get("etag") == .Some(b"old")
 }
