@@ -39,6 +39,11 @@ run = "node scripts/check-skills.mjs"
 description = "Compare the public names and the shared test cases of the two editions"
 run = "node scripts/check-editions.mjs"
 
+[tasks."lint:conflicts"]
+description = "Refuse the markers of an unresolved merge conflict"
+# "hk util check-merge-conflict" finds nothing once the merge is committed.
+run = "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'"
+
 [tasks."lint:rust"]
 description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in raden-runtime"
 run = [

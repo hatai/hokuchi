@@ -1,3 +1,5 @@
+# More than the time that .config/nextest.toml gives to a test, so that nextest stops it first.
+minimum_test_timeout = 60
 exclude_re = [
     # Each flag has a bit of its own, so both operators give the same result.
     'poller/.*: replace \| with \^',
