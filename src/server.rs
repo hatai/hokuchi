@@ -789,6 +789,31 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_serves_several_connections() -> io::Result<()> {
+        let mut app = App::new();
+        app.get("/", async |c| c.text("Hello"));
+        let app = Arc::new(app);
+        let listener = net::TcpListener::bind("127.0.0.1:0")?;
+        let connections = Rc::new(Connections::default());
+        let clients = block_on(async {
+            let mut clients = Vec::new();
+            for _ in 0..3 {
+                let mut client = connect(listener.local_addr()?)?;
+                client.write_all(REQUEST)?;
+                client.shutdown(Shutdown::Write)?;
+                connections.add(Arc::clone(&app), listener.accept()?.0, NO_LIMITS);
+                clients.push(client);
+            }
+            connections.stop(LONG).await;
+            io::Result::Ok(clients)
+        })??;
+        for client in clients {
+            assert!(io::read_to_string(client)?.ends_with("\r\n\r\nHello"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_client_that_came_before_the_stop_gets_its_answer() -> io::Result<()> {
         let mut app = App::new();
         app.get("/", async |c| c.text("Hello"));

@@ -62,6 +62,51 @@ The server closes a connection whose client is too slow. The other clients do no
 
 The time for an answer starts again with each part, so a client that reads slowly can still take long for a large answer. You cannot change these times yet. A handler has no time limit.
 
+## Stop a server
+
+A `ServerHandle` stops the server from another thread, for example at the end of a test.
+
+In Rust:
+
+```rust
+use raden::{App, Server};
+use std::thread;
+
+let server = Server::bind(App::new(), "127.0.0.1:0")?;
+let handle = server.handle();
+let running = thread::spawn(|| server.run());
+handle.stop();
+running.join().expect("no panic")?;
+```
+
+In Blood, `Server.run` stays on its own task, and another task calls `stop`. Give the handle back with `release`:
+
+```blood
+namespace stop
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let server = raden.Server.bind(raden.App.new(), std.sys.SocketAddr.localhost(0))?
+        let handle = server.handle()
+        defer raden.ServerHandle.release(move handle)
+        scope {
+            let stopping = fork { handle.stop() }
+            let result = try raden.Server.run(move server)
+            std.tasks.Task.join_ok(move stopping)
+            result?
+        }
+    }
+}
+```
+
+After `stop`, the server does this:
+
+1. It accepts no more connections, and closes the ones without a request.
+2. It finishes each request that it has begun to receive, and closes the connection after the answer.
+3. `run` returns when no connection is left, and after 30 seconds at the latest. Then it closes the remaining connections.
+
+The server does not stop on signals such as SIGTERM yet.
+
 ## Threads
 
 The two editions use the processor in different ways:
