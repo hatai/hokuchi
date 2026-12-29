@@ -3,9 +3,11 @@
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
-use raden::{Headers, Method, Request, Response, Router};
+use raden::{App, Headers, Method, Request, Response, Router};
 use std::{
     hint::black_box,
+    pin::pin,
+    task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
 
@@ -82,6 +84,27 @@ fn main() {
         for i in 0..iterations {
             if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
                 total = total.wrapping_add(*found.handler);
+            }
+        }
+        total
+    });
+
+    // Runs a handler that reads a parameter.
+    bench("app_request", |iterations| {
+        let mut app = App::new();
+        app.get("/users/:id", async |c| {
+            c.text(c.param("id").unwrap_or_default())
+        });
+        let paths = ["/users/42", "/users/7"];
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let path = paths[black_box((i % 2) as usize)];
+            if let Ok(request) = Request::new(Method::Get, path) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
             }
         }
         total

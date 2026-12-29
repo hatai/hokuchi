@@ -99,10 +99,17 @@ pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str
 /// The path is the one that the client sent. Each segment is decoded after the path is split, so
 /// `%2F` never separates segments.
 pub fn Router.find<T>(router: Router<T>, method: Method, path: str) -> Option<RouteMatch<T>> from { router, path } {
+    if router.find_route(method, path) is .Some(index) {
+        return .Some(RouteMatch { handler: router.routes[index].handler, params: router.routes[index].params, path: path })
+    }
+    .None
+}
+
+/// Returns the index of the first route that matches.
+fn Router.find_route<T>(router: Router<T>, method: Method, path: str) -> Option<u64> {
     let best = router.routes.len()
     router.search(0, method, path, is_encoded(path, false), 0, mut best)
-    if best == router.routes.len() { return .None }
-    .Some(RouteMatch { handler: router.routes[best].handler, params: router.routes[best].params, path: path })
+    if best == router.routes.len() { .None } else { .Some(best) }
 }
 
 /// Lowers `best` to the first route below a node that matches the path from the byte `at`.
@@ -168,14 +175,19 @@ fn new_node() -> RouteNode {
 ///
 /// An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
 pub fn RouteMatch.param<T>(found: RouteMatch<T>, name: str) -> Option<str> {
-    for param in found.params {
+    find_param(found.params, found.path, name)
+}
+
+/// Returns the decoded value of a parameter in a path that matched its route.
+fn find_param(params: [RouteParam], path: str, name: str) -> Option<str> {
+    for param in params {
         if param.name == name {
             let start: u64 = 0
             for _ in 0..param.segment {
-                start = std.bytes.find_byte(found.path, start, found.path.len(), '/') + 1
+                start = std.bytes.find_byte(path, start, path.len(), '/') + 1
             }
-            let end = std.bytes.find_byte(found.path, start, found.path.len(), '/')
-            return .Some(decode(found.path[start..end], false))
+            let end = std.bytes.find_byte(path, start, path.len(), '/')
+            return .Some(decode(path[start..end], false))
         }
     }
     .None

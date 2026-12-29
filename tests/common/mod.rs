@@ -1,4 +1,5 @@
-//! Helpers for the tests that read `cases/*.tsv`.
+//! Helpers for the tests. Each test file uses only some of them.
+#![allow(dead_code)]
 
 pub fn columns<const N: usize>(line: &str) -> [&str; N] {
     let columns: Vec<_> = line.split('\t').collect();
@@ -18,4 +19,27 @@ pub fn unescape(text: &str) -> Vec<u8> {
         bytes.extend_from_slice(rest.as_bytes());
     }
     bytes
+}
+
+/// Runs a future that wakes itself, on this thread.
+pub fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let mut future = std::pin::pin!(future);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+    }
+}
+
+/// Waits once before it finishes.
+pub fn yield_now() -> impl Future<Output = ()> {
+    let mut waited = false;
+    std::future::poll_fn(move |_| {
+        if std::mem::replace(&mut waited, true) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
 }

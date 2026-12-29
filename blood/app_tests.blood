@@ -1,0 +1,132 @@
+namespace raden
+
+fn example_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.get("/", { move c => c.text("home") })?
+    app.get("/users/:id", { move c => c.text("user ${c.param("id").unwrap_or("")}") })?
+    app.post("/users/:id", { move c =>
+        c.status(Status.CREATED)
+        c.json("{\"id\":42}")
+    })?
+    app.put("/users/:id", { move c => c.html("<p>put</p>") })?
+    app.patch("/users/:id", { move c => c.text("patch") })?
+    app.delete("/users/:id", { move c => c.text("delete") })?
+    app.options("/users/:id", { move c => c.text("options") })?
+    app.all("/all", { move c => c.text(c.request().method.as_str().clone()) })?
+    app.get("/search", { move c => c.text(c.request().query("q").unwrap_or("")) })?
+    app.get("/fail", { move _ => .Err(Error.new("secret")) })?
+    app.get("/old", { move c => c.redirect("/") })?
+    app.get("/bad-redirect", { move c => c.redirect("/\r\n") })?
+    app.on(.Some(.Head), "/head", { move c =>
+        c.status(Status.ACCEPTED)
+        c.text("head")
+    })?
+    app.get("/head", { move c => c.text("get") })?
+    app.on(.Some(.Head), "/length", { move _ =>
+        let response = Response.text("")
+        match (try response.headers.set("content-length", "12345")) {
+            .Ok(_) => .Ok(response)
+            .Err(_) => .Err(Error.new("invalid header"))
+        }
+    })?
+    app.get("/empty", { move c =>
+        c.status(Status.NO_CONTENT)
+        c.text("")
+    })?
+    app.get("/unchanged", { move c =>
+        c.status(Status.NOT_MODIFIED)
+        c.text("")
+    })?
+    app.all("/files/*", { move c => c.text("all") })?
+    app.get("/files/a", { move c => c.text("get") })?
+    app.get("/late/a", { move c => c.text("get") })?
+    app.all("/late/*", { move c => c.text("fallback") })?
+    app
+}
+
+fn header_or_none(response: Response, name: str) -> str {
+    if response.headers.get(name) is .Some(value) { std.text.from_utf8_lossy(value) } else { "-" }
+}
+
+/// Runs `cases/app.tsv`, which the Rust tests also run.
+/// Each line has a request, the status, the content type, and the body. `-` means none.
+test "shared app cases" {
+    let app = example_app()?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/app.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = columns[0].split(" ")
+            let response = app.request(Request.new(Method.parse(request[0])?, request[1].clone())?)
+            assert "${response.status.code()}" == columns[1]
+            assert header_or_none(response, "content-type") == columns[2]
+            let body = if columns[3] == "-" { "" } else { columns[3] }
+            assert std.text.from_utf8_slice(response.body)? == body
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/head.tsv`, which the Rust tests also run.
+/// Each line has the target of a `HEAD` request, and the length in the response. `-` means none.
+test "shared head cases" {
+    let app = example_app()?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/head.tsv")?.lines() {
+            let columns = line.split("\t")
+            let response = app.request(Request.new(.Head, columns[0].clone())?)
+            assert response.body.is_empty()
+            assert header_or_none(response, "content-length") == columns[1]
+            assert response.headers.get_all("content-length").len() <= 1
+            count += 1
+        }
+        assert count > 0
+    }
+    assert header_or_none(app.request(Request.new(.Get, "/")?), "content-length") == "-"
+}
+
+test "not_found can be replaced" {
+    let app = App.new()
+    app.not_found { move c => c.text("no ${c.request().path()}") }
+    let response = app.request(Request.new(.Get, "/x")?)
+    assert response.status == Status.NOT_FOUND
+    assert std.text.from_utf8_slice(response.body)? == "no /x"
+
+    app.not_found { move c =>
+        c.status(Status.OK)
+        c.text("")
+    }
+    assert app.request(Request.new(.Get, "/x")?).status == Status.OK
+}
+
+test "a context reads the request" {
+    let app = App.new()
+    app.post("/", { move c =>
+        let body = std.text.from_utf8_lossy(c.take_body())
+        if c.request().body.is_empty() { c.text(body) } else { .Err(Error.new("not empty")) }
+    })?
+    let request = Request.new(.Post, "/")?
+    request.body = std.bytes.of_str("hi")
+    assert std.text.from_utf8_slice(app.request(move request).body)? == "hi"
+}
+
+test "an invalid pattern is an error" {
+    let app = App.new()
+    let result = try app.get("users", { move c => c.text("") })
+    assert result.err() == .Some(InvalidPattern.Start)
+}
+
+test "an error keeps its message" {
+    assert Error.new("no luck").message() == "no luck"
+}
+
+test "an invalid redirect names the location" {
+    let context = Context { request: Request.new(.Get, "/")?, params: [], response_status: Status.OK }
+    if context.redirect("/\r\n") is .Err(error) {
+        assert error.message() == "invalid redirect location"
+    } else {
+        assert false
+    }
+}
