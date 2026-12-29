@@ -47,7 +47,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: jdx/mise-action@v5.6.2
+      - uses: jdx/mise-action@v5.8.0
         with:
           install_args: ${{ matrix.tools }}
           cache_key_prefix: mise-${{ matrix.task }}
