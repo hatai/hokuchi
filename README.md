@@ -20,6 +20,8 @@ raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies,
 | Route groups | Not built | Not built |
 | Async runtime and HTTP server | Not built | Not built |
 
+The [milestones](https://github.com/hatai/raden/milestones) hold the plan up to v1.0.
+
 ## Design
 
 - **No dependencies.** The Rust edition uses only the Rust standard library, and the Blood edition uses only `std`. CI fails when either edition gains a dependency.
