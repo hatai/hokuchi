@@ -26,6 +26,7 @@ fn example_app(strict: bool, base_path: &str) -> App {
         base_path: base_path.to_owned(),
     });
     app.middleware("*", async |c, next| Ok(wrap("m", next.run(c).await)))
+        .post("/", async |c| c.text("home"))
         .get("/hello", async |c| c.text("hello"))
         .get("/slash/", async |c| c.text("slash"))
         .get("/tenant", async |c| {

@@ -13,6 +13,7 @@ fn options_app(strict: bool, base_path: str) -> App fails { InvalidPattern } {
 
     let app = App.with_options(AppOptions { strict: strict, base_path: "$base_path" })?
     app.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
+    app.post("/", { move c => c.text("home") })?
     app.get("/hello", { move c => c.text("hello") })?
     app.get("/slash/", { move c => c.text("slash") })?
     app.get("/tenant", { move c => c.text(c.param("tenant") ?? "") })?
