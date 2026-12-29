@@ -29,6 +29,10 @@ run = "arbitre --strict-exit"
 description = "Compare .github/workflows/actions.lock with the workflows and GitHub"
 run = "gh-actions-lock --verify"
 
+[tasks."lint:skills"]
+description = "Check the layout of the agent skills"
+run = "node scripts/check-skills.mjs"
+
 [tasks."lint:rust"]
 description = "Run Clippy and refuse runtime dependencies"
 run = [
