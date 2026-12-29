@@ -26,14 +26,6 @@
     },
     {
       "file": "blood/http1.blood",
-      "mutator": "IntegerLiteral",
-      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
-      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
-      "reason": "An empty buffer only grows later.",
-      "key": "3c2a23a499fbc2018c866c2d1f6b94b2"
-    },
-    {
-      "file": "blood/http1.blood",
       "mutator": "BooleanLiteral",
       "before": "Message { request: request, keep_alive: false }",
       "after": "Message { request: request, keep_alive: true }",
@@ -62,7 +54,15 @@
       "before": "is_old: false,",
       "after": "is_old: true,",
       "reason": "Each request line sets this before the first use.",
-      "key": "ef851c23207009f9f601160e7a3079d4"
+      "key": "98e2f433eaf6914c8b5cb6f31e6b55d1"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
+      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
+      "reason": "An empty buffer only grows later.",
+      "key": "d94ed0b287b20a31ea9b4b578969e1aa"
     },
     {
       "file": "blood/http1.blood",
