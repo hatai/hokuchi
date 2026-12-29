@@ -21,9 +21,8 @@ pub enum Method {
 /// The name of a method that `Method` does not list. It has at most 23 characters.
 @derive(Copy, Eq)
 pub struct CustomMethod {
-    /// The name is inline, because clients choose it, and most requests need no memory for it.
+    /// The name, and zeros after it. It is inline, so that a method needs no memory of its own.
     priv bytes: [u8; 23]
-    priv len: u64
 }
 
 /// The error for a method name that is empty, has more than 23 characters, or has a character that
@@ -52,7 +51,7 @@ fn parse_custom(name: [u8]) -> CustomMethod fails { InvalidMethod } {
     let bytes: [u8; 23] = [0; 23]
     if name.len() > bytes.len() || !is_header_name(name) { fail InvalidMethod {} }
     for i in 0..name.len() { bytes[i] = name[i] }
-    CustomMethod { bytes: bytes, len: name.len() }
+    CustomMethod { bytes: bytes }
 }
 
 /// Returns the method as it appears in a request line.
@@ -68,6 +67,6 @@ pub fn Method.as_str(method: Method) -> str {
         .Put => "PUT"
         .Query => "QUERY"
         .Trace => "TRACE"
-        .Custom(name) => std.text.from_utf8_lossy(name.bytes[0..name.len])
+        .Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 0, 23, 0)])
     }
 }

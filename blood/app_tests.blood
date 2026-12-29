@@ -150,3 +150,10 @@ test "a request without an error handler is not copied" {
     request.headers.set("x-test", "a value that is longer than a short string")?
     assert answer_request(app, move request).status == Status.OK
 }
+
+test "an invalid pattern in a list adds no route" {
+    let app = App.new()
+    let result = try app.on([.Get, .Put], ["/a", "b"], { move c => c.text("") })
+    assert result.err() == .Some(InvalidPattern.Start)
+    assert app.routes().is_empty()
+}

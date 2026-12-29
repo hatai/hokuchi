@@ -34,9 +34,8 @@ pub enum Method {
 /// The name of a method that [`Method`] does not list. It has at most 23 characters.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub struct CustomMethod {
-    /// The name is inline, because clients choose it, and most requests need no memory for it.
+    /// The name, and zeros after it. It is inline, so that a method needs no memory of its own.
     bytes: [u8; 23],
-    len: u8,
 }
 
 impl Method {
@@ -60,8 +59,8 @@ impl Method {
 
 impl CustomMethod {
     fn as_str(&self) -> &str {
-        let name = &self.bytes[..usize::from(self.len)];
-        str::from_utf8(name).expect("a method name is ASCII")
+        let name = self.bytes.split(|byte| *byte == 0).next();
+        str::from_utf8(name.unwrap_or_default()).expect("a method name is ASCII")
     }
 }
 
@@ -94,8 +93,7 @@ impl FromStr for Method {
                     return Err(InvalidMethod);
                 }
                 start.copy_from_slice(name.as_bytes());
-                let len = name.len() as u8;
-                Self::Custom(CustomMethod { bytes, len })
+                Self::Custom(CustomMethod { bytes })
             }
         })
     }

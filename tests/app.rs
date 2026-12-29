@@ -186,3 +186,15 @@ fn an_app_and_its_requests_can_move_between_threads() {
     assert!(format!("{app:?}").starts_with("App"));
     check(app);
 }
+
+#[test]
+fn an_invalid_pattern_in_a_list_adds_no_route() {
+    let mut app = App::new();
+    let add = std::panic::AssertUnwindSafe(|| {
+        app.on([Method::Get, Method::Put], ["/a", "b"], async |c| {
+            c.text("")
+        });
+    });
+    assert!(std::panic::catch_unwind(add).is_err());
+    assert_eq!(app.routes(), []);
+}
