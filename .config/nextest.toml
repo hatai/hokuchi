@@ -5,3 +5,6 @@ slow-timeout = { period = "4s", terminate-after = 2 }
 # CI uploads this report to Trunk Flaky Tests: target/nextest/default/junit.xml
 [profile.default.junit]
 path = "junit.xml"
+
+# The tests of the release build have their own profile, so their report does not replace the one above.
+[profile.release]
