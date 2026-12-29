@@ -1,0 +1,62 @@
+{"id":1,"name":"a","admin":true,"tags":[]}	{"id":1,"name":"a","admin":true,"score":null,"tags":[],"home":null,"extra":null}
+{"tags": ["x", "y"], "score": 1, "home": {"zip": "1", "cityName": "Kobe"}, "admin": false, "name": "", "id": 4294967295, "extra": [1, {"b": null}]}	{"id":4294967295,"name":"","admin":false,"score":1.0,"tags":["x","y"],"home":{"zip":"1","cityName":"Kobe"},"extra":[1,{"b":null}]}
+{"id":1,"name":"a","admin":true,"tags":[],"score":null,"home":null,"extra":null}	{"id":1,"name":"a","admin":true,"score":null,"tags":[],"home":null,"extra":null}
+{"id":1,"name":"a","admin":true,"tags":[],"x":{"a":[true,false,null,"b",-1.5e3]},"x":1}	{"id":1,"name":"a","admin":true,"score":null,"tags":[],"home":null,"extra":null}
+{"\x5cu0069d":1,"name":"a","admin":true,"tags":[]}	{"id":1,"name":"a","admin":true,"score":null,"tags":[],"home":null,"extra":null}
+{"id":1,"name":"a","admin":true,"tags":[],"home":{"zip":"","city":1}}	{"id":1,"name":"a","admin":true,"score":null,"tags":[],"home":{"zip":"","cityName":null},"extra":null}
+{"id":"1"}	error id 6
+{"id":null}	error id 6
+{"id":1.0}	error id 6
+{"id":1e0}	error id 6
+{"id":-0}	error id 6
+{"id":-1}	error id 6
+{"id":4294967296}	error id 6
+{"id":[1]}	error id 6
+{"id":tru}	error id 6
+{"id":}	error id 6
+{"name":1}	error name 8
+{"name":null}	error name 8
+{"name":"\x5cx"}	error name 8
+{"admin":"true"}	error admin 9
+{"admin":null}	error admin 9
+{"admin":1}	error admin 9
+{"admin":nul}	error admin 9
+{"score":"1"}	error score 9
+{"score":1e999}	error score 9
+{"score":nul}	error score 9
+{"tags":{}}	error tags 8
+{"tags":null}	error tags 8
+{"tags":["a",1]}	error tags 13
+{"tags":["a",]}	error tags 13
+{"tags":["a" "b"]}	error tags 13
+{"home":[]}	error home 8
+{"home":{}}	error zip 8
+{"home":{"zip":1}}	error zip 15
+{"home":{"zip":"","cityName":1}}	error cityName 29
+{"home":{"zip":""} "a"}	error - 19
+{"extra":[1,}	error extra 12
+{"x":[1,]}	error - 8
+{"x":nul}	error - 5
+{"x"}	error - 4
+{1}	error - 1
+{"id":1,}	error - 8
+{"id":1;}	error id 6
+{"id":1,"id":2}	error id 8
+{"id":1,"id":"x"}	error id 8
+{"score":null,"score":1}	error score 14
+{"home":{"zip":"","zip":""}}	error zip 18
+[]	error - 0
+null	error - 0
+1	error - 0
+""	error - 0
+{}	error id 0
+ {"id":1}	error name 1
+{"id":1,"name":"a"}	error admin 0
+{"id":1,"name":"a","admin":true}	error tags 0
+{"id":	error id 6
+{"id":1	error - 7
+{"id":1,"name":"a","admin":true,"tags":[]} 1	error - 43
+{"home":{"cityName":"a"}}	error zip 8
+{"x":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}	error - 132
+{"extra":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}	error extra 136
+{"id":1,"name":"a","admin":true,"tags":[],"x":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}	{"id":1,"name":"a","admin":true,"score":null,"tags":[],"home":null,"extra":null}
