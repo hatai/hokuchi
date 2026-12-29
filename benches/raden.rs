@@ -3,10 +3,8 @@
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
-use raden::{
-    App, Cookie, Headers, HttpDate, Json, Limits, Method, Request, RequestParser, Response, Router,
-    SameSite, Status, from_json, json_object, to_json,
-};
+// A list of names would conflict in each pair of branches that add a benchmark.
+use raden::*;
 use std::{
     hint::black_box,
     pin::pin,
