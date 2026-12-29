@@ -199,7 +199,8 @@ struct Probe {
     closes: std.sync.Atomic<i64>
     sends: std.sync.Atomic<i64>
     deregisters: std.sync.Atomic<i64>
-    accept_fails: std.sync.Atomic<bool>
+    /// How many of the next calls fail.
+    failing_accepts: std.sync.Atomic<i64>
     receive_fails: std.sync.Atomic<bool>
     /// Each time that the server receives data, 40 seconds pass, like in a handler that computes.
     receive_is_slow: std.sync.Atomic<bool>
@@ -215,7 +216,10 @@ fn broken() -> std.sys.IoError { std.sys.IoError { kind: .Other { code: std.os.E
 layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net, std.sys.Clock.TestControl } {
     fn accept_nonblocking(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
         let _ = probe.accepts.fetch_add(1, .AcqRel)
-        if probe.accept_fails.load(.Acquire) { fail broken() }
+        if probe.failing_accepts.load(.Acquire) > 0 {
+            let _ = probe.failing_accepts.fetch_sub(1, .AcqRel)
+            fail broken()
+        }
         std.sys.Net.accept_nonblocking(listener)?
     }
     fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
@@ -265,7 +269,7 @@ fn new_probe() -> Probe {
         closes: std.sync.Atomic.new(0),
         sends: std.sync.Atomic.new(0),
         deregisters: std.sync.Atomic.new(0),
-        accept_fails: std.sync.Atomic.new(false),
+        failing_accepts: std.sync.Atomic.new(0),
         receive_fails: std.sync.Atomic.new(false),
         receive_is_slow: std.sync.Atomic.new(false),
         send_blocks: std.sync.Atomic.new(false),
@@ -414,7 +418,7 @@ fn check_closing(app: App, mut event_loop: EventLoop, port: u16, _probe: Probe) 
 fn check_failed_accept(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let closing = join(app, mut event_loop, port)?
     defer std.sys.Net.close_quiet(move closing)
-    probe.accept_fails.store(true, .Release)
+    probe.failing_accepts.store(1_000, .Release)
     let client = join(app, mut event_loop, port)?
     defer std.sys.Net.close_quiet(move client)
     assert probe.accepts.load(.Acquire) == 3
@@ -427,7 +431,7 @@ fn check_failed_accept(app: App, mut event_loop: EventLoop, port: u16, probe: Pr
     assert probe.accepts.load(.Acquire) == 3 && event_loop.slots[0].phase == .Closing
     assert event_loop.time_left() is .Some(100_000_000)
     std.sys.Clock.Test.advance(std.time.millis(100))
-    probe.accept_fails.store(false, .Release)
+    probe.failing_accepts.store(0, .Release)
     event_loop.turn(app)?
     assert event_loop.paused_until is .None && event_loop.time_left() is .Some(1_900_000_000)
     event_loop.turn(app)?
@@ -744,7 +748,7 @@ fn check_stop(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) need
     defer std.sys.Net.close_quiet(move waiting)
     std.sys.Net.send(waiting, HELLO.repeat(2))?
 
-    event_loop.stop(app)?
+    event_loop.stop(app)
     assert !event_loop.is_over() && event_loop.listener == -1
     // The system takes no data yet, so both answers are still on their way.
     assert event_loop.slots[2].phase == .Open && event_loop.slots[3].phase == .Ending
@@ -764,7 +768,7 @@ fn check_stop(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) need
     assert answer.split("HTTP/1.1 200 OK").len() == 2
     // A second call changes nothing.
     std.sys.Clock.Test.advance(std.time.seconds(1))
-    event_loop.stop(app)?
+    event_loop.stop(app)
     assert event_loop.stop_deadline is .Some(40_000_000_000)
 
     std.sys.Net.send(sending, "TP/1.1\r\nHost: a\r\n\r\n")?
@@ -799,7 +803,7 @@ fn check_stop_while_writing(app: App, mut event_loop: EventLoop, port: u16, prob
     event_loop.turn(app)?
     assert event_loop.slots[0].waits_to_write
     std.sys.Net.send(client, HELLO)?
-    event_loop.stop(app)?
+    event_loop.stop(app)
     assert event_loop.slots[0].phase == .Open
     probe.send_blocks.store(false, .Release)
     event_loop.advance(0, app)
@@ -817,16 +821,17 @@ fn check_stop_while_writing(app: App, mut event_loop: EventLoop, port: u16, prob
 fn check_stop_in_pause(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let clients: Vec<i32> = []
     defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
-    probe.accept_fails.store(true, .Release)
+    probe.failing_accepts.store(1_000, .Release)
     // More than the server accepts in one turn.
     for _ in 0..200 { clients.push(std.os.into_raw(connect(port)?)) }
     event_loop.turn(app)?
     assert event_loop.paused_until is .Some(_) && event_loop.slots.len() == 0
-    // The failure can go on, and then the server stops without these clients.
-    event_loop.accept(1)?
-    assert probe.deregisters.load(.Acquire) == 1
-    probe.accept_fails.store(false, .Release)
-    event_loop.stop(app)?
+    // One of the clients is gone before the server accepts it.
+    probe.failing_accepts.store(1, .Release)
+    let accepts = probe.accepts.load(.Acquire)
+    event_loop.stop(app)
+    // One for each client, one that failed, and one that finds nobody.
+    assert probe.accepts.load(.Acquire) == accepts + 202
     assert event_loop.slots.len() == 200 && event_loop.paused_until is .None && event_loop.is_over()
 }
 

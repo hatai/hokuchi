@@ -182,10 +182,10 @@ fn EventLoop.is_over(event_loop: EventLoop) -> bool needs { std.sys.Clock } {
 }
 
 /// Takes no more connections, and closes the ones without a request.
-fn EventLoop.stop(mut event_loop: EventLoop, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+fn EventLoop.stop(mut event_loop: EventLoop, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     if event_loop.stop_deadline is .Some(_) { return }
     // The clients that are already there still get their answers.
-    event_loop.accept(BACKLOG)?
+    event_loop.accept_rest()
     event_loop.close_listener()
     event_loop.paused_until = .None
     event_loop.stop_deadline = .Some(std.sys.Clock.now() + STOP_TIME)
@@ -222,9 +222,9 @@ fn EventLoop.turn(mut event_loop: EventLoop, app: App) needs { std.sys.Net, std.
         let token = event_loop.events[i].token
         if token == listener_token() {
             // The server can have stopped in the same turn.
-            if event_loop.listener != -1 { event_loop.accept(ACCEPT_BUDGET)? }
+            if event_loop.listener != -1 { event_loop.accept()? }
         } else if token == stop_token() {
-            event_loop.stop(app)?
+            event_loop.stop(app)
         } else {
             event_loop.advance(token.raw, app)
         }
@@ -268,21 +268,32 @@ fn EventLoop.time_left(event_loop: EventLoop) -> Option<u64> needs { std.sys.Clo
     time_left
 }
 
-/// Takes up to `budget` of the connections that wait at the listener.
-fn EventLoop.accept(mut event_loop: EventLoop, budget: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+/// Takes connections that wait at the listener.
+fn EventLoop.accept(mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let listener = std.os.from_raw(event_loop.listener)
     defer { let _ = std.os.into_raw(move listener) }
-    for _ in 0..budget {
+    for _ in 0..ACCEPT_BUDGET {
         match move (try std.sys.Net.accept_nonblocking(listener)) {
             .Ok(fd) => event_loop.add(move fd)
             .Err(error) => {
                 if error.kind != .WouldBlock {
-                    // A server that stops tries to accept during a pause too.
-                    if event_loop.paused_until is .None { std.sys.Poll.deregister_fd(mut event_loop.poller, listener.borrow())? }
                     event_loop.paused_until = .Some(std.sys.Clock.now() + ACCEPT_PAUSE)
+                    std.sys.Poll.deregister_fd(mut event_loop.poller, listener.borrow())?
                 }
                 return
             }
+        }
+    }
+}
+
+/// Takes all connections that wait at the listener. An error can concern only one of them.
+fn EventLoop.accept_rest(mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let listener = std.os.from_raw(event_loop.listener)
+    defer { let _ = std.os.into_raw(move listener) }
+    for _ in 0..BACKLOG {
+        match move (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(fd) => event_loop.add(move fd)
+            .Err(error) => if error.kind == .WouldBlock { return }
         }
     }
 }
