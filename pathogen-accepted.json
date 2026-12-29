@@ -25,6 +25,54 @@
       "key": "e84d821fd0601cde43989688549979c7"
     },
     {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
+      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
+      "reason": "An empty buffer only grows later.",
+      "key": "3c2a23a499fbc2018c866c2d1f6b94b2"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "BooleanLiteral",
+      "before": "Message { request: request, keep_alive: false }",
+      "after": "Message { request: request, keep_alive: true }",
+      "reason": "start_body sets this before the first use.",
+      "key": "75595d8a4b5d8f3430e9e6b1bf7c2f3b"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "EqualityOperator",
+      "before": "while from < value.len() {",
+      "after": "while from <= value.len() {",
+      "reason": "At the end of the value, one more round finds only an empty element, which is skipped.",
+      "key": "85974a1af98c59321dad2abef5f7e535"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 1 }",
+      "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 2 }",
+      "reason": "The first request line replaces this placeholder.",
+      "key": "9824fe6b4a22a1991a2651636bea6feb"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "BooleanLiteral",
+      "before": "is_old: false,",
+      "after": "is_old: true,",
+      "reason": "Each request line sets this before the first use.",
+      "key": "ef851c23207009f9f601160e7a3079d4"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "StringLiteral",
+      "before": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 1 }",
+      "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 1 }",
+      "reason": "The first request line replaces this placeholder.",
+      "key": "f64c126a4004f1a773ba6f7d7092a783"
+    },
+    {
       "file": "blood/request.blood",
       "mutator": "IntegerLiteral",
       "before": "invalid = invalid | (if byte <= 32 || byte >= 127 || byte == '#' { 1 } else { 0 })",

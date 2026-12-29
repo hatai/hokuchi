@@ -173,6 +173,14 @@ fn name_bytes() -> [u8; 256] {
     table
 }
 
+/// Methods are also made of these characters.
+fn is_header_name(name: [u8]) -> bool {
+    for byte in name {
+        if NAME_BYTES[byte.to_u64()] == 0 { return false }
+    }
+    !name.is_empty()
+}
+
 /// Control characters could end the header line, so only the tab is allowed.
 /// The loop has no early exit, so that the compiler can check many bytes at once.
 fn is_value(value: [u8]) -> bool {
