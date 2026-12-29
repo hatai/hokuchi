@@ -5,6 +5,7 @@ mod context;
 mod cookie;
 mod error;
 mod expression;
+mod fields;
 mod headers;
 mod http1;
 mod http_date;
@@ -18,10 +19,11 @@ mod router;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server;
 
-pub use app::App;
+pub use app::{App, AppOptions, RouteInfo};
 pub use context::Context;
 pub use cookie::{Cookie, InvalidCookie, SameSite};
 pub use error::{Error, Result};
+pub use fields::{FieldLimits, Fields, InvalidFields};
 pub use headers::{Headers, InvalidHeader};
 pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};

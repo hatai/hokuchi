@@ -73,3 +73,54 @@ When several routes match, the first one that you added wins. A route with an op
 | `/posts/:id{[0-9]+}`, `/posts/:slug` | `/posts/new` | `/posts/:slug` |
 
 Middleware also runs in the order in which you added it. It runs only for the routes that you add after it, and for requests without a route.
+
+## Options of an app
+
+`App::with_options` creates an app with other settings. In Blood, it is `App.with_options`, and it fails if the base path is invalid.
+
+```rust
+use raden::{App, AppOptions};
+
+let mut app = App::with_options(AppOptions {
+    strict: false,
+    base_path: "/api".into(),
+});
+app.get("/users", async |c| c.text("All users"));
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `strict` | `true` | With `false`, `/users` and `/users/` are the same path. raden ignores one `/` at the end of patterns and requests. |
+| `base_path` | empty | raden puts this path in front of all patterns of the app, also those of middleware and mounted apps. |
+
+The app above answers `/api/users` and `/api/users/`, but not `/users`. Middleware for `*` in that app would run only for `/api` and the paths below it. A base path can have parameters, such as `/:tenant`. A `*` matches one segment in `/files/*/`, with both values of `strict`.
+
+A handler still sees the path that the client sent. When you mount an app in another one, the option `strict` of the outer app counts.
+
+## List the routes
+
+`App::routes` returns all routes and middleware in matching order, also those of mounted apps. This example prints them:
+
+```rust
+use raden::App;
+
+let mut users = App::new();
+users.get("/:id", async |c| c.text("One user"));
+
+let mut app = App::new();
+app.middleware("*", async |c, next| Ok(next.run(c).await));
+app.route("/users", users);
+
+for route in app.routes() {
+    let method = route.method.map_or("ALL", |method| method.as_str());
+    let note = if route.is_middleware { " (middleware)" } else { "" };
+    println!("{method} {}{note}", route.pattern);
+}
+```
+
+It prints:
+
+```text
+ALL /* (middleware)
+GET /users/:id
+```

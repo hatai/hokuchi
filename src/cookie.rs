@@ -4,6 +4,9 @@ use std::{error::Error, fmt};
 /// The space that a header reserves. It fits most cookies, so they allocate once.
 const HEADER_BYTES: usize = 128;
 
+/// The first second of the year 1601. Browsers ignore an earlier `Expires`.
+const YEAR_1601: i64 = -11_644_473_600;
+
 /// A cookie for [`Response::set_cookie`].
 ///
 /// ```
@@ -23,6 +26,12 @@ const HEADER_BYTES: usize = 128;
 /// );
 /// # Ok::<(), raden::InvalidCookie>(())
 /// ```
+///
+/// Browsers ignore a cookie without the attributes that it needs, so these cookies are errors:
+///
+/// - A name that starts with `__Host-` needs `secure`, the path `/`, and no domain.
+/// - A name that starts with `__Secure-` needs `secure`.
+/// - [`SameSite::None`] and `partitioned` need `secure`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct Cookie {
@@ -79,7 +88,8 @@ impl Cookie {
         }
     }
 
-    /// Refuses a character that could end the attribute or the header.
+    /// Refuses a character that could end the attribute or the header, and a cookie that browsers
+    /// ignore.
     fn check(&self) -> Result<(), InvalidCookie> {
         if !is_name(self.name.as_bytes()) {
             return Err(InvalidCookie::Name);
@@ -96,6 +106,32 @@ impl Cookie {
             && !(!domain.is_empty() && domain.bytes().all(is_attribute_byte))
         {
             return Err(InvalidCookie::Domain);
+        }
+        if self
+            .expires
+            .is_some_and(|expires| expires.unix_seconds() < YEAR_1601)
+        {
+            return Err(InvalidCookie::Expires);
+        }
+
+        // Browsers compare the prefixes without case.
+        let has_prefix = |prefix: &str| {
+            let start = self.name.as_bytes().get(..prefix.len());
+            start.is_some_and(|start| start.eq_ignore_ascii_case(prefix.as_bytes()))
+        };
+        let is_host = has_prefix("__Host-");
+        if is_host && self.path.as_deref() != Some("/") {
+            return Err(InvalidCookie::Path);
+        }
+        if is_host && self.domain.is_some() {
+            return Err(InvalidCookie::Domain);
+        }
+        let needs_secure = is_host
+            || has_prefix("__Secure-")
+            || self.same_site == Some(SameSite::None)
+            || self.partitioned;
+        if needs_secure && !self.secure {
+            return Err(InvalidCookie::Secure);
         }
         Ok(())
     }
@@ -157,6 +193,19 @@ impl Response {
         self.headers.push(name, cookie.to_header().as_bytes());
         Ok(())
     }
+
+    /// Adds a `Set-Cookie` header that deletes a cookie. An error changes nothing.
+    ///
+    /// Give it the cookie that you set. The browser deletes only a cookie with the same name, path
+    /// and domain. The value does not matter.
+    pub fn delete_cookie(&mut self, cookie: &Cookie) -> Result<(), InvalidCookie> {
+        self.set_cookie(&Cookie {
+            value: String::new(),
+            max_age: Some(0),
+            expires: None,
+            ..cookie.clone()
+        })
+    }
 }
 
 impl Request {
@@ -188,10 +237,15 @@ pub enum InvalidCookie {
     /// The value has a character that values cannot have, such as a space or a semicolon.
     Value,
     /// The path does not start with `/`, or it has a character that is not visible ASCII, or a
-    /// semicolon.
+    /// semicolon. The path of a `__Host-` cookie is not `/`.
     Path,
-    /// The domain is empty, or it has a character that is not visible ASCII, or a semicolon.
+    /// The domain is empty, or it has a character that is not visible ASCII, or a semicolon. A
+    /// `__Host-` cookie has a domain.
     Domain,
+    /// The date is before the year 1601.
+    Expires,
+    /// The cookie needs `secure`.
+    Secure,
 }
 
 impl fmt::Display for InvalidCookie {
@@ -201,6 +255,8 @@ impl fmt::Display for InvalidCookie {
             Self::Value => "invalid cookie value",
             Self::Path => "invalid cookie path",
             Self::Domain => "invalid cookie domain",
+            Self::Expires => "cookie date before 1601",
+            Self::Secure => "cookie without the Secure attribute that it needs",
         })
     }
 }

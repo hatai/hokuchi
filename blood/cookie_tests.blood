@@ -25,8 +25,8 @@ test "shared cookie cases" {
 }
 
 /// Runs `cases/set_cookies.tsv`, which the Rust tests also run.
-/// Each line has a name, a value, attributes with a `|` between them, and the header or the error.
-/// `-` means no attributes.
+/// Each line has a name, a value, attributes with a `|` between them, the header or the error, and the
+/// same for deleting the cookie. `-` means no attributes.
 test "shared set-cookie cases" {
     provide { std.sys.Host } {
         let count: u64 = 0
@@ -36,24 +36,33 @@ test "shared set-cookie cases" {
             for attribute in columns[2].split("|") {
                 if attribute != "-" { set_attribute(mut cookie, attribute)? }
             }
-            let response = Response.new(Status.OK)
-            let result = try response.set_cookie(cookie)
-            let expected: Option<InvalidCookie> = match columns[3] {
-                "InvalidName" => .Some(.Name)
-                "InvalidValue" => .Some(.Value)
-                "InvalidPath" => .Some(.Path)
-                "InvalidDomain" => .Some(.Domain)
-                _ => .None
-            }
-            if expected.is_none() {
-                assert response.headers.get("set-cookie") == .Some(std.bytes.of_str(columns[3]).view_of())
-            } else {
-                assert response.headers.is_empty()
-            }
-            assert result.err() == expected
+            let set = Response.new(Status.OK)
+            let set_result = try set.set_cookie(cookie)
+            check_set_cookie(set, set_result.err(), columns[3])
+            let deleted = Response.new(Status.OK)
+            let deleted_result = try deleted.delete_cookie(cookie)
+            check_set_cookie(deleted, deleted_result.err(), columns[4])
             count += 1
         }
         assert count > 0
+    }
+}
+
+fn check_set_cookie(response: Response, error: Option<InvalidCookie>, expected: str) {
+    let expected_error: Option<InvalidCookie> = match expected {
+        "InvalidName" => .Some(.Name)
+        "InvalidValue" => .Some(.Value)
+        "InvalidPath" => .Some(.Path)
+        "InvalidDomain" => .Some(.Domain)
+        "InvalidExpires" => .Some(.Expires)
+        "InvalidSecure" => .Some(.Secure)
+        _ => .None
+    }
+    assert error == expected_error
+    if expected_error.is_none() {
+        assert response.headers.get("set-cookie") == .Some(std.bytes.of_str(expected).view_of())
+    } else {
+        assert response.headers.is_empty()
     }
 }
 
