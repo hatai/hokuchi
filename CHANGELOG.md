@@ -21,7 +21,7 @@ The first version. Everything below works in the Rust crate and in the Blood pac
 ### Requests and responses
 
 - Headers, query strings, URL-encoded forms, cookies, HTTP dates and conditional requests.
-- JSON for your own types and for any value. The Rust edition brings the code for it, and in Blood, `std.json` does this.
+- JSON requests and responses with your own types or any value, and middleware that indents JSON for `?pretty`. The Rust edition brings the code for it, and in Blood, `std.json` does this.
 
 ### Server
 
