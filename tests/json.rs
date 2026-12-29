@@ -186,23 +186,16 @@ fn write_random_json_cases() {
     write_cases("json_encodings.tsv", encodings);
 
     let mut random = Random::from_env();
-    let floats = (0..RANDOM_CASES).filter_map(|_| {
-        // Half of the values are decimals such as prices, because random bits are mostly very large
-        // or very small.
-        let value = match random.below(2) {
+    let floats = (0..RANDOM_CASES).map(|_| {
+        // Random bits are mostly very large or very small, so the others are decimals such as prices,
+        // and powers of two, whose neighbors have different distances.
+        let value = match random.below(3) {
             0 => f64::from_bits(random.bits()),
-            _ => random.below(1 << 30) as f64 / 10f64.powi(random.below(16) as i32),
+            1 => f64::from_bits(random.bits() & 0xfff << 52),
+            _ => random.below(1 << 30) as f64 / -10f64.powi(random.below(16) as i32),
         };
-        // If two of the shortest texts are equally close, Rust takes the upper one and Blood the even
-        // one. Both give the same value again, so this leaves them out.
-        let shortest = format!("{value:e}");
-        let (digits, _) = shortest.split_once('e')?;
-        let precision = digits.split_once('.').map_or(0, |(_, digits)| digits.len());
-        if format!("{value:.precision$e}") != shortest {
-            return None;
-        }
-        let text = Json::from(value).to_string().into_bytes();
-        Some([format!("{:016x}", value.to_bits()).into_bytes(), text])
+        let bits = format!("{:016x}", value.to_bits()).into_bytes();
+        [bits, Json::from(value).to_string().into_bytes()]
     });
     write_cases("json_floats.tsv", floats);
 }

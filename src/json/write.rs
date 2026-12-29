@@ -30,11 +30,23 @@ impl From<f64> for Json {
         }
         // Both forms have the shortest digits that give the same value again. The exponents follow
         // the rules of `std.json` in Blood, which `{:?}` breaks for these small values.
-        let text = if (1e-5..1e-4).contains(&value.abs()) {
+        let shortest = if (1e-5..1e-4).contains(&value.abs()) {
             value.to_string()
         } else {
-            format!("{value:?}").replace('e', "e+").replace("+-", "-")
+            format!("{value:?}")
         };
+        // Two texts of this length can be equally close. Blood takes the even one, as `{:.1}` does. A
+        // power of two has closer neighbors below it, so there the even one can mean another value.
+        let (digits, exponent) = shortest.split_once('e').unwrap_or((&shortest, ""));
+        let precision = digits.split_once('.').map_or(0, |(_, after)| after.len());
+        let even = if exponent.is_empty() {
+            format!("{value:.precision$}")
+        } else {
+            format!("{value:.precision$e}")
+        };
+        let is_same = even.parse() == Ok(value);
+        let text = if is_same { even } else { shortest };
+        let text = text.replace('e', "e+").replace("+-", "-");
         Self::Number(JsonNumber(Digits::Text(text.into())))
     }
 }
