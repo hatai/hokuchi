@@ -1,0 +1,61 @@
+---
+title: サーバー
+description: アプリを HTTP/1.1 で公開する方法と、サーバーがまだ対応していないこと。
+---
+
+`serve` は、受け取ったリクエストに `App` で応答します。Linux と macOS で動作します。
+
+:::warning
+まだインターネットに公開しないでください。時間の制限がないため、クライアントは好きなだけ接続を保持できます。TLS にも対応していません。
+:::
+
+## サーバーを起動する
+
+Rust の場合:
+
+```rust
+use raden::{App, serve};
+
+let mut app = App::new();
+app.get("/", async |c| c.text("Hello"));
+serve(app, "127.0.0.1:3000")?;
+```
+
+Blood の場合:
+
+```blood
+namespace hello
+
+fn hello(move c: raden.Context) -> Result<raden.Response, raden.Error> { c.text("Hello") }
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let app = raden.App.new()
+        app.get("/", hello)?
+        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+`package.blood` では、raden の `Dep` に `caps: [.Clock, .Net]` が必要です。
+
+`Server` を使うと、同じことを 2 段階に分けられます。`Server::bind`（Blood では `Server.bind`）の後でポート番号を調べられるので、ポート 0 を指定してシステムに番号を選ばせるテストで役立ちます。その後、`run` でリクエストへの応答を始めます。
+
+## 接続
+
+- 接続は、次のリクエストのために開いたままになります。クライアントかレスポンスに `Connection: close` ヘッダーがあると閉じます。HTTP/1.0 では、クライアントが `Connection: keep-alive` を送らない限り、レスポンスのたびに閉じます。
+- クライアントは、応答を待たずに複数のリクエストを送れます。応答は同じ順序で返ります。
+- サーバーは、解釈できないリクエストを 400 や 413 などのステータスで拒否し、接続を閉じます。
+- ハンドラーは、ボディ全体を一度に受け取ります。受け付けるボディは 2 MiB までです。
+
+## スレッド
+
+2 つの版では、プロセッサーの使い方が異なります。
+
+| | Rust | Blood |
+| --- | --- | --- |
+| リクエストに応答するスレッド | コアごとに 1 つ | 1 つ |
+| ハンドラーの計算が長い場合 | 同じスレッドの接続が待たされる | すべての接続が待たされる |
+| ハンドラーがクラッシュした場合 | そのスレッドが止まる | プログラムが止まる |
+
+Blood 版のスレッドが 1 つなのは、Blood 0.0.26 では `App` をスレッド間で共有できないためです。複数のコアを使うには、別々のポートで複数のプロセスを起動し、その前にプロキシを置いてください。

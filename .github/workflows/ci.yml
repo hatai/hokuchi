@@ -31,7 +31,7 @@ jobs:
           - task: lint:editions
             tools: node
           - task: lint:doc-examples
-            tools: node rust mr-boxington
+            tools: node rust mr-boxington blood
           - task: lint:conflicts
             tools: node
           - task: lint:rust

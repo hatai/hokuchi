@@ -26,7 +26,7 @@ local lint = new Mapping<String, Step> {
         check = "mise run lint:editions"
     }
     ["doc-examples"] {
-        glob = List("docs/content/**", "src/**", "crates/**/*.rs")
+        glob = List("docs/content/**", "src/**", "crates/**/*.rs", "blood/**/*.blood")
         check = "mise run lint:doc-examples"
     }
     ["rust"] {
