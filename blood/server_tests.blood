@@ -354,7 +354,8 @@ fn check_closing(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port:
     std.sys.Net.send(client, HELLO)?
     event_loop.turn(app, listener)?
     assert event_loop.slots[0].phase == .Closing && event_loop.slots[0].out.len() == 0
-    assert event_loop.slots[0].parser.buffer.len() == 0
+    // Only the first request is in the parser.
+    assert event_loop.slots[0].parser.buffer.len() == LAST.len()
     assert event_loop.closing.len() == 1 && event_loop.time_left() is .Some(1_000_000_000)
 
     // This client closes in time, and another one takes its slot.
