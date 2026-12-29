@@ -52,6 +52,10 @@ run = ["node scripts/check-tasks.mjs", "mise bootstrap --dry-run"]
 description = "Compare the public names and the shared test cases of the two editions"
 run = "node scripts/check-editions.mjs"
 
+[tasks."lint:doc-examples"]
+description = "Compile the Rust examples of the documentation, and compare them between the languages"
+run = "node scripts/check-doc-examples.mjs"
+
 [tasks."lint:conflicts"]
 description = "Refuse the markers of an unresolved merge conflict"
 # "hk util check-merge-conflict" finds nothing once the merge is committed.
@@ -105,7 +109,7 @@ description = "Run the Blood tests, then the mutation tests"
 run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
 [tasks."test:fuzz"]
-description = "Give random requests to both editions and compare the answers"
+description = "Give random requests and JSON texts to both editions and compare the answers"
 run = "sh scripts/fuzz-editions.sh"
 
 [tasks."mutants:changed"]

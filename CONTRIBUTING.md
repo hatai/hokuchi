@@ -53,6 +53,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
 | `mise run lint:tasks` | That the files name only mise tasks that exist, and that `mise bootstrap --dry-run` works |
 | `mise run lint:editions` | That both editions have the same public names and read the same test cases |
+| `mise run lint:doc-examples` | That the Rust examples of the documentation compile, and are the same in English and Japanese |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
 | `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
@@ -60,7 +61,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
 | `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, the tests again in a release build, and the mutation tests |
 | `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
-| `mise run test:fuzz` | That both editions give the same answer to random requests |
+| `mise run test:fuzz` | That both editions give the same answer to random requests and JSON texts |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
@@ -74,6 +75,8 @@ If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. 
 `mise run macos:rust` runs the Rust tests on macOS in a debug and a release build, and the mutation tests of the code that only macOS compiles. CI runs it on macOS for each push to `main`, and for a pull request that touches the Rust code, its test cases, or its tools. GitHub cancels the job when it has no free macOS machine for 15 minutes. Then run the job again.
 
 `mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
+
+[Trunk Dynamic CI](https://docs.trunk.io/dynamic-ci) can skip checks that a pull request does not need. The merge queue still runs all of them. A skipped check reports no status, so the ruleset of `main` requires `check-pass`, which passes only if every task of the `check` job passed or Trunk skipped it. A new task in the matrix of `check` is therefore required without a change to the ruleset.
 
 When you make a new check required in the ruleset of `main`, update the branch of every open pull request with the **Update branch** button. A branch from before the check never runs it, so its pull request stays blocked although every check it shows is green. Do not set `rebaseWhen` to `behind-base-branch` in `renovate.json` to avoid this. A rebase sends a pull request that is in the merge queue [back to waiting for its checks](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems).
 
