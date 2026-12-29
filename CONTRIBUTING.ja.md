@@ -6,14 +6,21 @@ Issue と Pull Request は英語でも日本語でも書けます。すべての
 
 ## 開発環境を用意する
 
-[mise](https://mise.jdx.dev) と Clang 16 以降が必要です。ほかのツールは、`mise.lock` に記録されたバージョンを mise がインストールします。
+[mise](https://mise.jdx.dev) をインストールし、リポジトリで次のコマンドを実行します。
 
 ```sh
-mise install
-mise run setup
+mise bootstrap
 ```
 
-`mise run setup` は、`hk.pkl` で定義した Git hooks をインストールします。
+このコマンドは次の手順を実行します。何度実行してもかまいません。
+
+1. Linux では、`clang` パッケージがなければ、ディストリビューションのものをインストールします。Blood には Clang 16 以降が必要です。ディストリビューションの Clang がそれより古い場合は、新しいものを自分でインストールしてください。macOS では、Clang は Xcode Command Line Tools に含まれています。Windows では、Clang を自分でインストールしてください。
+2. ほかのツールを、`mise.lock` に記録されたバージョンでインストールします。
+3. `hk.pkl` で定義した Git hooks をインストールします。
+
+mise のグローバル設定に `[bootstrap]` がある場合は、その内容も適用されます。`mise bootstrap --dry-run` で、変更内容を事前に確認できます。
+
+Git hooks は次のとおりです。
 
 | Hook | 内容 |
 | --- | --- |
@@ -33,7 +40,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise exec -- roborev tui` | すべてのレビューをターミナルで開く |
 | `mise exec -- roborev job close ID` | 指摘を修正したか、対応しないと決めたレビューを閉じる |
 
-モデルは `.roborev.toml` で、レビューの基準は `REVIEW.md` で決めています。roborev は `main` の `REVIEW.md` を読むため、変更はマージ後に反映されます。`post-commit` が追加される前に hooks をインストールした場合は、`mise install` と `mise run setup` をもう一度実行してください。
+モデルは `.roborev.toml` で、レビューの基準は `REVIEW.md` で決めています。roborev は `main` の `REVIEW.md` を読むため、変更はマージ後に反映されます。`post-commit` が追加される前に hooks をインストールした場合は、`mise bootstrap` をもう一度実行してください。
 
 ## 検査を実行する
 
@@ -44,6 +51,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
+| `mise run lint:tasks` | ファイルに書かれた mise のタスクがすべて存在することと、`mise bootstrap --dry-run` が動くこと |
 | `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
