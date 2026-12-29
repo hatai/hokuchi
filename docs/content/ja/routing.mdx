@@ -15,6 +15,26 @@ app.get("/posts/:id?", async |c| match c.param("id") {
 });
 ```
 
+## メソッド
+
+`get`、`post`、`put`、`patch`、`delete`、`options`、`query` は 1 つのメソッドのルートを、`all` はすべてのメソッドのルートを追加します。`HEAD` リクエストは `GET` のルートとも一致します。
+
+`App::on` は、複数のメソッドとパターンに対してハンドラーを追加します。raden が知らないメソッドも指定できます。
+
+```rust
+use raden::{App, Method};
+
+let mut app = App::new();
+app.on([Method::Put, Method::Patch], ["/users/:id"], async |c| c.text("Changed"));
+
+let purge: Method = "PURGE".parse().expect("a valid method");
+app.on([purge], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
+```
+
+メソッド名は 23 文字までで、大文字と小文字を区別します。それより長い名前のリクエストには、サーバーがステータス 501 を返します。Blood 版では `Method.parse("PURGE")` で作れます。
+
+`QUERY` は `GET` に似ていますが、検索条件をリクエストの本文に持ちます。ハンドラーは `take_body` で読み取ります。
+
 ## パターン
 
 パターンの各セグメントは、パスの 1 つのセグメントと照合されます。
@@ -136,7 +156,7 @@ raden は、大文字と小文字、およびポート番号を区別せずに�
 `App::routes` は、マウントしたアプリのものも含めて、すべてのルートとミドルウェアを照合する順に返します。次の例は一覧を出力します。
 
 ```rust
-use raden::App;
+use raden::{App, Method};
 
 let mut users = App::new();
 users.get("/:id", async |c| c.text("One user"));
@@ -146,7 +166,7 @@ app.middleware("*", async |c, next| Ok(next.run(c).await));
 app.route("/users", users);
 
 for route in app.routes() {
-    let method = route.method.map_or("ALL", |method| method.as_str());
+    let method = route.method.as_ref().map_or("ALL", Method::as_str);
     let note = if route.is_middleware { " (middleware)" } else { "" };
     println!("{method} {}{note}", route.pattern);
 }
