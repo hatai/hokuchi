@@ -40,7 +40,7 @@ local lint = new Mapping<String, Step> {
         check = "mise run lint:rust"
     }
     ["blood"] {
-        glob = List("blood/**/*.blood")
+        glob = List("blood/**/*.blood", "examples/**/*.blood")
         depends = List("trailing-whitespace", "newlines")
         check = "mise run lint:blood"
     }

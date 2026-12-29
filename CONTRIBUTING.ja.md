@@ -58,9 +58,10 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
+| `mise run format:blood` | Blood のファイルとテストケースの行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
 | `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、リリースビルドでの再テスト、mutation test |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
+| `mise run test:examples` | `examples/` のアプリのビルドと、`cases.tsv` に対する両版の答え。ポート 3000 を使う |
 | `mise run test:fuzz` | ランダムなリクエスト、JSON、フォームに対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 

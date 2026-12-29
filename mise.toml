@@ -70,11 +70,12 @@ run = [
 ]
 
 [tasks."lint:blood"]
-description = "Type-check and lint the Blood package"
+description = "Type-check and lint the Blood package, and lint the examples"
 dir = "blood"
 run = [
   "blood check",
   "blood lint",
+  "for example in ../examples/*/; do (cd $example && blood lint) || exit 1; done",
   # Only the server does I/O. The rest stays pure, so that it needs no capabilities.
   "! grep -l 'std\\.sys\\.' $(ls *.blood | grep -vE '^server\\.blood$|_tests\\.blood$')",
 ]
@@ -86,10 +87,10 @@ run = "cargo fmt --all --check"
 # Blood 0.0.26 has no formatter ("blood fmt" is not implemented).
 # Replace these whitespace checks when it ships.
 [tasks."format:blood"]
-description = "Check the whitespace of the Blood files and the shared test cases"
+description = "Check the whitespace of the Blood files and the test cases"
 run = [
-  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'cases/*.tsv' | xargs -0 hk util trailing-whitespace",
-  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'cases/*.tsv' | xargs -0 hk util end-of-file-fixer",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'examples/*.blood' '*.tsv' | xargs -0 hk util trailing-whitespace",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'examples/*.blood' '*.tsv' | xargs -0 hk util end-of-file-fixer",
 ]
 
 [tasks."test:rust"]
@@ -112,6 +113,10 @@ run = [
 [tasks."test:blood"]
 description = "Run the Blood tests, then the mutation tests"
 run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
+
+[tasks."test:examples"]
+description = "Run the example apps of both editions and check their answers"
+run = "node scripts/check-examples.mjs"
 
 [tasks."test:fuzz"]
 description = "Give random requests, JSON texts and forms to both editions and compare the answers"
