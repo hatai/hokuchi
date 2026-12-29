@@ -1,7 +1,7 @@
 // Runs the Blood tests and writes target/blood/junit.xml, because `blood test` has no JUnit output.
 // Usage: node scripts/test-blood.mjs [package directory] [report file]
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,8 @@ const reportFile = resolve(process.argv[3] ?? `${root}/target/blood/junit.xml`);
 // A report from an earlier run must not be uploaded as the result of this one.
 rmSync(reportFile, { force: true });
 
-const { stdout, status, error } = spawnSync("blood", ["--json", "test", "--engine", "native"], {
+// Only --slowest prints the time of each test, so ask for more tests than there are.
+const { stdout, status, error } = spawnSync("blood", ["--json", "test", "--engine", "native", "--slowest", "1000000"], {
   cwd: dir,
   encoding: "utf8",
   maxBuffer: 64 * 1024 * 1024,
@@ -39,6 +40,15 @@ const escape = (text) =>
     .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "\uFFFD")
     .replace(/[&<>"\n]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\n": "&#10;" })[c]);
 
+// The paths start at the directory of workspace.blood, or at the package if there is no workspace.
+const sourceFile = (path) => {
+  const file = [root, dir].map((base) => resolve(base, path)).find((candidate) => existsSync(candidate));
+  if (!file) throw new Error(`blood test reported a file that does not exist: ${path}`);
+  return relative(root, file);
+};
+
+const times = new Map(report.slowest?.map((test) => [test.name, test.elapsed_ms]));
+
 const cases = report.choices.map(({ name, path, refusal, cached, observation }) => {
   const dot = name.indexOf(".");
   const output = [observation?.stdout, observation?.stderr].filter(Boolean).join("\n");
@@ -51,11 +61,12 @@ const cases = report.choices.map(({ name, path, refusal, cached, observation }) 
   return {
     name: name.slice(dot + 1),
     classname: `blood::${name.slice(0, Math.max(dot, 0))}`,
-    file: relative(root, resolve(dir, path)),
+    file: sourceFile(path),
     outcome,
     detail,
     output,
     rerun: observation?.rerun,
+    ms: times.get(name),
   };
 });
 
@@ -76,8 +87,9 @@ if (ran.length > 0) {
   const count = (outcome) => ran.filter((test) => test.outcome === outcome).length;
   const totals = `tests="${ran.length}" failures="${count("failure")}" errors="${count("error")}"`;
   const timestamp = new Date().toISOString();
-  const body = ran.map(({ name, classname, file, outcome, detail }) => {
-    const open = `    <testcase name="${escape(name)}" classname="${escape(classname)}" file="${escape(file)}" timestamp="${timestamp}"`;
+  const body = ran.map(({ name, classname, file, outcome, detail, ms }) => {
+    const time = ms === undefined ? "" : ` time="${ms / 1000}"`;
+    const open = `    <testcase name="${escape(name)}" classname="${escape(classname)}" file="${escape(file)}" timestamp="${timestamp}"${time}`;
     if (outcome === "passed") return `${open}/>`;
     const message = escape(detail.split("\n")[0]);
     return `${open}>\n      <${outcome} message="${message}">${escape(detail)}</${outcome}>\n    </testcase>`;
