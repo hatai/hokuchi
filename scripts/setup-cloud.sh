@@ -11,16 +11,17 @@ mise install
 git fetch origin +refs/heads/main:refs/remotes/origin/main
 git remote set-head origin main
 
-# claude is not signed in here, so roborev needs an API key of its own to review commits.
+# claude is not signed in here, so roborev needs a token of its own to review commits.
+# CLAUDE_CODE_OAUTH_TOKEN could also change how the cloud session signs in, so the variable has another name.
 # The other Git hooks stay off, because CI runs the same checks.
-if [ -n "${ROBOREV_ANTHROPIC_API_KEY:-}" ]; then
+if [ -n "${ROBOREV_CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
   mkdir -p ~/.roborev
-  # roborev 0.80.0 does not expand "${NAME}" in this setting, although its documentation says so.
-  rm -f ~/.roborev/config.toml
-  (
-    umask 077
-    printf 'anthropic_api_key = "%s"\n' "$ROBOREV_ANTHROPIC_API_KEY" >~/.roborev/config.toml
-  )
+  cat >~/.roborev/claude <<'EOF'
+#!/bin/sh
+CLAUDE_CODE_OAUTH_TOKEN=$ROBOREV_CLAUDE_CODE_OAUTH_TOKEN exec claude "$@"
+EOF
+  chmod +x ~/.roborev/claude
+  echo "claude_code_cmd = \"$HOME/.roborev/claude\"" >~/.roborev/config.toml
 
   hook=$(git rev-parse --git-path hooks)/post-commit
   if [ ! -e "$hook" ]; then
