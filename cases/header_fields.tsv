@@ -1,0 +1,20 @@
+Content-Type	text/plain	content-type: text/plain
+X-Empty		x-empty:\x20
+x!#$%&'*+-.^_`|~09	1	x!#$%&'*+-.^_`|~09: 1
+a	 \x09 padded \x09 	a: padded
+a	in\x09side	a: in\x09side
+a	caf\xe9	a: caf\xe9
+a	 	a:\x20
+	v	InvalidName
+a b	v	InvalidName
+a:	v	InvalidName
+a\x0d\x0ab	v	InvalidName
+caf\xc3\xa9	v	InvalidName
+a\x7f	v	InvalidName
+a	v\x0d\x0aSet-Cookie: evil	InvalidValue
+a	v\x0a	InvalidValue
+a	v\x0d	InvalidValue
+a	\x00	InvalidValue
+a	v\x1f	InvalidValue
+a	v\x7f	InvalidValue
+a b	\x0a	InvalidName

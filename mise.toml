@@ -1,13 +1,15 @@
 [tools]
 arbitre = "latest"
 blood = "0.0.26"
+"cargo:cargo-mutants" = "latest"
 cargo-nextest = "latest"
 gh-actions-lock = "latest"
+"github:taiki-e/cargo-llvm-cov" = "latest"
 hk = "latest"
 mr-boxington = "latest"
 node = "24"
 pnpm = "11"
-rust = { version = "latest", components = "clippy,rustfmt", mr_boxington = true }
+rust = { version = "latest", components = "clippy,llvm-tools,rustfmt", mr_boxington = true }
 shellcheck = "latest"
 
 # The Git hooks (hk.pkl) and the CI workflows call these tasks.
@@ -33,11 +35,16 @@ run = "gh-actions-lock --verify"
 description = "Check the layout of the agent skills"
 run = "node scripts/check-skills.mjs"
 
+[tasks."lint:editions"]
+description = "Compare the public names and the shared test cases of the two editions"
+run = "node scripts/check-editions.mjs"
+
 [tasks."lint:rust"]
-description = "Run Clippy and refuse runtime dependencies"
+description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in raden-runtime"
 run = [
-  "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
   "sh scripts/check-zero-deps.sh",
+  "sh scripts/check-unsafe.sh",
 ]
 
 [tasks."lint:blood"]
@@ -52,19 +59,43 @@ run = "cargo fmt --all --check"
 # Blood 0.0.26 has no formatter ("blood fmt" is not implemented).
 # Replace these whitespace checks when it ships.
 [tasks."format:blood"]
-description = "Check the whitespace of the Blood files"
+description = "Check the whitespace of the Blood files and the shared test cases"
 run = [
-  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' | xargs -0 hk util trailing-whitespace",
-  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' | xargs -0 hk util end-of-file-fixer",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'cases/*.tsv' | xargs -0 hk util trailing-whitespace",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'cases/*.tsv' | xargs -0 hk util end-of-file-fixer",
 ]
 
 [tasks."test:rust"]
-description = "Run the Rust tests with nextest, then the doctests"
-run = ["cargo nextest run --locked", "cargo test --doc --locked"]
+description = "Run the Rust tests, require 95% coverage, then run the doctests and the mutation tests"
+run = [
+  "cargo llvm-cov nextest --workspace --locked --fail-under-lines 95 --fail-under-regions 95",
+  "cargo test --doc --workspace --locked",
+  "sh scripts/mutants.sh rust",
+]
+
+[tasks."macos:rust"]
+description = "Run the Rust tests on macOS, and the mutation tests of the code for macOS"
+run = [
+  "cargo nextest run --workspace --locked",
+  "sh scripts/mutants.sh rust",
+]
 
 [tasks."test:blood"]
-description = "Run the Blood tests"
-run = "node scripts/test-blood.mjs"
+description = "Run the Blood tests, then the mutation tests"
+run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
+
+[tasks."test:fuzz"]
+description = "Give random requests to both editions and compare the answers"
+run = "sh scripts/fuzz-editions.sh"
+
+[tasks."mutants:changed"]
+description = "Run the mutation tests of both editions only for the lines that differ from main"
+env = { MUTANTS_SINCE = "origin/main" }
+run = ["sh scripts/mutants.sh rust", "sh scripts/mutants.sh blood"]
+
+[tasks."plan:check"]
+description = "Check the milestones, labels, and dependencies of the issues on GitHub"
+run = "node scripts/check-plan.mjs"
 
 [tasks.bench]
 description = "Compare the speed of the Rust and Blood editions"

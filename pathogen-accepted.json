@@ -1,0 +1,100 @@
+{
+  "accepted": [
+    {
+      "file": "blood/headers.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const FIRST_BYTES: u64 = 512",
+      "after": "const FIRST_BYTES: u64 = 513",
+      "reason": "The first reservation is a guess at a typical size. One byte more changes no result and no allocation count.",
+      "key": "6100d7fd710f9b1bd28c41a38b98276e"
+    },
+    {
+      "file": "blood/headers.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const FIRST_SPANS: u64 = 16",
+      "after": "const FIRST_SPANS: u64 = 17",
+      "reason": "The first reservation is a guess at a typical size. One span more changes no result and no allocation count.",
+      "key": "61bf21e1ba8d434db87145507b13fe65"
+    },
+    {
+      "file": "blood/headers.blood",
+      "mutator": "IntegerLiteral",
+      "before": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 1 } else { 0 })",
+      "after": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 2 } else { 0 })",
+      "reason": "is_value only compares the mask with 0, so any other bit means invalid too.",
+      "key": "e84d821fd0601cde43989688549979c7"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
+      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
+      "reason": "An empty buffer only grows later.",
+      "key": "3c2a23a499fbc2018c866c2d1f6b94b2"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "BooleanLiteral",
+      "before": "Message { request: request, keep_alive: false }",
+      "after": "Message { request: request, keep_alive: true }",
+      "reason": "start_body sets this before the first use.",
+      "key": "75595d8a4b5d8f3430e9e6b1bf7c2f3b"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "EqualityOperator",
+      "before": "while from < value.len() {",
+      "after": "while from <= value.len() {",
+      "reason": "At the end of the value, one more round finds only an empty element, which is skipped.",
+      "key": "85974a1af98c59321dad2abef5f7e535"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 1 }",
+      "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 2 }",
+      "reason": "The first request line replaces this placeholder.",
+      "key": "9824fe6b4a22a1991a2651636bea6feb"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "BooleanLiteral",
+      "before": "is_old: false,",
+      "after": "is_old: true,",
+      "reason": "Each request line sets this before the first use.",
+      "key": "ef851c23207009f9f601160e7a3079d4"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "StringLiteral",
+      "before": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 1 }",
+      "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 1 }",
+      "reason": "The first request line replaces this placeholder.",
+      "key": "f64c126a4004f1a773ba6f7d7092a783"
+    },
+    {
+      "file": "blood/request.blood",
+      "mutator": "IntegerLiteral",
+      "before": "invalid = invalid | (if byte <= 32 || byte >= 127 || byte == '#' { 1 } else { 0 })",
+      "after": "invalid = invalid | (if byte <= 32 || byte >= 127 || byte == '#' { 2 } else { 0 })",
+      "reason": "is_target only compares the mask with 0, so any other bit means invalid too.",
+      "key": "0f7e6344d55e2d30fe0a73cb8c5fe405"
+    },
+    {
+      "file": "blood/request.blood",
+      "mutator": "EqualityOperator",
+      "before": "while at < target.len() {",
+      "after": "while at <= target.len() {",
+      "reason": "At the end of the target, the field is empty and the loop skips it.",
+      "key": "389819817e0b7a4b57d88d5ab8c714ab"
+    },
+    {
+      "file": "blood/request.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let path_len = std.bytes.find_byte(target, 0, target.len(), '?')",
+      "after": "let path_len = std.bytes.find_byte(target, 1, target.len(), '?')",
+      "reason": "A valid target starts with / or is *, so the first byte is never a question mark.",
+      "key": "bdb08db334f06a3ab2870562a6d91529"
+    }
+  ]
+}

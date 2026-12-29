@@ -1,0 +1,204 @@
+namespace raden
+
+/// The headers of a request or a response.
+///
+/// Names compare without case and are stored in lower case. One name can have several values.
+@derive(Eq)
+pub struct Headers {
+    /// Each name followed by its value, in insertion order and without gaps.
+    priv bytes: Vec<u8>
+    priv spans: Vec<HeaderSpan>
+}
+
+/// Where a name and its value are in `Headers.bytes`. The value starts at the end of the name.
+@derive(Copy, Eq)
+struct HeaderSpan {
+    start: u64
+    name_end: u64
+    end: u64
+}
+
+/// The error for a header that cannot be sent.
+@derive(Copy, Eq)
+pub enum InvalidHeader {
+    /// The name is empty or has a character that names cannot have.
+    Name,
+    /// The value has a control character, such as a line break.
+    Value,
+}
+
+/// The space that the first header reserves. It fits most messages, so they allocate only twice.
+const FIRST_BYTES: u64 = 512
+const FIRST_SPANS: u64 = 16
+
+/// Creates an empty list of headers.
+pub fn Headers.new() -> Headers {
+    Headers { bytes: [], spans: [] }
+}
+
+/// Returns the number of values.
+pub fn Headers.len(headers: Headers) -> u64 {
+    headers.spans.len()
+}
+
+/// Returns whether there are no headers.
+pub fn Headers.is_empty(headers: Headers) -> bool {
+    headers.spans.is_empty()
+}
+
+/// Returns the name of the value at `index`, in insertion order.
+pub fn Headers.name_at(headers: Headers, index: u64) -> [u8] {
+    let span = headers.spans[index]
+    headers.bytes[span.start..span.name_end]
+}
+
+/// Returns the value at `index`, in insertion order.
+pub fn Headers.value_at(headers: Headers, index: u64) -> [u8] {
+    let span = headers.spans[index]
+    headers.bytes[span.name_end..span.end]
+}
+
+/// Returns the first value of a header.
+pub fn Headers.get(headers: Headers, name: [u8]) -> Option<[u8]> from { headers } {
+    for i in 0..headers.len() {
+        if headers.has_name(i, name) {
+            return .Some(headers.value_at(i))
+        }
+    }
+    .None
+}
+
+/// Returns every value of a header, in insertion order.
+pub fn Headers.get_all(headers: Headers, name: [u8]) -> Vec<[u8]> from { headers } {
+    let values: Vec<[u8]> = []
+    for i in 0..headers.len() {
+        if headers.has_name(i, name) {
+            values.push(headers.value_at(i))
+        }
+    }
+    values
+}
+
+/// Adds a value and keeps the values that the header already has.
+///
+/// Spaces and tabs around the value are removed.
+pub fn Headers.append(mut headers: Headers, name: [u8], value: [u8]) fails { InvalidHeader } {
+    headers.reserve_first()
+    let start = headers.bytes.len()
+    for byte in name {
+        let lower = NAME_BYTES[byte.to_u64()]
+        if lower == 0 {
+            headers.bytes.truncate(start)
+            fail InvalidHeader.Name
+        }
+        headers.bytes.push(lower)
+    }
+    if name.is_empty() { fail InvalidHeader.Name }
+    if !is_value(value) {
+        headers.bytes.truncate(start)
+        fail InvalidHeader.Value
+    }
+    let name_end = headers.bytes.len()
+    headers.bytes.push_bytes(trim_blanks(value))
+    headers.spans.push(HeaderSpan { start: start, name_end: name_end, end: headers.bytes.len() })
+}
+
+/// Replaces every value of a header with one value.
+///
+/// The header keeps the position of its first value. An error changes nothing.
+pub fn Headers.set(mut headers: Headers, name: [u8], value: [u8]) fails { InvalidHeader } {
+    let next = Headers.new()
+    let placed = false
+    for i in 0..headers.len() {
+        if !headers.has_name(i, name) {
+            next.push_valid(headers.name_at(i), headers.value_at(i))
+        } else if !placed {
+            next.append(name, value)?
+            placed = true
+        }
+    }
+    if !placed { next.append(name, value)? }
+    headers = next
+}
+
+/// Removes every value of a header.
+pub fn Headers.remove(mut headers: Headers, name: [u8]) {
+    let next = Headers.new()
+    for i in 0..headers.len() {
+        if !headers.has_name(i, name) { next.push_valid(headers.name_at(i), headers.value_at(i)) }
+    }
+    headers = next
+}
+
+/// Adds a header whose name is valid and in lower case, and whose value is valid and trimmed.
+fn Headers.push_valid(mut headers: Headers, name: [u8], value: [u8]) {
+    headers.reserve_first()
+    let start = headers.bytes.len()
+    headers.bytes.push_bytes(name)
+    let name_end = headers.bytes.len()
+    headers.bytes.push_bytes(value)
+    headers.spans.push(HeaderSpan { start: start, name_end: name_end, end: headers.bytes.len() })
+}
+
+fn Headers.reserve_first(mut headers: Headers) {
+    if headers.spans.is_empty() {
+        headers.bytes.reserve(FIRST_BYTES)
+        headers.spans.reserve(FIRST_SPANS)
+    }
+}
+
+/// Compares lengths first, because most names differ there and the bytes are then not read.
+@inline
+fn Headers.has_name(headers: Headers, index: u64, name: [u8]) -> bool {
+    let span = headers.spans[index]
+    if span.name_end - span.start != name.len() { return false }
+    let stored = headers.bytes[span.start..span.name_end]
+    for i in 0..name.len() {
+        if stored[i] != NAME_BYTES[name[i].to_u64()] { return false }
+    }
+    true
+}
+
+/// The lower case of each `tchar` of RFC 9110, section 5.6.2, and 0 for every other byte.
+const NAME_BYTES: [u8; 256] = name_bytes()
+
+fn name_bytes() -> [u8; 256] {
+    let table: [u8; 256] = [0; 256]
+    for byte in b"!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyz" {
+        table[byte.to_u64()] = byte
+    }
+    for byte in b"ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
+        table[byte.to_u64()] = byte + 32
+    }
+    table
+}
+
+/// Methods are also made of these characters.
+fn is_header_name(name: [u8]) -> bool {
+    for byte in name {
+        if NAME_BYTES[byte.to_u64()] == 0 { return false }
+    }
+    !name.is_empty()
+}
+
+/// Control characters could end the header line, so only the tab is allowed.
+/// The loop has no early exit, so that the compiler can check many bytes at once.
+fn is_value(value: [u8]) -> bool {
+    let invalid: u8 = 0
+    for byte in value {
+        invalid = invalid | (if (byte < 32 && byte != '\t') || byte == 127 { 1 } else { 0 })
+    }
+    invalid == 0
+}
+
+fn trim_blanks(value: [u8]) -> [u8] {
+    let from: u64 = 0
+    let to = value.len()
+    while from < to && is_blank(value[from]) { from += 1 }
+    while from < to && is_blank(value[to - 1]) { to -= 1 }
+    value[from..to]
+}
+
+fn is_blank(byte: u8) -> bool {
+    byte == ' ' || byte == '\t'
+}

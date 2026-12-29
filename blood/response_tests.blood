@@ -1,0 +1,125 @@
+namespace raden
+
+/// Runs `cases/responses.tsv`, which the Rust tests also run.
+/// Each line has a helper, its input, the status or the error, the header, and the body.
+/// `-` means none.
+test "shared response cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/responses.tsv")?.lines() {
+            let columns = line.split("\t")
+            let input = unescape_text(columns[1])?
+            let result = try {
+                match columns[0] {
+                    "text" => Response.text(move input)
+                    "html" => Response.html(move input)
+                    "json" => Response.json(move input)
+                    "redirect" => Response.redirect(input)?
+                    _ => Response.new(Status.NOT_IMPLEMENTED)
+                }
+            }
+            if columns[2] == "InvalidValue" {
+                assert result.err() == .Some(InvalidHeader.Value)
+            } else {
+                let response = result?
+                assert "${response.status.code()}" == columns[2]
+                assert response.headers.len() == 1
+                let stored = std.bytes.Bytes.new()
+                stored.push_bytes(response.headers.name_at(0))
+                stored.push_str(": ")
+                stored.push_bytes(response.headers.value_at(0))
+                assert stored.to_str()? == columns[3]
+                let body = std.text.from_utf8_slice(response.body)?
+                assert body == if columns[4] == "-" { "" } else { columns[4] }
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/statuses.tsv`, which the Rust tests also run.
+/// Each line has a number, and `ok` or the error.
+test "shared status cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/statuses.tsv")?.lines() {
+            let columns = line.split("\t")
+            let code: u16 = std.num.parse_u64(columns[0])?.to_u16()
+            let result = try Status.new(code)
+            if columns[1] == "ok" {
+                assert result?.code() == code
+            } else {
+                assert result.is_err()
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/status_names.tsv`, which the Rust tests also run.
+/// Each line has the name of a constant and its number.
+test "shared status name cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/status_names.tsv")?.lines() {
+            let columns = line.split("\t")
+            let status = match columns[0] {
+                "OK" => Status.OK
+                "CREATED" => Status.CREATED
+                "ACCEPTED" => Status.ACCEPTED
+                "NO_CONTENT" => Status.NO_CONTENT
+                "MOVED_PERMANENTLY" => Status.MOVED_PERMANENTLY
+                "FOUND" => Status.FOUND
+                "SEE_OTHER" => Status.SEE_OTHER
+                "NOT_MODIFIED" => Status.NOT_MODIFIED
+                "TEMPORARY_REDIRECT" => Status.TEMPORARY_REDIRECT
+                "PERMANENT_REDIRECT" => Status.PERMANENT_REDIRECT
+                "BAD_REQUEST" => Status.BAD_REQUEST
+                "UNAUTHORIZED" => Status.UNAUTHORIZED
+                "FORBIDDEN" => Status.FORBIDDEN
+                "NOT_FOUND" => Status.NOT_FOUND
+                "METHOD_NOT_ALLOWED" => Status.METHOD_NOT_ALLOWED
+                "CONFLICT" => Status.CONFLICT
+                "CONTENT_TOO_LARGE" => Status.CONTENT_TOO_LARGE
+                "UNPROCESSABLE_CONTENT" => Status.UNPROCESSABLE_CONTENT
+                "TOO_MANY_REQUESTS" => Status.TOO_MANY_REQUESTS
+                "INTERNAL_SERVER_ERROR" => Status.INTERNAL_SERVER_ERROR
+                "NOT_IMPLEMENTED" => Status.NOT_IMPLEMENTED
+                "SERVICE_UNAVAILABLE" => Status.SERVICE_UNAVAILABLE
+                _ => Status.new(100)?
+            }
+            assert "${status.code()}" == columns[1]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "with_status keeps the rest" {
+    let response = Response.text("gone").with_status(Status.NOT_FOUND)
+    assert response.status == Status.NOT_FOUND
+    assert response.headers == Response.text("").headers
+    assert std.text.from_utf8_slice(response.body)? == "gone"
+}
+
+test "a new response is empty" {
+    let response = Response.new(Status.NO_CONTENT)
+    assert response.status.code() == 204
+    assert response.headers.is_empty() && response.body.is_empty()
+}
+
+test "the headers of a response reserve their space once" {
+    assert response_with_headers()?.headers.len() == 4
+}
+
+/// One allocation for the body, and two for the headers.
+@budget(max_heap_allocs: 3)
+fn response_with_headers() -> Response fails { InvalidHeader } {
+    let response = Response.text("hello")
+    response.headers.append("cache-control", "no-cache, no-store, must-revalidate")?
+    response.headers.append("x-content-type-options", "nosniff")?
+    response.headers.append("etag", "33a64df551425fcc55e4d42a148795d9f25f89d4")?
+    response
+}
