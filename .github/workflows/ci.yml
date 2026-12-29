@@ -63,3 +63,27 @@ jobs:
           MISE_AUTO_INSTALL: "false"
           # A pull request mutates only the lines it changes. A push to main mutates everything.
           MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
+
+  # A failure on main blocks no pull request, so an issue reports it.
+  report:
+    name: report a failure on main
+    needs: check
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.check.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # This job does not check out the code, so nothing in the repository runs with this permission.
+    permissions:
+      issues: write
+    steps:
+      - run: |
+          body="CI failed on \`main\` at $GITHUB_SHA: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$body" -f "assignees[]=$GITHUB_REPOSITORY_OWNER"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: CI fails on main
