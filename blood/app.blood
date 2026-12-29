@@ -271,7 +271,7 @@ pub fn App.request(app: App, move request: Request) -> Response {
         if method == .Head { refused.remove_body() }
         return refused
     }
-    let found = app.router.find_route(methods, request.path(), .Some(request))
+    let found = app.router.find_route(methods, request.path(), request.headers)
     let handler = HandlerStep { run: app.fallback, params: [], on_error: add_outer([], app.error_handler), status: .Some(Status.NOT_FOUND) }
     if found is .Some(index) {
         let route = app.router.routes[index]
@@ -283,7 +283,7 @@ pub fn App.request(app: App, move request: Request) -> Response {
         }
     }
     let middleware: Vec<MiddlewareStep> = []
-    let indexes = app.middlewares.find_routes(methods, request.path(), .Some(request))
+    let indexes = app.middlewares.find_routes(methods, request.path(), request.headers)
     for i in 0..indexes.len() {
         let route = app.middlewares.routes[indexes[indexes.len() - 1 - i]]
         if route.handler.routes_before <= (found ?? app.router.routes.len()) {
@@ -306,7 +306,7 @@ pub fn App.request(app: App, move request: Request) -> Response {
 
 fn App.allows_host(app: App, request: Request) -> bool {
     for host in app.allowed_hosts {
-        if host.matches(request) { return true }
+        if host.matches(request.headers) { return true }
     }
     app.allowed_hosts.is_empty()
 }

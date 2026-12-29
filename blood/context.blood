@@ -26,7 +26,7 @@ pub fn Context.take_body(mut context: Context) -> Vec<u8> {
 pub fn Context.param(context: Context, name: str) -> Option<str> {
     for param in context.params {
         if param.is_in_host && param.name == name {
-            let host = context.request.host_name()?
+            let host = host_name(context.request.headers)?
             return .Some("${host.split(".")[param.index]}")
         }
     }

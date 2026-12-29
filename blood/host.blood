@@ -38,8 +38,8 @@ fn HostPattern.parse(pattern: str) -> HostPattern fails { InvalidPattern } {
 }
 
 /// Returns whether the pattern matches the host that the client sent.
-fn HostPattern.matches(host: HostPattern, request: Request) -> bool {
-    let .Some(name) = request.host_name() else { return false }
+fn HostPattern.matches(host: HostPattern, headers: Headers) -> bool {
+    let .Some(name) = host_name(headers) else { return false }
     // An IPv6 address can have a `.`, but it is one label.
     if name.starts_with("[") { return host.labels[0] is .Text(address) && name == address }
     let labels = name.split(".")
@@ -56,12 +56,16 @@ fn HostPattern.matches(host: HostPattern, request: Request) -> bool {
 
 /// Returns the host name that the client sent in small letters, without the port and without the `.`
 /// at the end of a full name. The client controls it.
-fn Request.host_name(request: Request) -> Option<str> {
-    let .Some(value) = request.headers.get("host") else { return .None }
+fn host_name(headers: Headers) -> Option<str> {
+    let .Some(value) = headers.get("host") else { return .None }
     let .Ok(host) = (try std.text.from_utf8_slice(value)) else { return .None }
     let end = host.len()
-    while end > 0 && host.byte(end - 1) >= '0' && host.byte(end - 1) <= '9' { end -= 1 }
-    let name = host[0..end].strip_suffix(":") ?? host
+    for i in 0..host.len() {
+        let byte = host.byte(i)
+        // The port is a `:` and only digits after it.
+        if byte == ':' { end = i } else if byte < '0' || byte > '9' { end = host.len() }
+    }
+    let name = host[0..end]
     .Some(lower_case(name.strip_suffix(".") ?? name))
 }
 

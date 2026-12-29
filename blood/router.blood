@@ -173,7 +173,7 @@ fn Router.add_for_host<T>(mut router: Router<T>, method: Option<Method>, pattern
 /// The path is the one that the client sent. Each segment is decoded after the path is split, so
 /// `%2F` never separates segments.
 pub fn Router.find<T>(router: Router<T>, method: Method, path: str) -> Option<RouteMatch<T>> from { router, path } {
-    if router.find_route([method, method], path, .None) is .Some(index) {
+    if router.find_route([method, method], path, Headers.new()) is .Some(index) {
         return .Some(RouteMatch { handler: router.routes[index].handler, params: router.routes[index].params, path: path })
     }
     .None
@@ -182,41 +182,40 @@ pub fn Router.find<T>(router: Router<T>, method: Method, path: str) -> Option<Ro
 /// Returns every route that matches, in the order in which they were added.
 pub fn Router.find_all<T>(router: Router<T>, method: Method, path: str) -> Vec<RouteMatch<T>> from { router, path } {
     let matches: Vec<RouteMatch<T>> = []
-    for index in router.find_routes([method, method], path, .None) {
+    for index in router.find_routes([method, method], path, Headers.new()) {
         matches.push(RouteMatch { handler: router.routes[index].handler, params: router.routes[index].params, path: path })
     }
     matches
 }
 
 /// Returns the index of the first route that matches one of the methods.
-fn Router.find_route<T>(router: Router<T>, methods: [Method; 2], path: str, request: Option<Request>) -> Option<u64> {
+fn Router.find_route<T>(router: Router<T>, methods: [Method; 2], path: str, headers: Headers) -> Option<u64> {
     let best = router.routes.len()
     router.visit_matches(methods, path, { route => best = std.num.min(best, route) })
     if best == router.routes.len() { return .None }
-    if router.accepts(best, path, request) { return .Some(best) }
-    router.find_accepted(methods, path, request)
+    if router.accepts(best, path, headers) { return .Some(best) }
+    router.find_accepted(methods, path, headers)
 }
 
 /// Finds the first route again, because the expressions or the host of the best one do not match.
 @cold
-fn Router.find_accepted<T>(router: Router<T>, methods: [Method; 2], path: str, request: Option<Request>) -> Option<u64> {
-    router.find_routes(methods, path, request).get_cloned(0)
+fn Router.find_accepted<T>(router: Router<T>, methods: [Method; 2], path: str, headers: Headers) -> Option<u64> {
+    router.find_routes(methods, path, headers).get_cloned(0)
 }
 
 /// Returns the indexes of all routes that match one of the methods, in order.
-fn Router.find_routes<T>(router: Router<T>, methods: [Method; 2], path: str, request: Option<Request>) -> Vec<u64> {
+fn Router.find_routes<T>(router: Router<T>, methods: [Method; 2], path: str, headers: Headers) -> Vec<u64> {
     let found: Vec<u64> = []
     router.visit_matches(methods, path, { route => found.push(route) })
-    found.retain { route => router.accepts(route, path, request) }
+    found.retain { route => router.accepts(route, path, headers) }
     found.sort()
     found
 }
 
 /// Checks the host and the expressions of a route whose segments match the path.
-fn Router.accepts<T>(router: Router<T>, index: u64, path: str, request: Option<Request>) -> bool {
+fn Router.accepts<T>(router: Router<T>, index: u64, path: str, headers: Headers) -> bool {
     if router.routes[index].host is .Some(pattern) {
-        let .Some(sent) = request else { return false }
-        if !pattern.matches(sent) { return false }
+        if !pattern.matches(headers) { return false }
     }
     for next in router.routes[index].expressions {
         let value = param_at(path, next.segment) ?? ""
