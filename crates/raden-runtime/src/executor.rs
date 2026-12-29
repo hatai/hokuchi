@@ -1,4 +1,5 @@
 use crate::{
+    net::Sources,
     poller::{Events, Poller},
     time::{Key, Timers},
 };
@@ -161,6 +162,9 @@ type BoxFuture = Pin<Box<dyn Future<Output = ()>>>;
 pub struct Executor {
     slots: RefCell<Slots>,
     pub timers: RefCell<Timers>,
+    pub sources: RefCell<Sources>,
+    /// How many socket operations and ended timers the running task can still have before the others run.
+    budget: Cell<u32>,
     shared: Arc<Shared>,
 }
 
@@ -185,6 +189,9 @@ struct TaskId {
     index: usize,
     generation: u64,
 }
+
+/// Few enough that the other tasks do not wait long, and enough that a task is not stopped often.
+const BUDGET: u32 = 128;
 
 /// The future of `block_on` is in no slot.
 const MAIN: TaskId = TaskId {
@@ -222,6 +229,8 @@ impl Executor {
         Ok(Self {
             slots: RefCell::default(),
             timers: RefCell::default(),
+            sources: RefCell::default(),
+            budget: Cell::new(0),
             shared: Arc::new(shared),
         })
     }
@@ -232,22 +241,53 @@ impl Executor {
         let mut events = Events::with_capacity(1024);
         loop {
             // It runs only the tasks that are ready now. A task that is always ready must not stop the
-            // timers.
+            // timers and the sockets.
             for _ in 0..self.shared.start_round() {
                 let Some(waker) = self.shared.next() else {
                     break;
                 };
                 // This comes before the poll, so that a wake during the poll is not lost.
                 waker.is_queued.swap(false, Ordering::AcqRel);
+                self.budget.set(BUDGET);
                 if waker.id != MAIN {
                     self.run_task(waker.id);
                 } else if let Poll::Ready(output) = poll(future.as_mut(), &main) {
                     return Ok(output);
                 }
             }
-            let timeout = self.fire_timers();
-            if self.shared.start_wait() {
-                self.shared.poller.wait(&mut events, timeout)?;
+            let mut timeout = self.fire_timers();
+            if !self.shared.start_wait() {
+                timeout = Some(Duration::ZERO);
+            }
+            self.shared.poller.wait(&mut events, timeout)?;
+            self.shared.queue().is_waiting = false;
+            self.wake_sockets(&events);
+        }
+    }
+
+    pub fn poller(&self) -> &Poller {
+        &self.shared.poller
+    }
+
+    /// Returns whether the running task can have one more socket operation or ended timer.
+    pub fn spend(&self) -> bool {
+        let left = self.budget.get().checked_sub(1);
+        self.budget.set(left.unwrap_or(0));
+        left.is_some()
+    }
+
+    /// Wakes the tasks that wait for the sockets of these events.
+    fn wake_sockets(&self, events: &Events) {
+        for event in events.iter() {
+            // Nothing is borrowed during the wake, because it can call the code of a user.
+            let source = self.sources.borrow().get(event.token);
+            if let Some(source) = source {
+                if event.is_readable {
+                    source.read.set_ready();
+                }
+                if event.is_writable {
+                    source.write.set_ready();
+                }
             }
         }
     }
@@ -358,9 +398,7 @@ impl Shared {
 
     /// Returns how many tasks are ready.
     fn start_round(&self) -> usize {
-        let mut queue = self.queue();
-        queue.is_waiting = false;
-        queue.ready.len()
+        self.queue().ready.len()
     }
 
     fn next(&self) -> Option<Arc<TaskWaker>> {
