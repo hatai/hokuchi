@@ -88,12 +88,13 @@ fn shared_http1_request_cases() {
 }
 
 /// Each line has the method and the connection, the status, the headers, the body, the bytes, and
-/// the connection after the response.
+/// the connection after the response. With the word `dated`, the server has a clock.
 #[test]
 fn shared_http1_response_cases() {
     for line in include_str!("../cases/http1_responses.tsv").lines() {
         let [request, status, headers, body, expected, connection] = columns(line);
-        let (method, keep_alive) = request.split_once(' ').expect("a method and a connection");
+        let request: Vec<_> = request.split(' ').collect();
+        let date = request.get(2).map(|_| "Sun, 06 Nov 1994 08:49:37 GMT");
         let status = Status::new(status.parse().expect("a number")).expect("a status");
         let mut response = Response::new(status);
         for header in headers.split(';').filter(|header| *header != "-") {
@@ -107,8 +108,8 @@ fn shared_http1_response_cases() {
             response.body = body.into();
         }
         let mut out = b"before".to_vec();
-        let method = method.parse().expect("a method");
-        let is_open = response.encode(method, keep_alive == "open", &mut out);
+        let method = request[0].parse().expect("a method");
+        let is_open = response.encode(method, request[1] == "open", date, &mut out);
         let expected = [b"before".to_vec(), unescape(expected)].concat();
         assert_eq!(
             String::from_utf8_lossy(&out),

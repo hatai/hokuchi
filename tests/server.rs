@@ -4,7 +4,7 @@
 mod common;
 
 use common::{columns, escape, unescape};
-use raden::{App, Context, Error, Server, serve};
+use raden::{App, Context, Error, HttpDate, Server, serve};
 use std::{
     collections::HashMap,
     io::{self, ErrorKind, Read, Write},
@@ -12,7 +12,7 @@ use std::{
     process::Command,
     sync::{Mutex, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 /// Starts a server that runs until the end of the test.
@@ -59,6 +59,23 @@ fn exchange<'a>(
     Ok(answer)
 }
 
+/// Escapes an answer, and replaces each date that is about now by `{date}`.
+fn hide_dates(answer: &[u8]) -> String {
+    let answer = escape(answer);
+    let mut parts = answer.split("date: ");
+    let mut hidden = parts.next().unwrap_or("").to_owned();
+    for part in parts {
+        let (date, rest) = part.split_at(29);
+        let seconds = HttpDate::parse(date).expect("a date").unix_seconds();
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.unsigned_abs());
+        let age = time.elapsed().expect("a time before now");
+        assert!(age < Duration::from_secs(10), "{answer}");
+        hidden += "date: {date}";
+        hidden += rest;
+    }
+    hidden
+}
+
 #[test]
 fn shared_server_exchange_cases() -> io::Result<()> {
     let address = start()?;
@@ -66,12 +83,12 @@ fn shared_server_exchange_cases() -> io::Result<()> {
         let [request, response] = columns(line);
         let request = unescape(request);
         assert_eq!(
-            escape(&exchange(address, [&request[..]])?),
+            hide_dates(&exchange(address, [&request[..]])?),
             response,
             "{line}"
         );
         assert_eq!(
-            escape(&exchange(address, request.chunks(1))?),
+            hide_dates(&exchange(address, request.chunks(1))?),
             response,
             "{line}"
         );
@@ -89,7 +106,7 @@ fn shared_curl_cases() -> io::Result<()> {
             .args(arguments.replace("{url}", &url).split(' '))
             .output()?;
         assert!(output.status.success(), "{line}: {output:?}");
-        assert_eq!(output.stdout, unescape(expected), "{line}: {output:?}");
+        assert_eq!(hide_dates(&output.stdout), expected, "{line}: {output:?}");
     }
     Ok(())
 }
@@ -212,7 +229,7 @@ fn the_threads_share_the_connections() -> io::Result<()> {
 fn a_handler_that_panics_ends_only_its_request() -> io::Result<()> {
     let address = start()?;
     let request = b"GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /panic HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n";
-    let answer = escape(&exchange(address, [&request[..]])?);
+    let answer = hide_dates(&exchange(address, [&request[..]])?);
     let bodies: Vec<_> = answer
         .split("HTTP/1.1 ")
         .skip(1)

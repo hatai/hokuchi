@@ -1,4 +1,4 @@
-use crate::{App, Limits, Method, RequestParser, Response, Status};
+use crate::{App, HttpDate, Limits, Method, RequestParser, Response, Status};
 use raden_runtime::{Task, TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{
     cell::{Cell, RefCell},
@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, mpsc},
     task::{Poll, Waker},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// How many bytes one read takes from a connection.
@@ -441,9 +441,16 @@ async fn serve_connection(
                     let response = without_panic(app.request(message.request)).await;
                     response
                         .unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR))
-                        .encode(method, message.keep_alive && !is_stopping.get(), &mut out)
+                        .encode(
+                            method,
+                            message.keep_alive && !is_stopping.get(),
+                            date().as_deref(),
+                            &mut out,
+                        )
                 }
-                Err(error) => plain(error.status()).encode(Method::Get, false, &mut out),
+                Err(error) => {
+                    plain(error.status()).encode(Method::Get, false, date().as_deref(), &mut out)
+                }
             };
             if !stays_open {
                 return finish(stream, &out, &mut buffer, limits).await;
@@ -486,7 +493,12 @@ async fn serve_connection(
             Err(_) if parser.is_idle() => return Ok(()),
             Err(_) => {
                 out.clear();
-                plain(Status::REQUEST_TIMEOUT).encode(Method::Get, false, &mut out);
+                plain(Status::REQUEST_TIMEOUT).encode(
+                    Method::Get,
+                    false,
+                    date().as_deref(),
+                    &mut out,
+                );
                 return finish(stream, &out, &mut buffer, limits).await;
             }
         }
@@ -503,6 +515,26 @@ async fn send(stream: &TcpStream, mut data: &[u8], time: Duration) -> io::Result
 }
 
 /// A response of the server itself, for a request that the app did not answer.
+/// Returns the current time for the header `date`, or `None` if the clock of the system is far off.
+fn date() -> Option<Rc<str>> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    date_of(time.as_secs())
+}
+
+/// Formats a time in seconds since 1970-01-01. A thread does that only once for each second.
+fn date_of(seconds: u64) -> Option<Rc<str>> {
+    thread_local! {
+        static LAST: RefCell<Option<(u64, Rc<str>)>> = const { RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if last.as_ref().is_none_or(|(second, _)| *second != seconds) {
+            let date = HttpDate::from_unix_seconds(seconds.try_into().ok()?).ok()?;
+            *last = Some((seconds, date.to_string().into()));
+        }
+        last.as_ref().map(|(_, text)| Rc::clone(text))
+    })
+}
+
 fn plain(status: Status) -> Response {
     Response::text(format!("{} {}", status.code(), status.reason())).with_status(status)
 }
@@ -895,5 +927,18 @@ mod tests {
         assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");
         assert!(answer.ends_with("\r\n\r\nHello"), "{answer}");
         Ok(())
+    }
+
+    #[test]
+    fn a_thread_formats_the_date_once_a_second() {
+        let first = date_of(784_111_777).expect("a date");
+        assert_eq!(&*first, "Sun, 06 Nov 1994 08:49:37 GMT");
+        let same = date_of(784_111_777).expect("a date");
+        assert!(Rc::ptr_eq(&first, &same));
+        let next = date_of(784_111_778);
+        assert_eq!(next.as_deref(), Some("Sun, 06 Nov 1994 08:49:38 GMT"));
+        // The clock can be wrong. A year needs four digits.
+        assert_eq!(date_of(253_402_300_800), None);
+        assert_eq!(date_of(u64::MAX), None);
     }
 }

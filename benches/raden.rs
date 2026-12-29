@@ -193,7 +193,12 @@ fn main() {
         let mut total = 0u64;
         for _ in 0..iterations {
             out.clear();
-            response.encode(Method::Get, black_box(true), &mut out);
+            response.encode(
+                Method::Get,
+                black_box(true),
+                Some(black_box("Sun, 06 Nov 1994 08:49:37 GMT")),
+                &mut out,
+            );
             total = total.wrapping_add(out.len() as u64);
         }
         total
