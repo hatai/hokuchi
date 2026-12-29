@@ -22,6 +22,20 @@ pub fn unescape(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// Does the opposite of [`unescape`].
+pub fn escape(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return "\"\"".to_owned();
+    }
+    let escaped = bytes.iter().map(|byte| match byte {
+        b'\r' => "\\r".to_owned(),
+        b'\n' => "\\n".to_owned(),
+        b' '..=b'[' | b']'..=b'~' => char::from(*byte).to_string(),
+        _ => format!("\\x{byte:02x}"),
+    });
+    escaped.collect()
+}
+
 /// Runs a future that wakes itself, on this thread.
 pub fn block_on<T>(future: impl Future<Output = T>) -> T {
     let mut future = std::pin::pin!(future);

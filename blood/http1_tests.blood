@@ -64,7 +64,9 @@ test "shared http1 request cases" {
             let input = unescape(columns[0])
             let expected = unescape(columns[1])
             let length = input.len()
-            assert std.text.from_utf8_lossy(describe_input(input, [length])) == std.text.from_utf8_lossy(expected)
+            let answer = std.text.from_utf8_lossy(describe_input(input, [length]))
+            // The input is here so that a failure shows it.
+            assert "${columns[0]} $answer" == "${columns[0]} ${std.text.from_utf8_lossy(expected)}"
             let every: Vec<u64> = []
             for at in 0..length {
                 every.push(at + 1)

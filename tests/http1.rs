@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{columns, unescape};
+use common::{columns, escape, unescape};
 use raden::{InvalidMessage, Limits, Message, RequestParser, Response, Status};
 
 fn new_parser() -> RequestParser {
@@ -169,4 +169,74 @@ fn errors_explain_the_message() {
     ] {
         assert!(error.to_string().contains(text), "{error}");
     }
+}
+
+/// Writes random requests with the answer of the Rust edition to the file `FUZZ_CASES`, in the form
+/// of the shared cases. `scripts/fuzz-editions.sh` then gives them to the Blood edition.
+#[test]
+#[ignore = "scripts/fuzz-editions.sh runs it"]
+fn write_random_request_cases() {
+    const COUNT: usize = 20_000;
+    const PARTS: [&[u8]; 28] = [
+        b"\r",
+        b"\n",
+        b"\r\n",
+        b"\r\n\r\n",
+        b" ",
+        b"\t",
+        b"\0",
+        b"\xff",
+        b"\xc3\xa9",
+        b":",
+        b",",
+        b";",
+        b"/",
+        b"//",
+        b"?",
+        b"[",
+        b"]",
+        b"0",
+        b"9",
+        b"f",
+        b"close",
+        b"chunked",
+        b"HTTP/1.0",
+        b"http://b",
+        b"CONNECT ",
+        b"Host: b\r\n",
+        b"Content-Length: 1\r\n",
+        b"Transfer-Encoding: chunked\r\n",
+    ];
+    let path = std::env::var("FUZZ_CASES").expect("the path of the file to write");
+    let seed = std::env::var("FUZZ_SEED").map_or(1, |seed| seed.parse().expect("a number"));
+    let mut state = 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed) | 1;
+    // xorshift64 (Marsaglia, 2003)
+    let mut random = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    let cases = include_str!("../cases/http1_requests.tsv").lines();
+    let inputs: Vec<_> = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
+
+    let mut out = String::new();
+    for _ in 0..COUNT {
+        let mut input = inputs[random(inputs.len())].clone();
+        for _ in 0..=random(2) {
+            let start = random(input.len() + 1);
+            let end = start + random((input.len() - start).min(12) + 1);
+            let part = match random(4) {
+                0 => Vec::new(),
+                1 => input[start..end].repeat(2),
+                2 => inputs[random(inputs.len())].clone(),
+                _ => PARTS[random(PARTS.len())].to_vec(),
+            };
+            input.splice(start..end, part);
+        }
+        let expected = describe([&input[..]]);
+        assert_eq!(describe(input.chunks(1)), expected, "{}", escape(&input));
+        out += &format!("{}\t{}\n", escape(&input), escape(&expected));
+    }
+    std::fs::write(path, out).expect("the file is written");
 }
