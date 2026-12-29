@@ -27,6 +27,7 @@ a b.test	Host
 [::1]:80	Host
 a.[::1]	Host
 :a.:a	DuplicateParam
+:a.b.:a.	Host
 :a.b.:a	DuplicateParam
 :id.test	DuplicateParam
 [a]	ok

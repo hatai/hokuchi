@@ -19,12 +19,13 @@ enum HostLabel {
 fn HostPattern.parse(pattern: str) -> HostPattern fails { InvalidPattern } {
     if is_address(pattern) { return HostPattern { pattern: "$pattern", labels: [.Text(lower_case(pattern))] } }
     let labels: Vec<HostLabel> = []
+    let has_duplicate = false
     for label in pattern.split(".") {
         if label.starts_with(":") {
             let name = label[1..label.len()]
             if name.is_empty() || !is_param_name(name) { fail InvalidPattern.Host }
             for other in labels {
-                if other is .Param(known) && known == name { fail InvalidPattern.DuplicateParam }
+                if other is .Param(known) && known == name { has_duplicate = true }
             }
             labels.push(.Param("$name"))
         } else if label == "*" {
@@ -34,6 +35,7 @@ fn HostPattern.parse(pattern: str) -> HostPattern fails { InvalidPattern } {
             labels.push(.Text(lower_case(label)))
         }
     }
+    if has_duplicate { fail InvalidPattern.DuplicateParam }
     HostPattern { pattern: "$pattern", labels: labels }
 }
 
