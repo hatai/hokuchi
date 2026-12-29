@@ -36,6 +36,8 @@ pub struct Router<T> {
     /// A tree of the segments of all patterns. The first node is the root.
     nodes: Vec<Node>,
     routes: Vec<Route<T>>,
+    /// Every method of a route, once.
+    methods: Vec<Method>,
     /// Whether a `/` at the end of a path counts.
     pub(crate) strict: bool,
 }
@@ -93,6 +95,7 @@ impl<T> Router<T> {
         Self {
             nodes: vec![Node::default()],
             routes: Vec::new(),
+            methods: Vec::new(),
             strict: true,
         }
     }
@@ -166,6 +169,8 @@ impl<T> Router<T> {
             &mut node.ends
         };
         ends.push(End { method, route });
+        self.methods
+            .extend(method.filter(|method| !self.methods.contains(method)));
         for (name, index) in host.iter().flat_map(HostPattern::params) {
             params.push(Param {
                 name: name.to_owned(),
@@ -237,6 +242,13 @@ impl<T> Router<T> {
         headers: Option<&Headers>,
     ) -> Option<usize> {
         self.find_routes(methods, path, headers).first().copied()
+    }
+
+    /// Returns the methods of the routes that match a path, in the order in which the router got each one.
+    pub(crate) fn find_methods(&self, path: &str, headers: &Headers) -> Vec<Method> {
+        let has_route =
+            |method: &Method| self.find_route([*method; 2], path, Some(headers)).is_some();
+        self.methods.iter().copied().filter(has_route).collect()
     }
 
     /// Returns the indexes of all routes that match one of the methods, in order.
