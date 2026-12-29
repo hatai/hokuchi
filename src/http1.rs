@@ -133,6 +133,11 @@ impl RequestParser {
             || self.state == State::RequestLine && self.start == self.buffer.len()
     }
 
+    /// Returns whether the headers of the next request are not complete yet.
+    pub(crate) fn is_before_body(&self) -> bool {
+        matches!(self.state, State::RequestLine | State::Headers)
+    }
+
     /// Returns `true` once for a request whose client waits for the status 100 before it sends the
     /// body. Call it when [`parse`](Self::parse) returns `None`.
     pub fn take_continue(&mut self) -> bool {
