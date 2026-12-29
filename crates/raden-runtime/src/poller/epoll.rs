@@ -14,19 +14,21 @@ const EPOLL_CLOEXEC: c_int = 0o2000000;
 const EPOLL_CTL_ADD: c_int = 1;
 const EPOLL_CTL_DEL: c_int = 2;
 const EPOLLIN: u32 = 0x1;
+const EPOLLPRI: u32 = 0x2;
 const EPOLLOUT: u32 = 0x4;
 const EPOLLERR: u32 = 0x8;
 const EPOLLHUP: u32 = 0x10;
 const EPOLLRDHUP: u32 = 0x2000;
 const EPOLLET: u32 = 1 << 31;
 /// The events of a source, once each time that they begin (`EPOLLET`).
-const SOURCE: u32 = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET;
+const SOURCE: u32 = EPOLLIN | EPOLLPRI | EPOLLOUT | EPOLLRDHUP | EPOLLET;
 /// An eventfd is always ready to write, so only reading is of interest.
 const NOTIFIER: u32 = EPOLLIN | EPOLLET;
 /// The kernel always reports errors and closed connections. Reading and writing then make progress.
 const READABLE: u32 = EPOLLIN | EPOLLRDHUP | EPOLLERR | EPOLLHUP;
 const WRITABLE: u32 = EPOLLOUT | EPOLLERR | EPOLLHUP;
-const ENDED: u32 = EPOLLRDHUP | EPOLLERR | EPOLLHUP;
+/// A read stops at an urgent byte (`EPOLLPRI`), and before the end or an error.
+const MORE_AFTER_SHORT_READ: u32 = EPOLLPRI | EPOLLRDHUP | EPOLLERR | EPOLLHUP;
 const EFD_CLOEXEC: c_int = 0o2000000;
 const EFD_NONBLOCK: c_int = 0o4000;
 
@@ -116,7 +118,7 @@ impl RawEvent {
             token: self.data as usize,
             is_readable: self.events & READABLE != 0,
             is_writable: self.events & WRITABLE != 0,
-            is_ended: self.events & ENDED != 0,
+            has_more_after_short_read: self.events & MORE_AFTER_SHORT_READ != 0,
         }
     }
 }
@@ -129,9 +131,14 @@ mod tests {
     fn an_error_ends_the_wait_for_reading_and_for_writing() {
         let ready = |events| {
             let event = RawEvent { events, data: 0 }.event();
-            (event.is_readable, event.is_writable, event.is_ended)
+            (
+                event.is_readable,
+                event.is_writable,
+                event.has_more_after_short_read,
+            )
         };
         assert_eq!(ready(EPOLLIN), (true, false, false));
+        assert_eq!(ready(EPOLLIN | EPOLLPRI), (true, false, true));
         assert_eq!(ready(EPOLLRDHUP), (true, false, true));
         assert_eq!(ready(EPOLLOUT), (false, true, false));
         assert_eq!(ready(EPOLLERR), (true, true, true));

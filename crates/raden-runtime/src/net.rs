@@ -131,10 +131,10 @@ impl TcpStream {
         let size = buffer.len();
         let read = |mut stream: &net::TcpStream| stream.read(buffer);
         let count = self.socket.run(|source| &source.read, read).await?;
-        // The buffer had room for more, so this was all the data. Without another attempt, the poller
-        // still reports the next change, but it has reported an end only once.
+        // The buffer had room for more, so this was all the data, and the poller reports the next change.
+        // An attempt that finds nothing is not needed, except after an event that said otherwise.
         let source = &self.socket.source;
-        if count < size && !source.has_ended.get() {
+        if count < size && !source.has_more_after_short_read.get() {
             source.read.is_ready.set(false);
         }
         Ok(count)
@@ -260,7 +260,7 @@ impl Sources {
     fn add(&mut self) -> Rc<Source> {
         let source = Rc::new(Source {
             id: self.next_id,
-            has_ended: Cell::new(false),
+            has_more_after_short_read: Cell::new(false),
             read: Direction::default(),
             write: Direction::default(),
         });
@@ -278,8 +278,8 @@ impl Sources {
 #[derive(Debug)]
 pub struct Source {
     id: usize,
-    /// Whether the other side sends no more data, or the connection has an error.
-    pub has_ended: Cell<bool>,
+    /// Whether an event had [`has_more_after_short_read`](crate::Event). It stays set.
+    pub has_more_after_short_read: Cell<bool>,
     pub read: Direction,
     pub write: Direction,
 }
@@ -353,8 +353,7 @@ impl Drop for Wait<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{block_on, sleep};
-    use std::time::Duration;
+    use crate::block_on;
 
     #[test]
     fn a_socket_waits_once_and_is_removed_when_it_closes() {
@@ -397,6 +396,24 @@ mod tests {
         .expect("no error")
         .expect("no error");
     }
+}
+
+/// Only epoll says that a read took all the data.
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+    use crate::{block_on, sleep, timeout};
+    use std::{
+        ffi::{c_int, c_void},
+        os::fd::{AsRawFd, RawFd},
+        time::Duration,
+    };
+
+    const MSG_OOB: c_int = 1;
+
+    unsafe extern "C" {
+        fn send(fd: RawFd, data: *const c_void, len: usize, flags: c_int) -> isize;
+    }
 
     #[test]
     fn a_read_that_takes_all_data_makes_the_next_one_wait() {
@@ -419,6 +436,31 @@ mod tests {
             assert_eq!(stream.read(&mut buffer).await?, 2);
             assert!(is_ready());
             assert_eq!(stream.read(&mut buffer).await?, 0);
+            io::Result::Ok(())
+        })
+        .expect("no error")
+        .expect("no error");
+    }
+
+    #[test]
+    fn an_urgent_byte_does_not_hide_the_data_after_it() {
+        block_on(async {
+            let listener = TcpListener::bind(([127, 0, 0, 1], 0).into())?;
+            let mut client = net::TcpStream::connect(listener.local_addr()?)?;
+            let (stream, _) = listener.accept().await?;
+            client.write_all(b"12")?;
+            // SAFETY: The kernel reads one byte, which lives until the end of the call.
+            let sent = unsafe { send(client.as_raw_fd(), b"!".as_ptr().cast(), 1, MSG_OOB) };
+            assert_eq!(sent, 1);
+            client.write_all(b"34")?;
+            // One event reports all of it.
+            sleep(Duration::from_millis(20)).await;
+
+            let mut buffer = [0; 8];
+            assert_eq!(stream.read(&mut buffer).await?, 2);
+            let rest = timeout(Duration::from_secs(2), stream.read(&mut buffer));
+            assert_eq!(rest.await.expect("the data is there")?, 2);
+            assert_eq!(&buffer[..2], b"34");
             io::Result::Ok(())
         })
         .expect("no error")
