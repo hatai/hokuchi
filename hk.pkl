@@ -1,0 +1,54 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+local vendored = List(".agents/**", ".claude/skills/**")
+
+local hygiene = new Mapping<String, Step> {
+    ["trailing-whitespace"] = (Builtins.trailing_whitespace) { exclude = vendored + List("**/*.md", "**/*.lock") }
+    ["newlines"] = (Builtins.newlines) { exclude = vendored + List("**/*.lock") }
+    ["merge-conflict"] = (Builtins.check_merge_conflict) { exclude = vendored }
+    ["private-key"] = (Builtins.detect_private_key) { exclude = vendored }
+}
+
+local lint = new Mapping<String, Step> {
+    ["actions-lock"] = Builtins.gh_actions_lock
+    ["workflows"] {
+        depends = List("actions-lock")
+        glob = List(".github/**/*.yml")
+        check = "mise run lint:workflows"
+    }
+    ["rust"] {
+        glob = List("**/*.rs", "Cargo.toml", "Cargo.lock")
+        depends = List("rustfmt")
+        check = "mise run lint:rust"
+    }
+    ["blood"] {
+        glob = List("blood/**/*.blood")
+        depends = List("trailing-whitespace", "newlines")
+        check = "mise run lint:blood"
+    }
+}
+
+steps {
+    ...hygiene
+    ["rustfmt"] {
+        glob = List("**/*.rs")
+        check = "mise run format:rust"
+        fix = "cargo fmt --all"
+    }
+    ...lint
+}
+
+hooks {
+    ["commit-msg"] {
+        steps {
+            ["conventional-commit"] = Builtins.check_conventional_commit
+        }
+    }
+    ["pre-push"] {
+        steps {
+            ["test-rust"] { check = "mise run test:rust" }
+            ["test-blood"] { check = "mise run test:blood" }
+        }
+    }
+}

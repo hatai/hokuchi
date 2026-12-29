@@ -1,0 +1,8 @@
+/// A zero-dependency web framework: the Blood edition of raden.
+Package {
+    name: "raden"
+    version: "0.1.0"
+    toolchain: "0.0.26"
+    caps: []
+    test_caps: []
+}

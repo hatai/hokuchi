@@ -1,0 +1,13 @@
+namespace raden
+
+test "every method round trips" {
+    for name in ["CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"] {
+        assert Method.parse(name)?.as_str() == name
+    }
+}
+
+test "unknown methods are refused" {
+    for name in ["", "get", "GET ", "BREW"] {
+        assert (try Method.parse(name)).is_err()
+    }
+}
