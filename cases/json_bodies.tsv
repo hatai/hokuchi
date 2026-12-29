@@ -1,0 +1,25 @@
+POST /user	{"id":7, "name":"Mio","admin":false,"tags":[],"home":{"zip":"1"}}	201	application/json	{"id":7,"name":"Mio","admin":false,"score":null,"tags":[],"home":{"zip":"1","cityName":null},"extra":null}
+POST /user	{"id":"7"}	400	text/plain; charset=UTF-8	id
+POST /user	""	400	text/plain; charset=UTF-8	-
+POST /user	[	400	text/plain; charset=UTF-8	-
+POST /value	 [1.50, "\x5cu00e9"] 	200	application/json	[1.50,"\xc3\xa9"]
+POST /value?pretty	[1.50,{"a":[]}]	200	application/json	[\n  1.50,\n  {\n    "a": []\n  }\n]
+POST /value?pretty=false	[1]	200	application/json	[\n  1\n]
+POST /value?q=pretty&Pretty	[1]	200	application/json	[1]
+POST /value?a&%70retty	"[1, 2]"	200	application/json	"[1, 2]"
+POST /text	[ 1 ]	200	application/json	[ 1 ]
+POST /text?pretty	\r\n\x09[ "\x5cu00e9\x5c/ ,", -0.0E+1 , { } , [ ],true ] 	200	application/json	[\n  "\x5cu00e9\x5c/ ,",\n  -0.0E+1,\n  {},\n  [],\n  true\n]
+POST /text?pretty	{"a" : 1, "a":2}	200	application/json	{\n  "a": 1,\n  "a": 2\n}
+POST /text?pretty	[1,]	200	application/json	[1,]
+POST /text?pretty	[1] 2	200	application/json	[1] 2
+POST /text?pretty	""	200	application/json	""
+POST /type?pretty&is=application/json;%20charset=utf-8	[1]	200	application/json; charset=utf-8	[\n  1\n]
+POST /type?pretty&is=Application/JSON%20;a	[1]	200	Application/JSON ;a	[\n  1\n]
+POST /type?pretty&is=application/problem%2Bjson	[1]	200	application/problem+json	[\n  1\n]
+POST /type?pretty&is=application/jsonl	[1]	200	application/jsonl	[1]
+POST /type?pretty&is=text/plain;%20a=application/json	[1]	200	text/plain; a=application/json	[1]
+POST /type?pretty&is=	[1]	200	""	[1]
+POST /none?pretty	[1]	200	""	[1]
+POST /type?pretty&is=a/b%2BJSON	[1]	200	a/b+JSON	[\n  1\n]
+POST /type?pretty&is=json	[1]	200	json	[1]
+POST /type?pretty&is=%2Bjson	[1]	200	+json	[\n  1\n]

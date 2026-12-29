@@ -50,6 +50,68 @@ An error has the name of the innermost wrong field and the offset in bytes: `` i
 
 For an enum in Rust, implement `ToJson` and `FromJson` by hand. Their documentation has an example.
 
+## Requests and responses
+
+`json` of a request reads the body into a type, and `json` of a context sends a value.
+
+```rust
+use raden::{App, Status, json_object, pretty_json};
+
+struct User {
+    name: String,
+}
+
+json_object!(User { name });
+
+let mut app = App::new();
+app.middleware("*", pretty_json);
+app.post("/users", async |mut c| match c.request().json::<User>() {
+    Ok(user) => {
+        c.status(Status::CREATED);
+        c.json(&user)
+    }
+    Err(error) => {
+        c.status(Status::BAD_REQUEST);
+        c.text(error.to_string())
+    }
+});
+```
+
+```blood
+namespace users
+
+@derive(std.Json)
+struct User {
+    name: str
+}
+
+fn create_user(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+    match (try c.request().json<User>()) {
+        .Ok(user) => {
+            c.status(raden.Status.CREATED)
+            c.json(user)
+        }
+        .Err(error) => {
+            c.status(raden.Status.BAD_REQUEST)
+            c.text("Wrong JSON at byte ${error.offset()}")
+        }
+    }
+}
+
+pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
+    let app = raden.App.new()
+    app.middleware("*", raden.pretty_json)?
+    app.post("/users", create_user)?
+    app
+}
+```
+
+- A wrong body is not a response by itself, so choose the status for it as above. In Rust, `?` also works, and the handler of `App::on_error` can find the `InvalidJson` with `downcast_ref`.
+- `json` reads the body whatever its `content-type` is.
+- To send a text that is JSON already, for example from another library, use `json_text`. `json` would turn it into a JSON string.
+
+`pretty_json` is middleware that indents JSON responses if the query has the name `pretty`, as in `/users?pretty`. It leaves a body as it is if the body is not valid JSON or would become much longer.
+
 ## Any value
 
 `Json` holds any JSON value in Rust. In Blood, that type is `std.json.Value`.

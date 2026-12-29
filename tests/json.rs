@@ -2,8 +2,11 @@
 
 mod common;
 
-use common::{RANDOM_CASES, Random, columns, random_inputs, unescape, write_cases};
-use raden::{FromJson, Json, ToJson, from_json, json_object, to_json};
+use common::{RANDOM_CASES, Random, block_on, columns, random_inputs, unescape, write_cases};
+use raden::{
+    App, FromJson, Json, Method, Request, Response, Status, ToJson, from_json, json_object,
+    pretty_json, to_json,
+};
 
 /// Describes a value as JSON without escapes, or tells where the error is.
 fn describe(text: &[u8]) -> Vec<u8> {
@@ -307,6 +310,17 @@ fn write_random_json_cases() {
     });
     write_cases("json_encodings.tsv", encodings);
 
+    let app = json_app();
+    let target = "/type?pretty&is=application/json";
+    let bodies = texts.iter().map(|text| {
+        let body = post(&app, target, text.clone()).body;
+        let [request, status, content_type] =
+            [&format!("POST {target}"), "200", "application/json"]
+                .map(|column| column.as_bytes().to_vec());
+        [request, text.clone(), status, content_type, body]
+    });
+    write_cases("json_bodies.tsv", bodies);
+
     let mut random = Random::from_env();
     let floats = (0..RANDOM_CASES).map(|_| {
         // Random bits are mostly very large or very small, so the others are decimals such as prices,
@@ -320,4 +334,102 @@ fn write_random_json_cases() {
         [bits, Json::from(value).to_string().into_bytes()]
     });
     write_cases("json_floats.tsv", floats);
+}
+
+fn json_app() -> App {
+    let mut app = App::new();
+    app.middleware("*", pretty_json)
+        .post("/user", async |mut c| match c.request().json::<User>() {
+            Ok(user) => {
+                c.status(Status::CREATED);
+                c.json(&user)
+            }
+            Err(error) => {
+                c.status(Status::BAD_REQUEST);
+                c.text(error.field().unwrap_or("-"))
+            }
+        })
+        .post("/value", async |c| c.json(&c.request().json::<Json>()?))
+        .post("/text", async |mut c| {
+            let body = String::from_utf8(c.take_body())?;
+            c.json_text(body)
+        })
+        .post("/type", async |mut c| {
+            let mut response = Response::new(Status::OK);
+            let content_type = c.request().query("is").unwrap_or_default().into_owned();
+            response.headers.set("content-type", content_type)?;
+            response.body = c.take_body();
+            Ok(response)
+        })
+        .post("/none", async |mut c| {
+            let mut response = Response::new(Status::OK);
+            response.body = c.take_body();
+            Ok(response)
+        });
+    app
+}
+
+fn post(app: &App, target: &str, body: Vec<u8>) -> Response {
+    let mut request = Request::new(Method::Post, target).expect("a valid target");
+    request.body = body;
+    block_on(app.request(request))
+}
+
+/// Each line has a request, its body, and the status, the content type and the body of the response.
+#[test]
+fn shared_json_body_cases() {
+    let app = json_app();
+    for line in include_str!("../cases/json_bodies.tsv").lines() {
+        let [request, body, status, content_type, expected] = columns(line);
+        let target = request.strip_prefix("POST ").expect("a POST request");
+        let response = post(&app, target, unescape(body));
+        assert_eq!(response.status.code().to_string(), status, "{line}");
+        let found = response.headers.get("content-type").unwrap_or_default();
+        assert_eq!(found, unescape(content_type), "{line}");
+        let found = String::from_utf8_lossy(&response.body);
+        assert_eq!(found.as_bytes(), unescape(expected), "{line}: {found}");
+    }
+}
+
+/// The text has `items` zeros and a string of `letters` in 128 arrays, and `blanks` after them.
+fn nested_json(items: usize, letters: usize, blanks: usize) -> Vec<u8> {
+    let [open, close] = ["[", "]"].map(|bracket| bracket.repeat(128));
+    let string = "a".repeat(letters);
+    let items = ",0".repeat(items);
+    format!("{open}\"{string}\"{items}{close}{}", " ".repeat(blanks)).into_bytes()
+}
+
+#[test]
+fn a_body_that_would_become_much_longer_is_not_indented() {
+    let app = json_app();
+    let text = nested_json(300, 26, 537);
+    let limit = text.len() * 32 + 65_536;
+    assert_eq!(post(&app, "/text?pretty", text).body.len(), limit);
+    let too_long = nested_json(300, 27, 536);
+    let response = post(&app, "/text?pretty", too_long.clone());
+    assert_eq!(response.body, too_long);
+}
+
+#[test]
+fn a_body_with_indentation_loses_the_headers_of_the_old_one() {
+    let mut app = App::new();
+    app.middleware("*", pretty_json).get("/", async |c| {
+        let mut response = c.json_text("[1]")?;
+        response.headers.set("content-length", "3")?;
+        for name in ["content-digest", "repr-digest", "etag"] {
+            response.headers.set(name, "old")?;
+        }
+        Ok(response)
+    });
+    for (target, length, digest) in [("/", "3", Some(&b"old"[..])), ("/?pretty", "7", None)] {
+        let request = Request::new(Method::Head, target).expect("a valid target");
+        let response = block_on(app.request(request));
+        assert_eq!(
+            response.headers.get("content-length"),
+            Some(length.as_bytes())
+        );
+        assert_eq!(response.headers.get("content-digest"), digest);
+        assert_eq!(response.headers.get("repr-digest"), digest);
+        assert_eq!(response.headers.get("etag"), Some(&b"old"[..]));
+    }
 }

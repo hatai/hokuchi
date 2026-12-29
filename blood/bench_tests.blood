@@ -234,6 +234,22 @@ pub fn bench_app_middleware(mut b: std.perf.Bencher) -> u64 {
 
 const BROWSER_REQUEST: str = "GET /search?q=blood HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: ja,en-US;q=0.9,en;q=0.8\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nCookie: session=0123456789abcdef0123456789abcdef\r\nReferer: https://example.com/\r\n\r\n"
 
+/// Sends the body of a typical API response with indentation.
+pub fn bench_pretty_json(mut b: std.perf.Bencher) -> u64 {
+    let app = App.new()
+    let added = try app.middleware("*", { move c, move next => pretty_json(move c, move next) })
+    let routed = try app.get("/article", { move c => c.json_text("$JSON_BODY") })
+    assert added.is_ok() && routed.is_ok()
+    let target = "/article?pretty"
+    let total: u64 = 0u64
+    while b.step() {
+        if (try Request.new(.Get, "${target[0..target.len().black_box()]}")) is .Ok(request) {
+            total = total.wrapping_add(app.request(move request).body.len())
+        }
+    }
+    total
+}
+
 /// Parses the request of a browser.
 pub fn bench_http1_parse(mut b: std.perf.Bencher) -> u64 {
     let parser = RequestParser.new(Limits.new())
