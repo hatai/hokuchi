@@ -110,6 +110,7 @@ impl Status {
     pub const METHOD_NOT_ALLOWED: Self = Self(405);
     pub const REQUEST_TIMEOUT: Self = Self(408);
     pub const CONFLICT: Self = Self(409);
+    pub const PRECONDITION_FAILED: Self = Self(412);
     pub const CONTENT_TOO_LARGE: Self = Self(413);
     pub const URI_TOO_LONG: Self = Self(414);
     pub const UNPROCESSABLE_CONTENT: Self = Self(422);
@@ -156,6 +157,7 @@ impl Status {
             Self::METHOD_NOT_ALLOWED => "Method Not Allowed",
             Self::REQUEST_TIMEOUT => "Request Timeout",
             Self::CONFLICT => "Conflict",
+            Self::PRECONDITION_FAILED => "Precondition Failed",
             Self::CONTENT_TOO_LARGE => "Content Too Large",
             Self::URI_TOO_LONG => "URI Too Long",
             Self::UNPROCESSABLE_CONTENT => "Unprocessable Content",
