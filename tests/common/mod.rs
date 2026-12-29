@@ -38,44 +38,60 @@ pub fn escape(bytes: &[u8]) -> String {
     escaped.collect()
 }
 
-/// Changes the inputs of a shared case file at random, and writes them with the answer of the Rust
-/// edition to the same file in the folder `FUZZ_CASES`. `scripts/fuzz-editions.sh` then gives them to
-/// the Blood edition. `parts` holds the bytes to insert.
-pub fn write_random_cases(
-    file: &str,
-    inputs: Vec<Vec<u8>>,
-    parts: &[&[u8]],
-    answer: impl Fn(&[u8]) -> Vec<u8>,
-) {
-    const COUNT: usize = 20_000;
-    let folder = std::env::var("FUZZ_CASES").expect("the folder to write to");
-    let seed = std::env::var("FUZZ_SEED").map_or(1, |seed| seed.parse().expect("a number"));
-    let mut state = 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed) | 1;
-    // xorshift64 (Marsaglia, 2003)
-    let mut random = |below: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % below as u64) as usize
-    };
+/// The random numbers for the cases that `scripts/fuzz-editions.sh` runs. `FUZZ_SEED` selects others.
+pub struct Random(u64);
 
-    let mut out = String::new();
-    for _ in 0..COUNT {
-        let mut input = inputs[random(inputs.len())].clone();
-        for _ in 0..=random(2) {
-            let start = random(input.len() + 1);
-            let end = start + random((input.len() - start).min(12) + 1);
-            let part = match random(4) {
+impl Random {
+    pub fn from_env() -> Self {
+        let seed = std::env::var("FUZZ_SEED").map_or(1, |seed| seed.parse().expect("a number"));
+        Self(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed) | 1)
+    }
+
+    /// xorshift64 (Marsaglia, 2003)
+    pub fn bits(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    pub fn below(&mut self, limit: usize) -> usize {
+        (self.bits() % limit as u64) as usize
+    }
+}
+
+/// The number of random cases for each file.
+pub const RANDOM_CASES: usize = 20_000;
+
+/// Changes inputs of a shared case file at random. `parts` holds the bytes to insert.
+pub fn random_inputs(inputs: &[Vec<u8>], parts: &[&[u8]]) -> Vec<Vec<u8>> {
+    let mut random = Random::from_env();
+    let mut random_input = |_| {
+        let mut input = inputs[random.below(inputs.len())].clone();
+        for _ in 0..=random.below(2) {
+            let start = random.below(input.len() + 1);
+            let end = start + random.below((input.len() - start).min(12) + 1);
+            let part = match random.below(4) {
                 0 => Vec::new(),
                 1 => input[start..end].repeat(2),
-                2 => inputs[random(inputs.len())].clone(),
-                _ => parts[random(parts.len())].to_vec(),
+                2 => inputs[random.below(inputs.len())].clone(),
+                _ => parts[random.below(parts.len())].to_vec(),
             };
             input.splice(start..end, part);
         }
-        out += &format!("{}\t{}\n", escape(&input), escape(&answer(&input)));
-    }
-    std::fs::write(format!("{folder}/{file}"), out).expect("the file is written");
+        input
+    };
+    (0..RANDOM_CASES).map(&mut random_input).collect()
+}
+
+/// Writes a shared case file with the answers of the Rust edition to the folder `FUZZ_CASES`.
+/// `scripts/fuzz-editions.sh` then gives them to the Blood edition.
+pub fn write_cases<const N: usize>(file: &str, cases: impl Iterator<Item = [Vec<u8>; N]>) {
+    let folder = std::env::var("FUZZ_CASES").expect("the folder to write to");
+    let lines = cases.map(|columns| columns.map(|column| escape(&column)).join("\t") + "\n");
+    let text: String = lines.collect();
+    assert!(!text.is_empty(), "{file} needs a case");
+    std::fs::write(format!("{folder}/{file}"), text).expect("the file is written");
 }
 
 /// Runs a future that wakes itself, on this thread.

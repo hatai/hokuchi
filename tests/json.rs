@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{columns, unescape, write_random_cases};
+use common::{RANDOM_CASES, Random, columns, random_inputs, unescape, write_cases};
 use raden::Json;
 
 /// Describes a value as JSON without escapes, or tells where the error is.
@@ -68,6 +68,54 @@ fn shared_json_number_cases() {
     }
 }
 
+/// Each line has a text, the same value without spaces, and the value with indentation.
+#[test]
+fn shared_json_encoding_cases() {
+    for line in include_str!("../cases/json_encodings.tsv").lines() {
+        let [text, compact, indented] = columns(line).map(unescape);
+        let value = Json::parse(text).expect("valid JSON");
+        let found = value.to_string();
+        assert_eq!(found.as_bytes(), compact, "{line}: {found}");
+        assert_eq!(Json::parse(&found), Ok(value.clone()), "{line}");
+        let found = format!("{value:#}");
+        assert_eq!(found.as_bytes(), indented, "{line}: {found}");
+        assert_eq!(Json::parse(&found), Ok(value), "{line}");
+    }
+}
+
+/// Each line has the bits of an `f64`, and its JSON.
+#[test]
+fn shared_json_float_cases() {
+    for line in include_str!("../cases/json_floats.tsv").lines() {
+        let [bits, expected] = columns(line);
+        let bits = u64::from_str_radix(bits, 16).expect("hex digits");
+        let value = Json::from(f64::from_bits(bits));
+        assert_eq!(value.to_string(), expected, "{line}");
+        let same = Json::parse(expected).expect("valid JSON");
+        assert_eq!(same, value, "{line}");
+        if let Some(same) = same.as_f64() {
+            assert_eq!(same.to_bits(), bits, "{line}");
+        }
+    }
+}
+
+#[test]
+fn rust_values_become_json() {
+    for (value, text) in [
+        (Json::from(true), "true"),
+        (Json::from("a"), r#""a""#),
+        (Json::from(String::from("a")), r#""a""#),
+        (Json::from(-1), "-1"),
+        (Json::from(i64::MIN), "-9223372036854775808"),
+        (Json::from(7u32), "7"),
+        (Json::from(u64::MAX), "18446744073709551615"),
+        (Json::from(7usize), "7"),
+    ] {
+        assert_eq!(value.to_string(), text);
+        assert_eq!(Json::parse(text), Ok(value));
+    }
+}
+
 #[test]
 fn values_have_accessors_for_their_type() {
     let value = Json::parse(r#"{"a": 1, "b": true, "c": "x", "a": 2}"#).expect("valid JSON");
@@ -124,6 +172,30 @@ fn write_random_json_cases() {
         b"{\"b\":[]}",
     ];
     let cases = include_str!("../cases/json_values.tsv").lines();
-    let inputs = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
-    write_random_cases("json_values.tsv", inputs, &PARTS, describe);
+    let inputs: Vec<_> = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
+    let texts = random_inputs(&inputs, &PARTS);
+    let values = texts.iter().map(|text| [text.clone(), describe(text)]);
+    write_cases("json_values.tsv", values);
+
+    let encodings = texts.iter().filter_map(|text| {
+        let value = Json::parse(text).ok()?;
+        let texts = [value.to_string(), format!("{value:#}")];
+        let [compact, indented] = texts.map(String::into_bytes);
+        Some([text.clone(), compact, indented])
+    });
+    write_cases("json_encodings.tsv", encodings);
+
+    let mut random = Random::from_env();
+    let floats = (0..RANDOM_CASES).map(|_| {
+        // Random bits are mostly very large or very small, so the others are decimals such as prices,
+        // and powers of two, whose neighbors have different distances.
+        let value = match random.below(3) {
+            0 => f64::from_bits(random.bits()),
+            1 => f64::from_bits(random.bits() & 0xfff << 52),
+            _ => random.below(1 << 30) as f64 / -10f64.powi(random.below(16) as i32),
+        };
+        let bits = format!("{:016x}", value.to_bits()).into_bytes();
+        [bits, Json::from(value).to_string().into_bytes()]
+    });
+    write_cases("json_floats.tsv", floats);
 }

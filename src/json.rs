@@ -1,3 +1,5 @@
+mod write;
+
 use crate::percent::hex;
 use std::{error::Error, fmt};
 
@@ -254,7 +256,7 @@ impl Parser<'_> {
     /// Reads the string at the current byte. Every error is at its first quote.
     fn string(&mut self) -> Result<String, InvalidJson> {
         let start = self.at + 1;
-        let end = self.special_at(start);
+        let end = special_at(self.text, start);
         // Most strings have no escape, so they are copied once and need one allocation.
         let string = if self.byte(end) == Some(b'"') {
             let text = str::from_utf8(&self.text[start..end]);
@@ -276,17 +278,10 @@ impl Parser<'_> {
             }
             let (character, end) = self.escape(at + 1)?;
             text.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
-            at = self.special_at(end);
+            at = special_at(self.text, end);
             text.extend_from_slice(&self.text[end..at]);
         }
         Some((String::from_utf8(text).ok()?, at))
-    }
-
-    /// Returns where the next quote, backslash or control character is, or the end of the text.
-    fn special_at(&self, from: usize) -> usize {
-        let is_special = |byte: &u8| matches!(byte, b'"' | b'\\' | ..b' ');
-        let rest = &self.text[from..];
-        from + rest.iter().position(is_special).unwrap_or(rest.len())
     }
 
     /// Reads the escape after the backslash before `at`, and returns where it ends.
@@ -361,6 +356,13 @@ impl Parser<'_> {
             expected,
         }
     }
+}
+
+/// Returns where the next quote, backslash or control character is, or the end of the text.
+fn special_at(text: &[u8], from: usize) -> usize {
+    let is_special = |byte: &u8| matches!(byte, b'"' | b'\\' | ..b' ');
+    let rest = &text[from..];
+    from + rest.iter().position(is_special).unwrap_or(rest.len())
 }
 
 /// The error for a text that is not JSON.
