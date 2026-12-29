@@ -18,7 +18,7 @@ mod router;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server;
 
-pub use app::App;
+pub use app::{App, AppOptions};
 pub use context::Context;
 pub use cookie::{Cookie, InvalidCookie, SameSite};
 pub use error::{Error, Result};
