@@ -107,6 +107,7 @@ fn errors_explain_the_pattern() {
         (InvalidPattern::Param, "letters"),
         (InvalidPattern::DuplicateParam, "same name"),
         (InvalidPattern::Character, "beside"),
+        (InvalidPattern::Prefix, "mounted"),
     ] {
         assert!(error.to_string().contains(message), "{error}");
     }

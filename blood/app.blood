@@ -7,15 +7,22 @@ namespace raden
 /// I/O. Use a `Router` for these, with an enum of your routes as the handler type. See `Router` for
 /// the patterns and for the route that wins when several match.
 pub struct App {
-    priv router: Router<fn(move Context) -> Result<Response, Error>>
+    priv router: Router<Handler>
     priv middlewares: Router<Middleware>
     priv fallback: fn(move Context) -> Result<Response, Error>
     priv error_handler: Option<fn(move Error, move Context) -> Result<Response, Error>>
 }
 
-@derive(Copy)
+struct Handler {
+    run: fn(move Context) -> Result<Response, Error>
+    /// The error handlers of the mounted apps around the route, from the inside to the outside.
+    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
+}
+
 struct Middleware {
     run: fn(move Context, move Next) -> Result<Response, Error>
+    /// The error handlers of the mounted apps around it, from the inside to the outside.
+    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
     /// The number of routes that were added before it. It does not run for them.
     routes_before: u64
 }
@@ -32,7 +39,7 @@ pub fn App.new() -> App {
 
 /// Adds a handler for one method, or for every method with `None`.
 pub fn App.on(mut app: App, method: Option<Method>, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.router.add(method, pattern, handler)?
+    app.router.add(method, pattern, Handler { run: handler, on_error: [] })?
 }
 
 /// Adds a handler for `GET`.
@@ -77,7 +84,7 @@ pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<R
 /// are added after it, and for requests without a route.
 pub fn App.middleware(mut app: App, pattern: str, middleware: fn(move Context, move Next) -> Result<Response, Error>) fails { InvalidPattern } {
     let routes_before = app.router.routes.len()
-    app.middlewares.add(.None, pattern, Middleware { run: middleware, routes_before: routes_before })?
+    app.middlewares.add(.None, pattern, Middleware { run: middleware, on_error: [], routes_before: routes_before })?
 }
 
 /// Sets the handler for errors of handlers and middleware. Its status is 500 unless it sets another.
@@ -86,6 +93,52 @@ pub fn App.middleware(mut app: App, pattern: str, middleware: fn(move Context, m
 /// of this handler gets the default response.
 pub fn App.on_error(mut app: App, handler: fn(move Error, move Context) -> Result<Response, Error>) {
     app.error_handler = .Some(handler)
+}
+
+/// Adds the routes and the middleware of another app under a path.
+///
+/// They behave as if they were added to this app with the prefix in front of their patterns, so the
+/// route `/` of an app that is mounted at `/api` answers `/api`. Parameters of the prefix also reach
+/// the handlers. An error goes to the error handler of the other app first, and to the one of this
+/// app if that handler returns an error too. The handler of the other app for requests without a
+/// route is not used.
+///
+/// Fails if the prefix is invalid or ends with a `*`, or if a pattern repeats the name of a parameter
+/// in it. An error changes nothing.
+pub fn App.route(mut app: App, prefix: str, move other: App) fails { InvalidPattern } {
+    let _ = join_pattern(prefix, "/")?
+    for route in other.router.routes { let _ = join_pattern(prefix, route.pattern)? }
+    for route in other.middlewares.routes { let _ = join_pattern(prefix, route.pattern)? }
+
+    let routes_before = app.router.routes.len()
+    for route in other.router.routes {
+        let handler = Handler { run: route.handler.run, on_error: add_outer(route.handler.on_error, other.error_handler) }
+        app.router.add(route.method, join_pattern(prefix, route.pattern)?, handler)?
+    }
+    for route in other.middlewares.routes {
+        let middleware = Middleware {
+            run: route.handler.run,
+            on_error: add_outer(route.handler.on_error, other.error_handler),
+            routes_before: routes_before + route.handler.routes_before,
+        }
+        app.middlewares.add(.None, join_pattern(prefix, route.pattern)?, middleware)?
+    }
+}
+
+/// Adds the error handler of an app to the handlers of a route that it contains.
+fn add_outer(handlers: [fn(move Error, move Context) -> Result<Response, Error>], outer: Option<fn(move Error, move Context) -> Result<Response, Error>>) -> Vec<fn(move Error, move Context) -> Result<Response, Error>> {
+    let all = handlers.to_vec()
+    if outer is .Some(handler) { all.push(handler) }
+    all
+}
+
+/// Puts the prefix of a mounted app in front of a pattern. Only `/` itself ends with a `/` there.
+fn join_pattern(prefix: str, pattern: str) -> str fails { InvalidPattern } {
+    let start = prefix.strip_suffix("/") ?? prefix
+    if start.ends_with("/*") { fail InvalidPattern.Prefix }
+    let joined = if pattern == "/" && !start.is_empty() { "$start" } else { "$start$pattern" }
+    let _ = parse_params(joined.split("/"))?
+    joined
 }
 
 /// Replaces the handler for requests without a route. Its status is 404 unless it sets another.
@@ -102,34 +155,32 @@ pub fn App.request(app: App, move request: Request) -> Response {
     let method = request.method
     let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
     let found = app.router.find_route(methods, request.path())
-    let handler = app.fallback
-    let handler_params: Vec<RouteParam> = []
-    let handler_status: Option<Status> = .Some(Status.NOT_FOUND)
+    let handler = HandlerStep { run: app.fallback, params: [], on_error: add_outer([], app.error_handler), status: .Some(Status.NOT_FOUND) }
     if found is .Some(index) {
-        handler = app.router.routes[index].handler
-        handler_params = app.router.routes[index].params.clone()
-        handler_status = .None
+        let route = app.router.routes[index]
+        handler = HandlerStep {
+            run: route.handler.run,
+            params: route.params.clone(),
+            on_error: add_outer(route.handler.on_error, app.error_handler),
+            status: .None,
+        }
     }
     let middleware: Vec<MiddlewareStep> = []
     let indexes = app.middlewares.find_routes(methods, request.path())
     for i in 0..indexes.len() {
         let route = app.middlewares.routes[indexes[indexes.len() - 1 - i]]
         if route.handler.routes_before <= (found ?? app.router.routes.len()) {
-            middleware.push(MiddlewareStep { run: route.handler.run, params: route.params.clone() })
+            let on_error = add_outer(route.handler.on_error, app.error_handler)
+            middleware.push(MiddlewareStep { run: route.handler.run, params: route.params.clone(), on_error: on_error })
         }
     }
-    let on_error: Option<OnError> = .None
-    if app.error_handler is .Some(handler) {
-        on_error = .Some(OnError { handler: handler, request: request.head(), params: [] })
+    let handles_errors = !handler.on_error.is_empty()
+    for step in middleware {
+        if !step.on_error.is_empty() { handles_errors = true }
     }
+    let head: Option<Request> = if handles_errors { .Some(request.head()) } else { .None }
 
-    let next = Next {
-        middleware: middleware,
-        handler: handler,
-        handler_params: handler_params,
-        handler_status: handler_status,
-        on_error: on_error,
-    }
+    let next = Next { middleware: middleware, handler: handler, request: head }
     let context = Context { request: request, params: [], response_status: Status.OK }
     let response = next.run(move context)
     if method == .Head { response.remove_body() }

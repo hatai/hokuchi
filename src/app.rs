@@ -1,6 +1,7 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
-    middleware::{BoxFuture, ErrorFn, HandlerFn, MiddlewareFn, OnError, Step},
+    middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
+    router::parse_params,
 };
 use std::{fmt, sync::Arc};
 
@@ -38,14 +39,22 @@ use std::{fmt, sync::Arc};
 /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
 /// ```
 pub struct App {
-    router: Router<HandlerFn>,
+    router: Router<Handler>,
     middleware: Router<Middleware>,
     not_found: HandlerFn,
     on_error: Option<ErrorFn>,
 }
 
+struct Handler {
+    run: HandlerFn,
+    /// The error handlers of the mounted apps around the route, from the inside to the outside.
+    on_error: Option<Arc<[ErrorFn]>>,
+}
+
 struct Middleware {
     run: MiddlewareFn,
+    /// The error handlers of the mounted apps around it, from the inside to the outside.
+    on_error: Option<Arc<[ErrorFn]>>,
     /// The number of routes that were added before it. It does not run for them.
     routes_before: usize,
 }
@@ -76,7 +85,11 @@ impl App {
         F: Fn(Context) -> R + Send + Sync + 'static,
         R: Future<Output = Result> + Send + 'static,
     {
-        check(pattern, self.router.add(method, pattern, boxed(handler)));
+        let handler = Handler {
+            run: boxed(handler),
+            on_error: None,
+        };
+        check(pattern, self.router.add(method, pattern, handler));
         self
     }
 
@@ -133,6 +146,7 @@ impl App {
     {
         let middleware = Middleware {
             run: Arc::new(move |context, next| Box::pin(middleware(context, next))),
+            on_error: None,
             routes_before: self.router.len(),
         };
         check(pattern, self.middleware.add(None, pattern, middleware));
@@ -178,6 +192,56 @@ impl App {
         self
     }
 
+    /// Adds the routes and the middleware of another app under a path.
+    ///
+    /// They behave as if they were added to this app with the prefix in front of their patterns, so
+    /// the route `/` of an app that is mounted at `/api` answers `/api`. Parameters of the prefix
+    /// also reach the handlers. An error goes to the error handler of the other app first, and to the
+    /// one of this app if that handler returns an error too. The handler of the other app for
+    /// requests without a route is not used.
+    ///
+    /// ```
+    /// use raden::App;
+    ///
+    /// let mut users = App::new();
+    /// users.get("/", async |c| c.text("All users"));
+    /// users.get("/:id", async |c| c.text("One user"));
+    ///
+    /// let mut app = App::new();
+    /// app.route("/users", users);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the prefix is invalid or ends with a `*`, or if a pattern repeats the name of a
+    /// parameter in it.
+    pub fn route(&mut self, prefix: &str, app: App) -> &mut Self {
+        // Checks everything first, so that a panic leaves no route without its middleware.
+        let join = |pattern: &str| join(prefix, pattern);
+        check(prefix, join("/").map(drop));
+        let mut routes = app.router.into_routes();
+        for route in &mut routes {
+            route.pattern = check(&route.pattern, join(&route.pattern));
+            add_outer(&mut route.handler.on_error, &app.on_error);
+        }
+        let mut middleware = app.middleware.into_routes();
+        for route in &mut middleware {
+            route.pattern = check(&route.pattern, join(&route.pattern));
+            add_outer(&mut route.handler.on_error, &app.on_error);
+            route.handler.routes_before += self.router.len();
+        }
+
+        for route in routes {
+            let added = self.router.add(route.method, &route.pattern, route.handler);
+            check(&route.pattern, added);
+        }
+        for route in middleware {
+            let added = self.middleware.add(None, &route.pattern, route.handler);
+            check(&route.pattern, added);
+        }
+        self
+    }
+
     /// Handles a request in memory, without a server.
     ///
     /// A `HEAD` request also matches the routes for `GET`. Its response has the header
@@ -202,22 +266,22 @@ impl App {
         let found = self.router.find_route(methods, request.path());
         let (handler, status) = match found.map(|index| self.router.route(index)) {
             Some(route) => {
-                let run = Arc::clone(&route.handler);
-                let params = Arc::clone(&route.params);
-                (Step { run, params }, None)
+                let handler = Step {
+                    run: Arc::clone(&route.handler.run),
+                    params: Arc::clone(&route.params),
+                    on_error: self.error_handlers(&route.handler.on_error),
+                };
+                (handler, None)
             }
             None => {
-                let run = Arc::clone(&self.not_found);
-                let params = Arc::default();
-                (Step { run, params }, Some(Status::NOT_FOUND))
+                let handler = Step {
+                    run: Arc::clone(&self.not_found),
+                    params: Arc::default(),
+                    on_error: self.error_handlers(&None),
+                };
+                (handler, Some(Status::NOT_FOUND))
             }
         };
-        let on_error = self.on_error.as_ref().map(|handler| {
-            Arc::new(OnError {
-                handler: Arc::clone(handler),
-                request: request.head(),
-            })
-        });
 
         let mut middleware = Vec::new();
         let indexes = self.middleware.find_routes(methods, request.path());
@@ -227,16 +291,28 @@ impl App {
                 middleware.push(Step {
                     run: Arc::clone(&route.handler.run),
                     params: Arc::clone(&route.params),
+                    on_error: self.error_handlers(&route.handler.on_error),
                 });
             }
         }
+        let mut steps = middleware.iter().map(|step| &step.on_error);
+        let handles_errors = steps.any(|on_error| on_error.iter().next().is_some())
+            || handler.on_error.iter().next().is_some();
+        let head = handles_errors.then(|| Arc::new(request.head()));
         let next = Next {
             middleware,
             handler,
             status,
-            on_error,
+            request: head,
         };
         (next, Context::new(request, None, Status::OK))
+    }
+
+    fn error_handlers(&self, mounted: &Option<Arc<[ErrorFn]>>) -> ErrorHandlers {
+        ErrorHandlers {
+            mounted: mounted.clone(),
+            app: self.on_error.clone(),
+        }
     }
 }
 
@@ -294,9 +370,32 @@ fn remove_body(response: &mut Response) {
     response.body = Vec::new();
 }
 
-fn check(pattern: &str, result: std::result::Result<(), InvalidPattern>) {
-    if let Err(error) = result {
-        panic!("invalid route pattern {pattern:?}: {error}");
+fn check<T>(pattern: &str, result: std::result::Result<T, InvalidPattern>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("invalid route pattern {pattern:?}: {error}"),
+    }
+}
+
+/// Puts the prefix of a mounted app in front of a pattern. Only `/` itself ends with a `/` there.
+fn join(prefix: &str, pattern: &str) -> std::result::Result<String, InvalidPattern> {
+    let start = prefix.strip_suffix('/').unwrap_or(prefix);
+    if start.ends_with("/*") {
+        return Err(InvalidPattern::Prefix);
+    }
+    let joined = match pattern {
+        "/" if !start.is_empty() => start.to_owned(),
+        pattern => format!("{start}{pattern}"),
+    };
+    parse_params(&joined)?;
+    Ok(joined)
+}
+
+/// Adds the error handler of an app to the handlers of a route that it contains.
+fn add_outer(handlers: &mut Option<Arc<[ErrorFn]>>, outer: &Option<ErrorFn>) {
+    if let Some(outer) = outer {
+        let inner = handlers.iter().flat_map(|handlers| handlers.iter());
+        *handlers = Some(inner.chain([outer]).cloned().collect());
     }
 }
 
