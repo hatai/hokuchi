@@ -39,6 +39,9 @@ const STOP_TIME: Duration = Duration::from_secs(30);
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
 /// descriptor is free, and then the next attempt would fail at once too.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+/// How many clients that wait to be accepted still get their answers when the server stops. Without a
+/// limit, new clients could keep the server busy forever.
+const BACKLOG: usize = 4_096;
 
 /// Serves an app over HTTP/1.1 at an address. It returns only when it cannot start.
 ///
@@ -92,7 +95,8 @@ impl ServerHandle {
     /// [`Server::run`]. It does not wait for that.
     ///
     /// The server takes no new connections, and closes the ones without a request at once. After 30
-    /// seconds, it closes the others too.
+    /// seconds, it closes the others too. A handler that computes without an `await` ends first,
+    /// however long it takes.
     pub fn stop(&self) {
         self.stop.send(());
     }
@@ -181,21 +185,27 @@ async fn accept_all(
 ) -> io::Result<()> {
     let listener = TcpListener::from_std(listener)?;
     let mut next = inboxes.iter().cycle();
-    let mut accept = pin!(async {
-        loop {
-            match listener.accept_std().await {
-                Ok((stream, _)) => next.next().expect("a thread").send(stream),
-                Err(_) => sleep(ACCEPT_PAUSE).await,
+    let mut give = |stream| next.next().expect("a thread").send(stream);
+    {
+        let mut accept = pin!(async {
+            loop {
+                match listener.accept_std().await {
+                    Ok((stream, _)) => give(stream),
+                    Err(_) => sleep(ACCEPT_PAUSE).await,
+                }
             }
-        }
-    });
-    let mut stop = pin!(stop.receive());
-    poll_fn(|context| {
-        // It comes first, so that the clients that are already there still get their answers.
-        let _: Poll<()> = accept.as_mut().poll(context);
-        stop.as_mut().poll(context)
-    })
-    .await;
+        });
+        let mut stop = pin!(stop.receive());
+        poll_fn(|context| {
+            let _: Poll<()> = accept.as_mut().poll(context);
+            stop.as_mut().poll(context)
+        })
+        .await;
+    }
+    // The clients that are already there still get their answers.
+    (0..BACKLOG)
+        .map_while(|_| listener.try_accept_std().ok())
+        .for_each(|(stream, _)| give(stream));
     Ok(())
 }
 
@@ -284,28 +294,21 @@ struct Connections {
 struct Connection {
     /// Its end cancels the work for the connection, and closes it.
     task: Task<()>,
-    /// Whether it waits for a request that has not begun.
-    is_idle: Rc<Cell<bool>>,
+    /// Wakes it when the server stops, if it waits for a request that has not begun.
+    waker: Rc<Cell<Option<Waker>>>,
 }
 
 impl Connections {
     fn add(self: &Rc<Self>, app: Arc<App>, stream: net::TcpStream, limits: TimeLimits) {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
-        let is_idle = Rc::new(Cell::new(false));
+        let waker = Rc::<Cell<_>>::default();
         let connections = Rc::clone(self);
-        let is_idle_too = Rc::clone(&is_idle);
+        let waker_too = Rc::clone(&waker);
         let task = spawn(async move {
             let serve = async {
                 let stream = TcpStream::from_std(stream)?;
-                serve_connection(
-                    &app,
-                    &stream,
-                    limits,
-                    &connections.is_stopping,
-                    &is_idle_too,
-                )
-                .await
+                serve_connection(&app, &stream, limits, &connections.is_stopping, &waker_too).await
             };
             // An error means that the client is gone, so nobody needs to know it.
             let _ = serve.await;
@@ -313,7 +316,7 @@ impl Connections {
         });
         self.open
             .borrow_mut()
-            .insert(id, Connection { task, is_idle });
+            .insert(id, Connection { task, waker });
     }
 
     /// Forgets a connection at the end of its task.
@@ -327,15 +330,14 @@ impl Connections {
         }
     }
 
-    /// Closes the connections without a request, and waits for the others for a while.
+    /// Lets the connections without a request close, and waits for the others for a while.
     async fn stop(&self, time: Duration) {
         self.is_stopping.set(true);
-        let idle: Vec<_> = {
-            let mut open = self.open.borrow_mut();
-            open.extract_if(|_, connection| connection.is_idle.get())
-                .collect()
-        };
-        drop(idle);
+        for connection in self.open.borrow().values() {
+            if let Some(waker) = connection.waker.take() {
+                waker.wake();
+            }
+        }
         let end = poll_fn(|context| {
             if self.open.borrow().is_empty() {
                 return Poll::Ready(());
@@ -395,12 +397,29 @@ impl Deadlines {
     }
 }
 
+/// Returns `None` when the server stops before the future is ready.
+async fn before_stop<T>(
+    is_stopping: &Cell<bool>,
+    waker: &Cell<Option<Waker>>,
+    future: impl Future<Output = T>,
+) -> Option<T> {
+    let mut future = pin!(future);
+    poll_fn(|context| {
+        if is_stopping.get() {
+            return Poll::Ready(None);
+        }
+        waker.set(Some(context.waker().clone()));
+        future.as_mut().poll(context).map(Some)
+    })
+    .await
+}
+
 async fn serve_connection(
     app: &App,
     stream: &TcpStream,
     limits: TimeLimits,
     is_stopping: &Cell<bool>,
-    is_idle: &Cell<bool>,
+    waker: &Cell<Option<Waker>>,
 ) -> io::Result<()> {
     let mut parser = RequestParser::new(Limits::default());
     let mut buffer = [0; READ_SIZE];
@@ -434,15 +453,18 @@ async fn serve_connection(
         send(stream, &out, limits.write).await?;
         let now = Instant::now();
         let deadline = deadlines.next(&parser, &limits, count, now);
-        let time = if is_stopping.get() && parser.is_idle() {
-            // A request that has already arrived still gets its answer.
-            Duration::ZERO
+        let read = timeout(
+            deadline.saturating_duration_since(now),
+            stream.read(&mut buffer),
+        );
+        let result = if parser.is_idle() {
+            // A request that has already arrived still gets its answer. Without one, the error closes
+            // the connection.
+            let result = before_stop(is_stopping, waker, read).await;
+            result.unwrap_or_else(|| Ok(stream.try_read(&mut buffer)))
         } else {
-            deadline.saturating_duration_since(now)
+            read.await
         };
-        is_idle.set(parser.is_idle());
-        let result = timeout(time, stream.read(&mut buffer)).await;
-        is_idle.set(false);
         match result {
             Ok(result) => {
                 count = result?;
@@ -814,15 +836,46 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_came_before_the_stop_gets_its_answer() -> io::Result<()> {
+    fn clients_that_came_before_the_stop_get_their_answers() -> io::Result<()> {
+        // The executor accepts 128 connections at a time. Only Linux lets one more wait.
+        let count = if cfg!(target_os = "linux") { 129 } else { 100 };
         let mut app = App::new();
         app.get("/", async |c| c.text("Hello"));
         let server = Server::bind(app, "127.0.0.1:0")?;
-        let mut client = connect(server.local_addr()?)?;
-        client.write_all(REQUEST)?;
+        let mut clients = Vec::new();
+        for _ in 0..count {
+            let mut client = connect(server.local_addr()?)?;
+            client.write_all(REQUEST)?;
+            client.shutdown(Shutdown::Write)?;
+            clients.push(client);
+        }
         server.handle().stop();
         server.run()?;
-        assert!(io::read_to_string(client)?.ends_with("\r\n\r\nHello"));
+        for client in clients {
+            assert!(io::read_to_string(client)?.ends_with("\r\n\r\nHello"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_idle_client_that_sends_just_before_the_stop_gets_its_answer() -> io::Result<()> {
+        let mut app = App::new();
+        app.get("/", async |c| c.text("Hello"));
+        let listener = net::TcpListener::bind("127.0.0.1:0")?;
+        let connections = Rc::new(Connections::default());
+        let mut client = connect(listener.local_addr()?)?;
+        block_on(async {
+            connections.add(Arc::new(app), listener.accept()?.0, NO_LIMITS);
+            sleep(Duration::from_millis(50)).await;
+            // The thread does not look for events between these lines.
+            client.write_all(REQUEST)?;
+            client.shutdown(Shutdown::Write)?;
+            connections.stop(LONG).await;
+            io::Result::Ok(())
+        })??;
+        let answer = io::read_to_string(client)?;
+        assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");
+        assert!(answer.ends_with("\r\n\r\nHello"), "{answer}");
         Ok(())
     }
 }

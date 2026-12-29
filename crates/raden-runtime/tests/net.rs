@@ -51,6 +51,31 @@ async fn stay_busy() {
 }
 
 #[test]
+fn an_attempt_does_not_wait() -> io::Result<()> {
+    block_on(async {
+        let listener = listen()?;
+        let error = listener.try_accept_std().expect_err("no client");
+        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+        let mut client = net::TcpStream::connect(listener.local_addr()?)?;
+        let (stream, address) = listener.try_accept_std()?;
+        assert_eq!(address, client.local_addr()?);
+        assert!(stream.nodelay()?);
+
+        let stream = TcpStream::from_std(stream)?;
+        let mut buffer = [0; 8];
+        let read = timeout(Duration::ZERO, stream.read(&mut buffer)).await;
+        assert!(read.is_err());
+        let error = stream.try_read(&mut buffer).expect_err("no data");
+        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+        // The thread does not look for events, so only an attempt finds the data.
+        client.write_all(b"hello")?;
+        assert_eq!(stream.try_read(&mut buffer)?, 5);
+        assert_eq!(&buffer[..5], b"hello");
+        Ok(())
+    })?
+}
+
+#[test]
 fn one_thread_serves_many_connections_at_once() -> io::Result<()> {
     const COUNT: usize = 100;
     block_on(async {
