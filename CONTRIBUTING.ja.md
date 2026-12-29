@@ -54,6 +54,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:tasks` | ファイルに書かれた mise のタスクがすべて存在することと、`mise bootstrap --dry-run` が動くこと |
 | `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
 | `mise run lint:doc-examples` | ドキュメントのコード例がコンパイルでき、英語版と日本語版で同じであること |
+| `mise run lint:links` | Markdown ファイル間のリンク先のファイルと見出しが存在すること。サイトのリンクは `docs:build` が検査します |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
