@@ -6,15 +6,19 @@ priv const READ_SIZE: u64 = 8_192
 priv const WRITE_SIZE: u64 = 65_536
 /// How many connections the server accepts before the others get their turn.
 priv const ACCEPT_BUDGET: u64 = 128
-/// How many nanoseconds a connection stays open without a request.
+/// How many nanoseconds the server waits for the first byte of the next request.
 priv const IDLE_TIME: u64 = 60_000_000_000
 /// How many nanoseconds a client has for the headers of a request, from their first byte to their
 /// last one.
 priv const HEADER_TIME: u64 = 30_000_000_000
 /// How many nanoseconds the server waits for the next part of a body.
 priv const BODY_TIME: u64 = 30_000_000_000
-/// How many nanoseconds the server waits until the client takes the next part of an answer.
-priv const WRITE_TIME: u64 = 30_000_000_000
+/// How much of the time for a body each of its bytes gives back. So a client that sends less than
+/// 1000 bytes per second for a long time is too slow, although it never stops.
+priv const BODY_BYTE_TIME: u64 = 1_000_000
+/// How many nanoseconds the server waits until the client takes the next part of an answer. A part
+/// can be large, because the system asks for more only when a third of its buffer is free.
+priv const WRITE_TIME: u64 = 60_000_000_000
 /// How many nanoseconds a closing connection waits for the client to close too.
 priv const CLOSE_TIME: u64 = 2_000_000_000
 /// How many nanoseconds the server waits after it failed to accept a connection. The usual reason is
@@ -238,10 +242,15 @@ fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, now: u64, app: A
     let deadline = event_loop.slots[index].deadline
     if deadline > now {
         event_loop.set_timer(index, deadline)
-    } else {
-        let is_alive = event_loop.slots[index].refuse_slow_request(app)
-        event_loop.go_on(index, is_alive)
+        return
     }
+    // One wait of the poller reports only a part of the events when there are many, so data of the
+    // client can still be there.
+    let is_alive = event_loop.slots[index].advance(app, mut event_loop.buffer)
+    if is_alive && event_loop.slots[index].next_deadline(now) <= now {
+        is_alive = event_loop.slots[index].refuse_slow_request(app)
+    }
+    event_loop.go_on(index, is_alive)
 }
 
 fn EventLoop.close_connection(mut event_loop: EventLoop, index: u64) needs { std.sys.Net, std.sys.Poll } {
@@ -268,11 +277,26 @@ struct Connection {
     waits_to_write: bool
     /// When the connection ends without another event.
     deadline: u64
-    /// When the headers that have begun must be complete, or when a closing connection ends. More data
-    /// does not move it.
-    fixed_deadline: Option<u64>
+    deadlines: Deadlines
+    /// How many bytes came since the last deadline.
+    received: u64
     /// When the next timer of the slot ends. The next connection of the slot takes it over.
     timer: Option<u64>
+}
+
+/// The times when the server stops to wait. The ones for reading start when the request before them has
+/// its answer.
+struct Deadlines {
+    idle: Option<u64>
+    header: Option<u64>
+    body: Option<u64>
+    /// It starts again with each part that the client takes.
+    write: Option<u64>
+    close: Option<u64>
+}
+
+fn no_deadlines() -> Deadlines {
+    Deadlines { idle: .None, header: .None, body: .None, write: .None, close: .None }
 }
 
 @derive(Copy, Eq)
@@ -296,7 +320,8 @@ fn new_connection(generation: u64) -> Connection {
         phase: .Closed,
         waits_to_write: false,
         deadline: std.u64.MAX,
-        fixed_deadline: .None,
+        deadlines: no_deadlines(),
+        received: 0,
         timer: .None,
     }
 }
@@ -307,7 +332,7 @@ fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.byte
         buffer.clear()
         match connection.receive(mut buffer) {
             .Ok(0) => return false
-            .Ok(_) => {}
+            .Ok(count) => connection.received = count
             .Err(error) => return error.kind == .WouldBlock
         }
         // Nobody reads this data, so it must not collect in the parser.
@@ -328,7 +353,6 @@ fn Connection.respond(mut connection: Connection, app: App) -> bool needs { std.
         }
         if connection.phase == .Ending {
             connection.phase = .Closing
-            connection.fixed_deadline = .None
             return connection.shut_down()
         }
     }
@@ -337,15 +361,26 @@ fn Connection.respond(mut connection: Connection, app: App) -> bool needs { std.
 
 /// Returns when the connection ends if nothing happens until then.
 fn Connection.next_deadline(mut connection: Connection, now: u64) -> u64 {
-    let is_closing = connection.phase == .Closing
-    if !is_closing {
-        if connection.waits_to_write { return now + WRITE_TIME }
-        if connection.parser.is_idle() { return now + IDLE_TIME }
-        if !connection.parser.is_before_body() { return now + BODY_TIME }
+    let received = std.mem.replace(mut connection.received, 0)
+    if connection.phase == .Closing { return start_deadline(mut connection.deadlines.close, now + CLOSE_TIME) }
+    if connection.waits_to_write { return start_deadline(mut connection.deadlines.write, now + WRITE_TIME) }
+    if connection.parser.is_idle() {
+        // Empty lines can come before a request. They do not give more time.
+        connection.deadlines.header = .None
+        return start_deadline(mut connection.deadlines.idle, now + IDLE_TIME)
     }
-    let deadline = connection.fixed_deadline ?? now + (if is_closing { CLOSE_TIME } else { HEADER_TIME })
-    connection.fixed_deadline = .Some(deadline)
+    if connection.parser.is_before_body() { return start_deadline(mut connection.deadlines.header, now + HEADER_TIME) }
+    let latest = now + BODY_TIME
+    let deadline = std.num.min(latest, (connection.deadlines.body ?? latest) + received * BODY_BYTE_TIME)
+    connection.deadlines.body = .Some(deadline)
     deadline
+}
+
+/// Returns the deadline, and sets it first if it has not started.
+fn start_deadline(mut deadline: Option<u64>, time: u64) -> u64 {
+    let started = deadline ?? time
+    deadline = .Some(started)
+    started
 }
 
 /// Tells a client whose request takes too long that the server gives up. It returns `false` when there
@@ -370,7 +405,7 @@ fn Connection.answer(mut connection: Connection, app: App) -> bool {
         match move (try connection.parser.parse()) {
             .Ok(.Some(message)) => {
                 let Message { request, keep_alive } = move message
-                connection.fixed_deadline = .None
+                connection.deadlines = no_deadlines()
                 let method = request.method
                 let response = app.request(move request)
                 if !response.encode(method, keep_alive, mut connection.out) {
@@ -403,6 +438,7 @@ fn Connection.send(mut connection: Connection) needs { std.sys.Net } fails { std
     defer { let _ = std.os.into_raw(move fd) }
     while connection.sent < connection.out.len() {
         connection.sent += std.sys.Net.send_vectored2(fd, connection.out[connection.sent..], [])?
+        connection.deadlines.write = .None
     }
     connection.sent = 0
     connection.out.clear()

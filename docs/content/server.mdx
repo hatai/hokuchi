@@ -50,14 +50,14 @@ In `package.blood`, the `Dep` of raden needs `caps: [.Clock, .Net]`.
 
 ## Time limits
 
-The server closes a connection whose client is too slow, so that it does not hold the connection forever. The other clients do not wait for a slow one.
+The server closes a connection whose client is too slow, so that it cannot hold the connection for as long as it wants. The other clients do not wait for a slow one.
 
 | The server waits for | At most | Then |
 | --- | --- | --- |
-| The next request | 60 seconds | It closes the connection |
+| The first byte of the next request | 60 seconds | It closes the connection |
 | All headers of a request, from their first byte | 30 seconds | It answers with the status 408 and closes the connection |
-| The next part of a body | 30 seconds | It answers with the status 408 and closes the connection |
-| The client to take the next part of an answer | 30 seconds | It closes the connection |
+| The next part of a body | 30 seconds, and less for a client that sends under 1000 bytes per second | It answers with the status 408 and closes the connection |
+| The client to take the next part of an answer | 60 seconds | It closes the connection |
 | The client to close too, after the last answer | 2 seconds | It closes the connection |
 
 You cannot change these times yet. A handler has no time limit.

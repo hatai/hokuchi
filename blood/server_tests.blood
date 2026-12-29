@@ -299,7 +299,8 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
             7 => check_header_time(app, mut event_loop, listener, port, probe)?
             8 => check_body_time(app, mut event_loop, listener, port, probe)?
             9 => check_write_time(app, mut event_loop, listener, port, probe)?
-            10 => check_timers(app, mut event_loop, listener, port, probe)?
+            10 => check_empty_lines(app, mut event_loop, listener, port, probe)?
+            11 => check_timers(app, mut event_loop, listener, port, probe)?
             _ => check_broken_connections(app, mut event_loop, listener, port, probe)?
         }
     }
@@ -547,6 +548,23 @@ fn check_refusal(event_loop: EventLoop, client: std.os.Fd) needs { std.sys.Net, 
     assert last.ends_with("\r\n\r\n408 Request Timeout")
 }
 
+fn check_empty_lines(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, listener, port)?
+    defer std.sys.Net.close_quiet(move client)
+    // They give no more time, also when they come in two parts.
+    for part in ["\r\n", "\r", "\n"] {
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        std.sys.Net.send(client, part)?
+        event_loop.turn(app, listener)?
+        assert seconds_left(event_loop, 0) == (if part == "\r\n" { 50 } else { 30 })
+    }
+    assert event_loop.slots[0].deadline == 70_000_000_000
+    std.sys.Clock.Test.advance(std.time.seconds(25))
+    std.sys.Net.send(client, "G")?
+    event_loop.turn(app, listener)?
+    assert seconds_left(event_loop, 0) == 30
+}
+
 fn check_header_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move client)
@@ -572,13 +590,30 @@ fn check_header_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, p
 fn check_body_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move client)
-    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\n")?
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 50000\r\n\r\n")?
     event_loop.turn(app, listener)?
     std.sys.Clock.Test.advance(std.time.seconds(20))
+    // Each byte gives a millisecond, up to the whole time.
     std.sys.Net.send(client, "x")?
     event_loop.turn(app, listener)?
+    assert event_loop.slots[0].deadline == 40_001_000_000
+    std.sys.Net.send(client, "x".repeat(5_000))?
+    event_loop.turn(app, listener)?
+    assert event_loop.slots[0].deadline == 45_001_000_000
+    // An event without data gives no time.
+    event_loop.advance(0, app)
+    assert event_loop.slots[0].deadline == 45_001_000_000
+    for _ in 0..2 {
+        std.sys.Net.send(client, "x".repeat(8_000))?
+        event_loop.turn(app, listener)?
+    }
     assert seconds_left(event_loop, 0) == 30
+    // The time is over, but the poller has not told yet that there is data.
     std.sys.Clock.Test.advance(std.time.seconds(30))
+    std.sys.Net.send(client, "x".repeat(1_000))?
+    event_loop.end_timer(Timer { time: event_loop.slots[0].timer ?? 0, index: 0 }, std.sys.Clock.now(), app)
+    assert event_loop.slots[0].phase == .Open && seconds_left(event_loop, 0) == 1
+    std.sys.Clock.Test.advance(std.time.seconds(1))
     event_loop.turn(app, listener)?
     check_refusal(event_loop, client)?
     // It says so only once.
@@ -588,7 +623,7 @@ fn check_body_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, por
     assert event_loop.slots[0].phase == .Closed && probe.sends.load(.Acquire) == sends
 }
 
-fn check_write_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+fn check_write_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.send(client, LARGE.repeat(5))?
@@ -597,15 +632,21 @@ fn check_write_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, po
     let answer = std.bytes.Bytes.with_capacity(0)
     let _ = std.sys.Net.recv_upto(client, mut answer, 1_000_000)?
     event_loop.advance(0, app)
-    assert event_loop.slots[0].waits_to_write && seconds_left(event_loop, 0) == 30
+    assert event_loop.slots[0].waits_to_write && seconds_left(event_loop, 0) == 60
+    std.sys.Clock.Test.advance(std.time.seconds(1))
+    // An event without room for more data gives no time.
+    probe.send_blocks.store(true, .Release)
+    event_loop.advance(0, app)
+    assert seconds_left(event_loop, 0) == 59
+    probe.send_blocks.store(false, .Release)
 
     // This client takes nothing.
     let other = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move other)
     std.sys.Net.send(other, LARGE.repeat(5))?
     event_loop.advance(1, app)
-    assert event_loop.slots[1].waits_to_write && seconds_left(event_loop, 1) == 30
-    std.sys.Clock.Test.advance(std.time.seconds(30))
+    assert event_loop.slots[1].waits_to_write && seconds_left(event_loop, 1) == 60
+    std.sys.Clock.Test.advance(std.time.seconds(60))
     let now = std.sys.Clock.now()
     let timer = Timer { time: event_loop.slots[1].timer ?? 0, index: 1 }
     assert timer.time == now
@@ -655,6 +696,6 @@ test "a server that cannot wait returns the error" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..12 { run_stepped(check, new_probe())? }
+        for check in 0..13 { run_stepped(check, new_probe())? }
     }
 }
