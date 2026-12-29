@@ -96,23 +96,3 @@ fn joined(values: Vec<[u8]>) -> str fails { std.Malformed } {
     }
     out.to_str()?
 }
-
-/// Replaces each `\xHH` with the byte that it names.
-fn unescape(text: str) -> Vec<u8> {
-    let out: Vec<u8> = []
-    let at: u64 = 0
-    while at < text.len() {
-        if text.byte(at) == '\\' {
-            out.push(hex_digit(text.byte(at + 2)) * 16 + hex_digit(text.byte(at + 3)))
-            at += 4
-        } else {
-            out.push(text.byte(at))
-            at += 1
-        }
-    }
-    out
-}
-
-fn hex_digit(byte: u8) -> u8 {
-    if byte <= '9' { byte - '0' } else { byte - 'a' + 10 }
-}

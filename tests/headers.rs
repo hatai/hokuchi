@@ -1,5 +1,8 @@
 //! Runs `cases/header_fields.tsv` and `cases/header_ops.tsv`, which the Blood tests also run.
 
+mod common;
+
+use common::{columns, unescape};
 use raden::{Headers, InvalidHeader};
 
 /// Each line has a name, a value, and the stored header or the error.
@@ -87,23 +90,6 @@ fn errors_name_the_invalid_part() {
     assert_eq!(InvalidHeader::Value.to_string(), "invalid header value");
 }
 
-fn columns<const N: usize>(line: &str) -> [&str; N] {
-    let columns: Vec<_> = line.split('\t').collect();
-    columns.try_into().expect("the right number of columns")
-}
-
 fn text(value: &[u8]) -> String {
     String::from_utf8(value.to_vec()).expect("UTF-8")
-}
-
-/// Replaces each `\xHH` with the byte that it names.
-fn unescape(text: &str) -> Vec<u8> {
-    let mut parts = text.split("\\x");
-    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
-    for part in parts {
-        let (hex, rest) = part.split_at(2);
-        bytes.push(u8::from_str_radix(hex, 16).expect("two hex digits"));
-        bytes.extend_from_slice(rest.as_bytes());
-    }
-    bytes
 }

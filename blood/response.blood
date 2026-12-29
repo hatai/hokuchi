@@ -1,0 +1,114 @@
+namespace raden
+
+/// An HTTP response.
+@derive(Eq)
+pub struct Response {
+    /// The status.
+    status: Status
+    /// The headers.
+    headers: Headers
+    /// The whole body.
+    body: Vec<u8>
+}
+
+/// Creates a response without headers and body.
+pub fn Response.new(status: Status) -> Response {
+    Response { status: status, headers: Headers.new(), body: [] }
+}
+
+/// Creates a plain text response with the status 200.
+pub fn Response.text(move body: str) -> Response {
+    response_with_type("text/plain; charset=UTF-8", move body)
+}
+
+/// Creates an HTML response with the status 200. The caller escapes the text in it.
+pub fn Response.html(move body: str) -> Response {
+    response_with_type("text/html; charset=UTF-8", move body)
+}
+
+/// Creates a JSON response with the status 200. The body must be JSON already.
+pub fn Response.json(move body: str) -> Response {
+    response_with_type("application/json", move body)
+}
+
+/// Creates a response with the status 302 that sends the client to another URL.
+///
+/// Characters outside ASCII are percent-encoded. The caller encodes everything else.
+pub fn Response.redirect(location: str) -> Response fails { InvalidHeader } {
+    let response = Response.new(Status.FOUND)
+    response.headers.append("location", encode_non_ascii(location))?
+    response
+}
+
+/// Replaces the status.
+pub fn Response.with_status(move response: Response, status: Status) -> Response {
+    response.status = status
+    response
+}
+
+/// The content type must be a valid header value.
+fn response_with_type(content_type: str, move body: str) -> Response {
+    let headers = Headers.new()
+    headers.push_valid("content-type", content_type)
+    let bytes = std.bytes.Bytes.into_vec(std.text.into_bytes(move body))
+    Response { status: Status.OK, headers: headers, body: bytes }
+}
+
+fn encode_non_ascii(text: [u8]) -> Vec<u8> {
+    let digits = b"0123456789ABCDEF"
+    let encoded: Vec<u8> = Vec.with_capacity(text.len())
+    for byte in text {
+        if byte < 128 {
+            encoded.push(byte)
+        } else {
+            encoded.push('%')
+            encoded.push(digits[(byte / 16).to_u64()])
+            encoded.push(digits[(byte % 16).to_u64()])
+        }
+    }
+    encoded
+}
+
+/// An HTTP status code from 100 to 599.
+@derive(Copy, Eq)
+pub struct Status {
+    priv number: u16
+}
+
+pub const Status.OK: Status = Status { number: 200 }
+pub const Status.CREATED: Status = Status { number: 201 }
+pub const Status.ACCEPTED: Status = Status { number: 202 }
+pub const Status.NO_CONTENT: Status = Status { number: 204 }
+pub const Status.MOVED_PERMANENTLY: Status = Status { number: 301 }
+pub const Status.FOUND: Status = Status { number: 302 }
+pub const Status.SEE_OTHER: Status = Status { number: 303 }
+pub const Status.NOT_MODIFIED: Status = Status { number: 304 }
+pub const Status.TEMPORARY_REDIRECT: Status = Status { number: 307 }
+pub const Status.PERMANENT_REDIRECT: Status = Status { number: 308 }
+pub const Status.BAD_REQUEST: Status = Status { number: 400 }
+pub const Status.UNAUTHORIZED: Status = Status { number: 401 }
+pub const Status.FORBIDDEN: Status = Status { number: 403 }
+pub const Status.NOT_FOUND: Status = Status { number: 404 }
+pub const Status.METHOD_NOT_ALLOWED: Status = Status { number: 405 }
+pub const Status.CONFLICT: Status = Status { number: 409 }
+pub const Status.CONTENT_TOO_LARGE: Status = Status { number: 413 }
+pub const Status.UNPROCESSABLE_CONTENT: Status = Status { number: 422 }
+pub const Status.TOO_MANY_REQUESTS: Status = Status { number: 429 }
+pub const Status.INTERNAL_SERVER_ERROR: Status = Status { number: 500 }
+pub const Status.NOT_IMPLEMENTED: Status = Status { number: 501 }
+pub const Status.SERVICE_UNAVAILABLE: Status = Status { number: 503 }
+
+/// The error for a number that is not a status code.
+@derive(Copy, Eq)
+pub struct InvalidStatus {}
+
+/// Creates a status from its number.
+pub fn Status.new(code: u16) -> Status fails { InvalidStatus } {
+    if code < 100 || code > 599 { fail InvalidStatus {} }
+    Status { number: code }
+}
+
+/// Returns the number.
+pub fn Status.code(status: Status) -> u16 {
+    status.number
+}
