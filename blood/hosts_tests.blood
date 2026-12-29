@@ -116,8 +116,10 @@ test "the list of routes has the hosts" {
     assert hosts == [":a.test", ":a.test", "[::A]", "-"]
 }
 
-test "a port without a host name leaves an empty name" {
-    let headers = Headers.new()
-    headers.set("host", ":80")?
-    assert host_name(headers) == .Some("")
+test "a host can have an empty name" {
+    for host in [":80", ".", ".:80"] {
+        let headers = Headers.new()
+        headers.set("host", host)?
+        assert host_name(headers) == .Some("")
+    }
 }

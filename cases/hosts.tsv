@@ -49,3 +49,6 @@ open	admin.example.com:8.0	/	200	m(all)
 open	Zoe.example.com	/	200	m(shop zoe)
 open	10.0.0.1	/	200	m(all)
 open	80	/	200	m(all)
+open	é.example.com	/	200	m(all)
+limited	é.example.com	/	400	400 Bad Request
+limited	nested.test	/nested	400	400 Bad Request

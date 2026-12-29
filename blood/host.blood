@@ -65,13 +65,15 @@ fn host_name(headers: Headers) -> Option<str> {
         // The port is a `:` and only digits after it.
         if byte == ':' { end = i } else if byte < '0' || byte > '9' { end = host.len() }
     }
-    let name = host[0..end]
-    .Some(lower_case(name.strip_suffix(".") ?? name))
+    if end > 0 && host.byte(end - 1) == '.' { end -= 1 }
+    .Some(lower_case(host[0..end]))
 }
 
 fn is_label(label: str) -> bool {
-    for i in 0..label.len() {
-        if label.byte(i) != '-' && !is_param_name(label[i..i + 1]) { return false }
+    // A slice of a `str` traps inside a character that is not ASCII, and a slice of bytes does not.
+    let bytes: [u8] = label
+    for i in 0..bytes.len() {
+        if bytes[i] != '-' && !is_param_name(bytes[i..i + 1]) { return false }
     }
     !label.is_empty()
 }
@@ -91,6 +93,7 @@ fn is_address(host: str) -> bool {
     true
 }
 
+/// Unlike the result of `std.text.ascii_lower_str`, this one does not borrow the text.
 fn lower_case(text: str) -> str {
     let bytes = std.bytes.of_str(text)
     for i in 0..bytes.len() {

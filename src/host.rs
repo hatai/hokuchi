@@ -6,11 +6,11 @@ use std::borrow::Cow;
 /// Each label is text, `:name` for a parameter, or `*` for any label. An IPv6 address in brackets is
 /// one text.
 #[derive(Clone, Debug)]
-pub(crate) struct Host {
+pub(crate) struct HostPattern {
     pub(crate) pattern: String,
 }
 
-impl Host {
+impl HostPattern {
     pub(crate) fn new(pattern: &str) -> Result<Self, InvalidPattern> {
         let is_valid = |label: &str| match label.strip_prefix(':') {
             Some(name) => is_param_name(name),

@@ -1,6 +1,6 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
-    host::Host,
+    host::HostPattern,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
     router::{Route, Segment, parse_pattern},
 };
@@ -45,7 +45,7 @@ pub struct App {
     not_found: HandlerFn,
     on_error: Option<ErrorFn>,
     base_path: String,
-    allowed_hosts: Vec<Host>,
+    allowed_hosts: Vec<HostPattern>,
 }
 
 /// The settings of an [`App`].
@@ -138,7 +138,9 @@ impl App {
     pub fn with_options(options: AppOptions) -> Self {
         check(&options.base_path, join(&options.base_path, "/"));
         let hosts = options.allowed_hosts.iter();
-        let allowed_hosts = hosts.map(|host| check(host, Host::new(host))).collect();
+        let allowed_hosts = hosts
+            .map(|host| check(host, HostPattern::new(host)))
+            .collect();
         let mut app = Self {
             router: Router::new(),
             middleware: Router::new(),
@@ -331,14 +333,14 @@ impl App {
     /// Panics if the host name is invalid, if a pattern repeats the name of a parameter in it, or if
     /// the other app has routes for a host name itself.
     pub fn host(&mut self, name: &str, app: App) -> &mut Self {
-        let host = check(name, Host::new(name));
+        let host = check(name, HostPattern::new(name));
         if app.routes().iter().any(|route| route.host.is_some()) {
             check(name, Err(InvalidPattern::NestedHost))
         }
         self.mount("", Some(host), app)
     }
 
-    fn mount(&mut self, prefix: &str, host: Option<Host>, app: App) -> &mut Self {
+    fn mount(&mut self, prefix: &str, host: Option<HostPattern>, app: App) -> &mut Self {
         // Checks everything first, so that a panic leaves no route without its middleware.
         let mut routes = app.router.into_routes();
         for route in &mut routes {
@@ -407,7 +409,7 @@ impl App {
     }
 
     /// Puts the base path and the prefix of a mounted app in front of a pattern.
-    fn full_pattern(&self, prefix: &str, pattern: &str, host: Option<&Host>) -> String {
+    fn full_pattern(&self, prefix: &str, pattern: &str, host: Option<&HostPattern>) -> String {
         let base = &self.base_path;
         let joined = join(prefix, pattern).and_then(|pattern| join(base, &pattern));
         let checked = joined.and_then(|joined| {

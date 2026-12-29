@@ -36,3 +36,6 @@ a.[::1]	Host
 [::-1]	Host
 [::_]	Host
 [::;]	Host
+é.test	Host
+:é.test	Host
+[é]	Host

@@ -1,7 +1,7 @@
 use crate::{
     Headers, Method,
     expression::Expression,
-    host::{Host, label_at},
+    host::{HostPattern, label_at},
     percent::decode,
 };
 use std::{borrow::Cow, error::Error, fmt, sync::Arc};
@@ -45,7 +45,7 @@ pub(crate) struct Route<T> {
     pub(crate) method: Option<Method>,
     pub(crate) pattern: String,
     /// Only requests for this host match, if there is one.
-    pub(crate) host: Option<Host>,
+    pub(crate) host: Option<HostPattern>,
     pub(crate) params: Arc<[Param]>,
     /// The expressions of its parameters, and the positions of their segments in the path.
     expressions: Vec<(Expression, usize)>,
@@ -114,7 +114,7 @@ impl<T> Router<T> {
         &mut self,
         method: impl Into<Option<Method>>,
         pattern: &str,
-        host: Option<Host>,
+        host: Option<HostPattern>,
         handler: T,
     ) -> Result<(), InvalidPattern> {
         let pattern = if pattern == "*" { "/*" } else { pattern };
@@ -166,7 +166,7 @@ impl<T> Router<T> {
             &mut node.ends
         };
         ends.push(End { method, route });
-        for (name, index) in host.iter().flat_map(Host::params) {
+        for (name, index) in host.iter().flat_map(HostPattern::params) {
             params.push(Param {
                 name: name.to_owned(),
                 index,
