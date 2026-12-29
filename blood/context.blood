@@ -2,10 +2,19 @@ namespace raden
 
 /// The request that a handler answers, and helpers for the response.
 pub struct Context {
-    /// The request.
-    request: Request
+    priv request: Request
     priv params: Vec<RouteParam>
     priv response_status: Status
+}
+
+/// Returns the request.
+pub fn Context.request(context: Context) -> view Request {
+    context.request
+}
+
+/// Takes the body out of the request, which has an empty body afterwards.
+pub fn Context.take_body(mut context: Context) -> Vec<u8> {
+    std.mem.take(mut context.request.body)
 }
 
 /// Returns the decoded value of a path parameter, such as `id` for the pattern `/users/:id`.

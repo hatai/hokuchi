@@ -2,13 +2,12 @@ use crate::{
     Request, Response, Result, Status,
     router::{Param, find_param},
 };
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, mem, sync::Arc};
 
 /// The request that a handler answers, and helpers for the response.
 #[derive(Debug)]
 pub struct Context {
-    /// The request.
-    pub request: Request,
+    request: Request,
     params: Arc<[Param]>,
     status: Status,
 }
@@ -20,6 +19,16 @@ impl Context {
             params,
             status,
         }
+    }
+
+    /// Returns the request.
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+
+    /// Takes the body out of the request, which has an empty body afterwards.
+    pub fn take_body(&mut self) -> Vec<u8> {
+        mem::take(&mut self.request.body)
     }
 
     /// Returns the decoded value of a path parameter, such as `id` for the pattern `/users/:id`.

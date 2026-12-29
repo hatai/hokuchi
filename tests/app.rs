@@ -1,4 +1,4 @@
-//! Runs `cases/app.tsv`, which the Blood tests also run.
+//! Runs `cases/app.tsv` and `cases/head.tsv`, which the Blood tests also run.
 
 mod common;
 
@@ -23,9 +23,9 @@ fn example_app() -> App {
         .patch("/users/:id", async |c| c.text("patch"))
         .delete("/users/:id", async |c| c.text("delete"))
         .options("/users/:id", async |c| c.text("options"))
-        .all("/all", async |c| c.text(c.request.method.as_str()))
+        .all("/all", async |c| c.text(c.request().method.as_str()))
         .get("/search", async |c| {
-            c.text(c.request.query("q").unwrap_or_default())
+            c.text(c.request().query("q").unwrap_or_default())
         })
         .get("/fail", async |_| Err(Error::new("secret")))
         .get("/old", async |c| c.redirect("/"))
@@ -34,7 +34,24 @@ fn example_app() -> App {
             c.status(Status::ACCEPTED);
             c.text("head")
         })
-        .get("/head", async |c| c.text("get"));
+        .get("/head", async |c| c.text("get"))
+        .on(Method::Head, "/length", async |c| {
+            let mut response = c.text("")?;
+            response.headers.set("content-length", "12345")?;
+            Ok(response)
+        })
+        .get("/empty", async |mut c| {
+            c.status(Status::NO_CONTENT);
+            c.text("")
+        })
+        .get("/unchanged", async |mut c| {
+            c.status(Status::NOT_MODIFIED);
+            c.text("")
+        })
+        .all("/files/*", async |c| c.text("all"))
+        .get("/files/a", async |c| c.text("get"))
+        .get("/late/a", async |c| c.text("get"))
+        .all("/late/*", async |c| c.text("fallback"));
     app
 }
 
@@ -59,19 +76,30 @@ fn shared_app_cases() {
     }
 }
 
+/// Each line has the target of a `HEAD` request, and the length in the response. `-` means none.
 #[test]
-fn head_keeps_the_length_of_the_body() {
+fn shared_head_cases() {
     let app = example_app();
-    let head = send(&app, Method::Head, "/users/42");
-    assert_eq!(head.headers.get("content-length"), Some(&b"7"[..]));
-    let get = send(&app, Method::Get, "/users/42");
+    for line in include_str!("../cases/head.tsv").lines() {
+        let [target, length] = columns(line);
+        let response = send(&app, Method::Head, target);
+        assert!(response.body.is_empty(), "{line}");
+        let found: Vec<_> = response.headers.get_all("content-length").collect();
+        let found = String::from_utf8(found.join(&b"|"[..])).expect("UTF-8");
+        assert_eq!(
+            if found.is_empty() { "-" } else { &found },
+            length,
+            "{line}"
+        );
+    }
+    let get = send(&app, Method::Get, "/");
     assert_eq!(get.headers.get("content-length"), None);
 }
 
 #[test]
 fn not_found_can_be_replaced() {
     let mut app = App::default();
-    app.not_found(async |c| c.text(format!("no {}", c.request.path())));
+    app.not_found(async |c| c.text(format!("no {}", c.request().path())));
     let response = send(&app, Method::Get, "/x");
     assert_eq!(response.status, Status::NOT_FOUND);
     assert_eq!(response.body, b"no /x");
@@ -103,7 +131,11 @@ fn a_handler_can_wait_and_share_state() {
 #[test]
 fn a_context_reads_the_request() {
     let mut app = App::new();
-    app.post("/", async |c| c.text(str::from_utf8(&c.request.body)?));
+    app.post("/", async |mut c| {
+        let body = String::from_utf8(c.take_body())?;
+        assert!(c.request().body.is_empty());
+        c.text(body)
+    });
     let mut request = Request::new(Method::Post, "/").expect("a valid target");
     request.body = b"hi".to_vec();
     assert_eq!(block_on(app.request(request)).body, b"hi");

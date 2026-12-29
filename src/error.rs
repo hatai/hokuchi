@@ -10,9 +10,9 @@ pub type Result<T = crate::Response> = std::result::Result<T, Error>;
 pub struct Error(Box<dyn std::error::Error + Send + Sync>);
 
 impl Error {
-    /// Creates an error from a message.
-    pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into().into())
+    /// Creates an error from a message or from a boxed error.
+    pub fn new(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self(error.into())
     }
 }
 

@@ -11,17 +11,28 @@ type HandlerFuture = Pin<Box<dyn Future<Output = Result> + Send>>;
 ///
 /// ```
 /// use raden::{App, Method, Request};
+/// use std::sync::{Arc, Mutex};
 ///
 /// let mut app = App::new();
 /// app.get("/", async |c| c.text("Hello"));
 /// app.get("/users/:id", async |c| {
-///     let id: u32 = c.param("id").unwrap_or_default().parse()?;
-///     c.json(format!(r#"{{"id":{id}}}"#))
+///     c.text(format!("User {}", c.param("id").unwrap_or_default()))
+/// });
+///
+/// // Each call gets its own handle to shared state.
+/// let names = Arc::new(Mutex::new(Vec::new()));
+/// app.post("/names", move |mut c| {
+///     let names = Arc::clone(&names);
+///     async move {
+///         let name = String::from_utf8(c.take_body())?;
+///         names.lock().unwrap().push(name);
+///         c.text("Added")
+///     }
 /// });
 ///
 /// # let run = std::pin::pin!(async {
 /// let response = app.request(Request::new(Method::Get, "/users/42")?).await;
-/// assert_eq!(response.body, br#"{"id":42}"#);
+/// assert_eq!(response.body, b"User 42");
 /// # Ok::<(), raden::InvalidTarget>(()) });
 /// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
 /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
@@ -73,17 +84,18 @@ impl App {
 
     /// Handles a request in memory, without a server.
     ///
-    /// A `HEAD` request without its own route runs the handler for `GET`. The response then has the
-    /// length of the body, but not the body. An error in a handler becomes a response with the
+    /// A `HEAD` request also matches the routes for `GET`. Its response has the header
+    /// `content-length`, but no body. An error in a handler becomes a response with the
     /// status 500, without details.
     pub async fn request(&self, request: Request) -> Response {
         let method = request.method;
         let mut found = self.router.find_route(method, request.path());
-        if found.is_none() && method == Method::Head {
-            found = self.router.find_route(Method::Get, request.path());
+        if method == Method::Head {
+            let get = self.router.find_route(Method::Get, request.path());
+            found = found.into_iter().chain(get).min();
         }
-        let (handler, params, status) = match found {
-            Some(found) => (&found.handler, Arc::clone(&found.params), Status::OK),
+        let (handler, params, status) = match found.map(|index| self.router.route(index)) {
+            Some(route) => (&route.handler, Arc::clone(&route.params), Status::OK),
             None => (&self.not_found, Arc::default(), Status::NOT_FOUND),
         };
 
@@ -92,11 +104,7 @@ impl App {
             Response::text("500 Internal Server Error").with_status(Status::INTERNAL_SERVER_ERROR)
         });
         if method == Method::Head {
-            let length = response.body.len().to_string();
-            response.headers.remove("content-length");
-            let name = b"content-length".iter().copied();
-            response.headers.push(name, length.as_bytes());
-            response.body = Vec::new();
+            remove_body(&mut response);
         }
         response
     }
@@ -140,6 +148,20 @@ impl fmt::Debug for App {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("App").finish_non_exhaustive()
     }
+}
+
+/// Keeps the length that a handler set, because it can know the length without the body.
+fn remove_body(response: &mut Response) {
+    // These responses never have a body, so its length would be wrong.
+    let has_length = response.status == Status::NO_CONTENT
+        || response.status == Status::NOT_MODIFIED
+        || response.headers.get("content-length").is_some();
+    if !has_length {
+        let name = b"content-length".iter().copied();
+        let length = response.body.len().to_string();
+        response.headers.push(name, length.as_bytes());
+    }
+    response.body = Vec::new();
 }
 
 fn boxed<F, R>(handler: F) -> Handler

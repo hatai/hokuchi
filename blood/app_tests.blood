@@ -12,8 +12,8 @@ fn example_app() -> App fails { InvalidPattern } {
     app.patch("/users/:id", { move c => c.text("patch") })?
     app.delete("/users/:id", { move c => c.text("delete") })?
     app.options("/users/:id", { move c => c.text("options") })?
-    app.all("/all", { move c => c.text(c.request.method.as_str().clone()) })?
-    app.get("/search", { move c => c.text(c.request.query("q").unwrap_or("")) })?
+    app.all("/all", { move c => c.text(c.request().method.as_str().clone()) })?
+    app.get("/search", { move c => c.text(c.request().query("q").unwrap_or("")) })?
     app.get("/fail", { move _ => .Err(Error.new("secret")) })?
     app.get("/old", { move c => c.redirect("/") })?
     app.get("/bad-redirect", { move c => c.redirect("/\r\n") })?
@@ -22,6 +22,25 @@ fn example_app() -> App fails { InvalidPattern } {
         c.text("head")
     })?
     app.get("/head", { move c => c.text("get") })?
+    app.on(.Some(.Head), "/length", { move _ =>
+        let response = Response.text("")
+        match (try response.headers.set("content-length", "12345")) {
+            .Ok(_) => .Ok(response)
+            .Err(_) => .Err(Error.new("invalid header"))
+        }
+    })?
+    app.get("/empty", { move c =>
+        c.status(Status.NO_CONTENT)
+        c.text("")
+    })?
+    app.get("/unchanged", { move c =>
+        c.status(Status.NOT_MODIFIED)
+        c.text("")
+    })?
+    app.all("/files/*", { move c => c.text("all") })?
+    app.get("/files/a", { move c => c.text("get") })?
+    app.get("/late/a", { move c => c.text("get") })?
+    app.all("/late/*", { move c => c.text("fallback") })?
     app
 }
 
@@ -49,17 +68,28 @@ test "shared app cases" {
     }
 }
 
-test "head keeps the length of the body" {
+/// Runs `cases/head.tsv`, which the Rust tests also run.
+/// Each line has the target of a `HEAD` request, and the length in the response. `-` means none.
+test "shared head cases" {
     let app = example_app()?
-    let head = app.request(Request.new(.Head, "/users/42")?)
-    assert header_or_none(head, "content-length") == "7"
-    let get = app.request(Request.new(.Get, "/users/42")?)
-    assert header_or_none(get, "content-length") == "-"
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/head.tsv")?.lines() {
+            let columns = line.split("\t")
+            let response = app.request(Request.new(.Head, columns[0].clone())?)
+            assert response.body.is_empty()
+            assert header_or_none(response, "content-length") == columns[1]
+            assert response.headers.get_all("content-length").len() <= 1
+            count += 1
+        }
+        assert count > 0
+    }
+    assert header_or_none(app.request(Request.new(.Get, "/")?), "content-length") == "-"
 }
 
 test "not_found can be replaced" {
     let app = App.new()
-    app.not_found { move c => c.text("no ${c.request.path()}") }
+    app.not_found { move c => c.text("no ${c.request().path()}") }
     let response = app.request(Request.new(.Get, "/x")?)
     assert response.status == Status.NOT_FOUND
     assert std.text.from_utf8_slice(response.body)? == "no /x"
@@ -73,7 +103,10 @@ test "not_found can be replaced" {
 
 test "a context reads the request" {
     let app = App.new()
-    app.post("/", { move c => c.text(std.text.from_utf8_lossy(c.request.body)) })?
+    app.post("/", { move c =>
+        let body = std.text.from_utf8_lossy(c.take_body())
+        if c.request().body.is_empty() { c.text(body) } else { .Err(Error.new("not empty")) }
+    })?
     let request = Request.new(.Post, "/")?
     request.body = std.bytes.of_str("hi")
     assert std.text.from_utf8_slice(app.request(move request).body)? == "hi"
@@ -86,5 +119,14 @@ test "an invalid pattern is an error" {
 }
 
 test "an error keeps its message" {
-    assert Error.new("no luck").message == "no luck"
+    assert Error.new("no luck").message() == "no luck"
+}
+
+test "an invalid redirect names the location" {
+    let context = Context { request: Request.new(.Get, "/")?, params: [], response_status: Status.OK }
+    if context.redirect("/\r\n") is .Err(error) {
+        assert error.message() == "invalid redirect location"
+    } else {
+        assert false
+    }
 }

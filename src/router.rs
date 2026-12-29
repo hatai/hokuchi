@@ -116,7 +116,7 @@ impl<T> Router<T> {
     /// The path is the one that the client sent. Each segment is decoded after the path is split,
     /// so `%2F` never separates segments.
     pub fn find<'a>(&'a self, method: Method, path: &'a str) -> Option<RouteMatch<'a, T>> {
-        let route = self.find_route(method, path)?;
+        let route = &self.routes[self.find_route(method, path)?];
         Some(RouteMatch {
             handler: &route.handler,
             params: &route.params,
@@ -124,10 +124,15 @@ impl<T> Router<T> {
         })
     }
 
-    pub(crate) fn find_route(&self, method: Method, path: &str) -> Option<&Route<T>> {
+    /// Returns the index of the first route that matches.
+    pub(crate) fn find_route(&self, method: Method, path: &str) -> Option<usize> {
         let mut best = self.routes.len();
         self.search(0, method, path, path.contains('%'), &mut best);
-        self.routes.get(best)
+        (best < self.routes.len()).then_some(best)
+    }
+
+    pub(crate) fn route(&self, index: usize) -> &Route<T> {
+        &self.routes[index]
     }
 
     /// Lowers `best` to the first route below `node` that matches the rest of the path.

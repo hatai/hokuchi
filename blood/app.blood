@@ -3,8 +3,8 @@ namespace raden
 /// A web app: routes and their handlers.
 ///
 /// A handler takes a `Context` and returns a `Result<Response, Error>`. Blood can only store a
-/// function that captures nothing and needs no capability, so a handler that does I/O does not fit.
-/// Use a `Router` for that, with an enum of your routes as the handler type. See `Router` for the
+/// function that captures nothing and needs no capability, so a handler has no shared state and no
+/// I/O. Use a `Router` for these, with an enum of your routes as the handler type. See `Router` for the
 /// patterns and for the route that wins when several match.
 pub struct App {
     priv router: Router<fn(move Context) -> Result<Response, Error>>
@@ -63,14 +63,16 @@ pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response,
 
 /// Handles a request in memory, without a server.
 ///
-/// A `HEAD` request without its own route runs the handler for `GET`. The response then has the
-/// length of the body, but not the body. An error in a handler becomes a response with the status
-/// 500, without details.
+/// A `HEAD` request also matches the routes for `GET`. Its response has the header
+/// `content-length`, but no body. An error in a handler becomes a response with the status 500,
+/// without details.
 pub fn App.request(app: App, move request: Request) -> Response {
     let method = request.method
     let found = app.router.find_route(method, request.path())
-    if found.is_none() && method == .Head {
-        found = app.router.find_route(.Get, request.path())
+    if method == .Head {
+        if app.router.find_route(.Get, request.path()) is .Some(get) {
+            found = .Some(std.num.min(found ?? get, get))
+        }
     }
 
     let handler = app.fallback
@@ -85,10 +87,16 @@ pub fn App.request(app: App, move request: Request) -> Response {
         .Ok(response) => response
         .Err(_) => Response.text("500 Internal Server Error").with_status(Status.INTERNAL_SERVER_ERROR)
     }
-    if method == .Head {
-        response.headers.remove("content-length")
-        response.headers.push_valid("content-length", "${response.body.len()}")
-        response.body = []
-    }
+    if method == .Head { response.remove_body() }
     response
+}
+
+/// Keeps the length that a handler set, because it can know the length without the body.
+fn Response.remove_body(mut response: Response) {
+    // These responses never have a body, so its length would be wrong.
+    let has_length = response.status == Status.NO_CONTENT
+        || response.status == Status.NOT_MODIFIED
+        || response.headers.get("content-length").is_some()
+    if !has_length { response.headers.push_valid("content-length", "${response.body.len()}") }
+    response.body = []
 }
