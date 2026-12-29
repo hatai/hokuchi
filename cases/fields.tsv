@@ -38,3 +38,10 @@ a=%41%41%41%41	InvalidFields::Size
 a=1&name=67890123	InvalidFields::Size
 a=1&name=6789012&b=2	<a=1><name=6789012><b=2>
 1&2&3&4&name=67890123	InvalidFields::Count
+a=\xe8\x9e\xba	<a=\xe8\x9e\xba>
+\xe8\x9e\xba	<\xe8\x9e\xba=>
+a=\xe8%9E\xba	<a=\xe8\x9e\xba>
+a=\xff	InvalidFields::Encoding
+a=\xff&b=%	InvalidFields::Encoding
+a b=c#d	<a b=c#d>
+a=1\r\nb=2	<a=1\r\nb=2>
