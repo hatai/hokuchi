@@ -196,6 +196,13 @@
       "source": "actionbook/rust-skills",
       "sourceType": "github"
     },
+    "retro": {
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "computedHash": "b8a9784599cae6ee8fcb214ae02ed857a1b36503ea1bc82bbe9fd8c149a87aaf",
+      "skillPath": "skills/engineering/retro/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
     "rust-call-graph": {
       "commit": "5c40d3ad785193231b7d0dbfb8e1eb447e5edd94",
       "computedHash": "2b03ff07f54181ad56bbfd3539bc31029e22ed5e8bfd93f7804fec4eba119622",
@@ -271,6 +278,13 @@
       "computedHash": "7a474d999350c2eb6ff0420502e4b78e0ac26b87b5328b4b1ff0824edd89cfcf",
       "skillPath": "skills/unsafe-checker/SKILL.md",
       "source": "actionbook/rust-skills",
+      "sourceType": "github"
+    },
+    "writing-for-agents": {
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "computedHash": "e79a2476b2417b228922453478d9505a6b9af19f3a412e560728ce62ed3555ca",
+      "skillPath": "skills/productivity/writing-for-agents/SKILL.md",
+      "source": "mattpocock/skills",
       "sourceType": "github"
     }
   },
