@@ -73,10 +73,12 @@ jobs:
           token: ${{ secrets.TRUNK_API_KEY }}
           allow-forked-pr-uploads: ${{ github.event.pull_request.head.repo.fork == true }}
 
-  # GitHub has few macOS machines. It cancels a job that gets none for 15 minutes, so only a change that
-  # can matter there asks for one.
+  # GitHub has few macOS machines. It cancels a job that gets none for 15 minutes, so a pull request asks
+  # for one only if it changes something that can matter there. A push to main always does, because its
+  # run also stands in for earlier ones that were cancelled.
   changes:
     name: find changes for macOS
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -97,14 +99,13 @@ jobs:
           *) exit "$status" ;;
           esac
         env:
-          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}
+          BASE: ${{ format('origin/{0}', github.base_ref) }}
 
   macos:
     name: macos:rust
     needs: changes
-    if: ${{ needs.changes.outputs.rust == 'true' }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.rust == 'true') }}
     runs-on: macos-15
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -115,6 +116,8 @@ jobs:
           install_args: rust mr-boxington cargo-nextest cargo:cargo-mutants
           cache_key_prefix: mise-macos:rust
       - run: mise run macos:rust
+        # A step that takes too long fails. A job would be cancelled, like one that found no machine.
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
         env:
           GH_TOKEN: ${{ github.token }}
           MISE_AUTO_INSTALL: "false"
@@ -124,8 +127,8 @@ jobs:
   # machine, which says nothing about the code.
   report:
     name: report a failure on main
-    needs: [check, changes, macos]
-    if: ${{ !cancelled() && github.event_name == 'push' && (needs.check.result != 'success' || needs.changes.result != 'success' || needs.macos.result == 'failure') }}
+    needs: [check, macos]
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.check.result != 'success' || needs.macos.result == 'failure') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # This job does not check out the code, so nothing in the repository runs with this permission.
