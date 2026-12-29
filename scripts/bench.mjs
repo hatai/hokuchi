@@ -1,6 +1,8 @@
 // Compares the speed of the two editions: node scripts/bench.mjs [rounds] [part of a name]
-// Both build for this CPU with overflow checks. The runs alternate, so noise reaches both.
+// With BENCH_BASE=origin/main it compares each edition with that commit instead.
+// All build for this CPU with overflow checks. The runs alternate, so noise reaches all.
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cpus } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -14,13 +16,13 @@ const run = (command, args, cwd, env) =>
   execFileSync(command, args, { cwd, env: { ...process.env, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 const editions = {
-  rust() {
+  rust(root) {
     const env = { RUSTFLAGS: "-C target-cpu=native", CARGO_PROFILE_BENCH_OVERFLOW_CHECKS: "true", CARGO_TARGET_DIR: "target/bench" };
     const lines = run("cargo", ["bench", "--quiet", "--locked", "--bench", "raden", "--", ...(filter ? [filter] : [])], root, env).split("\n").filter(Boolean);
     if (lines.length === 0) throw new Error(`no benchmark has ${filter} in its name`);
     return lines.map((line) => line.split("\t")).map(([name, median]) => [name, Number(median)]);
   },
-  blood() {
+  blood(root) {
     const args = ["bench", "--json", "--samples", "5", "--min-ms", "20", ...(filter ? ["-k", filter] : [])];
     let output;
     try {
@@ -36,16 +38,23 @@ const editions = {
   },
 };
 
-const results = { rust: {}, blood: {} };
-for (let round = 0; round < rounds; round++) {
-  for (const edition of round % 2 ? ["blood", "rust"] : ["rust", "blood"]) {
-    for (const [name, median] of editions[edition]()) (results[edition][name] ??= []).push(median);
-  }
+// Each side has a title, an edition, and the folder with its code.
+let pairs = [[["Rust", "rust", root], ["Blood", "blood", root]]];
+const base = process.env.BENCH_BASE;
+if (base) {
+  const folder = `${root}target/bench-base`;
+  const commit = run("git", ["rev-parse", "--verify", `${base}^{commit}`], root).trim();
+  if (!existsSync(folder)) run("git", ["worktree", "add", "--force", "--detach", folder, commit], root);
+  run("git", ["checkout", "--detach", commit], folder);
+  pairs = ["rust", "blood"].map((edition) => [["Base", edition, folder], ["Now", edition, root]]);
 }
 
-const names = Object.keys(results.rust).sort();
-if (names.join() !== Object.keys(results.blood).sort().join()) {
-  throw new Error(`the editions have different benchmarks: ${names} and ${Object.keys(results.blood)}`);
+const results = new Map(pairs.flat().map((side) => [side, {}]));
+for (let round = 0; round < rounds; round++) {
+  const sides = [...results.keys()];
+  for (const side of round % 2 ? sides.reverse() : sides) {
+    for (const [name, median] of editions[side[1]](side[2])) (results.get(side)[name] ??= []).push(median);
+  }
 }
 
 const summarize = (values) => {
@@ -54,14 +63,23 @@ const summarize = (values) => {
 };
 const show = ({ median, min, max }) => `${median.toFixed(2)} (${min.toFixed(2)} to ${max.toFixed(2)})`;
 
-console.log(`${cpus()[0].model}, ${rounds} runs of each edition, median ns per iteration (range)\n`);
-console.log("| Benchmark | Rust | Blood | Result |\n| --- | --- | --- | --- |");
-for (const name of names) {
-  const rust = summarize(results.rust[name]);
-  const blood = summarize(results.blood[name]);
-  const overlap = rust.min <= blood.max && blood.min <= rust.max;
-  const ratio = Math.max(rust.median, blood.median) / Math.min(rust.median, blood.median);
-  const faster = rust.median < blood.median ? "Rust" : "Blood";
-  const result = overlap ? "No measurable difference" : `${faster} is ${ratio.toFixed(2)} times as fast`;
-  console.log(`| ${name} | ${show(rust)} | ${show(blood)} | ${result} |`);
+console.log(`${cpus()[0].model}, ${rounds} runs of each side, median ns per iteration (range)`);
+for (const [left, right] of pairs) {
+  const [leftNames, rightNames] = [left, right].map((side) => Object.keys(results.get(side)).sort());
+  if (!base && leftNames.join() !== rightNames.join()) {
+    throw new Error(`the editions have different benchmarks: ${leftNames} and ${rightNames}`);
+  }
+  // A new benchmark has no result for the base.
+  const names = rightNames.filter((name) => leftNames.includes(name));
+
+  if (base) console.log(`\n${right[1]}, base ${base}`);
+  console.log(`\n| Benchmark | ${left[0]} | ${right[0]} | Result |\n| --- | --- | --- | --- |`);
+  for (const name of names) {
+    const [a, b] = [left, right].map((side) => summarize(results.get(side)[name]));
+    const overlap = a.min <= b.max && b.min <= a.max;
+    const ratio = Math.max(a.median, b.median) / Math.min(a.median, b.median);
+    const faster = a.median < b.median ? left[0] : right[0];
+    const result = overlap ? "No measurable difference" : `${faster} is ${ratio.toFixed(2)} times as fast`;
+    console.log(`| ${name} | ${show(a)} | ${show(b)} | ${result} |`);
+  }
 }
