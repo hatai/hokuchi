@@ -263,7 +263,9 @@ fn one_task_can_wait_for_one_listener_twice() -> io::Result<()> {
         });
         // Without its waker, it would take the second connection only when this timer ends.
         let start = Instant::now();
-        assert!(timeout(Duration::from_secs(3), both).await.is_ok());
+        timeout(Duration::from_secs(3), both)
+            .await
+            .expect("the end")?;
         assert!(start.elapsed() < Duration::from_secs(2));
         assert_eq!(clients.await?.len(), 2);
         Ok(())
