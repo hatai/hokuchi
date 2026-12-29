@@ -1,0 +1,46 @@
+namespace raden
+
+/// The request that a handler answers, and helpers for the response.
+pub struct Context {
+    /// The request.
+    request: Request
+    priv params: Vec<RouteParam>
+    priv response_status: Status
+}
+
+/// Returns the decoded value of a path parameter, such as `id` for the pattern `/users/:id`.
+///
+/// An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
+pub fn Context.param(context: Context, name: str) -> Option<str> {
+    find_param(context.params, context.request.path(), name)
+}
+
+/// Sets the status of the response that `text`, `html` or `json` creates.
+pub fn Context.status(mut context: Context, status: Status) {
+    context.response_status = status
+}
+
+/// Creates a plain text response.
+pub fn Context.text(context: Context, move body: str) -> Result<Response, Error> {
+    .Ok(Response.text(move body).with_status(context.response_status))
+}
+
+/// Creates an HTML response. The caller escapes the text in it.
+pub fn Context.html(context: Context, move body: str) -> Result<Response, Error> {
+    .Ok(Response.html(move body).with_status(context.response_status))
+}
+
+/// Creates a JSON response. The body must be JSON already.
+pub fn Context.json(context: Context, move body: str) -> Result<Response, Error> {
+    .Ok(Response.json(move body).with_status(context.response_status))
+}
+
+/// Creates a response with the status 302 that sends the client to another URL.
+///
+/// Characters outside ASCII are percent-encoded. The caller encodes everything else.
+pub fn Context.redirect(_context: Context, location: str) -> Result<Response, Error> {
+    match (try Response.redirect(location)) {
+        .Ok(response) => .Ok(response)
+        .Err(_) => .Err(Error.new("invalid redirect location"))
+    }
+}

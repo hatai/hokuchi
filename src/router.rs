@@ -1,5 +1,5 @@
 use crate::{Method, percent::decode};
-use std::{borrow::Cow, error::Error, fmt};
+use std::{borrow::Cow, error::Error, fmt, sync::Arc};
 
 /// Finds the handler for a method and a path.
 ///
@@ -27,13 +27,13 @@ pub struct Router<T> {
 }
 
 #[derive(Clone, Debug)]
-struct Route<T> {
-    params: Vec<Param>,
-    handler: T,
+pub(crate) struct Route<T> {
+    pub(crate) params: Arc<[Param]>,
+    pub(crate) handler: T,
 }
 
-#[derive(Clone, Debug)]
-struct Param {
+#[derive(Debug)]
+pub(crate) struct Param {
     name: String,
     /// The position of its segment in the path.
     segment: usize,
@@ -104,7 +104,10 @@ impl<T> Router<T> {
             &mut node.ends
         };
         ends.push(End { method, route });
-        self.routes.push(Route { params, handler });
+        self.routes.push(Route {
+            params: params.into(),
+            handler,
+        });
         Ok(())
     }
 
@@ -113,13 +116,18 @@ impl<T> Router<T> {
     /// The path is the one that the client sent. Each segment is decoded after the path is split,
     /// so `%2F` never separates segments.
     pub fn find<'a>(&'a self, method: Method, path: &'a str) -> Option<RouteMatch<'a, T>> {
-        let mut best = self.routes.len();
-        self.search(0, method, path, path.contains('%'), &mut best);
-        self.routes.get(best).map(|route| RouteMatch {
+        let route = self.find_route(method, path)?;
+        Some(RouteMatch {
             handler: &route.handler,
             params: &route.params,
             path,
         })
+    }
+
+    pub(crate) fn find_route(&self, method: Method, path: &str) -> Option<&Route<T>> {
+        let mut best = self.routes.len();
+        self.search(0, method, path, path.contains('%'), &mut best);
+        self.routes.get(best)
     }
 
     /// Lowers `best` to the first route below `node` that matches the rest of the path.
@@ -214,13 +222,18 @@ impl<'a, T> RouteMatch<'a, T> {
     ///
     /// An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
     pub fn param(&self, name: &str) -> Option<Cow<'a, str>> {
-        let param = self.params.iter().find(|param| param.name == name)?;
-        let mut rest = self.path;
-        for _ in 0..param.segment {
-            rest = &rest[segment_len(rest) + 1..];
-        }
-        Some(decode(&rest[..segment_len(rest)], false))
+        find_param(self.params, self.path, name)
     }
+}
+
+/// Returns the decoded value of a parameter in a path that matched its route.
+pub(crate) fn find_param<'a>(params: &[Param], path: &'a str, name: &str) -> Option<Cow<'a, str>> {
+    let param = params.iter().find(|param| param.name == name)?;
+    let mut rest = path;
+    for _ in 0..param.segment {
+        rest = &rest[segment_len(rest) + 1..];
+    }
+    Some(decode(&rest[..segment_len(rest)], false))
 }
 
 /// Checks a pattern and returns its parameters.

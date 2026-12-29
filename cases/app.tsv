@@ -1,0 +1,19 @@
+GET /	200	text/plain; charset=UTF-8	home
+POST /	404	text/plain; charset=UTF-8	404 Not Found
+GET /missing	404	text/plain; charset=UTF-8	404 Not Found
+GET /users/42	200	text/plain; charset=UTF-8	user 42
+GET /users/a%2Fb%20c	200	text/plain; charset=UTF-8	user a/b c
+POST /users/42	201	application/json	{"id":42}
+PUT /users/42	200	text/html; charset=UTF-8	<p>put</p>
+PATCH /users/42	200	text/plain; charset=UTF-8	patch
+DELETE /users/42	200	text/plain; charset=UTF-8	delete
+OPTIONS /users/42	200	text/plain; charset=UTF-8	options
+TRACE /all	200	text/plain; charset=UTF-8	TRACE
+GET /search?q=blood+orange	200	text/plain; charset=UTF-8	blood orange
+GET /fail	500	text/plain; charset=UTF-8	500 Internal Server Error
+GET /old	302	-	-
+GET /bad-redirect	500	text/plain; charset=UTF-8	500 Internal Server Error
+HEAD /	200	text/plain; charset=UTF-8	-
+HEAD /missing	404	text/plain; charset=UTF-8	-
+HEAD /all	200	text/plain; charset=UTF-8	-
+HEAD /head	202	text/plain; charset=UTF-8	-

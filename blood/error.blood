@@ -1,0 +1,12 @@
+namespace raden
+
+/// The error that a handler returns. The client never sees the message.
+@derive(Eq)
+pub struct Error {
+    message: str
+}
+
+/// Creates an error from a message.
+pub fn Error.new(message: str) -> Error {
+    Error { message: "$message" }
+}

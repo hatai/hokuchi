@@ -1,0 +1,94 @@
+namespace raden
+
+/// A web app: routes and their handlers.
+///
+/// A handler takes a `Context` and returns a `Result<Response, Error>`. Blood can only store a
+/// function that captures nothing and needs no capability, so a handler that does I/O does not fit.
+/// Use a `Router` for that, with an enum of your routes as the handler type. See `Router` for the
+/// patterns and for the route that wins when several match.
+pub struct App {
+    priv router: Router<fn(move Context) -> Result<Response, Error>>
+    priv fallback: fn(move Context) -> Result<Response, Error>
+}
+
+/// Creates an app without routes.
+pub fn App.new() -> App {
+    App { router: Router.new(), fallback: { move c => c.text("404 Not Found") } }
+}
+
+/// Adds a handler for one method, or for every method with `None`.
+pub fn App.on(mut app: App, method: Option<Method>, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.router.add(method, pattern, handler)?
+}
+
+/// Adds a handler for `GET`.
+pub fn App.get(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Get), pattern, handler)?
+}
+
+/// Adds a handler for `POST`.
+pub fn App.post(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Post), pattern, handler)?
+}
+
+/// Adds a handler for `PUT`.
+pub fn App.put(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Put), pattern, handler)?
+}
+
+/// Adds a handler for `DELETE`.
+pub fn App.delete(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Delete), pattern, handler)?
+}
+
+/// Adds a handler for `OPTIONS`.
+pub fn App.options(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Options), pattern, handler)?
+}
+
+/// Adds a handler for `PATCH`.
+pub fn App.patch(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Patch), pattern, handler)?
+}
+
+/// Adds a handler for every method.
+pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.None, pattern, handler)?
+}
+
+/// Replaces the handler for requests without a route. Its status is 404 unless it sets another.
+pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response, Error>) {
+    app.fallback = handler
+}
+
+/// Handles a request in memory, without a server.
+///
+/// A `HEAD` request without its own route runs the handler for `GET`. The response then has the
+/// length of the body, but not the body. An error in a handler becomes a response with the status
+/// 500, without details.
+pub fn App.request(app: App, move request: Request) -> Response {
+    let method = request.method
+    let found = app.router.find_route(method, request.path())
+    if found.is_none() && method == .Head {
+        found = app.router.find_route(.Get, request.path())
+    }
+
+    let handler = app.fallback
+    let context = Context { request: request, params: [], response_status: Status.NOT_FOUND }
+    if found is .Some(index) {
+        handler = app.router.routes[index].handler
+        context.params = app.router.routes[index].params.clone()
+        context.response_status = Status.OK
+    }
+
+    let response = match handler(move context) {
+        .Ok(response) => response
+        .Err(_) => Response.text("500 Internal Server Error").with_status(Status.INTERNAL_SERVER_ERROR)
+    }
+    if method == .Head {
+        response.headers.remove("content-length")
+        response.headers.push_valid("content-length", "${response.body.len()}")
+        response.body = []
+    }
+    response
+}
