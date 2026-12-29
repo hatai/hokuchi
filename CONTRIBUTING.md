@@ -29,15 +29,18 @@ mise run setup
 | --- | --- |
 | `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
+| `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
 | `mise run lint:rust` | Clippy, and that raden has no dependencies |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | Trailing whitespace and final newlines, because Blood has no formatter yet |
+| `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
 | `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, and the mutation tests |
 | `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
+
+`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
 
 To preview the documentation site, run `mise run docs:dev`.
 
@@ -51,13 +54,13 @@ Coverage shows which code the tests run. A mutation test changes the code, such 
 When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
 
 - In Rust, add a pattern to `exclude_re` in `.cargo/mutants.toml`, with the reason in a comment.
-- In Blood, run `sh scripts/pathogen.sh blood/FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`.
+- In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`.
 
 ## Change the code
 
 1. Open an issue first if you want to add a feature or change the API.
-2. Write the change in Rust in `src/`, with tests.
-3. Port the change to Blood in `blood/`, with the same test cases.
+2. Write the change in Rust in `src/`. Put its test cases in `cases/`, and read them from a test in `tests/`.
+3. Port the change to Blood in `blood/`, and read the same test cases.
 4. If the Blood version leads to a better design, bring it back to Rust.
 5. Update the status table in the README if the change adds a part.
 

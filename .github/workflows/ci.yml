@@ -25,6 +25,8 @@ jobs:
             tools: arbitre shellcheck
           - task: lint:actions-lock
             tools: gh-actions-lock
+          - task: lint:skills
+            tools: node
           - task: lint:rust
             tools: rust mr-boxington
           - task: lint:blood

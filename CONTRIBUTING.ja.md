@@ -29,15 +29,18 @@ mise run setup
 | --- | --- |
 | `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
+| `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
 | `mise run lint:rust` | Clippy と、依存がないことの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | 行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
+| `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
 | `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、mutation test |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
+
+`mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
 
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
 
@@ -51,13 +54,13 @@ mise run setup
 変異が見逃されたら、それを検出するテストを追加します。変異後の動作が元のコードと完全に同じ場合は、どのテストでも検出できません。その場合は、理由を付けて除外します。
 
 - Rust では、`.cargo/mutants.toml` の `exclude_re` にパターンを追加し、理由をコメントに書きます。
-- Blood では、`sh scripts/pathogen.sh blood/FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。
+- Blood では、`sh scripts/pathogen.sh FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。
 
 ## コードを変更する
 
 1. 機能の追加や API の変更をする場合は、先に Issue を作成します。
-2. `src/` に Rust で変更を書き、テストを付けます。
-3. `blood/` に Blood で移植し、同じテストケースを付けます。
+2. `src/` に Rust で変更を書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
+3. `blood/` に Blood で移植し、同じテストケースを読み込みます。
 4. Blood 版からより良い設計が見つかったら、Rust に戻します。
 5. 新しい部分を追加した場合は、README の状態の表を更新します。
 

@@ -1,0 +1,28 @@
+{
+  "accepted": [
+    {
+      "file": "blood/headers.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const FIRST_BYTES: u64 = 512",
+      "after": "const FIRST_BYTES: u64 = 513",
+      "reason": "The first reservation is a guess at a typical size. One byte more changes no result and no allocation count.",
+      "key": "6100d7fd710f9b1bd28c41a38b98276e"
+    },
+    {
+      "file": "blood/headers.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const FIRST_SPANS: u64 = 16",
+      "after": "const FIRST_SPANS: u64 = 17",
+      "reason": "The first reservation is a guess at a typical size. One span more changes no result and no allocation count.",
+      "key": "61bf21e1ba8d434db87145507b13fe65"
+    },
+    {
+      "file": "blood/headers.blood",
+      "mutator": "IntegerLiteral",
+      "before": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 1 } else { 0 })",
+      "after": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 2 } else { 0 })",
+      "reason": "is_value only compares the mask with 0, so any other bit means invalid too.",
+      "key": "e84d821fd0601cde43989688549979c7"
+    }
+  ]
+}
