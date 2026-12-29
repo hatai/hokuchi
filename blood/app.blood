@@ -12,6 +12,7 @@ pub struct App {
     priv fallback: fn(move Context) -> Result<Response, Error>
     priv error_handler: Option<fn(move Error, move Context) -> Result<Response, Error>>
     priv base_path: str
+    priv allowed_hosts: Vec<HostPattern>
 }
 
 /// The settings of an `App`, such as `AppOptions { base_path: "/api" }`.
@@ -22,6 +23,11 @@ pub struct AppOptions {
     /// The path in front of all patterns of the app, such as `/api`. It can have parameters. The
     /// default is empty.
     pub base_path: str = ""
+    /// The host names that the app answers, such as `example.com` or `*.example.com`. They have the
+    /// syntax of `App.host`. A request for another host, or without one, gets the status 400 before
+    /// any middleware runs. The default is empty, which allows all hosts. An app that is mounted in
+    /// another one follows the other one.
+    pub allowed_hosts: Vec<str> = []
 }
 
 /// A route or a middleware of an `App`, from `App.routes`.
@@ -29,6 +35,8 @@ pub struct AppOptions {
 pub struct RouteInfo {
     /// `None` means every method. A middleware always has `None`.
     pub method: Option<Method>
+    /// The pattern of the host name from `App.host`.
+    pub host: Option<str>
     /// The whole pattern, with the base path and the prefix of a mounted app.
     pub pattern: str
     /// Whether it is a middleware.
@@ -57,59 +65,75 @@ pub fn App.new() -> App {
         fallback: { move c => c.text("404 Not Found") },
         error_handler: .None,
         base_path: "",
+        allowed_hosts: [],
     }
 }
 
 /// Creates an app without routes, with other settings than the default ones.
 ///
-/// Fails if the base path is invalid or ends with a `*`.
+/// Fails if the base path is invalid or ends with a `*`, or if a host name is invalid.
 pub fn App.with_options(move options: AppOptions) -> App fails { InvalidPattern } {
     let _ = join_pattern(options.base_path, "/")?
     let app = App.new()
     app.router.strict = options.strict
     app.middlewares.strict = options.strict
+    for host in options.allowed_hosts { app.allowed_hosts.push(HostPattern.parse(host)?) }
     app.base_path = options.base_path
     app
 }
 
-/// Adds a handler for one method, or for every method with `None`.
-pub fn App.on(mut app: App, method: Option<Method>, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.router.add(method, app.full_pattern("", pattern)?, Handler { run: handler, on_error: [] })?
+/// Adds a handler for several methods and patterns, such as `[.Put, .Patch]` and `["/users/:id"]`.
+///
+/// Fails if a pattern is invalid. An error changes nothing.
+pub fn App.on(mut app: App, methods: [Method], patterns: [str], handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    for pattern in patterns { let _ = app.full_pattern("", pattern, .None)? }
+    for pattern in patterns {
+        for method in methods { app.add(.Some(method), pattern, handler)? }
+    }
+}
+
+fn App.add(mut app: App, method: Option<Method>, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.router.add(method, app.full_pattern("", pattern, .None)?, Handler { run: handler, on_error: [] })?
 }
 
 /// Adds a handler for `GET`.
 pub fn App.get(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Get), pattern, handler)?
+    app.add(.Some(.Get), pattern, handler)?
 }
 
 /// Adds a handler for `POST`.
 pub fn App.post(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Post), pattern, handler)?
+    app.add(.Some(.Post), pattern, handler)?
 }
 
 /// Adds a handler for `PUT`.
 pub fn App.put(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Put), pattern, handler)?
+    app.add(.Some(.Put), pattern, handler)?
 }
 
 /// Adds a handler for `DELETE`.
 pub fn App.delete(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Delete), pattern, handler)?
+    app.add(.Some(.Delete), pattern, handler)?
 }
 
 /// Adds a handler for `OPTIONS`.
 pub fn App.options(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Options), pattern, handler)?
+    app.add(.Some(.Options), pattern, handler)?
 }
 
 /// Adds a handler for `PATCH`.
 pub fn App.patch(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.Some(.Patch), pattern, handler)?
+    app.add(.Some(.Patch), pattern, handler)?
+}
+
+/// Adds a handler for `QUERY`.
+pub fn App.query(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.add(.Some(.Query), pattern, handler)?
 }
 
 /// Adds a handler for every method.
 pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
-    app.on(.None, pattern, handler)?
+    app.add(.None, pattern, handler)?
 }
 
 /// Adds a middleware, which runs before and after the handlers whose path matches the pattern.
@@ -119,7 +143,7 @@ pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<R
 /// are added after it, and for requests without a route.
 pub fn App.middleware(mut app: App, pattern: str, middleware: fn(move Context, move Next) -> Result<Response, Error>) fails { InvalidPattern } {
     let routes_before = app.router.routes.len()
-    app.middlewares.add(.None, app.full_pattern("", pattern)?, Middleware { run: middleware, on_error: [], routes_before: routes_before })?
+    app.middlewares.add(.None, app.full_pattern("", pattern, .None)?, Middleware { run: middleware, on_error: [], routes_before: routes_before })?
 }
 
 /// Sets the handler for errors of handlers and middleware. Its status is 500 unless it sets another.
@@ -142,13 +166,36 @@ pub fn App.on_error(mut app: App, handler: fn(move Error, move Context) -> Resul
 /// in it. An error changes nothing.
 pub fn App.route(mut app: App, prefix: str, move other: App) fails { InvalidPattern } {
     let _ = join_pattern(prefix, "/")?
-    for route in other.router.routes { let _ = app.full_pattern(prefix, route.pattern)? }
-    for route in other.middlewares.routes { let _ = app.full_pattern(prefix, route.pattern)? }
+    app.mount(prefix, .None, move other)?
+}
+
+/// Adds the routes and the middleware of another app for the requests to a host name.
+///
+/// Each label of the name is text, `:name` for a parameter, or `*` for any label. Upper case and the
+/// port in the request have no meaning. Everything else is like `App.route` with the prefix `/`, so a
+/// route that was added to this app before wins.
+///
+/// The client controls the header `Host`. Do not trust it as a proof of anything, and list the names
+/// that you serve in `AppOptions.allowed_hosts`.
+///
+/// Fails if the host name is invalid, if a pattern repeats the name of a parameter in it, or if the
+/// other app has routes for a host name itself. An error changes nothing.
+pub fn App.host(mut app: App, name: str, move other: App) fails { InvalidPattern } {
+    let host = HostPattern.parse(name)?
+    for route in other.routes() {
+        if route.host.is_some() { fail InvalidPattern.NestedHost }
+    }
+    app.mount("", .Some(host), move other)?
+}
+
+fn App.mount(mut app: App, prefix: str, host: Option<HostPattern>, move other: App) fails { InvalidPattern } {
+    for route in other.router.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
+    for route in other.middlewares.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
 
     let routes_before = app.router.routes.len()
     for route in other.router.routes {
         let handler = Handler { run: route.handler.run, on_error: add_outer(route.handler.on_error, other.error_handler) }
-        app.router.add(route.method, app.full_pattern(prefix, route.pattern)?, handler)?
+        app.router.add_for_host(route.method, app.full_pattern(prefix, route.pattern, .None)?, inner_host(route.host, host), handler)?
     }
     for route in other.middlewares.routes {
         let middleware = Middleware {
@@ -156,7 +203,7 @@ pub fn App.route(mut app: App, prefix: str, move other: App) fails { InvalidPatt
             on_error: add_outer(route.handler.on_error, other.error_handler),
             routes_before: routes_before + route.handler.routes_before,
         }
-        app.middlewares.add(.None, app.full_pattern(prefix, route.pattern)?, middleware)?
+        app.middlewares.add_for_host(.None, app.full_pattern(prefix, route.pattern, .None)?, inner_host(route.host, host), middleware)?
     }
 }
 
@@ -184,12 +231,28 @@ pub fn App.routes(app: App) -> Vec<RouteInfo> {
 }
 
 fn route_info<T>(route: Route<T>, is_middleware: bool) -> RouteInfo {
-    RouteInfo { method: route.method, pattern: "${route.pattern}", is_middleware: is_middleware }
+    let host: Option<str> = if route.host is .Some(host) { .Some("${host.pattern}") } else { .None }
+    RouteInfo { method: route.method, host: host, pattern: "${route.pattern}", is_middleware: is_middleware }
 }
 
 /// Puts the base path and the prefix of a mounted app in front of a pattern.
-fn App.full_pattern(app: App, prefix: str, pattern: str) -> str fails { InvalidPattern } {
-    join_pattern(app.base_path, join_pattern(prefix, pattern)?)?
+///
+/// Fails if a parameter of the host has the name of one in the whole pattern.
+fn App.full_pattern(app: App, prefix: str, pattern: str, host: Option<HostPattern>) -> str fails { InvalidPattern } {
+    let joined = join_pattern(app.base_path, join_pattern(prefix, pattern)?)?
+    if host is .Some(known) {
+        for segment in parse_pattern(joined)? {
+            for label in known.labels {
+                if segment is .Param(param) && label is .Param(name) && param.name == name { fail InvalidPattern.DuplicateParam }
+            }
+        }
+    }
+    joined
+}
+
+/// Returns the host of a route in a mounted app. The outer host is for routes without one.
+fn inner_host(host: Option<HostPattern>, outer: Option<HostPattern>) -> Option<HostPattern> {
+    if host.is_some() { host.clone() } else { outer.clone() }
 }
 
 /// Puts a prefix in front of a pattern. Only `/` itself ends with a `/` there.
@@ -217,7 +280,12 @@ pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response,
 pub fn App.request(app: App, move request: Request) -> Response {
     let method = request.method
     let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
-    let found = app.router.find_route(methods, request.path())
+    if !app.allows_host(request) {
+        let refused = Response.text("400 Bad Request").with_status(Status.BAD_REQUEST)
+        if method == .Head { refused.remove_body() }
+        return refused
+    }
+    let found = app.router.find_route(methods, request.path(), request.headers)
     let handler = HandlerStep { run: app.fallback, params: [], on_error: add_outer([], app.error_handler), status: .Some(Status.NOT_FOUND) }
     if found is .Some(index) {
         let route = app.router.routes[index]
@@ -229,7 +297,7 @@ pub fn App.request(app: App, move request: Request) -> Response {
         }
     }
     let middleware: Vec<MiddlewareStep> = []
-    let indexes = app.middlewares.find_routes(methods, request.path())
+    let indexes = app.middlewares.find_routes(methods, request.path(), request.headers)
     for i in 0..indexes.len() {
         let route = app.middlewares.routes[indexes[indexes.len() - 1 - i]]
         if route.handler.routes_before <= (found ?? app.router.routes.len()) {
@@ -248,6 +316,13 @@ pub fn App.request(app: App, move request: Request) -> Response {
     let response = next.run(move context)
     if method == .Head { response.remove_body() }
     response
+}
+
+fn App.allows_host(app: App, request: Request) -> bool {
+    for host in app.allowed_hosts {
+        if host.matches(request.headers) { return true }
+    }
+    app.allowed_hosts.is_empty()
 }
 
 /// Keeps the length that a handler set, because it can know the length without the body.

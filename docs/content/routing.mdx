@@ -15,6 +15,26 @@ app.get("/posts/:id?", async |c| match c.param("id") {
 });
 ```
 
+## Methods
+
+`get`, `post`, `put`, `patch`, `delete`, `options`, and `query` add a route for one method, and `all` adds one for every method. A `HEAD` request also matches the routes for `GET`.
+
+`App::on` adds a handler for several methods and patterns. It also accepts methods that raden does not know:
+
+```rust
+use raden::{App, Method};
+
+let mut app = App::new();
+app.on([Method::Put, Method::Patch], ["/users/:id"], async |c| c.text("Changed"));
+
+let purge: Method = "PURGE".parse().expect("a valid method");
+app.on([purge], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
+```
+
+A method name has at most 23 characters, and upper and lower case differ. The server answers a request with a longer name with the status 501. In Blood, `Method.parse("PURGE")` creates such a method.
+
+`QUERY` is like `GET`, but the request has a body with the query. The handler reads it with `take_body`.
+
 ## Patterns
 
 Each segment of a pattern matches one segment of the path:
@@ -84,6 +104,7 @@ use raden::{App, AppOptions};
 let mut app = App::with_options(AppOptions {
     strict: false,
     base_path: "/api".into(),
+    ..AppOptions::default()
 });
 app.get("/users", async |c| c.text("All users"));
 ```
@@ -92,17 +113,50 @@ app.get("/users", async |c| c.text("All users"));
 | --- | --- | --- |
 | `strict` | `true` | With `false`, `/users` and `/users/` are the same path. raden ignores one `/` at the end of patterns and requests. |
 | `base_path` | empty | raden puts this path in front of all patterns of the app, also those of middleware and mounted apps. |
+| `allowed_hosts` | empty | With names in this list, a request for another host gets the status 400. See [Host names](#host-names). |
 
 The app above answers `/api/users` and `/api/users/`, but not `/users`. Middleware for `*` in that app would run only for `/api` and the paths below it. A base path can have parameters, such as `/:tenant`. A `*` matches one segment in `/files/*/`, with both values of `strict`.
 
-A handler still sees the path that the client sent. When you mount an app in another one, the option `strict` of the outer app counts.
+A handler still sees the path that the client sent. When you mount an app in another one, the options `strict` and `allowed_hosts` of the outer app count.
+
+## Host names
+
+`App::host` adds the routes and the middleware of another app for one host name:
+
+```rust
+use raden::{App, AppOptions};
+
+let mut shop = App::new();
+shop.get("/", async |c| {
+    c.text(format!("Shop of {}", c.param("tenant").unwrap_or_default()))
+});
+
+let mut app = App::with_options(AppOptions {
+    allowed_hosts: vec!["example.com".into(), "*.example.com".into()],
+    ..AppOptions::default()
+});
+app.host(":tenant.example.com", shop);
+app.get("/", async |c| c.text("All shops"));
+```
+
+A request for `red.example.com` gets `Shop of red`. A request for `example.com` gets `All shops`.
+
+| Label | Example | Matches | Does not match |
+| --- | --- | --- | --- |
+| Text | `example.com` | `example.com`, `EXAMPLE.com:8080` | `www.example.com` |
+| Parameter | `:tenant.example.com` | `red.example.com` | `example.com`, `a.red.example.com` |
+| `*` | `*.example.com` | `red.example.com` | `example.com`, `a.red.example.com` |
+
+raden compares host names without case and without the port. The value of a parameter is in small letters. The order in which you add routes counts here too, so add the apps for host names before the routes for all hosts.
+
+**The client controls the `Host` header.** A client can send any name to your server, also one that is not yours. Do not use the host name to decide who the client is, and do not build links from it, such as the one in an email to reset a password, unless you check it. The option `allowed_hosts` does this check before any middleware runs. A request without a host name then gets the status 400 too. The check ignores the port, so the client can still choose the one in the header.
 
 ## List the routes
 
 `App::routes` returns all routes and middleware in matching order, also those of mounted apps. This example prints them:
 
 ```rust
-use raden::App;
+use raden::{App, Method};
 
 let mut users = App::new();
 users.get("/:id", async |c| c.text("One user"));
@@ -112,7 +166,7 @@ app.middleware("*", async |c, next| Ok(next.run(c).await));
 app.route("/users", users);
 
 for route in app.routes() {
-    let method = route.method.map_or("ALL", |method| method.as_str());
+    let method = route.method.as_ref().map_or("ALL", Method::as_str);
     let note = if route.is_middleware { " (middleware)" } else { "" };
     println!("{method} {}{note}", route.pattern);
 }
