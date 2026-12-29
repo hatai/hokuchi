@@ -21,6 +21,10 @@ local lint = new Mapping<String, Step> {
         glob = List(".agents/skills/**", ".claude/skills/**", "skills-lock.json")
         check = "mise run lint:skills"
     }
+    ["editions"] {
+        glob = List("src/**", "blood/**/*.blood", "tests/**", "cases/**")
+        check = "mise run lint:editions"
+    }
     ["rust"] {
         glob = List("**/*.rs", "Cargo.toml", "Cargo.lock")
         depends = List("rustfmt")

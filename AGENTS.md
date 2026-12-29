@@ -15,7 +15,7 @@ After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it
 ## Invariants
 
 - **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
-- **Same behavior in both editions.** Give both the same type names and behavior. Put test cases in `cases/*.tsv`, which the tests of both editions read. Idioms may differ, such as `Result` in Rust and `fails` in Blood.
+- **Same behavior in both editions.** Give both the same type names and behavior. Put test cases in `cases/*.tsv`, which the tests of both editions read. `scripts/check-editions.mjs` compares the names of types and constants, and the use of the cases. Idioms may differ, such as `Result` in Rust and `fails` in Blood.
 - **Blood starts with no capabilities.** `blood/package.blood` has `caps: []`. Keep parsing and routing pure. Add a capability only for code that does I/O.
 - **Honest claims.** Do not document a feature before it works. Do not claim a speedup without a benchmark.
 - **References are for design.** Read Hono for the API, Tokio for the runtime, and [blood-web](https://github.com/anomalyco/blood-web) for Blood web code. If you copy code, keep its license notice.

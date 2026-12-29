@@ -35,6 +35,10 @@ run = "gh-actions-lock --verify"
 description = "Check the layout of the agent skills"
 run = "node scripts/check-skills.mjs"
 
+[tasks."lint:editions"]
+description = "Compare the public names and the shared test cases of the two editions"
+run = "node scripts/check-editions.mjs"
+
 [tasks."lint:rust"]
 description = "Run Clippy and refuse runtime dependencies"
 run = [
