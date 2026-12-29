@@ -622,6 +622,19 @@ fn check_long_handler(app: App, mut event_loop: EventLoop, listener: std.os.Fd, 
     end_timers(app, mut event_loop)
     check_refusal(mut event_loop, client)?
 
+    let slow = join(app, mut event_loop, listener, port)?
+    defer std.sys.Net.close_quiet(move slow)
+    std.sys.Net.send(slow, "GET /large HTTP/1.1\r\n")?
+    event_loop.turn(app, listener)?
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    std.sys.Net.send(slow, "Host: a\r\nA: ${"x".repeat(20_000)}\r\n\r\n")?
+    probe.send_blocks.store(true, .Release)
+    end_timers(app, mut event_loop)
+    probe.send_blocks.store(false, .Release)
+    // The time for the next request does not start before the client has the answer.
+    assert event_loop.slots[1].waits_to_write && event_loop.slots[1].deadlines.idle is .None
+    assert seconds_left(mut event_loop, 1) == 60
+
     // A client that has left gets no answer.
     let gone = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move gone)
@@ -631,7 +644,7 @@ fn check_long_handler(app: App, mut event_loop: EventLoop, listener: std.os.Fd, 
     std.sys.Clock.Test.advance(std.time.seconds(40))
     let sends = probe.sends.load(.Acquire)
     end_timers(app, mut event_loop)
-    assert event_loop.slots[1].phase == .Closed && probe.sends.load(.Acquire) == sends
+    assert event_loop.slots[0].phase == .Closed && probe.sends.load(.Acquire) == sends
 }
 
 /// Ends the timers that are due, as if the server had not looked for events since then.

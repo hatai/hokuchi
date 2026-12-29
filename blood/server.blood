@@ -241,7 +241,9 @@ fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, app: App) needs 
         // While a handler computed, the server did not look for data, so it looks before it gives up.
         if !event_loop.slots[index].advance(app, mut event_loop.buffer) { return event_loop.close_connection(index) }
         let next = event_loop.slots[index].next_deadline(now)
-        if next == deadline { return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app)) }
+        // Long headers need several reads, which do not move their deadline.
+        let has_more = event_loop.buffer.len() != 0 && event_loop.slots[index].is_receiving()
+        if next == deadline && !has_more { return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app)) }
         deadline = next
     }
     event_loop.go_on(index, true)
@@ -354,7 +356,7 @@ fn Connection.respond(mut connection: Connection, app: App) -> bool needs { std.
 /// Returns when the connection ends if nothing happens until then.
 fn Connection.next_deadline(mut connection: Connection, now: u64) -> u64 {
     if connection.phase == .Closing { return start_deadline(mut connection.deadlines.close, now + CLOSE_TIME) }
-    if connection.waits_to_write { return start_deadline(mut connection.deadlines.write, now + WRITE_TIME) }
+    if connection.out.len() != 0 { return start_deadline(mut connection.deadlines.write, now + WRITE_TIME) }
     if connection.parser.is_idle() {
         // Empty lines can come before a request. They do not give more time.
         connection.deadlines.header = .None
@@ -374,10 +376,15 @@ fn start_deadline(mut deadline: Option<u64>, time: u64) -> u64 {
     started
 }
 
+/// Returns whether a part of a request is there, and the server waits for the rest.
+fn Connection.is_receiving(connection: Connection) -> bool {
+    connection.phase == .Open && connection.out.len() == 0 && !connection.parser.is_idle()
+}
+
 /// Tells a client whose request takes too long that the server gives up. It returns `false` when there
 /// is nobody to tell.
 fn Connection.refuse_slow_request(mut connection: Connection, app: App) -> bool needs { std.sys.Net } {
-    if connection.phase != .Open || connection.waits_to_write || connection.parser.is_idle() { return false }
+    if !connection.is_receiving() { return false }
     connection.refuse(Status.REQUEST_TIMEOUT)
     connection.respond(app)
 }
