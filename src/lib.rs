@@ -8,6 +8,7 @@ mod error;
 mod expression;
 mod fields;
 mod headers;
+mod host;
 mod http1;
 mod http_date;
 mod json;
