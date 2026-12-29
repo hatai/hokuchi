@@ -1,5 +1,5 @@
 use crate::{
-    Headers, Method, Request, Response, Status,
+    Headers, HttpDate, Method, Request, Response, Status,
     headers::{is_name, is_value},
 };
 use std::{error::Error, fmt, mem, ops::Range};
@@ -569,7 +569,16 @@ impl Response {
     /// `content-length`, `transfer-encoding` and `connection` are written so that they fit the message.
     /// A `connection: close` in the response closes the connection, like a status below 200, because the
     /// client would take the next response for the final one.
-    pub fn encode(&self, method: Method, keep_alive: bool, out: &mut Vec<u8>) -> bool {
+    ///
+    /// `date` is the value for the header `date`, unless the response has one. RFC 9110, section 6.6.1,
+    /// asks every server with a clock to send it.
+    pub fn encode(
+        &self,
+        method: Method,
+        keep_alive: bool,
+        date: Option<HttpDate>,
+        out: &mut Vec<u8>,
+    ) -> bool {
         let is_final = self.status.code() >= 200;
         let keep_alive = keep_alive && is_final && !has_token(&self.headers, "connection", "close");
         let can_have_length = is_final && self.status != Status::NO_CONTENT;
@@ -585,6 +594,11 @@ impl Response {
             if !matches!(name, "connection" | "content-length" | "transfer-encoding") {
                 write_header(out, name, value);
             }
+        }
+        if let Some(date) = date
+            && self.headers.get("date").is_none()
+        {
+            write_header(out, "date", &date.to_bytes());
         }
         if has_body {
             let length = self.body.len().to_string();

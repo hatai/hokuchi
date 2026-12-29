@@ -1,4 +1,4 @@
-use crate::{App, Limits, Method, RequestParser, Response, Status};
+use crate::{App, HttpDate, Limits, Method, RequestParser, Response, Status};
 use raden_runtime::{Task, TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{
     cell::{Cell, RefCell},
@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, mpsc},
     task::{Poll, Waker},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// How many bytes one read takes from a connection.
@@ -442,9 +442,16 @@ async fn serve_connection(
                     let response = without_panic(app.request(message.request)).await;
                     response
                         .unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR))
-                        .encode(method, message.keep_alive && !is_stopping.get(), &mut out)
+                        .encode(
+                            method,
+                            message.keep_alive && !is_stopping.get(),
+                            http_now(),
+                            &mut out,
+                        )
                 }
-                Err(error) => plain(error.status()).encode(Method::Get, false, &mut out),
+                Err(error) => {
+                    plain(error.status()).encode(Method::Get, false, http_now(), &mut out)
+                }
             };
             if !stays_open {
                 return finish(stream, &out, &mut buffer, limits).await;
@@ -487,7 +494,7 @@ async fn serve_connection(
             Err(_) if parser.is_idle() => return Ok(()),
             Err(_) => {
                 out.clear();
-                plain(Status::REQUEST_TIMEOUT).encode(Method::Get, false, &mut out);
+                plain(Status::REQUEST_TIMEOUT).encode(Method::Get, false, http_now(), &mut out);
                 return finish(stream, &out, &mut buffer, limits).await;
             }
         }
@@ -501,6 +508,12 @@ async fn send(stream: &TcpStream, mut data: &[u8], time: Duration) -> io::Result
         data = &data[count.map_err(|_| io::ErrorKind::TimedOut)??..];
     }
     Ok(())
+}
+
+/// Returns the time for the header `date`, or `None` if the clock of the system is far off.
+fn http_now() -> Option<HttpDate> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    HttpDate::from_unix_seconds(time.as_secs().try_into().ok()?).ok()
 }
 
 /// A response of the server itself, for a request that the app did not answer.
