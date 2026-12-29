@@ -1,0 +1,20 @@
+# Review instructions
+
+These rules are for the agents that review commits. [AGENTS.md](AGENTS.md) holds the rules for the agents that write code.
+
+Report a problem only if you can name an input or a state that makes the code fail, or a rule below that the commit breaks. Skip style, because the formatters and the linters check it.
+
+Look for these problems first:
+
+- One edition behaves differently from the other. `src/` is Rust and `blood/` is Blood. A commit can change only one edition, because the port can come later. Report a commit that claims to port a change but changes the behavior.
+- Code panics, reads out of bounds, or loops without a limit on bytes from the network.
+- A test case is missing for new behavior. Shared cases are in `cases/*.tsv`.
+- `unsafe` code in `crates/raden-runtime` has no `SAFETY` comment, or its comment is wrong.
+- A document describes a feature that does not work yet, or claims a speedup without a benchmark.
+- An English document changes and its Japanese version does not, or the reverse.
+
+Do not ask for these changes:
+
+- A new dependency. Both editions use only their standard library.
+- Compatibility code. raden has no release yet.
+- Changes to `.agents/skills/` and `.claude/skills/`. They hold third-party files.
