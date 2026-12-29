@@ -14,42 +14,58 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Trunk Dynamic CI decides which tasks of `check` a pull request needs. Without an answer, all of them run.
+  # The merge queue runs all of them, and so does a push to main.
+  dynamic-ci:
+    name: Dynamic CI
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      check: ${{ steps.dynamic-ci.outputs.check }}
+      check-matrix: ${{ steps.dynamic-ci.outputs.check-matrix }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - id: dynamic-ci
+        name: Trunk Dynamic CI
+        uses: trunk-io/dynamic-ci@v0.1.16
+        with:
+          token: ${{ secrets.TRUNK_API_KEY }}
+          job-keys: check
+
   check:
-    name: ${{ matrix.task }}
+    # Trunk needs fixed text in the name to recognize the job.
+    name: check (${{ matrix.task }})
+    needs: dynamic-ci
+    if: ${{ !cancelled() && needs.dynamic-ci.outputs.check != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - task: lint:workflows
-            tools: arbitre shellcheck
-          - task: lint:actions-lock
-            tools: gh-actions-lock
-          - task: lint:skills
-            tools: node
-          - task: lint:tasks
-            tools: node
-          - task: lint:editions
-            tools: node
-          - task: lint:doc-examples
-            tools: node rust mr-boxington
-          - task: lint:conflicts
-            tools: node
-          - task: lint:rust
-            tools: rust mr-boxington
-          - task: lint:blood
-            tools: blood
-          - task: format:rust
-            tools: rust mr-boxington
-          - task: format:blood
-            tools: hk
-          - task: test:rust
-            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov node
-          - task: test:blood
-            tools: blood node
-          - task: test:fuzz
-            tools: blood rust mr-boxington
+      # Trunk can leave out rows only if the rows are JSON.
+      matrix: >-
+        ${{ fromJSON(needs.dynamic-ci.outputs.check-matrix || '{"include": [
+          {"task": "lint:workflows", "tools": "arbitre shellcheck"},
+          {"task": "lint:actions-lock", "tools": "gh-actions-lock"},
+          {"task": "lint:skills", "tools": "node"},
+          {"task": "lint:tasks", "tools": "node"},
+          {"task": "lint:editions", "tools": "node"},
+          {"task": "lint:doc-examples", "tools": "node rust mr-boxington"},
+          {"task": "lint:conflicts", "tools": "node"},
+          {"task": "lint:rust", "tools": "rust mr-boxington"},
+          {"task": "lint:blood", "tools": "blood"},
+          {"task": "format:rust", "tools": "rust mr-boxington"},
+          {"task": "format:blood", "tools": "hk"},
+          {"task": "test:rust", "tools": "rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov node"},
+          {"task": "test:blood", "tools": "blood node"},
+          {"task": "test:fuzz", "tools": "blood rust mr-boxington"}
+        ]}') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -78,6 +94,21 @@ jobs:
           test-collection-id: ${{ vars.TRUNK_TEST_COLLECTION_ID }}
           token: ${{ secrets.TRUNK_API_KEY }}
           allow-forked-pr-uploads: ${{ github.event.pull_request.head.repo.fork == true }}
+
+  # The ruleset of main requires this job, because a check that Trunk skips reports no status.
+  # GitHub also skips `check` when the run is canceled early, so a skip passes only if Trunk chose it.
+  # always() is needed because a skipped job counts as a pass.
+  check-pass:
+    needs: [dynamic-ci, check]
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - run: '[ "$RESULT" = success ] || [ "$RESULT/$TRUNK/$VERDICT" = skipped/success/false ]'
+        env:
+          RESULT: ${{ needs.check.result }}
+          TRUNK: ${{ needs.dynamic-ci.result }}
+          VERDICT: ${{ needs.dynamic-ci.outputs.check }}
 
   # GitHub has few macOS machines. It cancels a job that gets none for 15 minutes, so a pull request asks
   # for one only if it changes something that can matter there. A push to main always does, because its
