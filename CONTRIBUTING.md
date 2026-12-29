@@ -68,7 +68,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 
 If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. `FUZZ_SEED=2 mise run test:fuzz` tries other requests.
 
-`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
+`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine. `mise run bench 5 cookie` runs only the benchmarks with `cookie` in their name, five times.
 
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 

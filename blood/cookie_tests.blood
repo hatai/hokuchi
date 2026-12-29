@@ -1,0 +1,91 @@
+namespace raden
+
+/// Runs `cases/cookies.tsv`, which the Rust tests also run.
+/// Each line has the `Cookie` headers with a `|` between them, a name, and its value. `-` means none.
+test "shared cookie cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/cookies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "/")?
+            for header in columns[0].split("|") {
+                if header != "-" { request.headers.append("cookie", unescape(header))? }
+            }
+            request.headers.append("x-cookie", "a=other; c=other")?
+            let found = request.cookie(unescape_text(columns[1])?)
+            if columns[2] == "-" {
+                assert found.is_none()
+            } else {
+                assert found == .Some(unescape_text(columns[2])?)
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/set_cookies.tsv`, which the Rust tests also run.
+/// Each line has a name, a value, attributes with a `|` between them, the header or the error, and the
+/// same for deleting the cookie. `-` means no attributes.
+test "shared set-cookie cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/set_cookies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let cookie = Cookie.new(unescape_text(columns[0])?, unescape_text(columns[1])?)
+            for attribute in columns[2].split("|") {
+                if attribute != "-" { set_attribute(mut cookie, attribute)? }
+            }
+            let set = Response.new(Status.OK)
+            let set_result = try set.set_cookie(cookie)
+            check_set_cookie(set, set_result.err(), columns[3])
+            let deleted = Response.new(Status.OK)
+            let deleted_result = try deleted.delete_cookie(cookie)
+            check_set_cookie(deleted, deleted_result.err(), columns[4])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn check_set_cookie(response: Response, error: Option<InvalidCookie>, expected: str) {
+    let expected_error: Option<InvalidCookie> = match expected {
+        "InvalidName" => .Some(.Name)
+        "InvalidValue" => .Some(.Value)
+        "InvalidPath" => .Some(.Path)
+        "InvalidDomain" => .Some(.Domain)
+        "InvalidExpires" => .Some(.Expires)
+        "InvalidSecure" => .Some(.Secure)
+        _ => .None
+    }
+    assert error == expected_error
+    if expected_error.is_none() {
+        assert response.headers.get("set-cookie") == .Some(std.bytes.of_str(expected).view_of())
+    } else {
+        assert response.headers.is_empty()
+    }
+}
+
+test "each cookie gets its own header" {
+    let response = Response.new(Status.OK)
+    response.set_cookie(Cookie.new("a", "1"))?
+    response.set_cookie(Cookie.new("b", "1"))?
+    assert response.headers.get_all("set-cookie").len() == 2
+}
+
+fn set_attribute(mut cookie: Cookie, attribute: str) fails { std.Malformed, std.Overflow, InvalidDate } {
+    let parts = attribute.split("=")
+    let value = attribute[std.num.min(parts[0].len() + 1, attribute.len())..attribute.len()]
+    match parts[0] {
+        "no-path" => { cookie.path = .None }
+        "path" => { cookie.path = .Some(unescape_text(value)?) }
+        "domain" => { cookie.domain = .Some(unescape_text(value)?) }
+        "max-age" => { cookie.max_age = .Some(std.num.parse_u64(value)?) }
+        "expires" => { cookie.expires = .Some(HttpDate.from_unix_seconds(std.num.parse_i64(value)?)?) }
+        "secure" => { cookie.secure = true }
+        "http-only" => { cookie.http_only = true }
+        "same-site" => { cookie.same_site = .Some(if value == "strict" { .Strict } else if value == "lax" { .Lax } else { .None }) }
+        "partitioned" => { cookie.partitioned = true }
+        _ => { assert false }
+    }
+}

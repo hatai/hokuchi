@@ -1,6 +1,38 @@
 {
   "accepted": [
     {
+      "file": "blood/cookie.blood",
+      "mutator": "EqualityOperator",
+      "before": "while from < header.len() {",
+      "after": "while from <= header.len() {",
+      "reason": "At the end of the header, one more round finds only an empty pair, which has no name.",
+      "key": "1dfd90e1cb0710ff2cfff1d42102f83a"
+    },
+    {
+      "file": "blood/cookie.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const COOKIE_BYTES: u64 = 128",
+      "after": "const COOKIE_BYTES: u64 = 129",
+      "reason": "The first reservation is a guess at a typical size. One byte more changes no result and no allocation count.",
+      "key": "f7f4e5afa381bdb96112edfa4158c7a4"
+    },
+    {
+      "file": "blood/fields.blood",
+      "mutator": "ConditionalExpression",
+      "before": "if is_encoded(text, true) {",
+      "after": "if true {",
+      "reason": "A plain text decodes to itself. The check only saves time: bench_request_query_fields takes about half as long again without it.",
+      "key": "13c709eb28fa2098fe16d9191c733288"
+    },
+    {
+      "file": "blood/fields.blood",
+      "mutator": "EqualityOperator",
+      "before": "while at < text.len() {",
+      "after": "while at <= text.len() {",
+      "reason": "At the end of the text, one more round finds only an empty field, which is skipped.",
+      "key": "6d74506967168762b55c3212e3f16720"
+    },
+    {
       "file": "blood/headers.blood",
       "mutator": "IntegerLiteral",
       "before": "const FIRST_BYTES: u64 = 512",

@@ -31,6 +31,8 @@ pub struct Router<T> {
     /// A tree of the segments of all patterns. The first node is the root.
     nodes: Vec<Node>,
     routes: Vec<Route<T>>,
+    /// Whether a `/` at the end of a path counts.
+    pub(crate) strict: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +85,7 @@ impl<T> Router<T> {
         Self {
             nodes: vec![Node::default()],
             routes: Vec::new(),
+            strict: true,
         }
     }
 
@@ -98,7 +101,9 @@ impl<T> Router<T> {
         let pattern = if pattern == "*" { "/*" } else { pattern };
         let mut segments = parse_pattern(pattern)?;
         let has_tail = matches!(segments.last(), Some(Segment::Any));
-        if has_tail {
+        // Without `strict`, the search never sees a `/` at the end of the path.
+        let has_slash = matches!(segments.last(), Some(Segment::Text("")));
+        if has_tail || !self.strict && has_slash && segments.len() > 1 {
             segments.pop();
         }
 
@@ -180,7 +185,7 @@ impl<T> Router<T> {
     pub(crate) fn find_route(&self, methods: [Method; 2], path: &str) -> Option<usize> {
         let mut best = self.routes.len();
         let mut visit = |route| best = best.min(route);
-        self.search(0, methods, path, path.contains('%'), &mut visit);
+        self.visit_matches(methods, path, &mut visit);
         if best == self.routes.len() {
             return None;
         }
@@ -204,7 +209,7 @@ impl<T> Router<T> {
             return found;
         }
         let mut visit = |route| found.push(route);
-        self.search(0, methods, path, path.contains('%'), &mut visit);
+        self.visit_matches(methods, path, &mut visit);
         found.retain(|route| self.accepts(*route, path));
         found.sort_unstable();
         found
@@ -213,6 +218,11 @@ impl<T> Router<T> {
     /// Returns the routes in the order in which they were added.
     pub(crate) fn into_routes(self) -> Vec<Route<T>> {
         self.routes
+    }
+
+    /// Returns the routes in the order in which they were added.
+    pub(crate) fn routes(&self) -> &[Route<T>] {
+        &self.routes
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -231,8 +241,18 @@ impl<T> Router<T> {
         self.routes[route].expressions.iter().all(is_match)
     }
 
-    /// Visits every route below `node` that matches the rest of the path, in no particular order. It
-    /// ignores the expressions of parameters.
+    /// Visits every route that matches one of the methods, in no particular order. It ignores the
+    /// expressions of parameters.
+    fn visit_matches(&self, methods: [Method; 2], path: &str, visit: &mut impl FnMut(usize)) {
+        let path = if self.strict || path == "/" {
+            path
+        } else {
+            path.strip_suffix('/').unwrap_or(path)
+        };
+        self.search(0, methods, path, path.contains('%'), visit);
+    }
+
+    /// Visits every route below `node` that matches the rest of the path, in no particular order.
     fn search(
         &self,
         node: usize,
@@ -350,8 +370,8 @@ fn segment_at(path: &str, index: usize) -> Option<&str> {
     for _ in 0..index {
         rest = rest.get(segment_len(rest) + 1..)?;
     }
-    // The path `/` has an empty segment.
-    (!rest.is_empty()).then(|| &rest[..segment_len(rest)])
+    // A path that ends with a `/` has an empty segment there.
+    Some(&rest[..segment_len(rest)]).filter(|segment| !segment.is_empty())
 }
 
 /// A segment of a pattern.

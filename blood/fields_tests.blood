@@ -1,0 +1,58 @@
+namespace raden
+
+/// Allows 4 fields of 12 bytes.
+fn small_field_limits() -> FieldLimits {
+    FieldLimits { count: 4, size: 12 }
+}
+
+/// Runs `cases/fields.tsv`, which the Rust tests also run.
+/// Each line has a query string, and its decoded fields or the error.
+test "shared field cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/fields.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "/?${unescape_text(columns[0])?}")?
+            let found = match try request.query_fields(small_field_limits()) {
+                .Ok(fields) => describe_fields(fields)
+                .Err(.Encoding) => "InvalidFields::Encoding"
+                .Err(.Count) => "InvalidFields::Count"
+                .Err(.Size) => "InvalidFields::Size"
+            }
+            assert found == unescape_text(columns[1])?
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn describe_fields(fields: Fields) -> str {
+    let text = ""
+    for i in 0..fields.len() {
+        text = "$text<${fields.name_at(i)}=${fields.value_at(i)}>"
+    }
+    text
+}
+
+test "finds the values of a name" {
+    let fields = Request.new(.Get, "/?a=1&b=2&%61=3")?.query_fields(small_field_limits())?
+    assert fields.len() == 3
+    assert !fields.is_empty()
+    assert fields.get("a") == .Some("1")
+    assert fields.get("b") == .Some("2")
+    assert fields.get("A").is_none()
+    assert fields.get_all("a") == ["1", "3"]
+    assert fields.get_all("c").is_empty()
+}
+
+test "a target without a query has no fields" {
+    let fields = Request.new(.Get, "/")?.query_fields(small_field_limits())?
+    assert fields.len() == 0
+    assert fields.is_empty()
+}
+
+test "the default field limits are the documented ones" {
+    let limits = FieldLimits.new()
+    assert limits.count == 1000
+    assert limits.size == 1_048_576
+}
