@@ -29,6 +29,23 @@ async fn connect() -> io::Result<(TcpStream, net::TcpStream)> {
     Ok((server, client))
 }
 
+/// Repeats an attempt until it succeeds or fails. A client or its data can take a moment to arrive even on one
+/// machine, for example on macOS.
+fn retry<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match attempt() {
+            Err(error)
+                if error.kind() == ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(5) =>
+            {
+                thread::sleep(Duration::from_millis(1));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Reads until the other side ends its data.
 async fn read_all(stream: &TcpStream) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
@@ -57,7 +74,7 @@ fn an_attempt_does_not_wait() -> io::Result<()> {
         let error = listener.try_accept_std().expect_err("no client");
         assert_eq!(error.kind(), ErrorKind::WouldBlock);
         let mut client = net::TcpStream::connect(listener.local_addr()?)?;
-        let (stream, address) = listener.try_accept_std()?;
+        let (stream, address) = retry(|| listener.try_accept_std())?;
         assert_eq!(address, client.local_addr()?);
         assert!(stream.nodelay()?);
 
@@ -69,7 +86,7 @@ fn an_attempt_does_not_wait() -> io::Result<()> {
         assert_eq!(error.kind(), ErrorKind::WouldBlock);
         // The thread does not look for events, so only an attempt finds the data.
         client.write_all(b"hello")?;
-        assert_eq!(stream.try_read(&mut buffer)?, 5);
+        assert_eq!(retry(|| stream.try_read(&mut buffer))?, 5);
         assert_eq!(&buffer[..5], b"hello");
         Ok(())
     })?
