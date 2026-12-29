@@ -69,7 +69,7 @@ run = [
 [tasks."test:rust"]
 description = "Run the Rust tests, require 95% coverage, then run the doctests and the mutation tests"
 run = [
-  "cargo llvm-cov nextest --workspace --locked --fail-under-lines 95 --fail-under-regions 95",
+  "node scripts/test-rust.mjs",
   "cargo test --doc --workspace --locked",
   "sh scripts/mutants.sh rust",
 ]
