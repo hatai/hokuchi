@@ -54,11 +54,12 @@ pub struct ServerHandle {
     priv waker: std.sys.Waker
 }
 
-/// Lets the server finish the requests that it has begun to receive, and then ends `Server.run`. It
+/// Lets the server finish the requests that it receives or answers now, and then ends `Server.run`. It
 /// does not wait for that.
 ///
-/// The server takes no new connections, and closes the ones without a request at once. After 30
-/// seconds, it closes the others too. A handler that runs ends first, however long it takes.
+/// The server takes no new connections, and ends the ones without a request at once. After 30 seconds,
+/// it closes the others too. The server notices the stop only when no handler runs, so a handler delays
+/// the end.
 pub fn ServerHandle.stop(handle: ServerHandle) {
     handle.waker.wake()
 }
@@ -183,6 +184,8 @@ fn EventLoop.stop(mut event_loop: EventLoop, app: App) needs { std.sys.Net, std.
     event_loop.paused_until = .None
     event_loop.stop_deadline = .Some(std.sys.Clock.now() + STOP_TIME)
     for index in 0..event_loop.slots.len() {
+        // The handlers for the first clients can take all of the time.
+        if event_loop.is_over() { return }
         if event_loop.slots[index].phase != .Closed {
             event_loop.slots[index].is_last = true
             event_loop.advance(event_loop.token(index), app)
@@ -316,7 +319,8 @@ fn EventLoop.advance(mut event_loop: EventLoop, token: u64, app: App) needs { st
 /// Lets a connection wait for its next event, or closes it.
 fn EventLoop.go_on(mut event_loop: EventLoop, index: u64, is_alive: bool, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let has_written = event_loop.slots[index].waits_to_write
-    let goes_on = is_alive && (has_written || !event_loop.slots[index].is_unneeded())
+    let is_needed = has_written || !event_loop.slots[index].is_unneeded()
+    let goes_on = is_alive && (is_needed || event_loop.slots[index].end())
     if goes_on && event_loop.slots[index].watch(mut event_loop.poller, event_loop.token(index)) {
         event_loop.set_deadline(index)
         // The server did not read while it wrote, so a request can have arrived.
@@ -457,10 +461,7 @@ fn Connection.respond(mut connection: Connection, app: App) -> bool needs { std.
             .Ok(_) => {}
             .Err(error) => return error.kind == .WouldBlock
         }
-        if connection.phase == .Ending {
-            connection.phase = .Closing
-            return connection.shut_down()
-        }
+        if connection.phase == .Ending { return connection.end() }
     }
     true
 }
@@ -561,7 +562,9 @@ fn Connection.send(mut connection: Connection) needs { std.sys.Net } fails { std
     if connection.out.cap() > WRITE_SIZE { connection.out = [] }
 }
 
-fn Connection.shut_down(connection: Connection) -> bool needs { std.sys.Net } {
+/// Tells the client that no more answers come. It returns `false` if the client is gone.
+fn Connection.end(mut connection: Connection) -> bool needs { std.sys.Net } {
+    connection.phase = .Closing
     let fd = std.os.from_raw(connection.fd)
     defer { let _ = std.os.into_raw(move fd) }
     (try std.sys.Net.shutdown_write(fd)) is .Ok(_)
