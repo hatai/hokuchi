@@ -48,7 +48,7 @@ If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. 
 
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 
-`mise run macos:rust` runs the Rust tests on macOS, and the mutation tests of the code that only macOS compiles. CI runs it on macOS.
+`mise run macos:rust` runs the Rust tests on macOS, and the mutation tests of the code that only macOS compiles. CI runs it on macOS when a change touches the Rust code, its test cases, or its tools. GitHub cancels the job when it has no free macOS machine for 15 minutes. Then run the job again.
 
 `mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
 

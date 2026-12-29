@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: ${{ matrix.task }}
-    runs-on: ${{ matrix.os || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
     strategy:
       fail-fast: false
@@ -40,9 +40,6 @@ jobs:
             tools: hk
           - task: test:rust
             tools: rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov
-          - task: macos:rust
-            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants
-            os: macos-15
           - task: test:blood
             tools: blood node
           - task: test:fuzz
@@ -76,11 +73,59 @@ jobs:
           token: ${{ secrets.TRUNK_API_KEY }}
           allow-forked-pr-uploads: ${{ github.event.pull_request.head.repo.fork == true }}
 
-  # A failure on main blocks no pull request, so an issue reports it.
+  # GitHub has few macOS machines. It cancels a job that gets none for 15 minutes, so only a change that
+  # can matter there asks for one.
+  changes:
+    name: find changes for macOS
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.diff.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        run: |
+          status=0
+          git diff --quiet "$BASE...HEAD" -- '*.rs' '*Cargo.toml' Cargo.lock .cargo .config cases \
+            mise.toml mise.lock scripts/mutants.sh .github/workflows/ci.yml || status=$?
+          case $status in
+          0) echo "rust=false" >>"$GITHUB_OUTPUT" ;;
+          1) echo "rust=true" >>"$GITHUB_OUTPUT" ;;
+          *) exit "$status" ;;
+          esac
+        env:
+          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}
+
+  macos:
+    name: macos:rust
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@v5.8.0
+        with:
+          install_args: rust mr-boxington cargo-nextest cargo:cargo-mutants
+          cache_key_prefix: mise-macos:rust
+      - run: mise run macos:rust
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISE_AUTO_INSTALL: "false"
+          MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
+
+  # A failure on main blocks no pull request, so an issue reports it. A cancelled macOS job found no
+  # machine, which says nothing about the code.
   report:
     name: report a failure on main
-    needs: check
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.check.result != 'success' }}
+    needs: [check, changes, macos]
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.check.result != 'success' || needs.changes.result != 'success' || needs.macos.result == 'failure') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # This job does not check out the code, so nothing in the repository runs with this permission.
