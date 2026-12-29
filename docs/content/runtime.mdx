@@ -1,0 +1,38 @@
+---
+title: Runtime
+description: How the async runtime of the Rust edition uses threads, and why.
+---
+
+The Rust edition has its own async runtime, the crate `raden-runtime`. The Blood edition uses `std.tasks` instead.
+
+:::warning
+The runtime can run tasks, but it has no timers and no sockets yet. The server that will use it does not exist yet either.
+:::
+
+## A task stays on its thread
+
+`block_on` runs a future on the current thread, together with all tasks that this future starts with `spawn`. A task never moves to another thread. To use several cores, a program starts several threads, and each one calls `block_on`.
+
+```rust
+use raden_runtime::{block_on, spawn};
+
+let sum = block_on(async {
+    let first = spawn(async { 1 });
+    let second = spawn(async { 2 });
+    first.await + second.await
+})?;
+```
+
+[Tokio](https://tokio.rs) does it differently by default. Its threads share the tasks, and an idle thread takes tasks from a busy one.
+
+We chose separate threads for these reasons:
+
+- **A web server fits this model.** Its connections do not depend on each other, so they can be divided between the threads when they arrive.
+- **Tasks need no locks between them.** They can share data in an `Rc` or a `RefCell`, and their futures do not need to be `Send`.
+- **The runtime stays small.** Sharing tasks between threads safely needs much more code, and much of it `unsafe`.
+
+The cost is that one thread can be busy while another is idle. A handler that computes for a long time delays every other task on its thread. Start a thread of your own for such work.
+
+## Dropping a task cancels it
+
+`spawn` returns a `Task`. Await it to get the result. When you drop it, the task does not run again, and everything that it owns is dropped at once. Only a task that cancels itself first runs to its next `await`. Call `detach` to let the task run on without its handle. When `block_on` returns, it cancels all remaining tasks.

@@ -1,3 +1,7 @@
+# A test that waits forever fails after 8 seconds. Mutants of the runtime often cause that.
+[profile.default]
+slow-timeout = { period = "4s", terminate-after = 2 }
+
 # CI uploads this report to Trunk Flaky Tests: target/nextest/default/junit.xml
 [profile.default.junit]
 path = "junit.xml"
