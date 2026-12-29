@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "raden"
 version = "0.1.0"
+dependencies = [
+ "raden-runtime",
+]
 
 [[package]]
 name = "raden-runtime"

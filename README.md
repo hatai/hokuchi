@@ -5,7 +5,7 @@
 raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies, written in both Rust and [Blood](https://github.com/anomalyco/blood). Its API takes after [Hono](https://hono.dev).
 
 > [!WARNING]
-> raden is at the start of its development. It cannot serve a request yet.
+> raden is at the start of its development. Its server has no time limits yet, so do not open it to the internet.
 
 ## Status
 
@@ -15,13 +15,14 @@ raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies,
 | Headers | Works | Works |
 | Requests and responses | Works | Works |
 | HTTP dates | Works | Works |
+| Cookies | Works | Works |
 | Router | Works | Works |
 | App and handlers, without a server | Works | Works |
 | Middleware and error handling | Works | Works |
 | Mounting an app under a path | Works | Works |
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
+| HTTP/1.1 server, without time limits | Works | Works, on one core |
 | JSON values: parse, write, and indent | Works | `std.json` |
-| Async runtime and HTTP server | Not built | Not built |
 
 The [milestones](https://github.com/hatai/raden/milestones) hold the plan up to v1.0.
 
@@ -46,7 +47,7 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 | Path | Content |
 | --- | --- |
 | `src/` | The Rust crate |
-| `crates/raden-runtime/` | The first part of the async runtime for Rust. It is the only crate with `unsafe`. |
+| `crates/raden-runtime/` | The async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
 

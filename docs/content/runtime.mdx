@@ -3,11 +3,9 @@ title: Runtime
 description: How the async runtime of the Rust edition uses threads, and why.
 ---
 
-The Rust edition has its own async runtime, the crate `raden-runtime`. The Blood edition uses `std.tasks` instead.
+The Rust edition has its own async runtime, the crate `raden-runtime`. The Blood edition has none. Its server handles all connections in one loop on one thread.
 
-:::warning
-The runtime has tasks, timers and TCP sockets. The HTTP server that will use it does not exist yet.
-:::
+The [server](./server.mdx) uses this runtime, so an app needs no code for it. The runtime has tasks, timers and TCP sockets.
 
 ## A task stays on its thread
 

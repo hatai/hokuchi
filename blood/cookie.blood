@@ -1,0 +1,168 @@
+namespace raden
+
+/// A cookie for `Response.set_cookie`.
+@derive(Eq)
+pub struct Cookie {
+    /// The name, which has the same characters as the name of a header.
+    name: str
+    /// The value. It can have the visible ASCII characters except `"`, `,`, `;` and `\`. Encode any
+    /// other text first, for example with percent codes.
+    value: str
+    /// The path that gets the cookie, together with the paths below it. The default is `/`. With
+    /// `.None`, the browser takes the directory of the request.
+    path: Option<str>
+    /// The host that gets the cookie, together with its subdomains. With `.None`, only the host that
+    /// sets the cookie gets it.
+    domain: Option<str>
+    /// The seconds until the browser deletes the cookie. It wins over `expires`.
+    max_age: Option<u64>
+    /// When the browser deletes the cookie. Without this and `max_age`, it does so when it closes.
+    expires: Option<HttpDate>
+    /// Whether the browser sends the cookie only over HTTPS.
+    secure: bool
+    /// Whether the browser hides the cookie from scripts.
+    http_only: bool
+    /// Whether requests from other sites include the cookie. With `.None`, the browser decides.
+    same_site: Option<SameSite>
+    /// Whether an embedded page gets a separate cookie for each top-level site.
+    partitioned: bool
+}
+
+/// Which requests from other sites include a cookie.
+@derive(Copy, Eq)
+pub enum SameSite {
+    /// None of them.
+    Strict,
+    /// Only those that open a page, such as a click on a link.
+    Lax,
+    /// All of them.
+    None,
+}
+
+/// The error for a cookie that a browser would read differently, or that cannot be sent.
+@derive(Copy, Eq)
+pub enum InvalidCookie {
+    /// The name is empty or has a character that names cannot have.
+    Name,
+    /// The value has a character that values cannot have, such as a space or a semicolon.
+    Value,
+    /// The path does not start with `/`, or it has a character that is not visible ASCII, or a
+    /// semicolon.
+    Path,
+    /// The domain is empty, or it has a character that is not visible ASCII, or a semicolon.
+    Domain,
+}
+
+/// The space that a header reserves. It fits most cookies, so they allocate once.
+const COOKIE_BYTES: u64 = 128
+
+/// Creates a cookie with the path `/` and without other attributes.
+pub fn Cookie.new(move name: str, move value: str) -> Cookie {
+    Cookie {
+        name: name,
+        value: value,
+        path: .Some("/"),
+        domain: .None,
+        max_age: .None,
+        expires: .None,
+        secure: false,
+        http_only: false,
+        same_site: .None,
+        partitioned: false,
+    }
+}
+
+/// Refuses a character that could end the attribute or the header.
+fn Cookie.check(cookie: Cookie) fails { InvalidCookie } {
+    if !is_header_name(cookie.name) { fail InvalidCookie.Name }
+    if !is_cookie_value(cookie.value) { fail InvalidCookie.Value }
+    if cookie.path is .Some(path) {
+        if !path.starts_with("/") || !is_cookie_attribute(path) { fail InvalidCookie.Path }
+    }
+    if cookie.domain is .Some(domain) {
+        if domain.is_empty() || !is_cookie_attribute(domain) { fail InvalidCookie.Domain }
+    }
+}
+
+/// The `cookie-octet` of RFC 6265, section 4.1.1.
+fn is_cookie_value(value: [u8]) -> bool {
+    for byte in value {
+        if byte == '"' || byte == ',' || byte == '\\' { return false }
+    }
+    is_cookie_attribute(value)
+}
+
+fn is_cookie_attribute(value: [u8]) -> bool {
+    for byte in value {
+        if byte <= 32 || byte >= 127 || byte == ';' { return false }
+    }
+    true
+}
+
+/// Returns the header. `check` must allow the cookie first.
+fn Cookie.to_header(cookie: Cookie) -> Vec<u8> {
+    let header: Vec<u8> = Vec.with_capacity(COOKIE_BYTES)
+    header.push_bytes(cookie.name)
+    header.push('=')
+    header.push_bytes(cookie.value)
+    if cookie.path is .Some(path) {
+        header.push_bytes("; Path=")
+        header.push_bytes(path)
+    }
+    if cookie.domain is .Some(domain) {
+        header.push_bytes("; Domain=")
+        header.push_bytes(domain)
+    }
+    if cookie.max_age is .Some(max_age) {
+        header.push_bytes("; Max-Age=")
+        header.push_u64(max_age)
+    }
+    if cookie.expires is .Some(expires) {
+        header.push_bytes("; Expires=")
+        header.push_bytes(expires.to_bytes())
+    }
+    if cookie.secure { header.push_bytes("; Secure") }
+    if cookie.http_only { header.push_bytes("; HttpOnly") }
+    match cookie.same_site {
+        .Some(.Strict) => header.push_bytes("; SameSite=Strict")
+        .Some(.Lax) => header.push_bytes("; SameSite=Lax")
+        .Some(.None) => header.push_bytes("; SameSite=None")
+        .None => {}
+    }
+    if cookie.partitioned { header.push_bytes("; Partitioned") }
+    header
+}
+
+/// Adds a `Set-Cookie` header. An error changes nothing.
+pub fn Response.set_cookie(mut response: Response, cookie: Cookie) fails { InvalidCookie } {
+    cookie.check()?
+    response.headers.push_valid("set-cookie", cookie.to_header())
+}
+
+/// Returns the value of a cookie, without decoding.
+///
+/// Names are case-sensitive. If the browser sends several cookies with the name, this returns the
+/// first one, which has the longest path. Double quotes around the value are removed. A value that
+/// is not UTF-8 counts as missing.
+pub fn Request.cookie(request: Request, name: str) -> Option<str> {
+    for i in 0..request.headers.len() {
+        if !request.headers.has_name(i, "cookie") { continue }
+        let header = request.headers.value_at(i)
+        let from: u64 = 0
+        while from < header.len() {
+            let end = std.bytes.find_byte(header, from, header.len(), ';')
+            if cookie_value(trim_blanks(header[from..end]), name) is .Some(value) { return .Some(value) }
+            from = end + 1
+        }
+    }
+    .None
+}
+
+/// Returns the value of a pair such as `a=1` if it has the name.
+fn cookie_value(pair: [u8], name: [u8]) -> Option<str> {
+    if pair.len() <= name.len() || pair[name.len()] != '=' || pair[0..name.len()] != name { return .None }
+    let value = pair[name.len() + 1..pair.len()]
+    let is_quoted = value.len() >= 2 && value[0] == '"' && value[value.len() - 1] == '"'
+    let text = if is_quoted { value[1..value.len() - 1] } else { value }
+    (try std.text.from_utf8_slice(text)).ok()
+}

@@ -1,6 +1,22 @@
 {
   "accepted": [
     {
+      "file": "blood/cookie.blood",
+      "mutator": "EqualityOperator",
+      "before": "while from < header.len() {",
+      "after": "while from <= header.len() {",
+      "reason": "At the end of the header, one more round finds only an empty pair, which has no name.",
+      "key": "1dfd90e1cb0710ff2cfff1d42102f83a"
+    },
+    {
+      "file": "blood/cookie.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const COOKIE_BYTES: u64 = 128",
+      "after": "const COOKIE_BYTES: u64 = 129",
+      "reason": "The first reservation is a guess at a typical size. One byte more changes no result and no allocation count.",
+      "key": "f7f4e5afa381bdb96112edfa4158c7a4"
+    },
+    {
       "file": "blood/headers.blood",
       "mutator": "IntegerLiteral",
       "before": "const FIRST_BYTES: u64 = 512",
@@ -103,6 +119,46 @@
       "after": "let path_len = std.bytes.find_byte(target, 1, target.len(), '?')",
       "reason": "A valid target starts with / or is *, so the first byte is never a question mark.",
       "key": "bdb08db334f06a3ab2870562a6d91529"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
+      "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "00d915ba6d8dfde31a4052d5b7bfe4aa"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "while connection.out.len() < WRITE_SIZE {",
+      "after": "while connection.out.len() <= WRITE_SIZE {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "06e7c1fcbe6bef34a8417ea9ffd7f1bc"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const READ_SIZE: u64 = 8_192",
+      "after": "priv const READ_SIZE: u64 = 8193",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "6cf0f931d057e46ea209ba587f8d8213"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const BACKLOG: i32 = 4_096",
+      "after": "priv const BACKLOG: i32 = 4097",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "7fca7e359e3fd12c4c055c412ba88fb7"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const WRITE_SIZE: u64 = 65_536",
+      "after": "priv const WRITE_SIZE: u64 = 65537",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "f62ba1e2df8ce40186b42629a14c31b0"
     }
   ]
 }

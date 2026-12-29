@@ -1,0 +1,35 @@
+a=1	a	1
+a=1; b=2	b	2
+a=1;b=2	b	2
+a=1; b=2	c	-
+a=1; a=2	a	1
+a=1|a=2; b=3	b	3
+a=1|a=2	a	1
+-	a	-
+a=	a	""
+a	a	-
+a; a=1	a	1
+=1	""	1
+A=1	a	-
+ab=1; b=2	b	2
+ab=1	a	-
+a=b=c	a	b=c
+  a=1 \x09;\x09b=2	a	1
+  a=1 \x09;\x09b=2	b	2
+a =1	a	-
+a= 1	a	 1
+a="1"	a	1
+a="1	a	"1
+a=1"	a	1"
+a="	a	"
+a=""	a	""
+a="b;c"	a	"b
+a=%41+b	a	%41+b
+a=\xe3\x81\x82	a	\xe3\x81\x82
+a=\xff	a	-
+a=\xff; a=1	a	1
+\xff=1; a=2	a	2
+;;a=1;	a	1
+__Host-id=x	__Host-id	x
+x=__Host-id=y	__Host-id	-
+a=1, b=2	a	1, b=2
