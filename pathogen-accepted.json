@@ -114,14 +114,6 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "FallbackOperator",
-      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
-      "after": "errdefer ()",
-      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
-      "key": "511970c4db179200354281c5e14c33e6"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "priv const READ_SIZE: u64 = 8_192",
       "after": "priv const READ_SIZE: u64 = 8193",
@@ -130,19 +122,19 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "priv const BACKLOG: i32 = 4_096",
-      "after": "priv const BACKLOG: i32 = 4097",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "7fca7e359e3fd12c4c055c412ba88fb7"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "EqualityOperator",
       "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
       "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "a0bb8aeeef0d51df4258937b7a9596c4"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const BACKLOG: u64 = 4_096",
+      "after": "priv const BACKLOG: u64 = 4097",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "cab582d0a9db540edcef4987e2bc0a8e"
     },
     {
       "file": "blood/server.blood",

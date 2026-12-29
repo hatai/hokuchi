@@ -30,7 +30,7 @@ priv const ACCEPT_PAUSE: u64 = 100_000_000
 /// clients. If it were short, a busy server would never close slow connections.
 priv const LONG_TURN: u64 = 1_000_000_000
 /// How many clients can wait until the server accepts them.
-priv const BACKLOG: i32 = 4_096
+priv const BACKLOG: u64 = 4_096
 
 /// Serves an app over HTTP/1.1 at an address. It returns only when it cannot start.
 ///
@@ -61,7 +61,7 @@ pub struct ServerHandle {
 /// does not wait for that.
 ///
 /// The server takes no new connections, and closes the ones without a request at once. After 30
-/// seconds, it closes the others too.
+/// seconds, it closes the others too. A handler that runs ends first, however long it takes.
 pub fn ServerHandle.stop(handle: ServerHandle) {
     handle.waker.wake()
 }
@@ -80,7 +80,7 @@ pub fn ServerHandle.release(move handle: ServerHandle) {
 /// Starts to listen. With port 0, the system chooses a free port. Clients can connect from now on,
 /// but they get answers only from `run`.
 pub fn Server.bind(move app: App, address: std.sys.SocketAddr) -> Server needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    let listener = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: BACKLOG })?
+    let listener = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: BACKLOG.to_i32() })?
     errdefer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
     let port = std.sys.Net.local_port(listener)?
@@ -185,7 +185,7 @@ fn EventLoop.is_over(event_loop: EventLoop) -> bool needs { std.sys.Clock } {
 fn EventLoop.stop(mut event_loop: EventLoop, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     if event_loop.stop_deadline is .Some(_) { return }
     // The clients that are already there still get their answers.
-    event_loop.accept()?
+    event_loop.accept(BACKLOG)?
     event_loop.close_listener()
     event_loop.paused_until = .None
     event_loop.stop_deadline = .Some(std.sys.Clock.now() + STOP_TIME)
@@ -222,7 +222,7 @@ fn EventLoop.turn(mut event_loop: EventLoop, app: App) needs { std.sys.Net, std.
         let token = event_loop.events[i].token
         if token == listener_token() {
             // The server can have stopped in the same turn.
-            if event_loop.listener != -1 { event_loop.accept()? }
+            if event_loop.listener != -1 { event_loop.accept(ACCEPT_BUDGET)? }
         } else if token == stop_token() {
             event_loop.stop(app)?
         } else {
@@ -268,17 +268,18 @@ fn EventLoop.time_left(event_loop: EventLoop) -> Option<u64> needs { std.sys.Clo
     time_left
 }
 
-/// Takes the connections that wait at the listener.
-fn EventLoop.accept(mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+/// Takes up to `budget` of the connections that wait at the listener.
+fn EventLoop.accept(mut event_loop: EventLoop, budget: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let listener = std.os.from_raw(event_loop.listener)
     defer { let _ = std.os.into_raw(move listener) }
-    for _ in 0..ACCEPT_BUDGET {
+    for _ in 0..budget {
         match move (try std.sys.Net.accept_nonblocking(listener)) {
             .Ok(fd) => event_loop.add(move fd)
             .Err(error) => {
                 if error.kind != .WouldBlock {
+                    // A server that stops tries to accept during a pause too.
+                    if event_loop.paused_until is .None { std.sys.Poll.deregister_fd(mut event_loop.poller, listener.borrow())? }
                     event_loop.paused_until = .Some(std.sys.Clock.now() + ACCEPT_PAUSE)
-                    std.sys.Poll.deregister_fd(mut event_loop.poller, listener.borrow())?
                 }
                 return
             }
@@ -316,15 +317,18 @@ fn EventLoop.find(event_loop: EventLoop, token: u64) -> Option<u64> {
 fn EventLoop.advance(mut event_loop: EventLoop, token: u64, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     if event_loop.find(token) is .Some(index) {
         let is_alive = event_loop.slots[index].advance(app, mut event_loop.buffer)
-        event_loop.go_on(index, is_alive)
+        event_loop.go_on(index, is_alive, app)
     }
 }
 
 /// Lets a connection wait for its next event, or closes it.
-fn EventLoop.go_on(mut event_loop: EventLoop, index: u64, is_alive: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let goes_on = is_alive && !event_loop.slots[index].is_unneeded()
+fn EventLoop.go_on(mut event_loop: EventLoop, index: u64, is_alive: bool, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let has_written = event_loop.slots[index].waits_to_write
+    let goes_on = is_alive && (has_written || !event_loop.slots[index].is_unneeded())
     if goes_on && event_loop.slots[index].watch(mut event_loop.poller, event_loop.token(index)) {
         event_loop.set_deadline(index)
+        // The server did not read while it wrote, so a request can have arrived.
+        if event_loop.slots[index].is_unneeded() { event_loop.advance(event_loop.token(index), app) }
     } else {
         event_loop.close_connection(index)
     }
@@ -348,7 +352,7 @@ fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, app: App) needs 
     if event_loop.slots[index].phase == .Closed { return }
     let now = event_loop.now()
     let is_alive = event_loop.slots[index].next_deadline(now) > now || event_loop.slots[index].refuse_slow_request(app)
-    event_loop.go_on(index, is_alive)
+    event_loop.go_on(index, is_alive, app)
 }
 
 fn EventLoop.close_connection(mut event_loop: EventLoop, index: u64) needs { std.sys.Net, std.sys.Poll } {

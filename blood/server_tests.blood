@@ -307,6 +307,8 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
             12 => check_timers(app, mut event_loop, port, probe)?
             13 => check_broken_connections(app, mut event_loop, port, probe)?
             14 => check_stop(app, mut event_loop, port, probe)?
+            15 => check_stop_while_writing(app, mut event_loop, port, probe)?
+            16 => check_stop_in_pause(app, mut event_loop, port, probe)?
             _ => check_stop_time(app, mut event_loop, port, handle)?
         }
     }
@@ -787,6 +789,47 @@ fn check_stop(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) need
     assert probe.closes.load(.Acquire) == closes + 1
 }
 
+/// A client sends its next request while the server still sends an answer. The server does not read then,
+/// but it answers both requests before it closes the connection.
+fn check_stop_while_writing(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, port)?
+    defer std.sys.Net.close_quiet(move client)
+    probe.send_blocks.store(true, .Release)
+    std.sys.Net.send(client, HELLO)?
+    event_loop.turn(app)?
+    assert event_loop.slots[0].waits_to_write
+    std.sys.Net.send(client, HELLO)?
+    event_loop.stop(app)?
+    assert event_loop.slots[0].phase == .Open
+    probe.send_blocks.store(false, .Release)
+    event_loop.advance(0, app)
+    assert event_loop.slots[0].phase == .Closing
+    let answers = receive_all(client)?
+    assert answers.split("HTTP/1.1 200 OK").len() == 3 && answers.split("connection: close").len() == 2
+
+    // Without another request, the connection closes at once.
+    assert event_loop.free.len() == 0
+    std.sys.Net.shutdown_write(client)?
+    event_loop.turn(app)?
+    assert event_loop.is_over()
+}
+
+fn check_stop_in_pause(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let clients: Vec<i32> = []
+    defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
+    probe.accept_fails.store(true, .Release)
+    // More than the server accepts in one turn.
+    for _ in 0..200 { clients.push(std.os.into_raw(connect(port)?)) }
+    event_loop.turn(app)?
+    assert event_loop.paused_until is .Some(_) && event_loop.slots.len() == 0
+    // The failure can go on, and then the server stops without these clients.
+    event_loop.accept(1)?
+    assert probe.deregisters.load(.Acquire) == 1
+    probe.accept_fails.store(false, .Release)
+    event_loop.stop(app)?
+    assert event_loop.slots.len() == 200 && event_loop.paused_until is .None && event_loop.is_over()
+}
+
 fn check_stop_time(app: App, mut event_loop: EventLoop, port: u16, handle: ServerHandle) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, port)?
     defer std.sys.Net.close_quiet(move client)
@@ -823,6 +866,6 @@ test "a server that cannot wait returns the error" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..16 { run_stepped(check, new_probe())? }
+        for check in 0..18 { run_stepped(check, new_probe())? }
     }
 }
