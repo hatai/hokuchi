@@ -18,6 +18,14 @@ const comparisons = [
   ["use of cases/", find(read("tests", (file) => file.endsWith(".rs")), /cases\/(\w+\.tsv)"/g), find(read("blood", isTest), /cases\/(\w+\.tsv)"/g)],
 ];
 
+// Types of std that Blood uses instead of a type of its own. The shared cases check that they behave
+// like the ones in Rust.
+const inBloodStd = { InvalidJson: "std.json.Bad", Json: "std.json.Value", JsonNumber: "std.json.Number" };
+for (const [name, type] of Object.entries(inBloodStd)) {
+  if (comparisons[0][2].has(name)) throw new Error(`Blood has ${name}, so remove ${type} from this script`);
+  comparisons[0][2].add(name);
+}
+
 const errors = [];
 for (const [kind, inRust, inBlood] of comparisons) {
   if (inRust.size === 0) errors.push(`found no ${kind} in Rust, so this check no longer works`);

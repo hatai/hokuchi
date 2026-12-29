@@ -20,6 +20,7 @@ raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies,
 | Mounting an app under a path | Works | Works |
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
 | HTTP/1.1 server, without time limits | Works | Works, on one core |
+| JSON parser | Works | `std.json` |
 
 The [milestones](https://github.com/hatai/raden/milestones) hold the plan up to v1.0.
 
