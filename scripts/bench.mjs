@@ -2,7 +2,7 @@
 // With BENCH_BASE=origin/main it compares each edition with that commit instead.
 // All build for this CPU with overflow checks. The runs alternate, so noise reaches all.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { cpus } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +19,6 @@ const editions = {
   rust(root) {
     const env = { RUSTFLAGS: "-C target-cpu=native", CARGO_PROFILE_BENCH_OVERFLOW_CHECKS: "true", CARGO_TARGET_DIR: "target/bench" };
     const lines = run("cargo", ["bench", "--quiet", "--locked", "--bench", "raden", "--", ...(filter ? [filter] : [])], root, env).split("\n").filter(Boolean);
-    if (lines.length === 0) throw new Error(`no benchmark has ${filter} in its name`);
     return lines.map((line) => line.split("\t")).map(([name, median]) => [name, Number(median)]);
   },
   blood(root) {
@@ -29,8 +28,9 @@ const editions = {
       output = run("blood", args, `${root}/blood`, { BLOOD_CPU: "native" });
     } catch (error) {
       // Blood reports a compile error in the JSON, which is unreadable in the default message.
-      const diagnostics = /^\{/.test(error.stdout ?? "") ? JSON.parse(error.stdout).diagnostics : undefined;
-      console.error(diagnostics?.join("\n\n") ?? error);
+      const report = /^\{/.test(error.stdout ?? "") ? JSON.parse(error.stdout) : {};
+      if (report.error === "no_benchmarks") return [];
+      console.error(report.diagnostics?.join("\n\n") ?? error);
       process.exit(1);
     }
     const report = JSON.parse(output);
@@ -44,8 +44,13 @@ const base = process.env.BENCH_BASE;
 if (base) {
   const folder = `${root}target/bench-base`;
   const commit = run("git", ["rev-parse", "--verify", `${base}^{commit}`], root).trim();
-  if (!existsSync(folder)) run("git", ["worktree", "add", "--force", "--detach", folder, commit], root);
-  run("git", ["checkout", "--detach", commit], folder);
+  if (existsSync(`${folder}/.git`)) {
+    run("git", ["checkout", "--detach", commit], folder);
+  } else {
+    // Without its own .git, a command in the folder would change this checkout.
+    rmSync(folder, { recursive: true, force: true });
+    run("git", ["worktree", "add", "--force", "--detach", folder, commit], root);
+  }
   pairs = ["rust", "blood"].map((edition) => [["Base", edition, folder], ["Now", edition, root]]);
 }
 
@@ -69,6 +74,7 @@ for (const [left, right] of pairs) {
   if (!base && leftNames.join() !== rightNames.join()) {
     throw new Error(`the editions have different benchmarks: ${leftNames} and ${rightNames}`);
   }
+  if (rightNames.length === 0) throw new Error(`no benchmark has ${filter} in its name`);
   // A new benchmark has no result for the base.
   const names = rightNames.filter((name) => leftNames.includes(name));
 

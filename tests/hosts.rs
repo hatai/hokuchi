@@ -80,34 +80,36 @@ fn answer(app: &App, host: &str, path: &str) -> Option<String> {
     Some(format!("{}\t{body}", response.status.code()))
 }
 
-fn panic_message(run: impl FnOnce() + std::panic::UnwindSafe) -> String {
-    let error = catch_unwind(run).err();
-    let message = error.and_then(|error| error.downcast::<String>().ok());
-    message.map_or("ok".to_owned(), |message| *message)
-}
-
 /// Each line has a host name, and the error for an app with the route `/:id`, or `ok`.
 #[test]
 fn shared_host_pattern_cases() {
     for line in include_str!("../cases/host_patterns.tsv").lines() {
         let [host, expected] = columns(line);
         let host = if host == "\"\"" { "" } else { host };
-        assert_eq!(host_error(host), expected, "{line}");
+        assert_eq!(host_error(host), Ok(expected), "{line}");
     }
 }
 
-fn host_error(host: &str) -> &'static str {
-    let message = panic_message(|| {
+/// Returns the name of the error, or `ok`. Another panic is an `Err` with its message.
+fn host_error(host: &str) -> Result<&'static str, String> {
+    let add = || {
         let mut other = App::new();
         other.get("/:id", async |c| c.text(""));
         App::new().host(host, other);
-    });
+    };
+    let Err(panic) = catch_unwind(add) else {
+        return Ok("ok");
+    };
+    let message = match panic.downcast::<String>() {
+        Ok(message) => *message,
+        Err(other) => format!("{:?}", other.downcast::<&str>()),
+    };
     let errors = [
         ("a host name must have only labels", "Host"),
         ("two parameters with the same name", "DuplicateParam"),
     ];
     let error = errors.iter().find(|(text, _)| message.contains(text));
-    error.map_or("ok", |(_, name)| name)
+    error.map(|(_, name)| *name).ok_or(message)
 }
 
 #[test]
@@ -161,17 +163,20 @@ fn write_random_host_cases() {
 
     let patterns = include_str!("../cases/host_patterns.tsv").lines();
     let patterns: Vec<_> = patterns.map(|line| columns::<2>(line)[0].into()).collect();
+    let hosts = random_inputs(&patterns, &PARTS).into_iter();
+    let hosts = hosts.filter_map(|host| String::from_utf8(host).ok());
+    // Most hosts are invalid, and the message of each panic would hide the others.
     std::panic::set_hook(Box::new(|_| {}));
-    let patterns = random_inputs(&patterns, &PARTS)
-        .into_iter()
-        .filter_map(|host| {
-            let host = String::from_utf8(host)
-                .ok()
-                .filter(|host| !host.is_empty())?;
-            Some(format!("{host}\t{}\n", host_error(&host)))
-        });
-    let text: String = patterns.collect();
+    let answers: Vec<_> = hosts
+        .filter(|host| !host.is_empty())
+        .map(|host| (host_error(&host), host))
+        .collect();
     drop(std::panic::take_hook());
+    let lines = answers.into_iter().map(|(error, host)| {
+        let error = error.unwrap_or_else(|message| panic!("{host}: {message}"));
+        format!("{host}\t{error}\n")
+    });
+    let text: String = lines.collect();
     write_lines("host_patterns.tsv", &text);
 }
 
