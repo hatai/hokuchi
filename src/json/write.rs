@@ -111,12 +111,24 @@ macro_rules! json_object {
             }
         }
     };
-    (@name $field:ident) => { ::std::stringify!($field) };
+    // A field such as `r#type` has the name `type`.
+    (@name $field:ident) => {
+        const { $crate::json_field_name(::std::stringify!($field)) }
+    };
     (@name $field:ident $name:literal) => { $name };
     ($type:ty { $($fields:tt)+ }) => {
         $crate::json_object!(ToJson for $type { $($fields)+ });
         $crate::json_object!(FromJson for $type { $($fields)+ });
     };
+}
+
+/// Returns the name of a field without the `r#` that a keyword needs in Rust.
+#[doc(hidden)]
+pub const fn json_field_name(field: &'static str) -> &'static str {
+    match field.as_bytes() {
+        [b'r', b'#', ..] => field.split_at(2).1,
+        _ => field,
+    }
 }
 
 impl From<bool> for Json {

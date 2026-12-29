@@ -19,8 +19,8 @@ pub use error::{Error, Result};
 pub use headers::{Headers, InvalidHeader};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
 pub use json::{
-    FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, to_json,
-    write_json_object,
+    FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
+    to_json, write_json_object,
 };
 pub use method::{Method, UnknownMethod};
 pub use middleware::Next;

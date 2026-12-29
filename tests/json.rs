@@ -184,16 +184,17 @@ fn a_type_can_have_only_one_direction() {
     }
     struct Query {
         limit: u8,
+        r#type: String,
     }
     json_object!(ToJson for Page<'_> { title, words });
-    json_object!(FromJson for Query { limit });
+    json_object!(FromJson for Query { limit, r#type });
     let page = Page {
         title: "a",
         words: &["b"],
     };
     assert_eq!(to_json(&page), r#"{"title":"a","words":["b"]}"#);
-    let query: Query = from_json(r#"{"limit":7}"#).expect("valid JSON");
-    assert_eq!(query.limit, 7);
+    let query: Query = from_json(r#"{"limit":7,"type":"b"}"#).expect("valid JSON");
+    assert_eq!((query.limit, query.r#type.as_str()), (7, "b"));
 }
 
 #[test]

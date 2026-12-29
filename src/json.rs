@@ -2,7 +2,7 @@ mod read;
 mod write;
 
 pub use read::{FromJson, JsonReader, from_json};
-pub use write::{ToJson, to_json, write_json_object};
+pub use write::{ToJson, json_field_name, to_json, write_json_object};
 
 use std::{error::Error, fmt};
 
