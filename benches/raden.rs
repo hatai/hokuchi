@@ -3,7 +3,10 @@
 //! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
-use raden::{App, Headers, Json, Limits, Method, Request, RequestParser, Response, Router};
+use raden::{
+    App, Headers, Json, Limits, Method, Request, RequestParser, Response, Router, from_json,
+    json_object, to_json,
+};
 use std::{
     hint::black_box,
     pin::pin,
@@ -17,6 +20,44 @@ const MIN_SAMPLE: Duration = Duration::from_millis(20);
 const BROWSER_REQUEST: &[u8] = b"GET /search?q=blood HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: ja,en-US;q=0.9,en;q=0.8\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nCookie: session=0123456789abcdef0123456789abcdef\r\nReferer: https://example.com/\r\n\r\n";
 
 const JSON_BODY: &str = r#"{"id": 48213, "title": "Mother of pearl", "draft": false, "score": 4.75, "author": {"id": 77, "name": "Hanako", "email": "hanako@example.com"}, "tags": ["craft", "lacquer", "inlay"], "summary": "How a thin layer of shell gets its colors.\nThe answer is \"interference\".", "comments": [{"id": 1, "text": "Beautiful, and well explained.", "likes": 12}, {"id": 2, "text": "螺鈿 is my favorite.", "likes": 3}], "next": null}"#;
+
+struct Article {
+    id: u64,
+    title: String,
+    draft: bool,
+    score: f64,
+    author: Author,
+    tags: Vec<String>,
+    summary: String,
+    comments: Vec<Comment>,
+    next: Option<u64>,
+}
+
+struct Author {
+    id: u64,
+    name: String,
+    email: String,
+}
+
+struct Comment {
+    id: u64,
+    text: String,
+    likes: u32,
+}
+
+json_object!(Article {
+    id,
+    title,
+    draft,
+    score,
+    author,
+    tags,
+    summary,
+    comments,
+    next
+});
+json_object!(Author { id, name, email });
+json_object!(Comment { id, text, likes });
 
 fn main() {
     bench("method_parse", |iterations| {
@@ -69,6 +110,27 @@ fn main() {
         let mut total = 0u64;
         for _ in 0..iterations {
             total = total.wrapping_add(black_box(&value).to_string().len() as u64);
+        }
+        total
+    });
+
+    // Reads the same body into structs.
+    bench("json_read_struct", |iterations| {
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(article) = from_json::<Article>(black_box(JSON_BODY)) {
+                total = total.wrapping_add(black_box(&article).comments.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Writes the same structs.
+    bench("json_write_struct", |iterations| {
+        let article: Article = from_json(JSON_BODY).expect("valid JSON");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(to_json(black_box(&article)).len() as u64);
         }
         total
     });

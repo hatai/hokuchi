@@ -106,6 +106,46 @@ test "shared json float cases" {
     }
 }
 
+/// The type of `cases/json_objects.tsv`.
+@derive(std.Json)
+struct JsonUser {
+    id: u32
+    name: str
+    admin: bool
+    score: Option<f64>
+    tags: Vec<str>
+    home: Option<JsonHome>
+    extra: Option<std.json.Value>
+}
+
+@derive(std.Json)
+struct JsonHome {
+    zip: str
+    @std.Json(rename: "cityName")
+    city: Option<str>
+}
+
+/// Runs `cases/json_objects.tsv`, which the Rust tests also run.
+/// Each line has a text, and the same user written again, or the field and the offset of the error.
+test "shared json object cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_objects.tsv")?.lines() {
+            let columns = line.split("\t")
+            let text = unescape(columns[0])
+            let found = match (try std.json.decode_bytes<JsonUser>(text)) {
+                .Ok(user) => std.json.encode(user)
+                // The offset can be the one of blanks before the error, unlike in the Rust edition.
+                .Err(error) => "error ${error.path() ?? "-"} ${std.json.skip_ws(text, error.offset())}"
+            }
+            if found != unescape_text(columns[1])? { dbg("$line: $found") }
+            assert found == unescape_text(columns[1])?
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
 test "the last value of a name counts" {
     let value = std.json.Value.parse("{\"a\": 1, \"a\": 2}")?
     let .Some(found) = value.get_view("a") else { fail std.NotFound {} }
