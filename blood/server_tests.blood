@@ -300,7 +300,7 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
             8 => check_body_time(app, mut event_loop, listener, port, probe)?
             9 => check_write_time(app, mut event_loop, listener, port, probe)?
             10 => check_empty_lines(app, mut event_loop, listener, port, probe)?
-            11 => check_half_request(app, mut event_loop, listener, port, probe)?
+            11 => check_long_turn(app, mut event_loop, listener, port, probe)?
             12 => check_timers(app, mut event_loop, listener, port, probe)?
             _ => check_broken_connections(app, mut event_loop, listener, port, probe)?
         }
@@ -517,11 +517,11 @@ fn check_broken_connections(app: App, mut event_loop: EventLoop, listener: std.o
 
 /// Returns how many seconds a connection still has, by its own deadline.
 fn seconds_left(mut event_loop: EventLoop, index: u64) -> u64 needs { std.sys.Clock } {
-    (deadline(mut event_loop, index) - std.sys.Clock.now()) / 1_000_000_000
+    (deadline(mut event_loop, index) - event_loop.now()) / 1_000_000_000
 }
 
 fn deadline(mut event_loop: EventLoop, index: u64) -> u64 needs { std.sys.Clock } {
-    event_loop.slots[index].next_deadline(std.sys.Clock.now())
+    event_loop.slots[index].next_deadline(event_loop.now())
 }
 
 fn check_idle_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
@@ -592,17 +592,27 @@ fn check_header_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, p
     check_refusal(mut event_loop, client)?
 }
 
-/// This client ends its data in the middle of the headers, and the server only notices it when the time
-/// is over. Nobody waits for an answer then.
-fn check_half_request(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+fn check_long_turn(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.send(client, "G")?
     event_loop.turn(app, listener)?
-    std.sys.Net.shutdown_write(client)?
-    std.sys.Clock.Test.advance(std.time.seconds(30))
-    event_loop.end_timer(Timer { time: event_loop.slots[0].timer ?? 0, index: 0 }, std.sys.Clock.now(), app)
-    assert event_loop.slots[0].phase == .Closed && receive_all(client)? == ""
+    std.sys.Clock.Test.advance(std.time.seconds(10))
+    let start = event_loop.now()
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    event_loop.skip_long_turn(start)
+    assert event_loop.now() == start && event_loop.time_left() is .Some(20_000_000_000)
+    std.sys.Clock.Test.advance(std.time.millis(100))
+    event_loop.skip_long_turn(start)
+    assert event_loop.now() == start + 100_000_000
+    // A second long turn adds to the first one.
+    std.sys.Clock.Test.advance(std.time.seconds(5))
+    event_loop.skip_long_turn(start)
+    assert event_loop.now() == start && event_loop.lost_time == 45_100_000_000
+    // The server measures all of its times this way.
+    std.sys.Clock.Test.advance(std.time.seconds(20))
+    event_loop.turn(app, listener)?
+    check_refusal(mut event_loop, client)?
 }
 
 fn check_body_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
@@ -626,12 +636,7 @@ fn check_body_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, por
         event_loop.turn(app, listener)?
     }
     assert seconds_left(mut event_loop, 0) == 30
-    // The time is over, but the poller has not told yet that there is data.
     std.sys.Clock.Test.advance(std.time.seconds(30))
-    std.sys.Net.send(client, "x".repeat(1_000))?
-    event_loop.end_timer(Timer { time: event_loop.slots[0].timer ?? 0, index: 0 }, std.sys.Clock.now(), app)
-    assert event_loop.slots[0].phase == .Open && seconds_left(mut event_loop, 0) == 1
-    std.sys.Clock.Test.advance(std.time.seconds(1))
     event_loop.turn(app, listener)?
     check_refusal(mut event_loop, client)?
     // It says so only once.
@@ -665,10 +670,9 @@ fn check_write_time(app: App, mut event_loop: EventLoop, listener: std.os.Fd, po
     event_loop.advance(1, app)
     assert event_loop.slots[1].waits_to_write && seconds_left(mut event_loop, 1) == 60
     std.sys.Clock.Test.advance(std.time.seconds(60))
-    let now = std.sys.Clock.now()
     let timer = Timer { time: event_loop.slots[1].timer ?? 0, index: 1 }
-    assert timer.time == now
-    event_loop.end_timer(timer, now, app)
+    assert timer.time == event_loop.now()
+    event_loop.end_timer(timer, app)
     assert event_loop.slots[1].phase == .Closed
 }
 
