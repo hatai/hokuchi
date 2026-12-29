@@ -15,6 +15,26 @@ app.get("/posts/:id?", async |c| match c.param("id") {
 });
 ```
 
+## メソッド
+
+`get`、`post`、`put`、`patch`、`delete`、`options`、`query` は 1 つのメソッドのルートを、`all` はすべてのメソッドのルートを追加します。`HEAD` リクエストは `GET` のルートとも一致します。
+
+`App::on` は、複数のメソッドとパターンに対してハンドラーを追加します。raden が知らないメソッドも指定できます。
+
+```rust
+use raden::{App, Method};
+
+let mut app = App::new();
+app.on([Method::Put, Method::Patch], ["/users/:id"], async |c| c.text("Changed"));
+
+let purge: Method = "PURGE".parse().expect("a valid method");
+app.on([purge], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
+```
+
+メソッド名は 23 文字までで、大文字と小文字を区別します。それより長い名前のリクエストには、サーバーがステータス 501 を返します。Blood 版では `Method.parse("PURGE")` で作れます。
+
+`QUERY` は `GET` に似ていますが、検索条件をリクエストの本文に持ちます。ハンドラーは `take_body` で読み取ります。
+
 ## パターン
 
 パターンの各セグメントは、パスの 1 つのセグメントと照合されます。
@@ -84,6 +104,7 @@ use raden::{App, AppOptions};
 let mut app = App::with_options(AppOptions {
     strict: false,
     base_path: "/api".into(),
+    ..AppOptions::default()
 });
 app.get("/users", async |c| c.text("All users"));
 ```
@@ -92,17 +113,50 @@ app.get("/users", async |c| c.text("All users"));
 | --- | --- | --- |
 | `strict` | `true` | `false` にすると、`/users` と `/users/` を同じパスとして扱います。パターンとリクエストの末尾にある `/` を 1 つ無視します。 |
 | `base_path` | 空 | アプリのすべてのパターンの前に、このパスを付けます。ミドルウェアとマウントしたアプリのパターンも対象です。 |
+| `allowed_hosts` | 空 | ホスト名を並べると、それ以外のホストへのリクエストにステータス 400 を返します。[ホスト名](#ホスト名)を参照してください。 |
 
 上のアプリは `/api/users` と `/api/users/` に応答し、`/users` には応答しません。このアプリに `*` のミドルウェアを追加すると、`/api` とその下のパスでだけ実行されます。`/:tenant` のように、ベースパスにパラメーターも使えます。`/files/*/` の `*` は、`strict` の値にかかわらず 1 つのセグメントと一致します。
 
-ハンドラーから見えるパスは、クライアントが送ったままです。アプリを別のアプリにマウントすると、外側のアプリの `strict` が使われます。
+ハンドラーから見えるパスは、クライアントが送ったままです。アプリを別のアプリにマウントすると、外側のアプリの `strict` と `allowed_hosts` が使われます。
+
+## ホスト名
+
+`App::host` は、別のアプリのルートとミドルウェアを、特定のホスト名に対して追加します。
+
+```rust
+use raden::{App, AppOptions};
+
+let mut shop = App::new();
+shop.get("/", async |c| {
+    c.text(format!("Shop of {}", c.param("tenant").unwrap_or_default()))
+});
+
+let mut app = App::with_options(AppOptions {
+    allowed_hosts: vec!["example.com".into(), "*.example.com".into()],
+    ..AppOptions::default()
+});
+app.host(":tenant.example.com", shop);
+app.get("/", async |c| c.text("All shops"));
+```
+
+`red.example.com` へのリクエストには `Shop of red` を、`example.com` へのリクエストには `All shops` を返します。
+
+| ラベル | 例 | 一致する | 一致しない |
+| --- | --- | --- | --- |
+| 文字列 | `example.com` | `example.com`、`EXAMPLE.com:8080` | `www.example.com` |
+| パラメーター | `:tenant.example.com` | `red.example.com` | `example.com`、`a.red.example.com` |
+| `*` | `*.example.com` | `red.example.com` | `example.com`、`a.red.example.com` |
+
+raden は、大文字と小文字、およびポート番号を区別せずにホスト名を比較します。パラメーターの値は小文字になります。ここでもルートを追加した順が優先されるため、ホスト名ごとのアプリは、すべてのホスト向けのルートより先に追加してください。
+
+**`Host` ヘッダーはクライアントが自由に決められます。** クライアントは、あなたのものではない名前も送れます。ホスト名でクライアントが誰かを判断しないでください。また、検証せずにホスト名からリンクを作らないでください。パスワードを再設定するメールのリンクがその例です。オプション `allowed_hosts` は、ミドルウェアより先にこの検証をします。このとき、ホスト名のないリクエストにもステータス 400 を返します。ポートは検証しないため、ヘッダーのポートはクライアントが自由に決められます。
 
 ## ルートの一覧
 
 `App::routes` は、マウントしたアプリのものも含めて、すべてのルートとミドルウェアを照合する順に返します。次の例は一覧を出力します。
 
 ```rust
-use raden::App;
+use raden::{App, Method};
 
 let mut users = App::new();
 users.get("/:id", async |c| c.text("One user"));
@@ -112,7 +166,7 @@ app.middleware("*", async |c, next| Ok(next.run(c).await));
 app.route("/users", users);
 
 for route in app.routes() {
-    let method = route.method.map_or("ALL", |method| method.as_str());
+    let method = route.method.as_ref().map_or("ALL", Method::as_str);
     let note = if route.is_middleware { " (middleware)" } else { "" };
     println!("{method} {}{note}", route.pattern);
 }

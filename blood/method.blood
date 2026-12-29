@@ -11,15 +11,27 @@ pub enum Method {
     Patch,
     Post,
     Put,
+    /// Like `GET`, but the request has a body with the query.
+    Query,
     Trace,
+    /// Any other method, such as `PURGE`. `Method.parse` creates it.
+    Custom(CustomMethod),
 }
 
-/// The error for a method name that raden does not know.
-@derive(Copy)
-pub struct UnknownMethod {}
+/// The name of a method that `Method` does not list. It has at most 23 characters.
+@derive(Copy, Eq)
+pub struct CustomMethod {
+    /// The name, and zeros after it. It is inline, so that a method needs no memory of its own.
+    priv bytes: [u8; 23]
+}
 
-/// Parses a method. Method names are case-sensitive.
-pub fn Method.parse(name: str) -> Method fails { UnknownMethod } {
+/// The error for a method name that is empty, has more than 23 characters, or has a character that
+/// HTTP does not allow in it.
+@derive(Copy, Eq)
+pub struct InvalidMethod {}
+
+/// Parses a method. Method names are case-sensitive, so `get` is not `GET`.
+pub fn Method.parse(name: str) -> Method fails { InvalidMethod } {
     match name {
         "CONNECT" => .Connect
         "DELETE" => .Delete
@@ -29,9 +41,17 @@ pub fn Method.parse(name: str) -> Method fails { UnknownMethod } {
         "PATCH" => .Patch
         "POST" => .Post
         "PUT" => .Put
+        "QUERY" => .Query
         "TRACE" => .Trace
-        _ => fail UnknownMethod {}
+        _ => .Custom(parse_custom(name)?)
     }
+}
+
+fn parse_custom(name: [u8]) -> CustomMethod fails { InvalidMethod } {
+    let bytes: [u8; 23] = [0; 23]
+    if name.len() > bytes.len() || !is_header_name(name) { fail InvalidMethod {} }
+    for i in 0..name.len() { bytes[i] = name[i] }
+    CustomMethod { bytes: bytes }
 }
 
 /// Returns the method as it appears in a request line.
@@ -45,6 +65,8 @@ pub fn Method.as_str(method: Method) -> str {
         .Patch => "PATCH"
         .Post => "POST"
         .Put => "PUT"
+        .Query => "QUERY"
         .Trace => "TRACE"
+        .Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 0, 23, 0)])
     }
 }
