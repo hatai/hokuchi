@@ -16,6 +16,8 @@ pub struct Router<T> {
     /// A tree of the segments of all patterns. The first node is the root.
     priv nodes: Vec<RouteNode>
     priv routes: Vec<Route<T>>
+    /// Every method of a route, once.
+    priv methods: Vec<Method>
     /// Whether a `/` at the end of a path counts.
     priv strict: bool
 }
@@ -114,7 +116,7 @@ pub enum InvalidPattern {
 
 /// Creates a router without routes.
 pub fn Router.new<T>() -> Router<T> {
-    Router { nodes: [new_node()], routes: [], strict: true }
+    Router { nodes: [new_node()], routes: [], methods: [], strict: true }
 }
 
 /// Adds a route for one method, or for every method with `None`.
@@ -165,6 +167,9 @@ fn Router.add_for_host<T>(mut router: Router<T>, method: Option<Method>, pattern
             if known.labels[i] is .Param(name) { params.push(RouteParam { name: "$name", index: i, is_in_host: true }) }
         }
     }
+    if method is .Some(known) {
+        if !router.methods.contains(known) { router.methods.push(known) }
+    }
     router.routes.push(Route { method: method, pattern: "$full", host: host, params: params, expressions: expressions, handler: handler })
 }
 
@@ -201,6 +206,15 @@ fn Router.find_route<T>(router: Router<T>, methods: [Method; 2], path: str, head
 @cold
 fn Router.find_accepted<T>(router: Router<T>, methods: [Method; 2], path: str, headers: Headers) -> Option<u64> {
     router.find_routes(methods, path, headers).get_cloned(0)
+}
+
+/// Returns the methods of the routes that match a path, in the order in which the router got each one.
+fn Router.find_methods<T>(router: Router<T>, path: str, headers: Headers) -> Vec<Method> {
+    let found: Vec<Method> = []
+    for method in router.methods {
+        if router.find_route([method, method], path, headers).is_some() { found.push(method) }
+    }
+    found
 }
 
 /// Returns the indexes of all routes that match one of the methods, in order.

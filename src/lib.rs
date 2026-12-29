@@ -34,7 +34,7 @@ pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
 pub use json::{InvalidJson, Json, JsonNumber};
 pub use method::{CustomMethod, InvalidMethod, Method};
-pub use middleware::Next;
+pub use middleware::{Next, method_not_allowed};
 pub use request::{InvalidTarget, Request};
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
