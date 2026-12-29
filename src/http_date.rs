@@ -54,8 +54,10 @@ impl HttpDate {
     /// Parses a date in one of the three formats of RFC 9110, section 5.6.7.
     ///
     /// They are `Sun, 06 Nov 1994 08:49:37 GMT`, and the old formats
-    /// `Sunday, 06-Nov-94 08:49:37 GMT` and `Sun Nov  6 08:49:37 1994`. A year of two digits is from
-    /// 1970 to 2069.
+    /// `Sunday, 06-Nov-94 08:49:37 GMT` and `Sun Nov  6 08:49:37 1994`.
+    ///
+    /// A year of two digits is from 1970 to 2069. RFC 9110 moves this range with the current year, but
+    /// parsing does not read the clock.
     ///
     /// A wrong day of the week is an error, and so is a leap second.
     pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, InvalidDate> {

@@ -16,7 +16,7 @@ rmSync(reportFile, { force: true });
 const coverage = ["--fail-under-lines", "95", "--fail-under-regions", "95"];
 const { status, error } = spawnSync("cargo", ["llvm-cov", "nextest", "--workspace", "--locked", ...coverage], {
   cwd: root,
-  // Without llvm-tools, cargo-llvm-cov asks on stdin and waits forever. It installs them if stdin is closed.
+  // Without llvm-tools, cargo-llvm-cov asks on stdin and waits forever. It installs them if stdin is empty.
   stdio: ["ignore", "inherit", "inherit"],
 });
 if (error) throw error;
