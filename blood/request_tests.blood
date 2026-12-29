@@ -1,0 +1,79 @@
+namespace raden
+
+/// Runs `cases/request_targets.tsv`, which the Rust tests also run.
+/// Each line has a method, a target, the path or the error, and the raw query. `-` means none.
+test "shared request target cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/request_targets.tsv")?.lines() {
+            let columns = line.split("\t")
+            let method = Method.parse(columns[0])?
+            let result = try Request.new(method, unescape_text(columns[1])?)
+            if columns[2] == "InvalidTarget" {
+                assert result.is_err()
+            } else {
+                let request = result?
+                assert request.method.as_str() == columns[0]
+                assert request.path() == columns[2]
+                if request.query_string() is .Some(query) {
+                    assert query == unescape_text(columns[3])?
+                } else {
+                    assert columns[3] == "-"
+                }
+                assert request.headers.is_empty() && request.body.is_empty()
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/request_queries.tsv`, which the Rust tests also run.
+/// Each line has a raw query, a name, and its decoded values. `-` means none.
+test "shared request query cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/request_queries.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "/?${columns[0]}")?
+            let name = unescape_text(columns[1])?
+            let found = request.query_all(name)
+            if columns[2] == "-" {
+                assert found.is_empty()
+                assert request.query(name).is_none()
+            } else {
+                assert !found.is_empty()
+                assert std.text.join(found, "|") == unescape_text(columns[2])?
+                assert request.query(name).unwrap_or("missing") == found[0]
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "a request without a query has no parameters" {
+    assert Request.new(.Get, "/")?.query("").is_none()
+}
+
+// Short strings need no allocation, so these tests use long ones.
+
+test "a plain name is compared without a copy" {
+    let request = Request.new(.Get, "/?a_name_that_is_longer_than_a_short_string=1")?
+    assert !has_missing(request)
+}
+
+@budget(max_heap_allocs: 0)
+fn has_missing(request: Request) -> bool {
+    request.query("missing").is_some()
+}
+
+test "a plain value is copied once" {
+    let request = Request.new(.Get, "/?q=a_value_that_is_longer_than_a_short_string")?
+    assert long_value(request).unwrap_or("missing") == "a_value_that_is_longer_than_a_short_string"
+}
+
+@budget(max_heap_allocs: 1)
+fn long_value(request: Request) -> Option<str> {
+    request.query("q")
+}

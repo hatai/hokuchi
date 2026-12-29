@@ -12,9 +12,16 @@ raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies,
 | Part | Rust | Blood |
 | --- | --- | --- |
 | HTTP methods | Works | Works |
-| Requests and responses | Not built | Not built |
-| Router and middleware | Not built | Not built |
+| Headers | Works | Works |
+| Requests and responses | Works | Works |
+| Router | Works | Works |
+| App and handlers, without a server | Works | Works |
+| Middleware and error handling | Works | Works |
+| Mounting an app under a path | Works | Works |
+| HTTP/1.1 parser and serializer, without I/O | Works | Works |
 | Async runtime and HTTP server | Not built | Not built |
+
+The [milestones](https://github.com/hatai/raden/milestones) hold the plan up to v1.0.
 
 ## Design
 
@@ -37,6 +44,7 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 | Path | Content |
 | --- | --- |
 | `src/` | The Rust crate |
+| `crates/raden-runtime/` | The first part of the async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
 

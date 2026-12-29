@@ -2,5 +2,19 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update Pathogen, which scripts/pathogen.sh builds from source",
+      "managerFilePatterns": [
+        "/^scripts/pathogen\\.sh$/"
+      ],
+      "matchStrings": [
+        "version=(?<currentValue>\\S+)\\ncommit=(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "depNameTemplate": "drj613/pathogen",
+      "datasourceTemplate": "github-tags"
+    }
   ]
 }

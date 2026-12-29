@@ -7,13 +7,13 @@ Each raden feature is written three times. The second version, in Blood, exists 
 
 ## 1. Write it in Rust
 
-The first version settles the API and the behavior. Its tests define what the feature does. Speed is not a goal yet.
+The first version settles the API and the behavior. Its tests define what the feature does, so they must cover 95% of the code and catch every mutation. Speed is not a goal yet.
 
 ## 2. Rewrite it in Blood
 
 The Blood version has the same behavior and the same test cases. This step is where the optimization happens. Blood makes allocations, copies, and capabilities explicit in different ways from Rust, so a port forces us to look at each one again.
 
-A port is not faster by default. A benchmark must show each improvement.
+A port is not faster by default. A benchmark must show each improvement. `mise run bench` runs the same benchmarks in both editions and compares them.
 
 ## 3. Bring it back to Rust
 
@@ -21,4 +21,4 @@ The Rust version takes over the improvements that also work in Rust, such as a b
 
 ## Both editions stay
 
-The Blood code is not a draft that we delete after step 3. It is the Blood edition of raden, and you can use it without the Rust one. The cost is that every change to behavior needs an update in two places. The shared test cases keep the two editions from drifting apart.
+The Blood code is not a draft that we delete after step 3. It is the Blood edition of raden, and you can use it without the Rust one. The cost is that every change to behavior needs an update in two places. The shared test cases in `cases/` keep the two editions from drifting apart.

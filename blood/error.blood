@@ -1,0 +1,19 @@
+namespace raden
+
+/// The error that a handler returns.
+///
+/// The client sees the message only if the handler of `App.on_error` sends it.
+@derive(Eq)
+pub struct Error {
+    priv message: str
+}
+
+/// Creates an error from a message.
+pub fn Error.new(message: str) -> Error {
+    Error { message: "$message" }
+}
+
+/// Returns the message.
+pub fn Error.message(error: Error) -> view str {
+    error.message
+}

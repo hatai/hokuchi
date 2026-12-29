@@ -1,0 +1,145 @@
+namespace raden
+
+/// Runs `cases/routes.tsv`, which the Rust tests also run.
+/// Each line has routes, a request, the index of the route that wins, and its parameters.
+/// `ALL` means every method, and `-` means none.
+test "shared route cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/routes.tsv")?.lines() {
+            let columns = line.split("\t")
+            let router: Router<u64> = Router.new()
+            let index: u64 = 0
+            for route in columns[0].split("|") {
+                let parts = route.split(" ")
+                let method: Option<Method> = if parts[0] == "ALL" { .None } else { .Some(Method.parse(parts[0])?) }
+                router.add(method, unescape_text(parts[1])?, index)?
+                index += 1
+            }
+
+            let request = columns[1].split(" ")
+            if router.find(Method.parse(request[0])?, request[1]) is .Some(found) {
+                assert "${found.handler}" == columns[2]
+                for param in columns[3].split("|") {
+                    if param != "-" {
+                        let parts = param.split("=")
+                        assert found.param(parts[0]).unwrap_or("missing") == parts[1]
+                    }
+                }
+            } else {
+                assert columns[2] == "-"
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/route_lists.tsv`, which the Rust tests also run.
+/// Each line has the routes, a request, and the indexes of all routes that match. `-` means none.
+test "shared route list cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/route_lists.tsv")?.lines() {
+            let columns = line.split("\t")
+            let router: Router<u64> = Router.new()
+            let index: u64 = 0
+            for route in columns[0].split(",") {
+                let parts = route.split(" ")
+                let method: Option<Method> = if parts[0] == "ANY" { .None } else { .Some(Method.parse(parts[0])?) }
+                router.add(method, parts[1], index)?
+                index += 1
+            }
+            let request = columns[1].split(" ")
+            let found = ""
+            for route in router.find_all(Method.parse(request[0])?, request[1]) {
+                found = "$found ${route.handler}"
+            }
+            assert (if found.is_empty() { "-" } else { found.trim() }) == columns[2]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "every match has its own parameters" {
+    let router: Router<u64> = Router.new()
+    router.add(.None, "/:first/*", 0)?
+    router.add(.None, "/a/:second", 1)?
+    let found = router.find_all(.Get, "/a/b")
+    assert found[0].param("first") == .Some("a")
+    assert found[1].param("second") == .Some("b")
+    assert found[1].param("first") == .None
+}
+
+/// Runs `cases/route_patterns.tsv`, which the Rust tests also run.
+/// Each line has a pattern, and `ok` or the error.
+test "shared route pattern cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/route_patterns.tsv")?.lines() {
+            let columns = line.split("\t")
+            let router: Router<u64> = Router.new()
+            let result = try router.add(.Some(.Get), unescape_text(columns[0])?, 0)
+            let expected: Option<InvalidPattern> = match columns[1] {
+                "Start" => .Some(.Start)
+                "Param" => .Some(.Param)
+                "DuplicateParam" => .Some(.DuplicateParam)
+                "Character" => .Some(.Character)
+                _ => .None
+            }
+            assert result.err() == expected
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "an invalid pattern changes nothing" {
+    let router: Router<u64> = Router.new()
+    assert (try router.add(.Some(.Get), "/a/:id/:id", 0)).is_err()
+    router.add(.Some(.Get), "/a/b/c", 1)?
+    if router.find(.Get, "/a/b/c") is .Some(found) {
+        assert found.handler == 1
+    } else {
+        assert false
+    }
+}
+
+test "an unknown parameter is none" {
+    let router: Router<u64> = Router.new()
+    router.add(.None, "/:id", 0)?
+    if router.find(.Get, "/1") is .Some(found) {
+        assert found.param("name").is_none()
+    } else {
+        assert false
+    }
+}
+
+// Short strings need no allocation, so these tests use long ones.
+
+test "a plain path is matched without a copy" {
+    let router: Router<u64> = Router.new()
+    router.add(.Some(.Get), "/:id/a+segment+that+is+longer+than+a+short+string", 7)?
+    assert find_handler(router, "/1/a+segment+that+is+longer+than+a+short+string") == .Some(7)
+}
+
+@budget(max_heap_allocs: 0)
+fn find_handler(router: Router<u64>, path: str) -> Option<u64> {
+    if router.find(.Get, path) is .Some(found) { .Some(found.handler) } else { .None }
+}
+
+test "a plain parameter is copied once" {
+    let router: Router<u64> = Router.new()
+    router.add(.Some(.Get), "/:id", 0)?
+    if router.find(.Get, "/a+value+that+is+longer+than+a+short+string") is .Some(found) {
+        assert id_of(found).unwrap_or("missing") == "a+value+that+is+longer+than+a+short+string"
+    } else {
+        assert false
+    }
+}
+
+@budget(max_heap_allocs: 1)
+fn id_of(found: RouteMatch<u64>) -> Option<str> {
+    found.param("id")
+}

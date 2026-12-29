@@ -19,7 +19,7 @@ mise run setup
 | --- | --- |
 | `pre-commit` | Formats the staged files, then runs the linters |
 | `commit-msg` | Checks that the message follows [Conventional Commits](https://www.conventionalcommits.org) |
-| `pre-push` | Runs the Rust and Blood tests |
+| `pre-push` | Runs `test:rust` and `test:blood`, with the mutation tests only for the lines that differ from `main` |
 
 ## Run the checks
 
@@ -29,23 +29,52 @@ mise run setup
 | --- | --- |
 | `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
-| `mise run lint:rust` | Clippy, and that raden has no dependencies |
+| `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
+| `mise run lint:editions` | That both editions have the same public names and read the same test cases |
+| `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | Trailing whitespace and final newlines, because Blood has no formatter yet |
-| `mise run test:rust` | The tests with cargo-nextest, and the doctests |
-| `mise run test:blood` | The Blood tests on the native engine |
+| `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
+| `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, and the mutation tests |
+| `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
+| `mise run test:fuzz` | That both editions give the same answer to random requests |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
 
+If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. `FUZZ_SEED=2 mise run test:fuzz` tries other requests.
+
+`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
+
+`mise run macos:rust` runs the Rust tests on macOS, and the mutation tests of the code that only macOS compiles. CI runs it on macOS.
+
+`mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
+
 To preview the documentation site, run `mise run docs:dev`.
+
+### Meet the coverage and mutation limits
+
+Coverage shows which code the tests run. A mutation test changes the code, such as the value that a function returns, and expects a test to fail.
+
+- [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) fails when the tests in Rust cover less than 95% of the lines or of the regions. Doctests do not count. Blood has no coverage check yet.
+- [cargo-mutants](https://mutants.rs) for Rust and [Pathogen](https://github.com/drj613/pathogen) for Blood fail when the tests miss a single mutant. `scripts/pathogen.sh` builds Pathogen on the first run.
+
+A pull request runs the mutation tests only for the lines that it changes. Each push to `main` runs them for all the code, because a change can also leave a mutant uncaught in a line that it does not touch. If a check fails on `main`, CI opens the issue "CI fails on main", or comments on it if it is still open. Fix the failure in a new pull request, then close the issue.
+
+While you work, `mise run mutants:changed` runs only the mutation tests, for the lines that differ from `main`.
+
+When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
+
+- In Rust, add a pattern to `exclude_re` in `.cargo/mutants.toml`, with the reason in a comment.
+- In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`.
+
+A condition that only skips work often survives, because the result stays the same. In Blood, a test function with `@budget(max_heap_allocs: N)` catches it if the extra work allocates memory. Use strings of more than 30 characters, because shorter ones need no allocation.
 
 ## Change the code
 
 1. Open an issue first if you want to add a feature or change the API.
-2. Write the change in Rust in `src/`, with tests.
-3. Port the change to Blood in `blood/`, with the same test cases.
+2. Write the change in Rust in `src/`, or in `crates/raden-runtime/` if it calls the operating system. Put its test cases in `cases/`, and read them from a test in `tests/`.
+3. Port the change to Blood in `blood/`, and read the same test cases.
 4. If the Blood version leads to a better design, bring it back to Rust.
 5. Update the status table in the README if the change adds a part.
 
