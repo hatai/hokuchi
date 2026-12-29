@@ -46,7 +46,7 @@ jobs:
             tools: rust mr-boxington cargo-nextest cargo:cargo-mutants
             os: macos-15
           - task: test:blood
-            tools: blood
+            tools: blood node
           - task: test:fuzz
             tools: blood rust mr-boxington
     steps:
@@ -65,6 +65,18 @@ jobs:
           MISE_AUTO_INSTALL: "false"
           # A pull request mutates only the lines it changes. A push to main mutates everything.
           MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
+      # Skipped until the variables exist. A pull request from a fork has no secrets,
+      # so it uploads with its own token if the collection in Trunk allows that.
+      - name: Upload the test results to Trunk
+        if: ${{ !cancelled() && contains(fromJSON('["test:rust", "test:blood"]'), matrix.task) && vars.TRUNK_TEST_COLLECTION_ID != '' }}
+        continue-on-error: true
+        uses: trunk-io/analytics-uploader@v3.0.1
+        with:
+          junit-paths: target/nextest/default/junit.xml,target/blood/junit.xml
+          org-slug: ${{ vars.TRUNK_ORG_SLUG }}
+          test-collection-id: ${{ vars.TRUNK_TEST_COLLECTION_ID }}
+          token: ${{ secrets.TRUNK_API_KEY }}
+          allow-forked-pr-uploads: ${{ github.event.pull_request.head.repo.fork == true }}
 
   # A failure on main blocks no pull request, so an issue reports it.
   report:
