@@ -30,12 +30,8 @@ mise run setup
 | `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
-<<<<<<< HEAD
-| `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
-=======
 | `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
-| `mise run lint:rust` | Clippy と、依存がないことの確認 |
->>>>>>> test/fuzz-editions
+| `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
