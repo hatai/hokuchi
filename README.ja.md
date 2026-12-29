@@ -1,0 +1,57 @@
+# raden
+
+[English](README.md) | [ドキュメント](https://hatai.github.io/raden/ja)
+
+raden（螺鈿）は、Rust と [Blood](https://github.com/anomalyco/blood) の両方で書かれた、依存ゼロの Web フレームワークです。API は [Hono](https://hono.dev) を手本にしています。
+
+> [!WARNING]
+> raden は開発を始めたばかりです。まだリクエストを処理できません。
+
+## 現在の状態
+
+| 部分 | Rust | Blood |
+| --- | --- | --- |
+| HTTP メソッド | 動作する | 動作する |
+| リクエストとレスポンス | 未実装 | 未実装 |
+| ルーターとミドルウェア | 未実装 | 未実装 |
+| 非同期ランタイムと HTTP サーバー | 未実装 | 未実装 |
+
+## 設計
+
+- **依存ゼロ。** Rust 版は Rust の標準ライブラリだけを、Blood 版は `std` だけを使います。どちらかに依存が増えると CI が失敗します。
+- **独自の非同期ランタイム。** [Tokio](https://tokio.rs) はランタイム設計の参考資料であり、依存ではありません。
+- **2 つの版。** Rust のクレートと Blood のパッケージは同じ機能を提供します。どちらか一方だけでも使えます。
+
+## 開発の進め方
+
+どの機能も次の 3 段階で作ります。
+
+1. Rust で書く。
+2. Blood で書き直し、実行速度を最適化する。
+3. Blood 版で得た改善を Rust に戻す。
+
+Blood のコードは削除せず、Blood 版として残します。各段階の詳細は[開発フロー](https://hatai.github.io/raden/ja/development-flow)を参照してください。
+
+## リポジトリの構成
+
+| パス | 内容 |
+| --- | --- |
+| `src/` | Rust のクレート |
+| `blood/` | Blood のパッケージ |
+| `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |
+
+## 開発に参加する
+
+[mise](https://mise.jdx.dev) と Clang 16 以降をインストールし、次のコマンドを実行します。
+
+```sh
+mise install      # ツールをインストールする
+mise run setup    # Git hooks をインストールする
+mise run check    # CI と同じ検査をすべて実行する
+```
+
+詳細は [CONTRIBUTING.ja.md](CONTRIBUTING.ja.md) を参照してください。
+
+## ライセンス
+
+[MIT](LICENSE)

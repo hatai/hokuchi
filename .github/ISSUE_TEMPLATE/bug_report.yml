@@ -1,0 +1,45 @@
+name: Bug report / バグ報告
+description: Report something that does not work / 動作しないものを報告する
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report vulnerabilities here. Follow the [security policy](https://github.com/hatai/raden/security/policy).
+        脆弱性はここに書かず、[セキュリティポリシー](https://github.com/hatai/raden/security/policy)に従ってください。
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition / 版
+      options:
+        - Rust
+        - Blood
+        - Both / 両方
+        - Documentation or tooling / ドキュメントまたは開発ツール
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened / 起きたこと
+      description: Include what you expected instead. / 期待した動作も書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce / 再現手順
+      description: The smallest code that shows the problem. / 問題を再現する最小のコード
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 環境
+      description: raden commit, OS, and compiler version. / raden のコミット、OS、コンパイラのバージョン
+      placeholder: |
+        raden: <commit>
+        OS: Ubuntu 24.04
+        rustc --version / blood --version:
+    validations:
+      required: true

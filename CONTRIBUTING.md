@@ -1,0 +1,58 @@
+# Contributing to raden
+
+[日本語](CONTRIBUTING.ja.md)
+
+You can write issues and pull requests in English or Japanese. The [code of conduct](CODE_OF_CONDUCT.md) applies to every contribution. Report vulnerabilities as [SECURITY.md](SECURITY.md) describes, not in an issue.
+
+## Set up your machine
+
+You need [mise](https://mise.jdx.dev) and Clang 16 or newer. mise installs every other tool at the version in `mise.lock`.
+
+```sh
+mise install
+mise run setup
+```
+
+`mise run setup` installs the Git hooks that `hk.pkl` defines:
+
+| Hook | What it does |
+| --- | --- |
+| `pre-commit` | Formats the staged files, then runs the linters |
+| `commit-msg` | Checks that the message follows [Conventional Commits](https://www.conventionalcommits.org) |
+| `pre-push` | Runs the Rust and Blood tests |
+
+## Run the checks
+
+`mise run check` runs everything that CI runs. You can also run one task:
+
+| Task | What it checks |
+| --- | --- |
+| `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
+| `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
+| `mise run lint:rust` | Clippy, and that raden has no dependencies |
+| `mise run lint:blood` | `blood check` and `blood lint` |
+| `mise run format:rust` | rustfmt |
+| `mise run format:blood` | Trailing whitespace and final newlines, because Blood has no formatter yet |
+| `mise run test:rust` | The tests with cargo-nextest, and the doctests |
+| `mise run test:blood` | The Blood tests on the native engine |
+| `mise run docs:build` | The links and the build of the documentation site |
+
+`lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
+
+To preview the documentation site, run `mise run docs:dev`.
+
+## Change the code
+
+1. Open an issue first if you want to add a feature or change the API.
+2. Write the change in Rust in `src/`, with tests.
+3. Port the change to Blood in `blood/`, with the same test cases.
+4. If the Blood version leads to a better design, bring it back to Rust.
+5. Update the status table in the README if the change adds a part.
+
+One pull request can stop after step 2. State in the pull request which steps are left.
+
+Three rules apply to every change:
+
+- Do not add a dependency to either edition. Rust `dev-dependencies` need a reason in the pull request.
+- Include the benchmark and its results when you claim that a change is faster.
+- Update the English and the Japanese version of a document together. The English version is the source.

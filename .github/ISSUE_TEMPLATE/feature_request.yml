@@ -1,0 +1,22 @@
+name: Feature request / 機能の提案
+description: Suggest a feature or an API change / 機能の追加や API の変更を提案する
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / 解決したい問題
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal / 提案
+      description: Show how you want to write the code. / 書きたいコードの例を示してください。
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References / 参考
+      description: How Hono, Tokio, blood-web, or others solve it. / Hono、Tokio、blood-web などでの解決方法
