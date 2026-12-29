@@ -1,0 +1,16 @@
+/// The benchmarks of the Blood edition. `benches/raden.rs` has the same ones for Rust.
+/// The `_tests` suffix keeps them out of the published package.
+namespace raden
+
+pub fn bench_method_parse(mut b: std.perf.Bencher) -> u64 {
+    let names = ["GET", "POST", "DELETE", "BREW"]
+    let known: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        if (try Method.parse(names[(i % 4u64).black_box()])).is_ok() {
+            known = known.wrapping_add(1u64)
+        }
+        i = i.wrapping_add(1u64)
+    }
+    known
+}
