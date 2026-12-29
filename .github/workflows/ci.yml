@@ -104,8 +104,9 @@ jobs:
   macos:
     name: macos:rust
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.rust == 'true') }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.rust != 'false') }}
     runs-on: macos-15
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 75 }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -116,7 +117,8 @@ jobs:
           install_args: rust mr-boxington cargo-nextest cargo:cargo-mutants
           cache_key_prefix: mise-macos:rust
       - run: mise run macos:rust
-        # A step that takes too long fails. A job would be cancelled, like one that found no machine.
+        # It is shorter than the limit of the job, because a step that takes too long fails. A job would
+        # be cancelled, like one that found no machine.
         timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
         env:
           GH_TOKEN: ${{ github.token }}
