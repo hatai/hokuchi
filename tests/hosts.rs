@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{block_on, columns, unescape, wrap};
+use common::{block_on, columns, escape, random_inputs, unescape, wrap, write_lines};
 use raden::{App, AppOptions, Method, Request};
 use std::panic::catch_unwind;
 
@@ -64,21 +64,20 @@ fn shared_host_cases() {
     for line in include_str!("../cases/hosts.tsv").lines() {
         let [app, host, path, status, body] = columns(line);
         let app = if app == "open" { &open } else { &limited };
-        let mut request = Request::new(Method::Get, path).expect("a valid path");
-        if host != "-" {
-            let added = request.headers.set("host", unescape(host));
-            added.expect("a valid header");
-        }
-        let response = block_on(app.request(request));
-        assert_eq!(response.status.code().to_string(), status, "{line}");
-        assert_eq!(str::from_utf8(&response.body), Ok(body), "{line}");
+        let expected = Some(format!("{status}\t{body}"));
+        assert_eq!(answer(app, host, path), expected, "{line}");
     }
 }
 
-fn panic_message(run: impl FnOnce() + std::panic::UnwindSafe) -> String {
-    let error = catch_unwind(run).err();
-    let message = error.and_then(|error| error.downcast::<String>().ok());
-    message.map_or("ok".to_owned(), |message| *message)
+/// Returns the status and the body, or `None` if the header is invalid.
+fn answer(app: &App, host: &str, path: &str) -> Option<String> {
+    let mut request = Request::new(Method::Get, path).expect("a valid path");
+    if host != "-" {
+        request.headers.set("host", unescape(host)).ok()?;
+    }
+    let response = block_on(app.request(request));
+    let body = String::from_utf8(response.body).expect("UTF-8");
+    Some(format!("{}\t{body}", response.status.code()))
 }
 
 /// Each line has a host name, and the error for an app with the route `/:id`, or `ok`.
@@ -87,18 +86,98 @@ fn shared_host_pattern_cases() {
     for line in include_str!("../cases/host_patterns.tsv").lines() {
         let [host, expected] = columns(line);
         let host = if host == "\"\"" { "" } else { host };
-        let message = panic_message(|| {
-            let mut other = App::new();
-            other.get("/:id", async |c| c.text(""));
-            App::new().host(host, other);
-        });
-        let part = match expected {
-            "ok" => "ok",
-            "Host" => "a host name must have only labels",
-            _ => "a route pattern has two parameters with the same name",
-        };
-        assert!(message.contains(part), "{line}: {message}");
+        assert_eq!(host_error(host), Ok(expected), "{line}");
     }
+}
+
+/// Returns the name of the error, or `ok`. Another panic is an `Err` with its message.
+fn host_error(host: &str) -> Result<&'static str, String> {
+    let add = || {
+        let mut other = App::new();
+        other.get("/:id", async |c| c.text(""));
+        App::new().host(host, other);
+    };
+    let Err(panic) = catch_unwind(add) else {
+        return Ok("ok");
+    };
+    let message = match panic.downcast::<String>() {
+        Ok(message) => *message,
+        Err(other) => (*other.downcast::<&str>().expect("a text")).to_owned(),
+    };
+    let errors = [
+        ("a host name must have only labels", "Host"),
+        ("two parameters with the same name", "DuplicateParam"),
+    ];
+    let error = errors.iter().find(|(text, _)| message.contains(text));
+    error.map(|(_, name)| *name).ok_or(message)
+}
+
+#[test]
+#[ignore = "scripts/fuzz-editions.sh runs it"]
+fn write_random_host_cases() {
+    const PARTS: [&[u8]; 21] = [
+        b".",
+        b"..",
+        b":",
+        b":80",
+        b":a",
+        b"*",
+        b"[",
+        b"]",
+        b"::1",
+        b"::ffff:",
+        b"1.2.3.4",
+        b"-",
+        b"_",
+        b"@",
+        b"/",
+        b" ",
+        b"A",
+        b"example.com",
+        b"\xc3\xa9",
+        b"\xff",
+        b":id.",
+    ];
+    let lines: Vec<_> = include_str!("../cases/hosts.tsv")
+        .lines()
+        .map(columns::<5>)
+        .collect();
+    let hosts: Vec<_> = lines.iter().map(|line| unescape(line[1])).collect();
+    let apps = [
+        ("open", example_app(&[])),
+        (
+            "limited",
+            example_app(&["*.example.com", "[::1]", "example.com"]),
+        ),
+    ];
+    let mut text = String::new();
+    for (index, host) in random_inputs(&hosts, &PARTS).iter().enumerate() {
+        let [name, _, path, ..] = lines[index % lines.len()];
+        let (_, app) = apps.iter().find(|app| app.0 == name).expect("an app");
+        let host = escape(host);
+        if let Some(answer) = answer(app, &host, path) {
+            text += &format!("{name}\t{host}\t{path}\t{answer}\n");
+        }
+    }
+    write_lines("hosts.tsv", &text);
+
+    let patterns = include_str!("../cases/host_patterns.tsv").lines();
+    let patterns: Vec<_> = patterns.map(|line| columns::<2>(line)[0].into()).collect();
+    let hosts = random_inputs(&patterns, &PARTS).into_iter();
+    let hosts = hosts.filter_map(|host| String::from_utf8(host).ok());
+    // Most hosts are invalid, and the message of each panic would hide the others.
+    std::panic::set_hook(Box::new(|_| {}));
+    let answers: Vec<_> = hosts
+        .filter(|host| !host.is_empty())
+        .map(|host| (host_error(&host), host))
+        .collect();
+    drop(std::panic::take_hook());
+    let lines = answers.into_iter().map(|(error, host)| {
+        let error = error.unwrap_or_else(|message| panic!("{host}: {message}"));
+        format!("{host}\t{error}\n")
+    });
+    let text: String = lines.collect();
+    write_lines("host_patterns.tsv", &text);
 }
 
 #[test]
