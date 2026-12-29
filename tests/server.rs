@@ -4,12 +4,13 @@
 mod common;
 
 use common::{columns, escape, unescape};
-use raden::{App, Error, Server, serve};
+use raden::{App, Context, Error, Server, serve};
 use std::{
     collections::HashMap,
     io::{self, ErrorKind, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
     process::Command,
+    sync::{Mutex, mpsc},
     thread,
     time::Duration,
 };
@@ -162,6 +163,32 @@ fn many_large_answers_to_one_client_arrive_in_order() -> io::Result<()> {
         .map(|part| part.split("\r\n\r\n").nth(1).unwrap_or("").len())
         .collect();
     assert_eq!(sizes, [3_000_000, 5, 3_000_000, 5, 3_000_000, 5]);
+    Ok(())
+}
+
+#[test]
+fn a_large_answer_does_not_wait_for_the_next_one() -> io::Result<()> {
+    let (sender, receiver) = mpsc::channel();
+    let receiver = Mutex::new(receiver);
+    let mut app = App::new();
+    app.get("/large", async |c| c.text("x".repeat(100_000)));
+    app.get("/wait", move |c: Context| {
+        let received = receiver
+            .lock()
+            .is_ok_and(|receiver| receiver.recv_timeout(Duration::from_secs(5)).is_ok());
+        async move { c.text(format!("{received}")) }
+    });
+    let server = Server::bind(app, "127.0.0.1:0")?;
+    let mut client = TcpStream::connect(server.local_addr()?)?;
+    thread::spawn(|| server.run());
+    client.write_all(
+        b"GET /large HTTP/1.1\r\nHost: a\r\n\r\nGET /wait HTTP/1.1\r\nHost: a\r\n\r\n",
+    )?;
+    client.shutdown(Shutdown::Write)?;
+    client.read_exact(&mut [0; 100_000])?;
+    let _ = sender.send(());
+    let answer = io::read_to_string(client)?;
+    assert!(answer.ends_with("\r\n\r\ntrue"), "{answer}");
     Ok(())
 }
 

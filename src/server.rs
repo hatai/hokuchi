@@ -13,9 +13,9 @@ use std::{
 };
 
 /// How many bytes one read takes from a connection.
-const READ_SIZE: usize = 8 * 1024;
+const READ_SIZE: usize = 8_192;
 /// Answers to several requests go out together, up to about this size.
-const WRITE_SIZE: usize = 64 * 1024;
+const WRITE_SIZE: usize = 65_536;
 /// How long a closing connection waits for the client to close too.
 const CLOSE_TIME: Duration = Duration::from_secs(2);
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
@@ -223,7 +223,7 @@ fn refusal(error: InvalidMessage) -> Response {
 async fn close(stream: &TcpStream, buffer: &mut [u8]) -> io::Result<()> {
     stream.shutdown(Shutdown::Write)?;
     let read = async {
-        while stream.read(buffer).await? > 0 {}
+        while stream.read(buffer).await? != 0 {}
         io::Result::Ok(())
     };
     timeout(CLOSE_TIME, read).await.unwrap_or(Ok(()))
