@@ -465,7 +465,7 @@ async fn serve_connection(
         );
         let result = if parser.is_idle() {
             if is_last_read {
-                // The client sent only empty lines.
+                // The client sent empty lines. More of them could follow without an end.
                 return Ok(());
             }
             let result = before_stop(is_stopping, waker, read).await;
