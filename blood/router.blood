@@ -208,8 +208,8 @@ fn match_expressions(expressions: [RouteExpression], path: str) -> bool {
 /// expressions of parameters.
 fn Router.visit_matches<T>(router: Router<T>, methods: [Method; 2], path: str, visit: u64 -> ()) {
     if !router.strict && path.len() > 1 && path.ends_with("/") {
-        let short = path[0..path.len() - 1]
-        router.search(0, methods, short, is_encoded(short, false), 0, visit)
+        // Decoding a path without percent codes changes nothing.
+        router.search(0, methods, path[0..path.len() - 1], true, 0, visit)
         return
     }
     router.search(0, methods, path, is_encoded(path, false), 0, visit)
