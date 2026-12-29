@@ -833,6 +833,10 @@ fn check_stop(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) need
 fn check_stop_while_writing(app: App, mut event_loop: EventLoop, port: u16, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, port)?
     defer std.sys.Net.close_quiet(move client)
+    // A client that has left. The stop does not close its slot again.
+    std.sys.Net.close_quiet(join(app, mut event_loop, port)?)
+    event_loop.turn(app)?
+    assert event_loop.slots.len() == 2 && event_loop.free.len() == 1
     probe.send_blocks.store(true, .Release)
     std.sys.Net.send(client, HELLO)?
     event_loop.turn(app)?
@@ -847,7 +851,7 @@ fn check_stop_while_writing(app: App, mut event_loop: EventLoop, port: u16, prob
     assert answers.split("HTTP/1.1 200 OK").len() == 3 && answers.split("connection: close").len() == 2
 
     // Without another request, the connection closes at once.
-    assert event_loop.free.len() == 0
+    assert event_loop.free.len() == 1
     std.sys.Net.shutdown_write(client)?
     event_loop.turn(app)?
     assert event_loop.is_over()
