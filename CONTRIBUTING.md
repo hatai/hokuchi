@@ -71,6 +71,8 @@ If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. 
 
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine. `mise run bench 5 cookie` runs only the benchmarks with `cookie` in their name, five times.
 
+`mise run bench:load` starts the server of each edition, and sends requests over 64 connections. It reports the requests per second and the time for an answer. On Linux, the server and the client get CPUs of their own, so close other programs first. `mise run bench:load 3 10` does three runs of ten seconds for each server.
+
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 
 `mise run macos:rust` runs the Rust tests on macOS in a debug and a release build, and the mutation tests of the code that only macOS compiles. CI runs it on macOS for each push to `main`, and for a pull request that touches the Rust code, its test cases, or its tools. GitHub cancels the job when it has no free macOS machine for 15 minutes. Then run the job again.

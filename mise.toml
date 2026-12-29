@@ -135,6 +135,10 @@ run = "node scripts/check-plan.mjs"
 description = "Compare the speed of the Rust and Blood editions"
 run = "node scripts/bench.mjs"
 
+[tasks."bench:load"]
+description = "Compare the speed of the servers of both editions under load"
+run = "node scripts/bench-load.mjs"
+
 [tasks."docs:install"]
 description = "Install the packages of the documentation site"
 dir = "docs"
