@@ -4,8 +4,8 @@
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
 use raden::{
-    App, Headers, Json, Limits, Method, Request, RequestParser, Response, Router, from_json,
-    json_object, pretty_json, to_json,
+    App, Headers, HttpDate, Json, Limits, Method, Request, RequestParser, Response, Router,
+    from_json, json_object, pretty_json, to_json,
 };
 use std::{
     hint::black_box,
@@ -271,6 +271,33 @@ fn main() {
             out.clear();
             response.encode(Method::Get, black_box(true), &mut out);
             total = total.wrapping_add(out.len() as u64);
+        }
+        total
+    });
+
+    // Writes a date in the preferred format.
+    bench("http_date_format", |iterations| {
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Ok(date) = HttpDate::from_unix_seconds(black_box(784_111_777 + i as i64)) {
+                total = total.wrapping_add(black_box(&date.to_string()).len() as u64);
+            }
+        }
+        total
+    });
+
+    // Parses a date in the preferred format, then the other two formats.
+    bench("http_date_parse", |iterations| {
+        let texts = [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+        ];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Ok(date) = HttpDate::parse(texts[black_box((i % 3) as usize)]) {
+                total = total.wrapping_add(date.unix_seconds() as u64);
+            }
         }
         total
     });

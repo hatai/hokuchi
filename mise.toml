@@ -76,7 +76,7 @@ run = [
   "blood check",
   "blood lint",
   # "blood lint" accepts dbg, which is only for debugging.
-  "! git grep -nE --untracked '(^|[^[:alnum:]_])dbg[(]' -- '*.blood'",
+  "! git grep -nE --untracked '(^|[^[:alnum:]_])dbg *[(]' -- '*.blood'",
 ]
 
 [tasks."format:rust"]

@@ -5,6 +5,7 @@ mod context;
 mod error;
 mod headers;
 mod http1;
+mod http_date;
 mod json;
 mod method;
 mod middleware;
@@ -17,6 +18,7 @@ pub use app::App;
 pub use context::Context;
 pub use error::{Error, Result};
 pub use headers::{Headers, InvalidHeader};
+pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
 pub use json::{
     FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
