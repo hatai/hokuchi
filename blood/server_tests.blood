@@ -614,11 +614,15 @@ fn check_long_handler(app: App, mut event_loop: EventLoop, listener: std.os.Fd, 
     std.sys.Clock.Test.advance(std.time.seconds(40))
     std.sys.Net.send(client, "x".repeat(20_000))?
     end_timers(app, mut event_loop)
-    // Each read gives 8 seconds, so two of them are enough.
-    assert event_loop.slots[0].phase == .Open && seconds_left(mut event_loop, 0) == 6
+    // The time that the data gives starts now, and not at the deadline.
+    assert event_loop.slots[0].phase == .Open && seconds_left(mut event_loop, 0) == 8
+    event_loop.turn(app, listener)?
     event_loop.turn(app, listener)?
     std.sys.Clock.Test.advance(std.time.seconds(20))
     std.sys.Net.send(client, "x")?
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Open && event_loop.time_left() is .Some(1_000_000)
+    std.sys.Clock.Test.advance(std.time.millis(1))
     end_timers(app, mut event_loop)
     check_refusal(mut event_loop, client)?
 

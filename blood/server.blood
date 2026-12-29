@@ -317,14 +317,16 @@ fn new_connection(generation: u64) -> Connection {
 }
 
 /// Reads, answers and writes. It returns `false` when the connection is over.
-fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
     if connection.out.len() == 0 {
         buffer.clear()
         match connection.receive(mut buffer) {
             .Ok(0) => return false
             .Ok(count) => {
                 if connection.deadlines.body is .Some(time) {
-                    connection.deadlines.body = .Some(time + count * BODY_BYTE_TIME)
+                    // The deadline can have passed while a handler computed and nobody read the data.
+                    let start = std.num.max(time, std.sys.Clock.now())
+                    connection.deadlines.body = .Some(start + count * BODY_BYTE_TIME)
                 }
             }
             .Err(error) => return error.kind == .WouldBlock
