@@ -56,6 +56,6 @@ The two editions use the processor in different ways:
 | --- | --- | --- |
 | Threads that answer requests | One for each core | One |
 | A handler that computes for a long time | Delays the connections of its thread | Delays all connections |
-| A handler that crashes | Its connection closes, and the others go on | Stops the program |
+| A handler that crashes | Its client gets the status 500 | Stops the program |
 
 The Blood edition uses one thread because Blood 0.0.26 cannot share an `App` between threads. To use more cores, start several processes on different ports behind a proxy.

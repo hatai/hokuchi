@@ -1,4 +1,4 @@
-use crate::{App, InvalidMessage, Limits, Method, RequestParser, Response};
+use crate::{App, Limits, Method, RequestParser, Response, Status};
 use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{
     collections::VecDeque,
@@ -43,7 +43,7 @@ pub fn serve(app: App, address: impl ToSocketAddrs) -> io::Result<()> {
 /// An HTTP/1.1 server for an [`App`]. It works on Linux and macOS.
 ///
 /// It has no time limits for clients yet, so do not open it to the internet. When a handler panics, its
-/// client gets no answer, and the other connections go on.
+/// client gets the status 500, and the other connections go on.
 pub struct Server {
     app: Arc<App>,
     listener: net::TcpListener,
@@ -172,14 +172,14 @@ async fn serve_inbox(app: &Arc<App>, inbox: &Inbox) {
         };
         spawn(async {
             // An error means that the client is gone, so nobody needs to know it.
-            let _ = without_panic(serve).await;
+            let _ = serve.await;
         })
         .detach();
     }
 }
 
-/// Ends a future that panics, so that the panic does not stop the thread and its other connections.
-/// The panic hook has already reported it.
+/// Returns `None` when the future panics, so that the thread and its other connections go on. The panic
+/// hook has already reported the panic.
 async fn without_panic<T>(future: impl Future<Output = T>) -> Option<T> {
     let mut future = pin!(future);
     poll_fn(|context| {
@@ -199,10 +199,12 @@ async fn serve_connection(app: &App, stream: &TcpStream) -> io::Result<()> {
             let stays_open = match message {
                 Ok(message) => {
                     let method = message.request.method;
-                    let response = app.request(message.request).await;
-                    response.encode(method, message.keep_alive, &mut out)
+                    let response = without_panic(app.request(message.request)).await;
+                    response
+                        .unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR))
+                        .encode(method, message.keep_alive, &mut out)
                 }
-                Err(error) => refusal(error).encode(Method::Get, false, &mut out),
+                Err(error) => plain(error.status()).encode(Method::Get, false, &mut out),
             };
             if !stays_open {
                 stream.write_all(&out).await?;
@@ -224,9 +226,8 @@ async fn serve_connection(app: &App, stream: &TcpStream) -> io::Result<()> {
     }
 }
 
-/// The response to a request that the parser refuses.
-fn refusal(error: InvalidMessage) -> Response {
-    let status = error.status();
+/// A response of the server itself, for a request that the app did not answer.
+fn plain(status: Status) -> Response {
     Response::text(format!("{} {}", status.code(), status.reason())).with_status(status)
 }
 

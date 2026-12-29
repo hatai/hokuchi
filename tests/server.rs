@@ -209,21 +209,16 @@ fn the_threads_share_the_connections() -> io::Result<()> {
 }
 
 #[test]
-fn a_handler_that_panics_ends_only_its_connection() -> io::Result<()> {
+fn a_handler_that_panics_ends_only_its_request() -> io::Result<()> {
     let address = start()?;
-    let mut other = TcpStream::connect(address)?;
-    // Every thread gets one of these connections, and `other` is on the first thread.
-    for _ in 0..thread::available_parallelism()?.get() {
-        let request = b"GET /panic HTTP/1.1\r\nHost: a\r\n\r\n";
-        assert_eq!(exchange(address, [&request[..]])?, b"");
-    }
-    for _ in 0..thread::available_parallelism()?.get() {
-        let answer = exchange(address, [&b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"[..]])?;
-        assert!(answer.ends_with(b"Hello"));
-    }
-    other.write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")?;
-    other.shutdown(Shutdown::Write)?;
-    assert!(io::read_to_string(other)?.ends_with("Hello"));
+    let request = b"GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /panic HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n";
+    let answer = escape(&exchange(address, [&request[..]])?);
+    let bodies: Vec<_> = answer
+        .split("HTTP/1.1 ")
+        .skip(1)
+        .map(|part| part.rsplit(r"\r\n").next().unwrap_or(""))
+        .collect();
+    assert_eq!(bodies, ["Hello", "500 Internal Server Error", "Hello"]);
     Ok(())
 }
 
