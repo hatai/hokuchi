@@ -1,6 +1,6 @@
 namespace raden
 
-/// The names and values that a query string sends, in its order. A name can occur twice.
+/// The names and values that a query string or a form sends, in its order. A name can occur twice.
 @derive(Eq)
 pub struct Fields {
     priv fields: Vec<Field>
@@ -30,6 +30,8 @@ pub enum InvalidFields {
     Count,
     /// A field is larger than `FieldLimits.size`.
     Size,
+    /// The `Content-Type` of the body is not `application/x-www-form-urlencoded`.
+    ContentType,
 }
 
 /// Returns the default limits.
@@ -108,4 +110,19 @@ pub fn Fields.get_all(fields: Fields, name: str) -> Vec<view str> from { fields 
 pub fn Request.query_fields(request: Request, limits: FieldLimits) -> Fields fails { InvalidFields } {
     let from = std.num.min(request.path_len + 1, request.target.len())
     parse_fields(request.target[from..request.target.len()], limits)?
+}
+
+/// Returns every field of a form in the body, decoded like `query_fields`.
+///
+/// The `Content-Type` must be `application/x-www-form-urlencoded`, which browsers send by default. Its
+/// parameters are ignored, and text that is not UTF-8 is an error. Browsers send UTF-8 from a UTF-8 page,
+/// unless the form has another `accept-charset`.
+pub fn Request.form(request: Request, limits: FieldLimits) -> Fields fails { InvalidFields } {
+    let .Some(content_type) = request.headers.get("content-type") else { fail InvalidFields.ContentType }
+    let end = std.bytes.find_byte(content_type, 0, content_type.len(), ';')
+    let media_type = trim_blanks(content_type[0..end])
+    if !std.bytes.eq_ignore_ascii_case(media_type, 0, media_type.len(), "application/x-www-form-urlencoded") {
+        fail InvalidFields.ContentType
+    }
+    parse_fields(request.body, limits)?
 }
