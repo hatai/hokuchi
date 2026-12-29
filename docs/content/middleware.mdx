@@ -115,4 +115,4 @@ app.middleware("*", etag);
 
 In Blood, write `app.middleware("*", raden.etag)?`. Add it before a middleware that changes the body.
 
-`raden::method_not_allowed` answers 405 when a path has routes, but none for the method. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.
+`raden::method_not_allowed` answers 405 when a path has routes, but none for the method, and 204 to `OPTIONS`. In Blood, it is `raden.method_not_allowed`. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.
