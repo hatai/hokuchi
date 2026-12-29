@@ -412,6 +412,8 @@ fn check_failed_accept(app: App, mut event_loop: EventLoop, listener: std.os.Fd,
     let client = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move client)
     assert probe.accepts.load(.Acquire) == 3
+    // A long turn does not make this pause longer.
+    event_loop.lost_time += 5_000_000_000
     assert event_loop.time_left() is .Some(100_000_000)
     // The server waits before it tries again, and serves the others meanwhile.
     std.sys.Net.send(closing, LAST)?
@@ -606,13 +608,13 @@ fn check_long_turn(app: App, mut event_loop: EventLoop, listener: std.os.Fd, por
     std.sys.Clock.Test.advance(std.time.seconds(40))
     event_loop.skip_long_turn(start)
     assert event_loop.now() == start && event_loop.time_left() is .Some(20_000_000_000)
-    std.sys.Clock.Test.advance(std.time.millis(100))
+    std.sys.Clock.Test.advance(std.time.seconds(1))
     event_loop.skip_long_turn(start)
-    assert event_loop.now() == start + 100_000_000
+    assert event_loop.now() == start + 1_000_000_000
     // A second long turn adds to the first one.
     std.sys.Clock.Test.advance(std.time.nanos(1))
     event_loop.skip_long_turn(start)
-    assert event_loop.now() == start && event_loop.lost_time == 40_100_000_001
+    assert event_loop.now() == start && event_loop.lost_time == 41_000_000_001
     // The other clients keep their time while a handler computes.
     let other = join(app, mut event_loop, listener, port)?
     defer std.sys.Net.close_quiet(move other)

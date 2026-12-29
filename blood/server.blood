@@ -25,8 +25,8 @@ priv const CLOSE_TIME: u64 = 2_000_000_000
 /// that no file descriptor is free, and then the next attempt would fail at once too.
 priv const ACCEPT_PAUSE: u64 = 100_000_000
 /// A turn of the event loop that takes more nanoseconds than this does not use up the time of the
-/// clients.
-priv const LONG_TURN: u64 = 100_000_000
+/// clients. If it were short, a busy server would never close slow connections.
+priv const LONG_TURN: u64 = 1_000_000_000
 /// How many clients can wait until the server accepts them.
 priv const BACKLOG: i32 = 4_096
 
@@ -150,7 +150,7 @@ fn EventLoop.turn(mut event_loop: EventLoop, app: App, listener: std.os.Fd) need
         let _ = event_loop.timers.pop()
         event_loop.end_timer(first.value, app)
     }
-    if event_loop.paused_until is .Some(time) && time <= now {
+    if event_loop.paused_until is .Some(time) && time <= std.sys.Clock.now() {
         event_loop.paused_until = .None
         event_loop.watch_listener(listener)?
     }
@@ -168,14 +168,15 @@ fn EventLoop.skip_long_turn(mut event_loop: EventLoop, start: u64) needs { std.s
 
 /// Returns the time in nanoseconds until something ends without an event.
 fn EventLoop.time_left(event_loop: EventLoop) -> Option<u64> needs { std.sys.Clock } {
-    let deadline = event_loop.paused_until
+    let time_left: Option<u64> = .None
     if event_loop.timers.peek_cloned() is .Some(first) {
-        deadline = .Some(std.num.min(first.value.time, deadline ?? first.value.time))
+        time_left = .Some(first.value.time.saturating_sub(event_loop.now()))
     }
-    match deadline {
-        .Some(time) => .Some(time.saturating_sub(event_loop.now()))
-        .None => .None
+    if event_loop.paused_until is .Some(time) {
+        let pause = time.saturating_sub(std.sys.Clock.now())
+        time_left = .Some(std.num.min(pause, time_left ?? pause))
     }
+    time_left
 }
 
 /// Takes the connections that wait at the listener.
@@ -185,7 +186,7 @@ fn EventLoop.accept(mut event_loop: EventLoop, listener: std.os.Fd) needs { std.
             .Ok(fd) => event_loop.add(move fd)
             .Err(error) => {
                 if error.kind != .WouldBlock {
-                    event_loop.paused_until = .Some(event_loop.now() + ACCEPT_PAUSE)
+                    event_loop.paused_until = .Some(std.sys.Clock.now() + ACCEPT_PAUSE)
                     std.sys.Poll.deregister_fd(mut event_loop.poller, listener.borrow())?
                 }
                 return
