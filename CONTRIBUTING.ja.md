@@ -61,7 +61,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
 | `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、リリースビルドでの再テスト、mutation test |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
-| `mise run test:fuzz` | ランダムなリクエストに対する両版の答えの一致 |
+| `mise run test:fuzz` | ランダムなリクエストと JSON に対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
@@ -75,6 +75,8 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 `mise run macos:rust` は、デバッグビルドとリリースビルドでの Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも、`main` への push のたびと、Rust のコード、そのテストケース、使用するツールのどれかを変更するプルリクエストで、macOS で実行します。空いている macOS のマシンが 15 分間見つからないと、GitHub がジョブを取り消します。そのときは、ジョブを再実行してください。
 
 `mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
+
+[Trunk Dynamic CI](https://docs.trunk.io/dynamic-ci) は、Pull Request に必要のない検査を省くことがあります。マージキューでは、すべての検査を実行します。省いた検査は結果を報告しないため、`main` の ruleset では `check-pass` を必須にしています。`check-pass` は、`check` ジョブのすべてのタスクが成功したか、Trunk が省いた場合だけ合格します。そのため、`check` の matrix に追加したタスクは、ruleset を変更しなくても必須になります。
 
 `main` の ruleset で新しい検査を必須にしたら、開いているすべての Pull Request のブランチを **Update branch** ボタンで更新してください。その検査より古いブランチでは検査が一度も実行されないため、表示される検査がすべて成功していても、Pull Request はマージできないままになります。これを避けるために `renovate.json` の `rebaseWhen` を `behind-base-branch` にしないでください。マージキューに入っている Pull Request は、リベースされると[検査の完了待ちに戻ります](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems)。
 
