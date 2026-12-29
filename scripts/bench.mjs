@@ -1,4 +1,4 @@
-// Compares the speed of the two editions: node scripts/bench.mjs [rounds]
+// Compares the speed of the two editions: node scripts/bench.mjs [rounds] [part of a name]
 // Both build for this CPU with overflow checks. The runs alternate, so noise reaches both.
 import { execFileSync } from "node:child_process";
 import { cpus } from "node:os";
@@ -8,17 +8,20 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const rounds = Number(process.argv[2] ?? 10);
 if (!Number.isInteger(rounds) || rounds < 1) throw new Error("rounds must be a positive integer");
 
+const filter = process.argv[3];
+
 const run = (command, args, cwd, env) =>
   execFileSync(command, args, { cwd, env: { ...process.env, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 const editions = {
   rust() {
     const env = { RUSTFLAGS: "-C target-cpu=native", CARGO_PROFILE_BENCH_OVERFLOW_CHECKS: "true", CARGO_TARGET_DIR: "target/bench" };
-    const lines = run("cargo", ["bench", "--quiet", "--locked", "--bench", "raden"], root, env).trim().split("\n");
+    const lines = run("cargo", ["bench", "--quiet", "--locked", "--bench", "raden", "--", ...(filter ? [filter] : [])], root, env).split("\n").filter(Boolean);
+    if (lines.length === 0) throw new Error(`no benchmark has ${filter} in its name`);
     return lines.map((line) => line.split("\t")).map(([name, median]) => [name, Number(median)]);
   },
   blood() {
-    const args = ["bench", "--json", "--samples", "5", "--min-ms", "20"];
+    const args = ["bench", "--json", "--samples", "5", "--min-ms", "20", ...(filter ? ["-k", filter] : [])];
     let output;
     try {
       output = run("blood", args, `${root}/blood`, { BLOOD_CPU: "native" });

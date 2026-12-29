@@ -24,6 +24,7 @@ Each segment of a pattern matches one segment of the path:
 | Text | `/posts` | `/posts` | `/posts/`, `/Posts` |
 | Parameter | `/posts/:id` | `/posts/7` | `/posts`, `/posts/`, `/posts/7/edit` |
 | Optional parameter | `/posts/:id?` | `/posts`, `/posts/7` | `/posts/`, `/posts/7/edit` |
+| Parameter with an expression | `/posts/:id{[0-9]+}` | `/posts/7` | `/posts/new` |
 | `*` between other segments | `/users/*/posts` | `/users/7/posts` | `/users/posts` |
 | `*` at the end | `/files/*` | `/files`, `/files/a`, `/files/a/b` | `/filesystem` |
 
@@ -32,6 +33,33 @@ A pattern can end with several optional parameters, such as `/:year/:month?/:day
 raden splits the path before it decodes percent codes. `/posts/a%2Fb` therefore matches `/posts/:id`, and `id` is `a/b`.
 
 An invalid pattern stops the program in Rust, when you add the route. In Blood, the call fails with `InvalidPattern`.
+
+## Expressions
+
+An expression in braces limits the values of a parameter. It must match the whole segment, after raden has decoded the percent codes. If it does not match, raden tries the next route.
+
+The syntax is a part of the regular expressions of JavaScript:
+
+| Syntax | Meaning |
+| --- | --- |
+| `abc` | These characters |
+| `.` | Any character |
+| `[a-z_]`, `[^a-z_]` | One character in the set, or one outside it |
+| `\d`, `\w`, `\s` | A digit, a letter or digit or `_`, or a space character, all in ASCII only |
+| `\D`, `\W`, `\S` | Any other character |
+| `\.` | A character that has a meaning otherwise. You can put a `\` before any ASCII punctuation. |
+| `a*`, `a+`, `a?` | Any number, at least one, or at most one |
+| `a{3}`, `a{2,4}`, `a{2,}` | An exact number, a range, or a minimum |
+| `(en\|ja)`, `(?:en\|ja)` | One of several alternatives |
+
+These parts differ from JavaScript or are missing:
+
+- `^` and `$` are errors, because an expression always matches the whole segment.
+- An expression cannot contain a `/`, because a parameter is one segment.
+- raden has no lookahead, no lookbehind, no backreferences, no `\b`, and no lazy repetitions such as `a+?`.
+- `.` also matches a line break.
+
+raden turns each expression into a table when you add the route. A match then takes one step for each character, so no request can make it slow. An expression that needs a large table is an error, such as `[a-z]{500}`.
 
 ## The route that wins
 
@@ -42,5 +70,57 @@ When several routes match, the first one that you added wins. A route with an op
 | `/posts/new`, `/posts/:id?` | `/posts/new` | `/posts/new` |
 | `/posts/:id?`, `/posts/new` | `/posts/new` | `/posts/:id?` |
 | `/posts/:id?`, `/posts` | `/posts` | `/posts/:id?` |
+| `/posts/:id{[0-9]+}`, `/posts/:slug` | `/posts/new` | `/posts/:slug` |
 
 Middleware also runs in the order in which you added it. It runs only for the routes that you add after it, and for requests without a route.
+
+## Options of an app
+
+`App::with_options` creates an app with other settings. In Blood, it is `App.with_options`, and it fails if the base path is invalid.
+
+```rust
+use raden::{App, AppOptions};
+
+let mut app = App::with_options(AppOptions {
+    strict: false,
+    base_path: "/api".into(),
+});
+app.get("/users", async |c| c.text("All users"));
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `strict` | `true` | With `false`, `/users` and `/users/` are the same path. raden ignores one `/` at the end of patterns and requests. |
+| `base_path` | empty | raden puts this path in front of all patterns of the app, also those of middleware and mounted apps. |
+
+The app above answers `/api/users` and `/api/users/`, but not `/users`. Middleware for `*` in that app would run only for `/api` and the paths below it. A base path can have parameters, such as `/:tenant`. A `*` matches one segment in `/files/*/`, with both values of `strict`.
+
+A handler still sees the path that the client sent. When you mount an app in another one, the option `strict` of the outer app counts.
+
+## List the routes
+
+`App::routes` returns all routes and middleware in matching order, also those of mounted apps. This example prints them:
+
+```rust
+use raden::App;
+
+let mut users = App::new();
+users.get("/:id", async |c| c.text("One user"));
+
+let mut app = App::new();
+app.middleware("*", async |c, next| Ok(next.run(c).await));
+app.route("/users", users);
+
+for route in app.routes() {
+    let method = route.method.map_or("ALL", |method| method.as_str());
+    let note = if route.is_middleware { " (middleware)" } else { "" };
+    println!("{method} {}{note}", route.pattern);
+}
+```
+
+It prints:
+
+```text
+ALL /* (middleware)
+GET /users/:id
+```

@@ -53,7 +53,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
 | `mise run lint:tasks` | That the files name only mise tasks that exist, and that `mise bootstrap --dry-run` works |
 | `mise run lint:editions` | That both editions have the same public names and read the same test cases |
-| `mise run lint:doc-examples` | That the Rust examples of the documentation compile, and are the same in English and Japanese |
+| `mise run lint:doc-examples` | That the examples of the documentation compile, and are the same in English and Japanese |
 | `mise run lint:links` | That the links between the Markdown files lead to files and headings that exist. `docs:build` checks the links of the site |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
 | `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
@@ -62,14 +62,14 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
 | `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, the tests again in a release build, and the mutation tests |
 | `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
-| `mise run test:fuzz` | That both editions give the same answer to random requests and JSON texts |
+| `mise run test:fuzz` | That both editions give the same answer to random requests, JSON texts and forms |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
 
 If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. `FUZZ_SEED=2 mise run test:fuzz` tries other requests.
 
-`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
+`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine. `mise run bench 5 cookie` runs only the benchmarks with `cookie` in their name, five times.
 
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 

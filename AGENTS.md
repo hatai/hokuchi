@@ -19,7 +19,7 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 - **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
 - **`unsafe` only in `crates/raden-runtime`.** Every other crate forbids it. `scripts/check-unsafe.sh` enforces this. The runtime needs no Blood port, because the `std` of Blood has one.
 - **Same behavior in both editions.** Give both the same type names and behavior. Put test cases in `cases/*.tsv`, which the tests of both editions read. `scripts/check-editions.mjs` compares the names of types and constants, and the use of the cases. Idioms may differ, such as `Result` in Rust and `fails` in Blood. If `std` of Blood has the type already, use it and list it in that script.
-- **Blood starts with no capabilities.** `blood/package.blood` has `caps: []`. Keep parsing and routing pure. Add a capability only for code that does I/O.
+- **Few Blood capabilities.** `blood/package.blood` lists them, and only `server.blood` may use them. Keep parsing and routing pure.
 - **Honest claims.** Do not document a feature before it works. Do not claim a speedup without a benchmark.
 - **References are for design.** Read Hono for the API, Tokio for the runtime, and [blood-web](https://github.com/anomalyco/blood-web) for Blood web code. If you copy code, keep its license notice.
 
@@ -29,7 +29,7 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 
 - `mise bootstrap` installs the tools and the Git hooks, and Clang on Linux. To add a step to the setup of a machine, add it to `[bootstrap]` or the `bootstrap` task in `mise.toml`.
 - `mise run check` runs everything. Run it before you finish.
-- If a cloud container has no `mise`, run `sh scripts/setup-cloud.sh` first. It takes about a minute. `lint:actions-lock` fails there with a 403, because the container can read only this repository through the GitHub API.
+- If a cloud container has no `mise`, run `sh scripts/setup-cloud.sh` first. It takes about a minute. `lint:actions-lock` fails there with a 403, because the container can read only this repository through the GitHub API. That failure cancels the other tasks, so run `MUTANTS_SINCE=origin/main mise run --continue-on-error check` there. It mutates only the lines that differ from `main`. Accept only that one failure.
 - `mise run test:rust` and `mise run test:blood` run the tests of one edition.
 - `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
@@ -40,6 +40,10 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 - In a cloud container, `scripts/setup-cloud.sh` installs that hook only if `ROBOREV_CLAUDE_CODE_OAUTH_TOKEN` is set. If `.git/hooks/post-commit` does not exist there, start a subagent with the model `haiku` after each commit. Tell it to read `REVIEW.md`, to review the commit by its hash, and to change nothing. Fix the findings that are right before you push.
 
 Blood is pre-alpha and changes often. Read `.agents/skills/blood/SKILL.md` before you write Blood.
+
+## Review guidelines
+
+When you review a commit or a pull request, read `REVIEW.md` first and apply all of it. For a security review, or a change to parsing, `unsafe` code, or CI, also apply the security review guidelines in `SECURITY.md`. Add new rules to the file that fits, not here. For a pull request, read "commit" in `REVIEW.md` as the whole diff against `main`. Check the invariants above too. For each finding, give the file, the line, and the input, the state, or the rule that shows the problem. If you find nothing, say so.
 
 ## Documents
 

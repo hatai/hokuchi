@@ -1,0 +1,47 @@
+""	""
+a=1	<a=1>
+a=1&b=2&a=3	<a=1><b=2><a=3>
+a	<a=>
+a=	<a=>
+=1	<=1>
+=	<=>
+a=b=c	<a=b=c>
+&&a=1&&b=2&	<a=1><b=2>
+&&&&&&	""
+a=x+y%20z	<a=x y z>
+a+b=c%2Bd	<a b=c+d>
+%61%3D=%26	<a==&>
+a%3D1	<a=1=>
+a%26b=1	<a&b=1>
+a=%zz%2	<a=%zz%2>
+a=%	<a=%>
+%=%4	<%=%4>
+a=%00	<a=\x00>
+a=%E8%9E%BA	<a=\xe8\x9e\xba>
+%E8%9E%BA=1	<\xe8\x9e\xba=1>
+a=%FF	InvalidFields::Encoding
+%FF=a	InvalidFields::Encoding
+%E8%9E=%BA	InvalidFields::Encoding
+a=%ED%A0%80	InvalidFields::Encoding
+a=1&b=%C0%80	InvalidFields::Encoding
+1&2&3&4	<1=><2=><3=><4=>
+&1&&2&&3&&4&	<1=><2=><3=><4=>
+1&2&3&4&5	InvalidFields::Count
+1&2&3&4&%FF	InvalidFields::Count
+1&2&3&%FF&5	InvalidFields::Encoding
+name=6789012	<name=6789012>
+name=67890123	InvalidFields::Size
+123456789012	<123456789012=>
+1234567890123	InvalidFields::Size
+a=%41%41%41+	<a=AAA >
+a=%41%41%41%41	InvalidFields::Size
+a=1&name=67890123	InvalidFields::Size
+a=1&name=6789012&b=2	<a=1><name=6789012><b=2>
+1&2&3&4&name=67890123	InvalidFields::Count
+a=\xe8\x9e\xba	<a=\xe8\x9e\xba>
+\xe8\x9e\xba	<\xe8\x9e\xba=>
+a=\xe8%9E\xba	<a=\xe8\x9e\xba>
+a=\xff	InvalidFields::Encoding
+a=\xff&b=%	InvalidFields::Encoding
+a b=c#d	<a b=c#d>
+a=1\r\nb=2	<a=1\r\nb=2>

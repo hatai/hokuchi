@@ -53,7 +53,7 @@ description = "Compare the public names and the shared test cases of the two edi
 run = "node scripts/check-editions.mjs"
 
 [tasks."lint:doc-examples"]
-description = "Compile the Rust examples of the documentation, and compare them between the languages"
+description = "Compile the examples of the documentation, and compare them between the languages"
 run = "node scripts/check-doc-examples.mjs"
 
 [tasks."lint:links"]
@@ -76,7 +76,12 @@ run = [
 [tasks."lint:blood"]
 description = "Type-check and lint the Blood package"
 dir = "blood"
-run = ["blood check", "blood lint"]
+run = [
+  "blood check",
+  "blood lint",
+  # Only the server does I/O. The rest stays pure, so that it needs no capabilities.
+  "! grep -l 'std\\.sys\\.' $(ls *.blood | grep -vE '^server\\.blood$|_tests\\.blood$')",
+]
 
 [tasks."format:rust"]
 description = "Check the Rust formatting"
@@ -113,7 +118,7 @@ description = "Run the Blood tests, then the mutation tests"
 run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
 [tasks."test:fuzz"]
-description = "Give random requests and JSON texts to both editions and compare the answers"
+description = "Give random requests, JSON texts and forms to both editions and compare the answers"
 run = "sh scripts/fuzz-editions.sh"
 
 [tasks."mutants:changed"]
