@@ -2,6 +2,7 @@
 
 mod app;
 mod context;
+mod cookie;
 mod error;
 mod expression;
 mod headers;
@@ -19,6 +20,7 @@ mod server;
 
 pub use app::App;
 pub use context::Context;
+pub use cookie::{Cookie, InvalidCookie, SameSite};
 pub use error::{Error, Result};
 pub use headers::{Headers, InvalidHeader};
 pub use http_date::{HttpDate, InvalidDate};

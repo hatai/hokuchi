@@ -4,7 +4,8 @@
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds.
 
 use raden::{
-    App, Headers, HttpDate, Json, Limits, Method, Request, RequestParser, Response, Router,
+    App, Cookie, Headers, HttpDate, Json, Limits, Method, Request, RequestParser, Response, Router,
+    SameSite, Status,
 };
 use std::{
     hint::black_box,
@@ -193,6 +194,38 @@ fn main() {
             out.clear();
             response.encode(Method::Get, black_box(true), &mut out);
             total = total.wrapping_add(out.len() as u64);
+        }
+        total
+    });
+
+    // Looks up the last cookie, then one that is missing.
+    bench("cookie_get", |iterations| {
+        let mut request = Request::new(Method::Get, "/").expect("a valid target");
+        let cookies = "theme=dark; lang=ja; _ga=GA1.1.1234567890.1234567890; session=0123456789abcdef0123456789abcdef";
+        request.headers.append("cookie", cookies).expect("valid");
+        let names = ["session", "missing"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(value) = request.cookie(names[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(value.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Adds a session cookie to a response.
+    bench("cookie_set", |iterations| {
+        let mut cookie = Cookie::new("session", "0123456789abcdef0123456789abcdef");
+        cookie.max_age = Some(3600);
+        cookie.secure = true;
+        cookie.http_only = true;
+        cookie.same_site = Some(SameSite::Lax);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut response = Response::new(Status::OK);
+            if response.set_cookie(black_box(&cookie)).is_ok() {
+                total = total.wrapping_add(black_box(&response).headers.len() as u64);
+            }
         }
         total
     });

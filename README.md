@@ -15,6 +15,7 @@ raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies,
 | Headers | Works | Works |
 | Requests and responses | Works | Works |
 | HTTP dates | Works | Works |
+| Cookies | Works | Works |
 | Router | Works | Works |
 | App and handlers, without a server | Works | Works |
 | Middleware and error handling | Works | Works |
