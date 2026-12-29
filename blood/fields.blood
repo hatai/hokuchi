@@ -1,0 +1,111 @@
+namespace raden
+
+/// The names and values that a query string sends, in its order. A name can occur twice.
+@derive(Eq)
+pub struct Fields {
+    priv fields: Vec<Field>
+}
+
+@derive(Eq)
+struct Field {
+    name: str
+    value: str
+}
+
+/// The most that `Fields` accept.
+@derive(Copy, Eq)
+pub struct FieldLimits {
+    /// The number of fields. The default is 1000.
+    count: u64
+    /// The bytes of one field before decoding, with its name and the `=`. The default is 1 MiB.
+    size: u64
+}
+
+/// The error for text that `Fields` refuse.
+@derive(Copy, Eq)
+pub enum InvalidFields {
+    /// A decoded name or value is not UTF-8.
+    Encoding,
+    /// There are more fields than `FieldLimits.count`.
+    Count,
+    /// A field is larger than `FieldLimits.size`.
+    Size,
+}
+
+/// Returns the default limits.
+pub fn FieldLimits.new() -> FieldLimits {
+    FieldLimits { count: 1000, size: 1024 * 1024 }
+}
+
+fn parse_fields(text: [u8], limits: FieldLimits) -> Fields fails { InvalidFields } {
+    let fields: Vec<Field> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let start = at
+        let end = std.bytes.find_byte(text, start, text.len(), '&')
+        at = end + 1
+        if start == end { continue }
+        if fields.len() == limits.count { fail InvalidFields.Count }
+        if end - start > limits.size { fail InvalidFields.Size }
+        let name_end = std.bytes.find_byte(text, start, end, '=')
+        fields.push(Field {
+            name: decode_field(text[start..name_end])?,
+            value: decode_field(text[std.num.min(name_end + 1, end)..end])?,
+        })
+    }
+    Fields { fields: fields }
+}
+
+fn decode_field(text: [u8]) -> str fails { InvalidFields } {
+    if is_encoded(text, true) {
+        std.text.from_utf8(decode_bytes(text, true)) catch { _ => fail InvalidFields.Encoding }
+    } else {
+        std.text.from_utf8_slice(text) catch { _ => fail InvalidFields.Encoding }
+    }
+}
+
+/// Returns the number of fields.
+pub fn Fields.len(fields: Fields) -> u64 {
+    fields.fields.len()
+}
+
+/// Returns whether there are no fields.
+pub fn Fields.is_empty(fields: Fields) -> bool {
+    fields.fields.is_empty()
+}
+
+/// Returns the name of the field at `index`.
+pub fn Fields.name_at(fields: Fields, index: u64) -> view str {
+    fields.fields[index].name
+}
+
+/// Returns the value of the field at `index`.
+pub fn Fields.value_at(fields: Fields, index: u64) -> view str {
+    fields.fields[index].value
+}
+
+/// Returns the first value of a name.
+pub fn Fields.get(fields: Fields, name: str) -> Option<view str> from { fields } {
+    for i in 0..fields.len() {
+        if fields.fields[i].name == name { return .Some(fields.value_at(i)) }
+    }
+    .None
+}
+
+/// Returns every value of a name.
+pub fn Fields.get_all(fields: Fields, name: str) -> Vec<view str> from { fields } {
+    let values: Vec<view str> = []
+    for i in 0..fields.len() {
+        if fields.fields[i].name == name { values.push(fields.value_at(i)) }
+    }
+    values
+}
+
+/// Returns every field of the query string.
+///
+/// The names and values are decoded like those of `query`, but invalid UTF-8 is an error. A target
+/// without a query has no fields.
+pub fn Request.query_fields(request: Request, limits: FieldLimits) -> Fields fails { InvalidFields } {
+    let from = std.num.min(request.path_len + 1, request.target.len())
+    parse_fields(request.target[from..request.target.len()], limits)?
+}
