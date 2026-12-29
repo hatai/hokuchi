@@ -107,7 +107,7 @@ jobs:
     name: macos:rust
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.rust != 'false') }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 75 }}
     steps:
       - uses: actions/checkout@v7.0.1
