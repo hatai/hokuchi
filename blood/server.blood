@@ -1,0 +1,316 @@
+namespace raden
+
+/// How many bytes one read takes from a connection.
+priv const READ_SIZE: u64 = 8 * 1024
+/// Answers to several requests go out together, up to about this size.
+priv const WRITE_SIZE: u64 = 64 * 1024
+/// How many connections the server accepts before the others get their turn.
+priv const ACCEPT_BUDGET: u64 = 128
+/// How many nanoseconds a closing connection waits for the client to close too.
+priv const CLOSE_TIME: u64 = 2_000_000_000
+/// How many nanoseconds the server waits after it failed to accept a connection. The usual reason is
+/// that no file descriptor is free, and then the next attempt would fail at once too.
+priv const ACCEPT_PAUSE: u64 = 100_000_000
+/// The token of the listener. The token of a connection is its slot, with its generation above it.
+priv const LISTENER: u64 = 18446744073709551000
+
+/// Serves an app over HTTP/1.1 at an address. It returns only when it cannot start.
+///
+/// It is a short form of `Server.bind` and `Server.run`.
+pub fn serve(move app: App, address: std.sys.SocketAddr) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let server = Server.bind(move app, address)?
+    Server.run(move server)?
+}
+
+/// An HTTP/1.1 server for an `App`. It works on Linux and macOS.
+///
+/// It has no time limits for clients yet, so do not open it to the internet.
+pub struct Server {
+    priv app: App
+    priv listener: std.os.Fd
+    priv port: u16
+}
+
+/// Starts to listen. With port 0, the system chooses a free port. Clients can connect from now on,
+/// but they get answers only from `run`.
+pub fn Server.bind(move app: App, address: std.sys.SocketAddr) -> Server needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(address, std.sys.ListenOptions {})?
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let port = std.sys.Net.local_port(listener)?
+    Server { app: move app, listener: move listener, port: port }
+}
+
+/// Returns the port that it listens on.
+pub fn Server.local_port(server: Server) -> u16 {
+    server.port
+}
+
+/// Answers requests on this thread. It returns only when it cannot go on.
+///
+/// The connections take turns, so a handler that computes for a long time delays all of them.
+pub fn Server.run(move server: Server) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let never = std.sync.Atomic.new(false)
+    Server.run_until(move server, never)?
+}
+
+/// Does the same as `run`, but returns when it wakes and `stop` is true.
+fn Server.run_until(move server: Server, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let Server { app, listener, .. } = move server
+    defer std.sys.Net.close_quiet(move listener)
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), listener_token(), std.sys.Interest.of(.Readable))?
+    let connections = Connections { slots: [], free: [], closing: std.VecDeque.new(), paused_until: .None }
+    defer connections.close_all()
+    let events: Vec<std.sys.PollEvent> = []
+    let buffer = std.bytes.Bytes.with_capacity(READ_SIZE)
+    while !stop.load(.Acquire) {
+        let _ = std.sys.Poll.wait(mut poller, mut events, connections.time_left())?
+        for event in events {
+            if event.token == listener_token() {
+                connections.accept(mut poller, listener)?
+            } else {
+                connections.advance(mut poller, event.token.raw, app, mut buffer)
+            }
+        }
+        connections.end_closing(mut poller)
+        if connections.paused_until is .Some(time) && std.sys.Clock.now() >= time {
+            connections.paused_until = .None
+            std.sys.Poll.register_fd(mut poller, listener.borrow(), listener_token(), std.sys.Interest.of(.Readable))?
+        }
+    }
+}
+
+fn listener_token() -> std.sys.Token {
+    std.sys.Token { raw: LISTENER }
+}
+
+/// The connections of a server.
+struct Connections {
+    /// A slot keeps its place when its connection closes, and then holds another one.
+    slots: Vec<Connection>
+    /// The slots without a connection.
+    free: Vec<u64>
+    /// The connections that wait for the client to close. The first one ends first, because all wait
+    /// for the same time.
+    closing: std.VecDeque<Closing>
+    /// When the server accepts connections again after a failure.
+    paused_until: Option<u64>
+}
+
+@derive(Copy)
+struct Closing {
+    token: u64
+    deadline: u64
+}
+
+/// Returns the time in nanoseconds until something ends without an event.
+fn Connections.time_left(connections: Connections) -> Option<u64> needs { std.sys.Clock } {
+    let deadline = connections.paused_until
+    if connections.closing.front() is .Some(first) {
+        deadline = .Some(std.num.min(first.deadline, deadline ?? first.deadline))
+    }
+    match deadline {
+        .Some(time) => .Some(time.saturating_sub(std.sys.Clock.now()))
+        .None => .None
+    }
+}
+
+/// Takes the connections that wait at the listener.
+fn Connections.accept(mut connections: Connections, mut poller: std.sys.Poller, listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    for _ in 0..ACCEPT_BUDGET {
+        match move (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(fd) => connections.add(mut poller, move fd)
+            .Err(error) => {
+                if error.kind != .WouldBlock {
+                    connections.paused_until = .Some(std.sys.Clock.now() + ACCEPT_PAUSE)
+                    std.sys.Poll.deregister_fd(mut poller, listener.borrow())?
+                }
+                return
+            }
+        }
+    }
+}
+
+fn Connections.add(mut connections: Connections, mut poller: std.sys.Poller, move fd: std.os.Fd) needs { std.sys.Net, std.sys.Poll } {
+    let index = connections.free.pop() ?? connections.slots.len()
+    if index == connections.slots.len() { connections.slots.push(new_connection()) }
+    let token = std.sys.Token { raw: connections.slots[index].generation << 32 | index }
+    let is_added = try std.sys.Poll.register_fd(mut poller, fd.borrow(), token, std.sys.Interest.of(.Readable))
+    if is_added is .Err(_) {
+        connections.free.push(index)
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+    connections.slots[index].fd = std.os.into_raw(move fd)
+    connections.slots[index].phase = .Open
+}
+
+/// Goes on with the connection of an event, as far as it can without waiting.
+fn Connections.advance(mut connections: Connections, mut poller: std.sys.Poller, token: u64, app: App, mut buffer: std.bytes.Bytes) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let index = token & 0xffff_ffff
+    if connections.slots[index].generation != token >> 32 { return }
+    let was_closing = connections.slots[index].phase == .Closing
+    let is_alive = connections.slots[index].advance(app, mut buffer) && connections.slots[index].watch(mut poller, token)
+    if !is_alive {
+        connections.close(mut poller, index)
+    } else if !was_closing && connections.slots[index].phase == .Closing {
+        connections.closing.push_back(Closing { token: token, deadline: std.sys.Clock.now() + CLOSE_TIME })
+    }
+}
+
+/// Closes the connections whose clients did not close in time.
+fn Connections.end_closing(mut connections: Connections, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    while connections.closing.front() is .Some(first) && first.deadline <= std.sys.Clock.now() {
+        let token = first.token
+        let _ = connections.closing.pop_front()
+        let index = token & 0xffff_ffff
+        if connections.slots[index].generation == token >> 32 { connections.close(mut poller, index) }
+    }
+}
+
+fn Connections.close(mut connections: Connections, mut poller: std.sys.Poller, index: u64) needs { std.sys.Net, std.sys.Poll } {
+    let fd = std.os.from_raw(connections.slots[index].fd)
+    std.sys.Poll.deregister_fd(mut poller, fd.borrow()) ?? ()
+    std.sys.Net.close_quiet(move fd)
+    let generation = (connections.slots[index].generation + 1) & 0x7fff_ffff
+    connections.slots[index] = new_connection()
+    connections.slots[index].generation = generation
+    connections.free.push(index)
+}
+
+fn Connections.close_all(connections: Connections) needs { std.sys.Net } {
+    for connection in connections.slots {
+        if connection.phase != .Closed { std.sys.Net.close_quiet(move std.os.from_raw(connection.fd)) }
+    }
+}
+
+struct Connection {
+    /// How many connections have left this slot. A late event of an old one does not reach the new one.
+    generation: u64
+    /// The connection owns this descriptor, unless it is closed.
+    fd: i32
+    parser: RequestParser
+    /// The bytes for the client. The first `sent` of them are gone.
+    out: Vec<u8>
+    sent: u64
+    phase: Phase
+    /// Whether the poller watches for writing, not for reading.
+    waits_to_write: bool
+}
+
+@derive(Copy, Eq)
+enum Phase {
+    Closed
+    Open
+    /// The last answer is in `out`.
+    Ending
+    /// The client has the last answer. If the server closed while the client still sends, the system of
+    /// the client would drop what the client has not read. So the server first reads that data.
+    Closing
+}
+
+fn new_connection() -> Connection {
+    Connection {
+        generation: 0,
+        fd: -1,
+        parser: RequestParser.new(Limits.new()),
+        out: [],
+        sent: 0,
+        phase: .Closed,
+        waits_to_write: false,
+    }
+}
+
+/// Reads, answers and writes once. It returns `false` when the connection is over.
+fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    if !connection.waits_to_write {
+        buffer.clear()
+        match connection.receive(mut buffer) {
+            .Ok(0) => return false
+            .Ok(_) => connection.parser.push(buffer.view_of())
+            .Err(error) => return error.kind == .WouldBlock
+        }
+    }
+    if connection.phase == .Closing { return true }
+    while true {
+        let needs_data = connection.phase == .Open && !connection.answer(app)
+        match (try connection.send()) {
+            .Ok(_) => {}
+            .Err(error) => return error.kind == .WouldBlock
+        }
+        if connection.phase == .Ending {
+            connection.phase = .Closing
+            return connection.shut_down()
+        }
+        if needs_data { return true }
+    }
+    true
+}
+
+/// Answers the requests that are complete. It returns whether there can be more of them, because it
+/// stopped only to send the answers first.
+fn Connection.answer(mut connection: Connection, app: App) -> bool {
+    while connection.out.len() < WRITE_SIZE {
+        match move (try connection.parser.parse()) {
+            .Ok(.Some(message)) => {
+                let Message { request, keep_alive } = move message
+                let method = request.method
+                let response = app.request(move request)
+                if !response.encode(method, keep_alive, mut connection.out) {
+                    connection.phase = .Ending
+                    return false
+                }
+            }
+            .Ok(.None) => {
+                if connection.parser.take_continue() { connection.out.push_bytes("HTTP/1.1 100 Continue\r\n\r\n") }
+                return false
+            }
+            .Err(error) => {
+                let status = error.status()
+                let response = Response.text("${status.code()} ${status.reason()}").with_status(status)
+                let _ = response.encode(.Get, false, mut connection.out)
+                connection.phase = .Ending
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn Connection.receive(connection: Connection, mut buffer: std.bytes.Bytes) -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
+    let fd = std.os.from_raw(connection.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    try std.sys.Net.recv_upto(fd, mut buffer, READ_SIZE)
+}
+
+/// Sends the rest of `out`. It fails with `WouldBlock` while the client is slower.
+fn Connection.send(mut connection: Connection) needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(connection.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    while connection.sent < connection.out.len() {
+        connection.sent += std.sys.Net.send_vectored2(fd, connection.out[connection.sent..], [])?
+    }
+    connection.sent = 0
+    connection.out.clear()
+    // A large answer does not keep its memory.
+    if connection.out.cap() > WRITE_SIZE { connection.out = [] }
+}
+
+fn Connection.shut_down(connection: Connection) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(connection.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    (try std.sys.Net.shutdown_write(fd)) is .Ok(_)
+}
+
+/// Tells the poller what the connection waits for. It returns `false` if that is impossible.
+fn Connection.watch(mut connection: Connection, mut poller: std.sys.Poller, token: u64) -> bool needs { std.sys.Poll } {
+    let waits_to_write = connection.out.len() > 0
+    if waits_to_write == connection.waits_to_write { return true }
+    connection.waits_to_write = waits_to_write
+    let interest = std.sys.Interest.of(if waits_to_write { .Writable } else { .Readable })
+    let fd = std.os.from_raw(connection.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    (try std.sys.Poll.modify_fd(mut poller, fd.borrow(), std.sys.Token { raw: token }, interest)) is .Ok(_)
+}

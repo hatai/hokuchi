@@ -1,0 +1,178 @@
+/// Tests the server through real connections.
+namespace raden
+
+fn hello_handler(move c: Context) -> Result<Response, Error> { c.text("Hello") }
+fn echo_handler(move c: Context) -> Result<Response, Error> {
+    let body = c.take_body()
+    c.text(std.text.from_utf8_lossy(body))
+}
+fn fail_handler(move _c: Context) -> Result<Response, Error> { .Err(Error.new("no reason")) }
+fn last_handler(move c: Context) -> Result<Response, Error> {
+    let response = c.text("Bye")?
+    response.headers.set("connection", "close") ?? ()
+    .Ok(response)
+}
+fn large_handler(move c: Context) -> Result<Response, Error> { c.text("x".repeat(3_000_000)) }
+
+fn test_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.get("/", hello_handler)?
+    app.post("/echo", echo_handler)?
+    app.get("/fail", fail_handler)?
+    app.get("/last", last_handler)?
+    app.get("/large", large_handler)?
+    app
+}
+
+/// Runs a server and tells its port. It ends when `stop` is true and its task is cancelled.
+fn run_server(ports: std.sync.Channel<u16>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let server = Server.bind(test_app() ?? App.new(), std.sys.SocketAddr.localhost(0))?
+    let _ = ports.send(server.local_port())
+    Server.run_until(move server, stop)?
+}
+
+/// Sends the request in parts of this size, and returns everything that the server answers.
+fn exchange(port: u16, request: [u8], size: u64) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    let at: u64 = 0
+    while at < request.len() {
+        let end = std.num.min(at + size, request.len())
+        // The server can close the connection before the end of the request.
+        if (try std.sys.Net.send(client, request[at..end])) is .Err(_) { break }
+        at = end
+    }
+    std.sys.Net.shutdown_write(client) ?? ()
+    receive_all(client)?
+}
+
+fn connect(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
+}
+
+/// Returns everything until the server ends its data.
+fn receive_all(client: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while std.sys.Net.recv_upto(client, mut answer, 65536)? > 0 {}
+    std.text.from_utf8_lossy(answer.view_of())
+}
+
+fn check_exchanges(port: u16, cases: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    let count: u64 = 0
+    for line in cases.lines() {
+        let columns = line.split("\t")
+        let request = unescape(columns[0])
+        let expected = std.text.from_utf8_lossy(unescape(columns[1]))
+        assert exchange(port, request, 1_000_000)? == expected
+        assert exchange(port, request, 1)? == expected
+        count += 1
+    }
+    assert count > 0
+}
+
+fn check_curl(port: u16, cases: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let count: u64 = 0
+    for line in cases.lines() {
+        let columns = line.split("\t")
+        let command = std.sys.command("curl")
+        command.args = ["--silent", "--show-error", "--max-time", "5"]
+        for argument in columns[0].replace("{url}", "http://127.0.0.1:$port").split(" ") { command.args.push("$argument") }
+        let output = std.sys.Process.run(command)?
+        assert output.stdout == std.text.from_utf8_lossy(unescape(columns[1]))
+        count += 1
+    }
+    assert count > 0
+}
+
+fn check_status_100(port: u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n")?
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while answer.len() < 25 { assert std.sys.Net.recv_upto(client, mut answer, 25)? > 0 }
+    assert std.text.from_utf8_lossy(answer.view_of()) == "HTTP/1.1 100 Continue\r\n\r\n"
+    std.sys.Net.send(client, "hi")?
+    std.sys.Net.shutdown_write(client)?
+    let rest = receive_all(client)?
+    assert rest.starts_with("HTTP/1.1 200 OK\r\n")
+    assert rest.ends_with("\r\n\r\nhi")
+}
+
+fn check_refused_upload(port: u16) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 9000000\r\n\r\n")?
+    let part = "x".repeat(10_000)
+    for _ in 0..100 {
+        std.sys.Net.send(client, part)?
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    std.sys.Net.shutdown_write(client)?
+    let answer = receive_all(client)?
+    assert answer.starts_with("HTTP/1.1 413 Content Too Large\r\n")
+    assert answer.ends_with("\r\n\r\n413 Content Too Large")
+}
+
+/// The client reads slower than the server writes, and other clients get answers meanwhile.
+fn check_slow_reader(port: u16) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    let request = "GET /large HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"
+    std.sys.Net.send(client, request.repeat(3))?
+    std.sys.Net.shutdown_write(client)?
+    std.sys.Clock.sleep(std.time.millis(100))
+    assert exchange(port, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 100)?.ends_with("Hello")
+    let answers = receive_all(client)?.split("HTTP/1.1 200 OK\r\n")
+    assert answers.len() == 7
+    for i in 1..7 {
+        let body = answers[i].split("\r\n\r\n")[1]
+        assert body.len() == (if i % 2 == 1 { 3_000_000 } else { 5 })
+    }
+}
+
+fn check_client_that_never_closes(port: u16) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET /last HTTP/1.1\r\nHost: a\r\n\r\n")?
+    assert receive_all(client)?.ends_with("\r\nconnection: close\r\n\r\nBye")
+    // The end of reading comes at once, but the server closes both directions only later.
+    std.sys.Net.send(client, "x")?
+    std.sys.Clock.sleep(std.time.millis(2500))
+    let is_closed = false
+    for _ in 0..100 {
+        std.sys.Clock.sleep(std.time.millis(1))
+        if (try std.sys.Net.send(client, "x")) is .Err(_) { is_closed = true }
+    }
+    assert is_closed
+}
+
+test "a server answers its clients" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let exchanges = std.sys.Fs.read_text("../cases/server_exchanges.tsv")?
+        let curl = std.sys.Fs.read_text("../cases/curl.tsv")?
+        let ports = std.sync.Channel.new<u16>(1)
+        defer std.sync.Channel.release(move ports)
+        let stop = std.sync.Atomic.new(false)
+        scope {
+            let running = fork { run_server(ports, stop)? }
+            defer std.tasks.Task.cancel(move running)
+            defer stop.store(true, .Release)
+            let port = ports.recv()?
+            check_exchanges(port, exchanges)?
+            check_curl(port, curl)?
+            check_status_100(port)?
+            check_refused_upload(port)?
+            check_slow_reader(port)?
+            check_client_that_never_closes(port)?
+        }
+    }
+}
+
+test "a used address is an error" {
+    provide { std.sys.Host } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let address = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
+        assert (try serve(App.new(), address)) is .Err(_)
+    }
+}

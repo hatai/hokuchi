@@ -78,56 +78,17 @@ fn shared_server_exchange_cases() -> io::Result<()> {
 }
 
 #[test]
-fn curl_gets_the_answers() -> io::Result<()> {
-    let address = start()?;
-    let curl = |arguments: &[&str], path: &str| {
-        let mut command = Command::new("curl");
-        command.args(["--silent", "--show-error", "--max-time", "5"]);
-        let output = command
-            .args(arguments)
-            .arg(format!("http://{address}{path}"))
+fn shared_curl_cases() -> io::Result<()> {
+    let url = format!("http://{}", start()?);
+    for line in include_str!("../cases/curl.tsv").lines() {
+        let [arguments, expected] = columns(line);
+        let output = Command::new("curl")
+            .args(["--silent", "--show-error", "--max-time", "5"])
+            .args(arguments.replace("{url}", &url).split(' '))
             .output()?;
-        assert!(output.status.success(), "{output:?}");
-        io::Result::Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    };
-    assert_eq!(curl(&[], "/")?, "Hello");
-    assert_eq!(curl(&["--http1.0"], "/")?, "Hello");
-    assert_eq!(curl(&["--data", "a=1"], "/echo")?, "a=1");
-    assert_eq!(
-        curl(
-            &["--data", "a=1", "--header", "transfer-encoding: chunked"],
-            "/echo"
-        )?,
-        "a=1"
-    );
-    assert_eq!(
-        curl(
-            &["--data", "a=1", "--header", "expect: 100-continue"],
-            "/echo"
-        )?,
-        "a=1"
-    );
-    assert_eq!(curl(&[], "/large")?.len(), 3_000_000);
-    let head = curl(&["--head"], "/")?;
-    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
-    assert!(head.contains("\r\ncontent-length: 5\r\n"), "{head}");
-    let status = [
-        "--output",
-        "/dev/null",
-        "--write-out",
-        "%{http_code} %{num_connects}\n",
-    ];
-    assert_eq!(curl(&status, "/missing")?, "404 1\n");
-    // The second request uses the connection of the first one.
-    let both = curl(
-        &[
-            &status[..],
-            &[&format!("http://{address}/"), "--output", "/dev/null"],
-        ]
-        .concat(),
-        "/fail",
-    )?;
-    assert_eq!(both, "200 1\n500 0\n");
+        assert!(output.status.success(), "{line}: {output:?}");
+        assert_eq!(output.stdout, unescape(expected), "{line}: {output:?}");
+    }
     Ok(())
 }
 
