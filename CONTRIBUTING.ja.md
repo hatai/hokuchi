@@ -6,20 +6,41 @@ Issue と Pull Request は英語でも日本語でも書けます。すべての
 
 ## 開発環境を用意する
 
-[mise](https://mise.jdx.dev) と Clang 16 以降が必要です。ほかのツールは、`mise.lock` に記録されたバージョンを mise がインストールします。
+[mise](https://mise.jdx.dev) をインストールし、リポジトリで次のコマンドを実行します。
 
 ```sh
-mise install
-mise run setup
+mise bootstrap
 ```
 
-`mise run setup` は、`hk.pkl` で定義した Git hooks をインストールします。
+このコマンドは次の手順を実行します。何度実行してもかまいません。
+
+1. Linux では、`clang` パッケージがなければ、ディストリビューションのものをインストールします。Blood には Clang 16 以降が必要です。ディストリビューションの Clang がそれより古い場合は、新しいものを自分でインストールしてください。macOS では、Clang は Xcode Command Line Tools に含まれています。Windows では、Clang を自分でインストールしてください。
+2. ほかのツールを、`mise.lock` に記録されたバージョンでインストールします。
+3. `hk.pkl` で定義した Git hooks をインストールします。
+
+mise のグローバル設定に `[bootstrap]` がある場合は、その内容も適用されます。`mise bootstrap --dry-run` で、変更内容を事前に確認できます。
+
+Git hooks は次のとおりです。
 
 | Hook | 内容 |
 | --- | --- |
 | `pre-commit` | ステージしたファイルを整形し、linter を実行する |
 | `commit-msg` | メッセージが [Conventional Commits](https://www.conventionalcommits.org) に従っているか検査する |
-| `pre-push` | Rust と Blood のテストを実行する |
+| `post-commit` | [roborev](https://roborev.io) によるコミットのレビューをバックグラウンドで始める |
+| `pre-push` | `test:rust` と `test:blood` を実行する。mutation test の対象は `main` と差がある行だけ |
+
+### コミットのレビューを読む
+
+roborev は、コミットごとに Claude Haiku でレビューします。手元のマシンの [Claude Code](https://code.claude.com/docs) をあなたのアカウントで動かすため、先に `claude` をインストールしてログインしてください。`claude` がなくてもコミットはできますが、レビューは失敗します。
+
+| コマンド | 内容 |
+| --- | --- |
+| `mise exec -- roborev job wait` | 最後のコミットのレビューを待って表示する |
+| `mise exec -- roborev job list --open` | まだ閉じていないレビューを一覧にする |
+| `mise exec -- roborev tui` | すべてのレビューをターミナルで開く |
+| `mise exec -- roborev job close ID` | 指摘を修正したか、対応しないと決めたレビューを閉じる |
+
+モデルは `.roborev.toml` で、レビューの基準は `REVIEW.md` で決めています。roborev は `main` の `REVIEW.md` を読むため、変更はマージ後に反映されます。`post-commit` が追加される前に hooks をインストールした場合は、`mise bootstrap` をもう一度実行してください。
 
 ## 検査を実行する
 
@@ -30,24 +51,59 @@ mise run setup
 | `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
-| `mise run lint:rust` | Clippy と、依存がないことの確認 |
+| `mise run lint:tasks` | ファイルに書かれた mise のタスクがすべて存在することと、`mise bootstrap --dry-run` が動くこと |
+| `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
+| `mise run lint:doc-examples` | ドキュメントの Rust のコード例がコンパイルでき、英語版と日本語版で同じであること |
+| `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
+| `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
-| `mise run test:rust` | cargo-nextest によるテストと doctest |
-| `mise run test:blood` | ネイティブエンジンでの Blood のテスト |
+| `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、リリースビルドでの再テスト、mutation test |
+| `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
+| `mise run test:fuzz` | ランダムなリクエストと JSON に対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
 
+`test:fuzz` が違いを見つけたら、修正する前に、その入力を `cases/` に追加してください。`FUZZ_SEED=2 mise run test:fuzz` とすると、別のリクエストを試せます。
+
 `mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
 
+`test:rust` と `test:blood` は、JUnit 形式のレポートも `target/` に書き出します。CI はこれを [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview) に送り、同じコードで成功したり失敗したりするテストを見つけます。
+
+`mise run macos:rust` は、デバッグビルドとリリースビルドでの Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも、`main` への push のたびと、Rust のコード、そのテストケース、使用するツールのどれかを変更するプルリクエストで、macOS で実行します。空いている macOS のマシンが 15 分間見つからないと、GitHub がジョブを取り消します。そのときは、ジョブを再実行してください。
+
+`mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
+
+[Trunk Dynamic CI](https://docs.trunk.io/dynamic-ci) は、Pull Request に必要のない検査を省くことがあります。マージキューでは、すべての検査を実行します。省いた検査は結果を報告しないため、`main` の ruleset では `check-pass` を必須にしています。`check-pass` は、`check` ジョブのすべてのタスクが成功したか、Trunk が省いた場合だけ合格します。そのため、`check` の matrix に追加したタスクは、ruleset を変更しなくても必須になります。
+
+`main` の ruleset で新しい検査を必須にしたら、開いているすべての Pull Request のブランチを **Update branch** ボタンで更新してください。その検査より古いブランチでは検査が一度も実行されないため、表示される検査がすべて成功していても、Pull Request はマージできないままになります。これを避けるために `renovate.json` の `rebaseWhen` を `behind-base-branch` にしないでください。マージキューに入っている Pull Request は、リベースされると[検査の完了待ちに戻ります](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems)。
+
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
+
+### カバレッジと mutation test の条件を満たす
+
+カバレッジは、テストが実行したコードの割合です。mutation test は、関数の戻り値などのコードを 1 か所ずつ書き換え（変異）、テストが失敗することを確かめます。
+
+- [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) は、Rust のテストが行またはリージョンの 95% 以上を実行しないと失敗します。doctest は数えません。Blood にはまだカバレッジの検査がありません。
+- Rust の [cargo-mutants](https://mutants.rs) と Blood の [Pathogen](https://github.com/drj613/pathogen) は、テストが変異を 1 つでも見逃すと失敗します。Pathogen は、初回の実行時に `scripts/pathogen.sh` がビルドします。
+
+プルリクエストでは、変更した行だけに mutation test を実行します。変更していない行の変異が見逃されるようになることもあるため、`main` への push ごとにすべてのコードで実行します。`main` で検査が失敗すると、CI が「CI fails on main」という Issue を作成します。Issue がまだ開いている場合は、そこにコメントします。新しいプルリクエストで修正し、Issue を閉じてください。
+
+作業中は、`mise run mutants:changed` を使うと、`main` と差がある行の mutation test だけを実行できます。
+
+変異が見逃されたら、それを検出するテストを追加します。変異後の動作が元のコードと完全に同じ場合は、どのテストでも検出できません。その場合は、理由を付けて除外します。
+
+- Rust では、`.cargo/mutants.toml` の `exclude_re` にパターンを追加し、理由をコメントに書きます。
+- Blood では、`sh scripts/pathogen.sh FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。
+
+処理を省くだけの条件は、結果が変わらないため見逃されがちです。Blood では、余分な処理がメモリを確保する場合に限り、`@budget(max_heap_allocs: N)` を付けたテスト用の関数で検出できます。短い文字列はメモリを確保しないので、30 文字を超える文字列を使ってください。
 
 ## コードを変更する
 
 1. 機能の追加や API の変更をする場合は、先に Issue を作成します。
-2. `src/` に Rust で変更を書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
+2. `src/` に Rust で変更を書きます。OS を呼び出すコードは `crates/raden-runtime/` に書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
 3. `blood/` に Blood で移植し、同じテストケースを読み込みます。
 4. Blood 版からより良い設計が見つかったら、Rust に戻します。
 5. 新しい部分を追加した場合は、README の状態の表を更新します。

@@ -1,0 +1,97 @@
+GET /hello|POST /hello	GET /hello	0	-
+GET /hello|POST /hello	POST /hello	1	-
+GET /hello|POST /hello	PUT /hello	-	-
+GET /hello	GET /	-	-
+GET /hello	GET /hello/	-	-
+GET /hello/	GET /hello/	0	-
+GET /hello/	GET /hello	-	-
+GET /hello	GET /hell	-	-
+GET /hello	GET /Hello	-	-
+GET /hello	GET //hello	-	-
+GET /	GET /	0	-
+GET /	GET //	-	-
+GET /a//b	GET /a//b	0	-
+GET /a//b	GET /a/b	-	-
+GET /a|GET /a	GET /a	0	-
+ALL /a|GET /a	GET /a	0	-
+GET /a|ALL /a	DELETE /a	1	-
+GET /entry/:id	GET /entry/123	0	id=123
+GET /entry/:id	GET /entry/	-	-
+GET /entry/:id	GET /entry	-	-
+GET /entry/:id	GET /entry/1/2	-	-
+GET /entry/:id/comment/:comment_id	GET /entry/12/comment/45	0	id=12|comment_id=45
+GET /:a/:b/:c	GET /x/y/z	0	a=x|b=y|c=z
+GET /:id/a|GET /:name/b	GET /42/b	1	name=42
+GET /wild/*/card	GET /wild/x/card	0	-
+GET /wild/*/card	GET /wild//card	-	-
+GET /wild/*/card	GET /wild/x/y/card	-	-
+GET /*/:id	GET /x/7	0	id=7
+GET /a/*	GET /a	0	-
+GET /a/*	GET /a/	0	-
+GET /a/*	GET /a/b/c	0	-
+GET /a/*	GET /ab	-	-
+GET /a/*	POST /a/b	-	-
+GET /foo/*/*	GET /foo	-	-
+GET /foo/*/*	GET /foo/	-	-
+GET /foo/*/*	GET /foo/x	0	-
+GET /foo/*/*	GET /foo/x/y/z	0	-
+GET /foo/*/*	GET /foo//bar	-	-
+GET /a/:id/*	GET /a/1	0	id=1
+GET /a/:id/*	GET /a/1/b/c	0	id=1
+GET /*	GET /	0	-
+GET *	GET /x/y	0	-
+GET *|GET /:type/:action	GET /posts/new	0	-
+GET /:type/:action|GET *	GET /posts/new	0	type=posts|action=new
+GET /:type/:action|GET *	GET /posts	1	-
+GET /api/abc|GET /api/*	GET /api/abc	0	-
+GET /api/*|GET /api/abc	GET /api/abc	0	-
+GET /:id|GET /page	GET /page	0	id=page
+GET /page|GET /:id	GET /page	0	-
+GET /posts/new|GET /posts/:id|GET /:type/:action	GET /posts/7	1	id=7
+GET /:type/:action|GET /posts/:id	GET /posts/7	0	type=posts|action=7
+GET /a/x|GET /:p/b	GET /a/b	1	p=a
+GET /a/b/c|GET /a/:x/d|GET /:y/b/e	GET /a/b/e	2	y=a
+POST /a/:id|GET /:x/:y	GET /a/1	1	x=a|y=1
+GET /z/*|GET /:a/*|GET /z/z	GET /z/z	0	-
+GET /:a/z|GET /z/*	GET /z/z	0	a=z
+GET /z/y|GET /:a/x|GET /z/x	GET /z/x	1	a=z
+GET /entry/:id	GET /entry/a%20b	0	id=a b
+GET /entry/:id	GET /entry/a+b	0	id=a+b
+GET /entry/:id	GET /entry/a%2Fb	0	id=a/b
+GET /entry/:id	GET /entry/100%	0	id=100%
+GET /entry/:id	GET /entry/%3Aid	0	id=:id
+GET /admin|GET /:x	GET /%61dmin	0	-
+GET /caf\xc3\xa9	GET /caf%C3%A9	0	-
+GET /caf%c3%a9	GET /caf%C3%A9	0	-
+GET /a/b	GET /a%2Fb	-	-
+OPTIONS *	OPTIONS *	0	-
+OPTIONS /:x	OPTIONS *	-	-
+GET /entry/:id	GET /entry/a+b%20c	0	id=a+b c
+GET /a+b%20c	GET /a+b%20c	0	-
+GET /a+b	GET /a+b	0	-
+OPTIONS /	OPTIONS *	-	-
+GET /:id/a|GET /:name/b	GET /42/a	0	id=42
+GET /posts/:id?	GET /posts	0	id
+GET /posts/:id?	GET /posts/7	0	id=7
+GET /posts/:id?	GET /posts/	-	-
+GET /posts/:id?	GET /posts/7/8	-	-
+GET /:id?	GET /	0	id
+GET /:id?	GET /7	0	id=7
+GET /:id?	GET //	-	-
+GET /:year/:month?/:day?	GET /2026	0	year=2026|month|day
+GET /:year/:month?/:day?	GET /2026/12	0	year=2026|month=12|day
+GET /:year/:month?/:day?	GET /2026/12/29	0	year=2026|month=12|day=29
+GET /:year/:month?/:day?	GET /2026//29	-	-
+GET /:a?/:b?	GET /	0	a|b
+GET /posts/:id?|GET /posts	GET /posts	0	id
+GET /posts|GET /posts/:id?	GET /posts	0	-
+GET /posts/:id?|GET /posts/new	GET /posts/new	0	id=new
+GET /posts/new|GET /posts/:id?	GET /posts/new	0	-
+GET /posts/new|GET /posts/:id?	GET /posts	1	id
+GET /*|GET /posts/:id?	GET /posts	0	-
+GET /posts/:id?|GET /	GET /	1	-
+POST /posts/:id?|GET /posts	GET /posts	1	-
+GET /a/*/:id?	GET /a/x	0	id
+GET /a/*/:id?	GET /a/x/7	0	id=7
+GET /a/*/:id?	GET /a	-	-
+GET /a/*/:id?	GET /a/x/7/8	-	-

@@ -1,0 +1,88 @@
+---
+title: Runtime
+description: How the async runtime of the Rust edition uses threads, and why.
+---
+
+The Rust edition has its own async runtime, the crate `raden-runtime`. The Blood edition uses `std.tasks` instead.
+
+:::warning
+The runtime has tasks, timers and TCP sockets. The HTTP server that will use it does not exist yet.
+:::
+
+## A task stays on its thread
+
+`block_on` runs a future on the current thread, together with all tasks that this future starts with `spawn`. A task never moves to another thread. To use several cores, a program starts several threads, and each one calls `block_on`.
+
+```rust
+use raden_runtime::{block_on, spawn};
+
+let sum = block_on(async {
+    let first = spawn(async { 1 });
+    let second = spawn(async { 2 });
+    first.await + second.await
+})?;
+```
+
+[Tokio](https://tokio.rs) does it differently by default. Its threads share the tasks, and an idle thread takes tasks from a busy one.
+
+We chose separate threads for these reasons:
+
+- **A web server fits this model.** Its connections do not depend on each other, so they can be divided between the threads when they arrive.
+- **Tasks need no locks between them.** They can share data in an `Rc` or a `RefCell`, and their futures do not need to be `Send`.
+- **The runtime stays small.** Sharing tasks between threads safely needs much more code, and much of it `unsafe`.
+
+The cost is that one thread can be busy while another is idle. A handler that computes for a long time delays every other task on its thread. Start a thread of your own for such work.
+
+## Dropping a task cancels it
+
+`spawn` returns a `Task`. Await it to get the result. When you drop it, the task does not run again, and everything that it owns is dropped at once. Only a task that cancels itself first runs to its next `await`. Call `detach` to let the task run on without its handle. When `block_on` returns, it cancels all remaining tasks.
+
+## Timers
+
+`sleep` waits for a duration. `timeout` stops a future that takes too long, and drops it:
+
+```rust
+use raden_runtime::{TimedOut, block_on, sleep, timeout};
+use std::time::Duration;
+
+let slow = sleep(Duration::from_secs(60));
+let result = block_on(timeout(Duration::from_millis(10), slow))?;
+assert_eq!(result, Err(TimedOut));
+```
+
+Both start to count when you call them, not at the first `await`. A timer never ends early, but it can end about a millisecond late, or later if another task keeps the thread busy. For the same reason, `timeout` cannot stop a future while it computes. It can only stop one that waits.
+
+## Sockets
+
+`TcpListener` and `TcpStream` wait without blocking the thread. This program sends back everything that it receives. When `accept` fails, it waits before it tries again, because the next call can fail at once too, for example when the process has no free file descriptor:
+
+```rust
+use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn};
+use std::{io, time::Duration};
+
+async fn serve() -> io::Result<()> {
+    let listener = TcpListener::bind(([127, 0, 0, 1], 3000).into())?;
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => spawn(echo(stream)).detach(),
+            Err(_) => sleep(Duration::from_millis(100)).await,
+        }
+    }
+}
+
+async fn echo(stream: TcpStream) -> io::Result<()> {
+    let mut buffer = [0; 1024];
+    loop {
+        match stream.read(&mut buffer).await? {
+            0 => return Ok(()),
+            count => stream.write_all(&buffer[..count]).await?,
+        }
+    }
+}
+
+block_on(serve())??;
+```
+
+A socket belongs to the `block_on` in which it was made. To accept connections on several threads, give each thread a `try_clone` of a listener from the standard library, and pass it to `TcpListener::from_std` there.
+
+A task that never has to wait still gives way to the others. After 128 operations on sockets, the runtime runs the other tasks first. This limit is for a whole task, so handle independent connections in separate tasks.

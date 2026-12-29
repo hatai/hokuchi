@@ -13,9 +13,16 @@ raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies,
 | --- | --- | --- |
 | HTTP methods | Works | Works |
 | Headers | Works | Works |
-| Requests and responses | Not built | Not built |
-| Router and middleware | Not built | Not built |
+| Requests and responses | Works | Works |
+| Router | Works | Works |
+| App and handlers, without a server | Works | Works |
+| Middleware and error handling | Works | Works |
+| Mounting an app under a path | Works | Works |
+| HTTP/1.1 parser and serializer, without I/O | Works | Works |
+| JSON parser | Works | `std.json` |
 | Async runtime and HTTP server | Not built | Not built |
+
+The [milestones](https://github.com/hatai/raden/milestones) hold the plan up to v1.0.
 
 ## Design
 
@@ -38,16 +45,16 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 | Path | Content |
 | --- | --- |
 | `src/` | The Rust crate |
+| `crates/raden-runtime/` | The first part of the async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
 
 ## Work on raden
 
-Install [mise](https://mise.jdx.dev) and Clang 16 or newer. Then run these commands:
+Install [mise](https://mise.jdx.dev), then run the commands below. Blood also needs Clang 16 or newer, which `mise bootstrap` installs only on Linux.
 
 ```sh
-mise install      # install the tools
-mise run setup    # install the Git hooks
+mise bootstrap    # install the tools and the Git hooks, and Clang on Linux
 mise run check    # run every check that CI runs
 ```
 

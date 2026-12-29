@@ -72,14 +72,18 @@ impl Headers {
     ///
     /// Spaces and tabs around the value are removed.
     pub fn append(&mut self, name: &str, value: impl AsRef<[u8]>) -> Result<(), InvalidHeader> {
-        let value = value.as_ref();
-        if name.is_empty() || !name.bytes().all(|byte| lower(byte) != 0) {
+        self.append_bytes(name.as_bytes(), value.as_ref())
+    }
+
+    /// Does the same as [`append`](Self::append) for a name that may not be text.
+    pub(crate) fn append_bytes(&mut self, name: &[u8], value: &[u8]) -> Result<(), InvalidHeader> {
+        if !is_name(name) {
             return Err(InvalidHeader::Name);
         }
         if !is_value(value) {
             return Err(InvalidHeader::Value);
         }
-        self.push(name.bytes().map(lower), trim(value));
+        self.push(name.iter().copied().map(lower), trim(value));
         Ok(())
     }
 
@@ -140,7 +144,8 @@ impl Headers {
         self.push(name.iter().copied(), value);
     }
 
-    fn push(&mut self, name: impl Iterator<Item = u8>, value: &[u8]) {
+    /// Adds a header whose name is valid and in lower case, and whose value is valid and trimmed.
+    pub(crate) fn push(&mut self, name: impl Iterator<Item = u8>, value: &[u8]) {
         if self.spans.is_empty() {
             self.bytes.reserve(FIRST_BYTES);
             self.spans.reserve(FIRST_SPANS);
@@ -185,9 +190,14 @@ fn lower(byte: u8) -> u8 {
     TABLE[byte as usize]
 }
 
+/// Methods are also made of these characters.
+pub(crate) fn is_name(name: &[u8]) -> bool {
+    !name.is_empty() && name.iter().all(|byte| lower(*byte) != 0)
+}
+
 /// Control characters could end the header line, so only the tab is allowed.
 /// The loop has no early exit, so that the compiler can check many bytes at once.
-fn is_value(value: &[u8]) -> bool {
+pub(crate) fn is_value(value: &[u8]) -> bool {
     value.iter().fold(true, |valid, byte| {
         valid & (*byte == b'\t' || !byte.is_ascii_control())
     })

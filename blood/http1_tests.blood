@@ -1,0 +1,162 @@
+namespace raden
+
+fn small_limits() -> Limits {
+    Limits { request_line: 40, headers: 120, body: 20 }
+}
+
+/// Parses the pieces of the input that end at `cuts`, and describes every request and what follows.
+fn describe_input(input: [u8], cuts: [u64]) -> Vec<u8> {
+    let parser = RequestParser.new(small_limits())
+    let out: Vec<u8> = []
+    let from: u64 = 0
+    for cut in cuts {
+        parser.push(input[from..cut])
+        from = cut
+        while true {
+            match move (try parser.parse()) {
+                .Ok(.Some(message)) => {
+                    describe_message(message, mut out)
+                    out.push_bytes(" | ")
+                }
+                .Ok(.None) => break
+                .Err(error) => {
+                    let again = match move (try parser.parse()) {
+                        .Ok(_) => false
+                        .Err(second) => second == error
+                    }
+                    if !again || parser.is_idle() { out.push_bytes("not failed ") }
+                    out.push_bytes("${error.status().code()}")
+                    return out
+                }
+            }
+        }
+    }
+    out.push_bytes(if parser.is_idle() { "idle" } else { "wait" })
+    out
+}
+
+fn describe_message(message: Message, mut out: Vec<u8>) {
+    let request = message.request
+    out.push_bytes("${request.method.as_str()} ${request.path()}")
+    if request.query_string() is .Some(query) { out.push_bytes("?$query") }
+    out.push(' ')
+    for i in 0..request.headers.len() {
+        if i > 0 { out.push(';') }
+        out.push_bytes(request.headers.name_at(i))
+        out.push('=')
+        out.push_bytes(request.headers.value_at(i))
+    }
+    if request.headers.is_empty() { out.push('-') }
+    out.push(' ')
+    out.push_bytes(request.body)
+    if request.body.is_empty() { out.push('-') }
+    out.push_bytes(if message.keep_alive { " open" } else { " close" })
+}
+
+/// Runs `cases/http1_requests.tsv`, which the Rust tests also run.
+/// Each line has the bytes of a connection, then each request, and `idle`, `wait` or the status of
+/// the error. The limits are 40 bytes for the request line, 120 for the headers and 20 for the body.
+test "shared http1 request cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/http1_requests.tsv")?.lines() {
+            let columns = line.split("\t")
+            let input = unescape(columns[0])
+            let expected = unescape(columns[1])
+            let length = input.len()
+            let answer = std.text.from_utf8_lossy(describe_input(input, [length]))
+            // The input is here so that a failure shows it.
+            assert "${columns[0]} $answer" == "${columns[0]} ${std.text.from_utf8_lossy(expected)}"
+            let every: Vec<u64> = []
+            for at in 0..length {
+                every.push(at + 1)
+                assert describe_input(input, [at, length]) == expected
+            }
+            if length > 0 { assert describe_input(input, every) == expected }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/http1_responses.tsv`, which the Rust tests also run.
+/// Each line has the method and the connection, the status, the headers, the body, the bytes, and
+/// the connection after the response.
+test "shared http1 response cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/http1_responses.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = columns[0].split(" ")
+            let response = Response.new(Status.new(std.num.parse_u16(columns[1])?)?)
+            if columns[2] != "-" {
+                for header in columns[2].split(";") {
+                    let parts = header.split(": ")
+                    response.headers.append(parts[0], parts[1])?
+                }
+            }
+            if columns[3] != "-" { response.body = std.bytes.of_str(columns[3]) }
+            let out = std.bytes.of_str("before")
+            let is_open = response.encode(Method.parse(request[0])?, request[1] == "open", mut out)
+            assert std.text.from_utf8_lossy(out) == "before${unescape_text(columns[4])?}"
+            assert is_open == (columns[5] == "open")
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn waits_for_continue(version: str, length: str, expect: str) -> bool fails { InvalidMessage } {
+    let parser = RequestParser.new(small_limits())
+    parser.push("POST / $version\r\nHost: a\r\nContent-Length: $length\r\nExpect: $expect\r\n\r\n")
+    let is_whole = parser.parse()?.is_some()
+    let waits = parser.take_continue()
+    let again = parser.take_continue()
+    parser.push("hi")
+    let ends = is_whole || parser.parse()?.is_some()
+    waits && !again && ends && !parser.take_continue()
+}
+
+test "a client can wait for the status 100" {
+    assert waits_for_continue("HTTP/1.1", "2", "100-Continue")?
+    assert !waits_for_continue("HTTP/1.1", "0", "100-continue")?
+    assert !waits_for_continue("HTTP/1.0", "2", "100-continue")?
+    assert !waits_for_continue("HTTP/1.1", "2", "x")?
+
+    let parser = RequestParser.new(small_limits())
+    assert !parser.take_continue()
+    parser.push("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\nx")
+    assert parser.parse()?.is_some()
+    assert !parser.take_continue()
+}
+
+test "the default limits fit a browser" {
+    assert Limits.new() == Limits { request_line: 8192, headers: 32768, body: 2097152 }
+}
+
+/// Returns how many bytes the parser holds after it read `input` and got more bytes.
+fn held_bytes(input: str) -> u64 {
+    let parser = RequestParser.new(small_limits())
+    parser.push(input)
+    let _ = try parser.parse()
+    let before = parser.buffer.len()
+    for _ in 0..10 {
+        parser.push("GET / HTTP/1.0")
+        let _ = try parser.parse()
+    }
+    parser.buffer.len() - before
+}
+
+test "a connection that is over needs no more memory" {
+    assert held_bytes("GET / HTTP/1.0\r\n\r\n") == 0
+    assert held_bytes("x\n") == 0
+}
+
+test "bytes that are read need no memory" {
+    let parser = RequestParser.new(small_limits())
+    for _ in 0..3 {
+        parser.push("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+        assert parser.parse()?.is_some()
+        assert parser.buffer.len() == 27
+    }
+}

@@ -1,0 +1,198 @@
+namespace raden
+
+/// A web app: routes and their handlers.
+///
+/// A handler takes a `Context` and returns a `Result<Response, Error>`. Blood can only store a
+/// function that captures nothing and needs no capability, so a handler has no shared state and no
+/// I/O. Use a `Router` for these, with an enum of your routes as the handler type. See `Router` for
+/// the patterns and for the route that wins when several match.
+pub struct App {
+    priv router: Router<Handler>
+    priv middlewares: Router<Middleware>
+    priv fallback: fn(move Context) -> Result<Response, Error>
+    priv error_handler: Option<fn(move Error, move Context) -> Result<Response, Error>>
+}
+
+struct Handler {
+    run: fn(move Context) -> Result<Response, Error>
+    /// The error handlers of the mounted apps around the route, from the inside to the outside.
+    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
+}
+
+struct Middleware {
+    run: fn(move Context, move Next) -> Result<Response, Error>
+    /// The error handlers of the mounted apps around it, from the inside to the outside.
+    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
+    /// The number of routes that were added before it. It does not run for them.
+    routes_before: u64
+}
+
+/// Creates an app without routes.
+pub fn App.new() -> App {
+    App {
+        router: Router.new(),
+        middlewares: Router.new(),
+        fallback: { move c => c.text("404 Not Found") },
+        error_handler: .None,
+    }
+}
+
+/// Adds a handler for one method, or for every method with `None`.
+pub fn App.on(mut app: App, method: Option<Method>, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.router.add(method, pattern, Handler { run: handler, on_error: [] })?
+}
+
+/// Adds a handler for `GET`.
+pub fn App.get(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Get), pattern, handler)?
+}
+
+/// Adds a handler for `POST`.
+pub fn App.post(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Post), pattern, handler)?
+}
+
+/// Adds a handler for `PUT`.
+pub fn App.put(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Put), pattern, handler)?
+}
+
+/// Adds a handler for `DELETE`.
+pub fn App.delete(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Delete), pattern, handler)?
+}
+
+/// Adds a handler for `OPTIONS`.
+pub fn App.options(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Options), pattern, handler)?
+}
+
+/// Adds a handler for `PATCH`.
+pub fn App.patch(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.Some(.Patch), pattern, handler)?
+}
+
+/// Adds a handler for every method.
+pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+    app.on(.None, pattern, handler)?
+}
+
+/// Adds a middleware, which runs before and after the handlers whose path matches the pattern.
+///
+/// `Next.run` runs the rest and returns its response. Without that call, the middleware answers the
+/// request itself. Middleware runs in the order in which it was added. It runs for the routes that
+/// are added after it, and for requests without a route.
+pub fn App.middleware(mut app: App, pattern: str, middleware: fn(move Context, move Next) -> Result<Response, Error>) fails { InvalidPattern } {
+    let routes_before = app.router.routes.len()
+    app.middlewares.add(.None, pattern, Middleware { run: middleware, on_error: [], routes_before: routes_before })?
+}
+
+/// Sets the handler for errors of handlers and middleware. Its status is 500 unless it sets another.
+///
+/// The request in its context has no body, because the handler that failed owned the body. An error
+/// of this handler gets the default response.
+pub fn App.on_error(mut app: App, handler: fn(move Error, move Context) -> Result<Response, Error>) {
+    app.error_handler = .Some(handler)
+}
+
+/// Adds the routes and the middleware of another app under a path.
+///
+/// They behave as if they were added to this app with the prefix in front of their patterns, so the
+/// route `/` of an app that is mounted at `/api` answers `/api`. Parameters of the prefix also reach
+/// the handlers. An error goes to the error handler of the other app first, and to the one of this
+/// app if that handler returns an error too. The handler of the other app for requests without a
+/// route is not used.
+///
+/// Fails if the prefix is invalid or ends with a `*`, or if a pattern repeats the name of a parameter
+/// in it. An error changes nothing.
+pub fn App.route(mut app: App, prefix: str, move other: App) fails { InvalidPattern } {
+    let _ = join_pattern(prefix, "/")?
+    for route in other.router.routes { let _ = join_pattern(prefix, route.pattern)? }
+    for route in other.middlewares.routes { let _ = join_pattern(prefix, route.pattern)? }
+
+    let routes_before = app.router.routes.len()
+    for route in other.router.routes {
+        let handler = Handler { run: route.handler.run, on_error: add_outer(route.handler.on_error, other.error_handler) }
+        app.router.add(route.method, join_pattern(prefix, route.pattern)?, handler)?
+    }
+    for route in other.middlewares.routes {
+        let middleware = Middleware {
+            run: route.handler.run,
+            on_error: add_outer(route.handler.on_error, other.error_handler),
+            routes_before: routes_before + route.handler.routes_before,
+        }
+        app.middlewares.add(.None, join_pattern(prefix, route.pattern)?, middleware)?
+    }
+}
+
+/// Adds the error handler of an app to the handlers of a route that it contains.
+fn add_outer(handlers: [fn(move Error, move Context) -> Result<Response, Error>], outer: Option<fn(move Error, move Context) -> Result<Response, Error>>) -> Vec<fn(move Error, move Context) -> Result<Response, Error>> {
+    let all = handlers.to_vec()
+    if outer is .Some(handler) { all.push(handler) }
+    all
+}
+
+/// Puts the prefix of a mounted app in front of a pattern. Only `/` itself ends with a `/` there.
+fn join_pattern(prefix: str, pattern: str) -> str fails { InvalidPattern } {
+    let start = prefix.strip_suffix("/") ?? prefix
+    if start.ends_with("/*") { fail InvalidPattern.Prefix }
+    let joined = if pattern == "/" && !start.is_empty() { "$start" } else { "$start$pattern" }
+    let _ = parse_params(joined.split("/"))?
+    joined
+}
+
+/// Replaces the handler for requests without a route. Its status is 404 unless it sets another.
+pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response, Error>) {
+    app.fallback = handler
+}
+
+/// Handles a request in memory, without a server.
+///
+/// A `HEAD` request also matches the routes for `GET`. Its response has the header
+/// `content-length`, but no body. An error becomes a response with the status 500, without
+/// details, unless `on_error` sets a handler for it.
+pub fn App.request(app: App, move request: Request) -> Response {
+    let method = request.method
+    let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
+    let found = app.router.find_route(methods, request.path())
+    let handler = HandlerStep { run: app.fallback, params: [], on_error: add_outer([], app.error_handler), status: .Some(Status.NOT_FOUND) }
+    if found is .Some(index) {
+        let route = app.router.routes[index]
+        handler = HandlerStep {
+            run: route.handler.run,
+            params: route.params.clone(),
+            on_error: add_outer(route.handler.on_error, app.error_handler),
+            status: .None,
+        }
+    }
+    let middleware: Vec<MiddlewareStep> = []
+    let indexes = app.middlewares.find_routes(methods, request.path())
+    for i in 0..indexes.len() {
+        let route = app.middlewares.routes[indexes[indexes.len() - 1 - i]]
+        if route.handler.routes_before <= (found ?? app.router.routes.len()) {
+            let on_error = add_outer(route.handler.on_error, app.error_handler)
+            middleware.push(MiddlewareStep { run: route.handler.run, params: route.params.clone(), on_error: on_error })
+        }
+    }
+    let handles_errors = !handler.on_error.is_empty()
+    for step in middleware {
+        if !step.on_error.is_empty() { handles_errors = true }
+    }
+    let head: Option<Request> = if handles_errors { .Some(request.head()) } else { .None }
+
+    let next = Next { middleware: middleware, handler: handler, request: head }
+    let context = Context { request: request, params: [], response_status: Status.OK }
+    let response = next.run(move context)
+    if method == .Head { response.remove_body() }
+    response
+}
+
+/// Keeps the length that a handler set, because it can know the length without the body.
+fn Response.remove_body(mut response: Response) {
+    // These responses never have a body, so its length would be wrong.
+    let has_length = response.status == Status.NO_CONTENT
+        || response.status == Status.NOT_MODIFIED
+        || response.headers.get("content-length").is_some()
+    if !has_length { response.headers.push_valid("content-length", "${response.body.len()}") }
+    response.body = []
+}

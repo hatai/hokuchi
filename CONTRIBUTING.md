@@ -6,20 +6,41 @@ You can write issues and pull requests in English or Japanese. The [code of cond
 
 ## Set up your machine
 
-You need [mise](https://mise.jdx.dev) and Clang 16 or newer. mise installs every other tool at the version in `mise.lock`.
+Install [mise](https://mise.jdx.dev), then run this command in the repository:
 
 ```sh
-mise install
-mise run setup
+mise bootstrap
 ```
 
-`mise run setup` installs the Git hooks that `hk.pkl` defines:
+It does these steps, and you can run it again at any time:
+
+1. On Linux, it installs the `clang` package of your distribution if it is missing. Blood needs Clang 16 or newer, so install a newer one yourself if your distribution has an older one. On macOS, Clang comes with the Xcode Command Line Tools. On Windows, install Clang yourself.
+2. It installs every other tool at the version in `mise.lock`.
+3. It installs the Git hooks that `hk.pkl` defines.
+
+If your global mise config has a `[bootstrap]` section, the command applies that too. `mise bootstrap --dry-run` shows every change first.
+
+These are the Git hooks:
 
 | Hook | What it does |
 | --- | --- |
 | `pre-commit` | Formats the staged files, then runs the linters |
 | `commit-msg` | Checks that the message follows [Conventional Commits](https://www.conventionalcommits.org) |
-| `pre-push` | Runs the Rust and Blood tests |
+| `post-commit` | Starts a review of the commit in the background, with [roborev](https://roborev.io) |
+| `pre-push` | Runs `test:rust` and `test:blood`, with the mutation tests only for the lines that differ from `main` |
+
+### Read the reviews of your commits
+
+roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://code.claude.com/docs) on your machine with your account, so install `claude` and sign in first. Without it, commits still work, but their reviews fail.
+
+| Command | What it does |
+| --- | --- |
+| `mise exec -- roborev job wait` | Waits for the review of the last commit and prints it |
+| `mise exec -- roborev job list --open` | Lists the reviews that nobody has closed |
+| `mise exec -- roborev tui` | Opens all reviews in the terminal |
+| `mise exec -- roborev job close ID` | Closes a review after you fix its findings or decide against them |
+
+`.roborev.toml` sets the model, and `REVIEW.md` holds the rules for the reviewer. roborev reads `REVIEW.md` from `main`, so a change to it applies after the merge. If you installed the hooks before `post-commit` existed, run `mise bootstrap` again.
 
 ## Run the checks
 
@@ -30,24 +51,59 @@ mise run setup
 | `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
-| `mise run lint:rust` | Clippy, and that raden has no dependencies |
+| `mise run lint:tasks` | That the files name only mise tasks that exist, and that `mise bootstrap --dry-run` works |
+| `mise run lint:editions` | That both editions have the same public names and read the same test cases |
+| `mise run lint:doc-examples` | That the Rust examples of the documentation compile, and are the same in English and Japanese |
+| `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
+| `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
-| `mise run test:rust` | The tests with cargo-nextest, and the doctests |
-| `mise run test:blood` | The Blood tests on the native engine |
+| `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, the tests again in a release build, and the mutation tests |
+| `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
+| `mise run test:fuzz` | That both editions give the same answer to random requests and JSON texts |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
 
+If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. `FUZZ_SEED=2 mise run test:fuzz` tries other requests.
+
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
 
+`test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
+
+`mise run macos:rust` runs the Rust tests on macOS in a debug and a release build, and the mutation tests of the code that only macOS compiles. CI runs it on macOS for each push to `main`, and for a pull request that touches the Rust code, its test cases, or its tools. GitHub cancels the job when it has no free macOS machine for 15 minutes. Then run the job again.
+
+`mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
+
+[Trunk Dynamic CI](https://docs.trunk.io/dynamic-ci) can skip checks that a pull request does not need. The merge queue still runs all of them. A skipped check reports no status, so the ruleset of `main` requires `check-pass`, which passes only if every task of the `check` job passed or Trunk skipped it. A new task in the matrix of `check` is therefore required without a change to the ruleset.
+
+When you make a new check required in the ruleset of `main`, update the branch of every open pull request with the **Update branch** button. A branch from before the check never runs it, so its pull request stays blocked although every check it shows is green. Do not set `rebaseWhen` to `behind-base-branch` in `renovate.json` to avoid this. A rebase sends a pull request that is in the merge queue [back to waiting for its checks](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems).
+
 To preview the documentation site, run `mise run docs:dev`.
+
+### Meet the coverage and mutation limits
+
+Coverage shows which code the tests run. A mutation test changes the code, such as the value that a function returns, and expects a test to fail.
+
+- [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) fails when the tests in Rust cover less than 95% of the lines or of the regions. Doctests do not count. Blood has no coverage check yet.
+- [cargo-mutants](https://mutants.rs) for Rust and [Pathogen](https://github.com/drj613/pathogen) for Blood fail when the tests miss a single mutant. `scripts/pathogen.sh` builds Pathogen on the first run.
+
+A pull request runs the mutation tests only for the lines that it changes. Each push to `main` runs them for all the code, because a change can also leave a mutant uncaught in a line that it does not touch. If a check fails on `main`, CI opens the issue "CI fails on main", or comments on it if it is still open. Fix the failure in a new pull request, then close the issue.
+
+While you work, `mise run mutants:changed` runs only the mutation tests, for the lines that differ from `main`.
+
+When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
+
+- In Rust, add a pattern to `exclude_re` in `.cargo/mutants.toml`, with the reason in a comment.
+- In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`.
+
+A condition that only skips work often survives, because the result stays the same. In Blood, a test function with `@budget(max_heap_allocs: N)` catches it if the extra work allocates memory. Use strings of more than 30 characters, because shorter ones need no allocation.
 
 ## Change the code
 
 1. Open an issue first if you want to add a feature or change the API.
-2. Write the change in Rust in `src/`. Put its test cases in `cases/`, and read them from a test in `tests/`.
+2. Write the change in Rust in `src/`, or in `crates/raden-runtime/` if it calls the operating system. Put its test cases in `cases/`, and read them from a test in `tests/`.
 3. Port the change to Blood in `blood/`, and read the same test cases.
 4. If the Blood version leads to a better design, bring it back to Rust.
 5. Update the status table in the README if the change adds a part.

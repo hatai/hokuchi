@@ -1,0 +1,41 @@
+// Fails when the Rust and the Blood edition differ in their public types or constants,
+// or when only one of them reads a file in cases/.
+import { readFileSync, readdirSync } from "node:fs";
+
+process.chdir(new URL("..", import.meta.url).pathname);
+
+const read = (dir, matches) =>
+  readdirSync(dir, { recursive: true }).filter(matches).map((file) => readFileSync(`${dir}/${file}`, "utf8")).join("\n");
+const find = (source, pattern) => new Set([...source.matchAll(pattern)].map((match) => match[1]));
+
+const isTest = (file) => file.endsWith("_tests.blood");
+const rust = read("src", (file) => file.endsWith(".rs"));
+const blood = read("blood", (file) => file.endsWith(".blood") && !isTest(file));
+
+const comparisons = [
+  ["public type", find(rust, /^pub (?:struct|enum|trait) (\w+)/gm), find(blood, /^pub (?:struct|enum|trait) (\w+)/gm)],
+  ["public constant", find(rust, /^\s*pub const ([A-Z]\w*):/gm), find(blood, /^pub const (?:\w+\.)?([A-Z]\w*):/gm)],
+  ["use of cases/", find(read("tests", (file) => file.endsWith(".rs")), /cases\/(\w+\.tsv)"/g), find(read("blood", isTest), /cases\/(\w+\.tsv)"/g)],
+];
+
+// Types of std that Blood uses instead of a type of its own. The shared cases check that they behave
+// like the ones in Rust.
+const inBloodStd = { InvalidJson: "std.json.Bad", Json: "std.json.Value", JsonNumber: "std.json.Number" };
+for (const [name, type] of Object.entries(inBloodStd)) {
+  if (comparisons[0][2].has(name)) throw new Error(`Blood has ${name}, so remove ${type} from this script`);
+  comparisons[0][2].add(name);
+}
+
+const errors = [];
+for (const [kind, inRust, inBlood] of comparisons) {
+  if (inRust.size === 0) errors.push(`found no ${kind} in Rust, so this check no longer works`);
+  for (const name of inRust.difference(inBlood)) errors.push(`${kind} ${name}: missing in Blood`);
+  for (const name of inBlood.difference(inRust)) errors.push(`${kind} ${name}: missing in Rust`);
+}
+const [, inRust] = comparisons.at(-1);
+for (const file of readdirSync("cases")) if (!inRust.has(file)) errors.push(`cases/${file}: no test reads it`);
+
+if (errors.length > 0) {
+  console.error(errors.join("\n"));
+  process.exit(1);
+}

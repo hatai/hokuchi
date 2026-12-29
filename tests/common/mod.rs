@@ -1,0 +1,109 @@
+//! Helpers for the tests. Each test file uses only some of them.
+#![allow(dead_code)]
+
+pub fn columns<const N: usize>(line: &str) -> [&str; N] {
+    let columns: Vec<_> = line.split('\t').collect();
+    columns.try_into().expect("the right number of columns")
+}
+
+/// Replaces `\r`, `\n` and each `\xHH` with the byte that it names. `""` is the empty string.
+pub fn unescape(text: &str) -> Vec<u8> {
+    if text == "\"\"" {
+        return Vec::new();
+    }
+    let text = text.replace("\\r", "\r").replace("\\n", "\n");
+    let mut parts = text.split("\\x");
+    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let (hex, rest) = part.split_at(2);
+        bytes.push(u8::from_str_radix(hex, 16).expect("two hex digits"));
+        bytes.extend_from_slice(rest.as_bytes());
+    }
+    bytes
+}
+
+/// Does the opposite of [`unescape`].
+pub fn escape(bytes: &[u8]) -> String {
+    match bytes {
+        b"" => return "\"\"".to_owned(),
+        b"\"\"" => return "\\x22\\x22".to_owned(),
+        _ => {}
+    }
+    let escaped = bytes.iter().map(|byte| match byte {
+        b'\r' => "\\r".to_owned(),
+        b'\n' => "\\n".to_owned(),
+        b' '..=b'[' | b']'..=b'~' => char::from(*byte).to_string(),
+        _ => format!("\\x{byte:02x}"),
+    });
+    escaped.collect()
+}
+
+/// Changes the inputs of a shared case file at random, and writes them with the answer of the Rust
+/// edition to the same file in the folder `FUZZ_CASES`. `scripts/fuzz-editions.sh` then gives them to
+/// the Blood edition. `parts` holds the bytes to insert.
+pub fn write_random_cases(
+    file: &str,
+    inputs: Vec<Vec<u8>>,
+    parts: &[&[u8]],
+    answer: impl Fn(&[u8]) -> Vec<u8>,
+) {
+    const COUNT: usize = 20_000;
+    let folder = std::env::var("FUZZ_CASES").expect("the folder to write to");
+    let seed = std::env::var("FUZZ_SEED").map_or(1, |seed| seed.parse().expect("a number"));
+    let mut state = 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed) | 1;
+    // xorshift64 (Marsaglia, 2003)
+    let mut random = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+
+    let mut out = String::new();
+    for _ in 0..COUNT {
+        let mut input = inputs[random(inputs.len())].clone();
+        for _ in 0..=random(2) {
+            let start = random(input.len() + 1);
+            let end = start + random((input.len() - start).min(12) + 1);
+            let part = match random(4) {
+                0 => Vec::new(),
+                1 => input[start..end].repeat(2),
+                2 => inputs[random(inputs.len())].clone(),
+                _ => parts[random(parts.len())].to_vec(),
+            };
+            input.splice(start..end, part);
+        }
+        out += &format!("{}\t{}\n", escape(&input), escape(&answer(&input)));
+    }
+    std::fs::write(format!("{folder}/{file}"), out).expect("the file is written");
+}
+
+/// Runs a future that wakes itself, on this thread.
+pub fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let mut future = std::pin::pin!(future);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+    }
+}
+
+/// Waits once before it finishes.
+pub fn yield_now() -> impl Future<Output = ()> {
+    let mut waited = false;
+    std::future::poll_fn(move |_| {
+        if std::mem::replace(&mut waited, true) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+}
+
+/// Puts the name of a middleware around the body.
+pub fn wrap(name: &str, mut response: raden::Response) -> raden::Response {
+    let body = String::from_utf8(response.body).expect("UTF-8");
+    response.body = format!("{name}({body})").into_bytes();
+    response
+}

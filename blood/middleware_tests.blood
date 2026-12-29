@@ -1,0 +1,91 @@
+namespace raden
+
+/// Puts the name of a middleware around the body.
+fn wrap(name: str, move response: Response) -> Result<Response, Error> {
+    let body = std.text.from_utf8_lossy(response.body)
+    let wrapped = move response
+    wrapped.body = std.bytes.of_str("$name($body)")
+    .Ok(wrapped)
+}
+
+fn layered_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.middleware("*", { move c, move next => wrap("a", next.run(move c)) })?
+    app.get("/", { move c => c.text("home") })?
+    app.get("/early", { move c => c.text("early") })?
+    app.middleware("/early", { move c, move next => wrap("late", next.run(move c)) })?
+    app.middleware("/in/*", { move c, move next => wrap("b", next.run(move c)) })?
+    app.get("/in/none", { move c => c.text("unused") })?
+    app.middleware("/in/:id", { move c, move next =>
+        let id = c.param("id") ?? ""
+        wrap(id, next.run(move c))
+    })?
+    app.get("/in/:name", { move c =>
+        if c.param("id").is_some() { return c.text("wrong parameter") }
+        c.text("name ${c.param("name") ?? ""}")
+    })?
+    app.middleware("/stop/*", { move c, move _ =>
+        c.status(Status.UNAUTHORIZED)
+        c.text("stop")
+    })?
+    app.get("/stop/x", { move c => c.text("unused") })?
+    app.middleware("/status/*", { move c, move next =>
+        c.status(Status.CREATED)
+        .Ok(next.run(move c))
+    })?
+    app.get("/status", { move c => c.text("created") })?
+    app.all("/fail/:id", { move _ => .Err(Error.new("secret")) })?
+    app.middleware("/broken/:id", { move c, move next =>
+        let _ = next.run(move c)
+        .Err(Error.new("broken"))
+    })?
+    app.get("/double", { move _ => .Err(Error.new("double")) })?
+    app.post("/body", { move c =>
+        let body = std.text.from_utf8_lossy(c.take_body())
+        c.text(body)
+    })?
+    app
+}
+
+fn describe_error(move error: Error, move c: Context) -> Result<Response, Error> {
+    if error.message() == "double" { return .Err(error) }
+    if c.request().method == .Post {
+        if c.request().headers.get("x-test").is_none() { return c.text("no headers") }
+        return c.text(if c.request().body.is_empty() { "empty" } else { "body" })
+    }
+    if (try Status.new(418)) is .Ok(status) { c.status(status) }
+    let request = "${c.request().method.as_str()} ${c.request().path()}"
+    let id = c.param("id") ?? "-"
+    let query = c.request().query("q") ?? ""
+    c.text("error ${error.message()} $request $id $query")
+}
+
+/// Runs `cases/middleware.tsv`, which the Rust tests also run.
+/// Each line has the app, a request, the status, and the body. `-` means none.
+test "shared middleware cases" {
+    let plain = layered_app()?
+    let handled = layered_app()?
+    handled.on_error({ move error, move c => describe_error(move error, move c) })
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/middleware.tsv")?.lines() {
+            let columns = line.split("\t")
+            let parts = columns[1].split(" ")
+            let request = Request.new(Method.parse(parts[0])?, "${parts[1]}?q=q")?
+            request.headers.set("x-test", "q")?
+            request.body = std.bytes.of_str("body")
+            let response = if columns[0] == "plain" { plain.request(move request) } else { handled.request(move request) }
+            assert "${response.status.code()}" == columns[2]
+            let body = std.text.from_utf8_lossy(response.body)
+            assert (if body.is_empty() { "-" } else { body }) == columns[3]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "a middleware with an invalid pattern fails" {
+    let app = App.new()
+    let result = try app.middleware("x", { move c, move next => .Ok(next.run(move c)) })
+    assert result == .Err(InvalidPattern.Start)
+}

@@ -1,0 +1,139 @@
+use crate::{
+    Headers, Method,
+    percent::{decode, decodes_to},
+};
+use std::{borrow::Cow, error::Error, fmt};
+
+/// An HTTP request.
+///
+/// ```
+/// use raden::{Method, Request};
+///
+/// let request = Request::new(Method::Get, "/search?q=mother+of%20pearl")?;
+/// assert_eq!(request.path(), "/search");
+/// assert_eq!(request.query("q").as_deref(), Some("mother of pearl"));
+/// # Ok::<(), raden::InvalidTarget>(())
+/// ```
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Request {
+    /// The method.
+    pub method: Method,
+    /// The headers.
+    pub headers: Headers,
+    /// The whole body.
+    pub body: Vec<u8>,
+    target: String,
+    path_len: usize,
+}
+
+impl Request {
+    /// Returns a copy without the body.
+    pub(crate) fn head(&self) -> Self {
+        Self {
+            method: self.method,
+            headers: self.headers.clone(),
+            body: Vec::new(),
+            target: self.target.clone(),
+            path_len: self.path_len,
+        }
+    }
+
+    /// Creates a request without headers and body.
+    ///
+    /// The target is a path that starts with `/`, and an optional query after `?`. Characters
+    /// outside visible ASCII must be percent-encoded. `OPTIONS` also accepts the target `*`.
+    ///
+    /// A segment `.` or `..` is refused, also when it is encoded. Clients resolve these before they send
+    /// a request, and a path that keeps them could pass a check for another path.
+    ///
+    /// A full URL, which clients send to proxies, is refused. An HTTP parser takes the path and the
+    /// query out of it first.
+    pub fn new(method: Method, target: impl Into<String>) -> Result<Self, InvalidTarget> {
+        let target = target.into();
+        let is_asterisk = method == Method::Options && target == "*";
+        if !is_asterisk && !(target.starts_with('/') && is_target(&target)) {
+            return Err(InvalidTarget);
+        }
+        let path_len = target.find('?').unwrap_or(target.len());
+        if has_dot_segment(&target[..path_len]) {
+            return Err(InvalidTarget);
+        }
+        Ok(Self {
+            method,
+            headers: Headers::new(),
+            body: Vec::new(),
+            target,
+            path_len,
+        })
+    }
+
+    /// Returns the path as the client sent it, without decoding.
+    pub fn path(&self) -> &str {
+        &self.target[..self.path_len]
+    }
+
+    /// Returns the text after the first `?`, without decoding.
+    pub fn query_string(&self) -> Option<&str> {
+        self.target.get(self.path_len + 1..)
+    }
+
+    /// Returns the first value of a query parameter.
+    ///
+    /// The name and the value are decoded as an HTML form encodes them: `+` is a space, and `%2B`
+    /// is a `+`. An incomplete percent code stays as it is, and invalid UTF-8 becomes U+FFFD.
+    pub fn query(&self, name: &str) -> Option<Cow<'_, str>> {
+        self.query_all(name).next()
+    }
+
+    /// Returns every value of a query parameter, decoded like [`query`](Self::query).
+    pub fn query_all<'a, 'n>(
+        &'a self,
+        name: &'n str,
+    ) -> impl Iterator<Item = Cow<'a, str>> + use<'a, 'n> {
+        self.query_string()
+            .unwrap_or_default()
+            .split('&')
+            .filter(|field| !field.is_empty())
+            .map(|field| field.split_once('=').unwrap_or((field, "")))
+            .filter(move |(key, _)| decodes_to(key, name, true))
+            .map(|(_, value)| decode(value, true))
+    }
+}
+
+/// `#` starts a fragment, which clients never send.
+/// The loop has no early exit, so that the compiler can check many bytes at once.
+fn is_target(target: &str) -> bool {
+    target.bytes().fold(true, |valid, byte| {
+        valid & (byte > b' ') & (byte < 127) & (byte != b'#')
+    })
+}
+
+fn has_dot_segment(path: &str) -> bool {
+    let mut bytes = path.bytes().enumerate();
+    bytes.any(|(at, byte)| byte == b'/' && is_dot_segment(&path.as_bytes()[at + 1..]))
+}
+
+/// Returns whether the path starts with a segment of one or two dots, which can be encoded.
+fn is_dot_segment(path: &[u8]) -> bool {
+    let after_dot = |path: &[u8]| match path {
+        [b'.', ..] => 1,
+        [b'%', b'2', b'e' | b'E', ..] => 3,
+        _ => 0,
+    };
+    let first = after_dot(path);
+    let rest = &path[first..];
+    let rest = &rest[after_dot(rest)..];
+    first > 0 && matches!(rest, [] | [b'/', ..])
+}
+
+/// The error for a request target that is not a path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InvalidTarget;
+
+impl fmt::Display for InvalidTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid request target")
+    }
+}
+
+impl Error for InvalidTarget {}

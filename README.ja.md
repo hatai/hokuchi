@@ -13,9 +13,16 @@ raden（螺鈿）は、Rust と [Blood](https://github.com/anomalyco/blood) の�
 | --- | --- | --- |
 | HTTP メソッド | 動作する | 動作する |
 | ヘッダー | 動作する | 動作する |
-| リクエストとレスポンス | 未実装 | 未実装 |
-| ルーターとミドルウェア | 未実装 | 未実装 |
+| リクエストとレスポンス | 動作する | 動作する |
+| ルーター | 動作する | 動作する |
+| アプリとハンドラー（サーバーなし） | 動作する | 動作する |
+| ミドルウェアとエラー処理 | 動作する | 動作する |
+| パスの下へのアプリのマウント | 動作する | 動作する |
+| HTTP/1.1 のパーサーとシリアライザー（通信なし） | 動作する | 動作する |
+| JSON のパーサー | 動作する | `std.json` |
 | 非同期ランタイムと HTTP サーバー | 未実装 | 未実装 |
+
+v1.0 までの計画は[マイルストーン](https://github.com/hatai/raden/milestones)にあります。
 
 ## 設計
 
@@ -38,16 +45,16 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 | パス | 内容 |
 | --- | --- |
 | `src/` | Rust のクレート |
+| `crates/raden-runtime/` | Rust 版の非同期ランタイム（最初の部分のみ）。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |
 
 ## 開発に参加する
 
-[mise](https://mise.jdx.dev) と Clang 16 以降をインストールし、次のコマンドを実行します。
+[mise](https://mise.jdx.dev) をインストールし、次のコマンドを実行します。Blood には Clang 16 以降も必要です。`mise bootstrap` が Clang をインストールするのは Linux だけです。
 
 ```sh
-mise install      # ツールをインストールする
-mise run setup    # Git hooks をインストールする
+mise bootstrap    # ツールと Git hooks をインストールする。Linux では Clang も入れる
 mise run check    # CI と同じ検査をすべて実行する
 ```
 
