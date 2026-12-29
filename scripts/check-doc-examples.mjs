@@ -1,12 +1,14 @@
-// Fails when a Rust example in docs/content/ does not compile, or when the examples of a page differ
-// between English and Japanese.
+// Fails when a Rust or Blood example in docs/content/ does not compile, or when the examples of a page
+// differ between English and Japanese.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 
 process.chdir(new URL("..", import.meta.url).pathname);
 
-const examples = (page) =>
-  [...readFileSync(`docs/content/${page}`, "utf8").matchAll(/^```rust.*\n([^]*?)^```$/gm)].map((match) => match[1]);
+const examples = (page, language) =>
+  [...readFileSync(`docs/content/${page}`, "utf8").matchAll(/^```(\w+).*\n([^]*?)^```$/gm)]
+    .filter((match) => match[1] === language)
+    .map((match) => match[2]);
 
 const crate = "target/doc-examples";
 rmSync(`${crate}/src`, { recursive: true, force: true });
@@ -28,24 +30,49 @@ unused_dependencies = "allow"
 `,
 );
 
+// Each Blood example is a package in a workspace of its own, so that their names cannot collide.
+const workspaces = "target/doc-examples-blood";
+rmSync(workspaces, { recursive: true, force: true });
+
 const errors = [];
-let count = 0;
+const counts = { rust: 0, blood: 0 };
 for (const page of readdirSync("docs/content", { recursive: true })) {
   if (!page.endsWith(".mdx") || page.startsWith("ja/")) continue;
-  const codes = examples(page);
-  if (codes.join("\n") !== examples(`ja/${page}`).join("\n")) {
-    errors.push(`${page}: the Rust examples differ from ja/${page}`);
+  for (const language of Object.keys(counts)) {
+    if (examples(page, language).join("\n") !== examples(`ja/${page}`, language).join("\n")) {
+      errors.push(`${page}: the ${language} examples differ from ja/${page}`);
+    }
   }
-  for (const [index, code] of codes.entries()) {
-    const name = `${page.replace(/\.mdx$/, "").replaceAll("/", "-")}-${index + 1}`;
+  const name = page.replace(/\.mdx$/, "").replaceAll("/", "-");
+  for (const code of examples(page, "rust")) {
+    counts.rust += 1;
     writeFileSync(
-      `${crate}/src/bin/${name}.rs`,
+      `${crate}/src/bin/${name}-${counts.rust}.rs`,
       `fn main() -> Result<(), Box<dyn std::error::Error>> {\n${code}\nOk(())\n}\n`,
     );
-    count += 1;
+  }
+  for (const code of examples(page, "blood")) {
+    counts.blood += 1;
+    const workspace = `${workspaces}/${name}-${counts.blood}`;
+    mkdirSync(`${workspace}/example`, { recursive: true });
+    cpSync("blood", `${workspace}/raden`, { recursive: true, filter: (path) => !path.endsWith("_tests.blood") });
+    writeFileSync(`${workspace}/workspace.blood`, `Workspace { members: ["example", "raden"] }\n`);
+    writeFileSync(
+      `${workspace}/example/package.blood`,
+      `Package {
+    name: "example"
+    deps: [Dep { name: "raden", caps: [.Clock, .Net] }]
+}
+`,
+    );
+    writeFileSync(`${workspace}/example/example.blood`, code);
+    const { status, stdout, stderr } = spawnSync("blood", ["check"], { cwd: workspace, encoding: "utf8" });
+    if (status !== 0) errors.push(`${page}: a Blood example does not compile\n${stdout}${stderr}`);
   }
 }
-if (count === 0) errors.push("found no Rust example, so this check no longer works");
+for (const [language, count] of Object.entries(counts)) {
+  if (count === 0) errors.push(`found no ${language} example, so this check no longer works`);
+}
 
 if (errors.length > 0) {
   console.error(errors.join("\n"));
@@ -57,4 +84,4 @@ const { status } = spawnSync("cargo", ["check", "--quiet", "--offline", "--manif
   stdio: "inherit",
 });
 if (status !== 0) process.exit(1);
-console.log(`${count} examples compile`);
+console.log(`${counts.rust} Rust and ${counts.blood} Blood examples compile`);

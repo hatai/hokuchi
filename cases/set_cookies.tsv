@@ -1,0 +1,48 @@
+a	1	-	a=1; Path=/
+a	""	-	a=; Path=/
+session	0123456789abcdef	max-age=3600|secure|http-only|same-site=lax	session=0123456789abcdef; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax
+a	1	no-path	a=1
+a	1	path=/admin	a=1; Path=/admin
+a	1	path=/a%20b,c	a=1; Path=/a%20b,c
+a	1	domain=example.com	a=1; Path=/; Domain=example.com
+a	1	max-age=0	a=1; Path=/; Max-Age=0
+a	1	max-age=18446744073709551615	a=1; Path=/; Max-Age=18446744073709551615
+a	1	expires=784111777	a=1; Path=/; Expires=Sun, 06 Nov 1994 08:49:37 GMT
+a	1	secure	a=1; Path=/; Secure
+a	1	http-only	a=1; Path=/; HttpOnly
+a	1	same-site=strict	a=1; Path=/; SameSite=Strict
+a	1	same-site=lax	a=1; Path=/; SameSite=Lax
+a	1	secure|same-site=none	a=1; Path=/; Secure; SameSite=None
+a	1	secure|partitioned	a=1; Path=/; Secure; Partitioned
+a	1	path=/x|domain=example.com|max-age=60|expires=0|secure|http-only|same-site=none|partitioned	a=1; Path=/x; Domain=example.com; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=None; Partitioned
+!#$%&'*+-.^_`|~9Z	!#$%&'()*+-./09:<=>?@AZ[]^_`az{|}~	-	!#$%&'*+-.^_`|~9Z=!#$%&'()*+-./09:<=>?@AZ[]^_`az{|}~; Path=/
+""	1	-	InvalidName
+a b	1	-	InvalidName
+a=b	1	-	InvalidName
+a;b	1	-	InvalidName
+a,b	1	-	InvalidName
+a\r\nb	1	-	InvalidName
+a\x00	1	-	InvalidName
+\xe3\x81\x82	1	-	InvalidName
+a	1 2	-	InvalidValue
+a	 1	-	InvalidValue
+a	1;Path=/x	-	InvalidValue
+a	1,2	-	InvalidValue
+a	"1"	-	InvalidValue
+a	1\x5c2	-	InvalidValue
+a	1\r\nset-cookie: b=2	-	InvalidValue
+a	1\x7f	-	InvalidValue
+a	1\x09	-	InvalidValue
+a	\xe3\x81\x82	-	InvalidValue
+a	1	path=	InvalidPath
+a	1	path=admin	InvalidPath
+a	1	path=/a;Domain=example.com	InvalidPath
+a	1	path=/a b	InvalidPath
+a	1	path=/a\r\nb	InvalidPath
+a	1	path=/\xe3\x81\x82	InvalidPath
+a	1	path=/\x7f	InvalidPath
+a	1	domain=	InvalidDomain
+a	1	domain=a;b	InvalidDomain
+a	1	domain=a b	InvalidDomain
+a	1	domain=a\r\nb	InvalidDomain
+a	1	domain=\xe3\x81\x82	InvalidDomain

@@ -53,7 +53,7 @@ description = "Compare the public names and the shared test cases of the two edi
 run = "node scripts/check-editions.mjs"
 
 [tasks."lint:doc-examples"]
-description = "Compile the Rust examples of the documentation, and compare them between the languages"
+description = "Compile the examples of the documentation, and compare them between the languages"
 run = "node scripts/check-doc-examples.mjs"
 
 [tasks."lint:conflicts"]
@@ -77,6 +77,8 @@ run = [
   "blood lint",
   # "blood lint" accepts dbg, which is only for debugging.
   "! git grep -nE --untracked '(^|[^[:alnum:]_])dbg *[(]' -- '*.blood'",
+  # Only the server does I/O. The rest stays pure, so that it needs no capabilities.
+  "! grep -l 'std\\.sys\\.' $(ls *.blood | grep -vE '^server\\.blood$|_tests\\.blood$')",
 ]
 
 [tasks."format:rust"]

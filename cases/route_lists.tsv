@@ -8,3 +8,4 @@ GET /a,POST /a,GET /a	HEAD /a	-
 GET /b,GET /a	GET /c	-
 GET /a/:id?,GET /a,ANY *	GET /a	0 1 2
 GET /a/:id?,GET /a,ANY *	GET /a/7	0 2
+GET /:a{[0-9]+},GET /:b{[0-9]+},GET /:c,GET /7,GET /:d{[a-z]+}	GET /7	0 1 2 3

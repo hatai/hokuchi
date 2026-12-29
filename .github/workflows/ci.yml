@@ -56,7 +56,7 @@ jobs:
           {"task": "lint:skills", "tools": "node"},
           {"task": "lint:tasks", "tools": "node"},
           {"task": "lint:editions", "tools": "node"},
-          {"task": "lint:doc-examples", "tools": "node rust mr-boxington"},
+          {"task": "lint:doc-examples", "tools": "node rust mr-boxington blood"},
           {"task": "lint:conflicts", "tools": "node"},
           {"task": "lint:rust", "tools": "rust mr-boxington"},
           {"task": "lint:blood", "tools": "blood"},

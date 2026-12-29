@@ -25,6 +25,8 @@ assert_eq!(to_json(&user), r#"{"id":7,"fullName":"Mio","email":null}"#);
 ```
 
 ```blood
+namespace users
+
 @derive(std.Json)
 struct User {
     id: u32
@@ -33,8 +35,10 @@ struct User {
     email: Option<str>
 }
 
-let user = std.json.decode<User>("{\"id\": 7, \"fullName\": \"Mio\"}")?
-assert std.json.encode(user) == "{\"id\":7,\"fullName\":\"Mio\",\"email\":null}"
+pub fn main() fails { std.json.Bad } {
+    let user = std.json.decode<User>("{\"id\": 7, \"fullName\": \"Mio\"}")?
+    assert std.json.encode(user) == "{\"id\":7,\"fullName\":\"Mio\",\"email\":null}"
+}
 ```
 
 - A missing `Option` is `None`. Any other missing field is an error.
@@ -74,14 +78,14 @@ app.post("/users", async |mut c| match c.request().json::<User>() {
 ```
 
 ```blood
+namespace users
+
 @derive(std.Json)
 struct User {
     name: str
 }
 
-let app = raden.App.new()
-app.middleware("*", { move c, move next => raden.pretty_json(move c, move next) })?
-app.post("/users", { move c =>
+fn create_user(move c: raden.Context) -> Result<raden.Response, raden.Error> {
     match (try c.request().json<User>()) {
         .Ok(user) => {
             c.status(raden.Status.CREATED)
@@ -92,7 +96,14 @@ app.post("/users", { move c =>
             c.text("Wrong JSON at byte ${error.offset()}")
         }
     }
-})?
+}
+
+pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
+    let app = raden.App.new()
+    app.middleware("*", raden.pretty_json)?
+    app.post("/users", create_user)?
+    app
+}
 ```
 
 - A wrong body is not a response by itself, so choose the status for it as above. In Rust, `?` also works, and the handler of `App::on_error` can find the `InvalidJson` with `downcast_ref`.

@@ -17,5 +17,6 @@ Look for these problems first:
 Do not ask for these changes:
 
 - A new dependency. Both editions use only their standard library.
+- Proof that a function of the Blood `std` exists or has the right signature. CI compiles every Blood file, so a wrong call cannot reach `main`.
 - Compatibility code. raden has no release yet.
 - Changes to `.agents/skills/` and `.claude/skills/`. They hold third-party files.

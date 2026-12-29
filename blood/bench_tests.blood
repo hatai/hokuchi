@@ -281,6 +281,41 @@ pub fn bench_http1_encode(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Looks up the last cookie, then one that is missing.
+pub fn bench_cookie_get(mut b: std.perf.Bencher) -> u64 {
+    let names = ["session", "missing"]
+    let cookies = "theme=dark; lang=ja; _ga=GA1.1.1234567890.1234567890; session=0123456789abcdef0123456789abcdef"
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    if (try Request.new(.Get, "/")) is .Ok(request) {
+        let _ = try request.headers.append("cookie", cookies)
+        while b.step() {
+            if request.cookie(names[(i % 2u64).black_box()]) is .Some(value) {
+                total = total.wrapping_add(value.len())
+            }
+            i = i.wrapping_add(1u64)
+        }
+    }
+    total
+}
+
+/// Adds a session cookie to a response.
+pub fn bench_cookie_set(mut b: std.perf.Bencher) -> u64 {
+    let cookie = Cookie.new("session", "0123456789abcdef0123456789abcdef")
+    cookie.max_age = .Some(3600)
+    cookie.secure = true
+    cookie.http_only = true
+    cookie.same_site = .Some(.Lax)
+    let total: u64 = 0u64
+    while b.step() {
+        let response = Response.new(Status.OK)
+        if (try response.set_cookie(cookie)).is_ok() {
+            total = total.wrapping_add(response.headers.len().black_box())
+        }
+    }
+    total
+}
+
 /// Writes a date in the preferred format.
 pub fn bench_http_date_format(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64
