@@ -1,0 +1,44 @@
+---
+title: Benchmarks
+description: How fast the servers of both editions are, how raden measures that, and where it is slower.
+---
+
+`mise run bench:load` puts the same load on the servers of both editions. These are results of 29 December 2026. They come from one machine, so use them to compare the servers, not to predict the speed of your app.
+
+## Results
+
+Each cell shows the median of five runs, and the slowest and the fastest run in parentheses.
+
+With one CPU for the server:
+
+| Server | Requests per second | Half of the answers within | 99% of the answers within |
+| --- | --- | --- | --- |
+| raden (Rust) | 62,193 (59,265 to 69,126) | 965 µs (882 to 1,043) | 1,851 µs (1,426 to 1,915) |
+| raden (Blood) | 89,572 (77,695 to 94,035) | 639 µs (589 to 813) | 1,520 µs (1,447 to 1,770) |
+| `node:http` | 22,072 (19,742 to 22,876) | 2,686 µs (2,515 to 3,245) | 7,233 µs (6,573 to 9,251) |
+
+With two CPUs for the server:
+
+| Server | Requests per second | Half of the answers within | 99% of the answers within |
+| --- | --- | --- | --- |
+| raden (Rust) | 129,475 (110,327 to 143,798) | 498 µs (446 to 552) | 724 µs (659 to 938) |
+| raden (Blood) | 82,419 (74,039 to 98,558) | 689 µs (551 to 731) | 1,719 µs (1,446 to 1,988) |
+| `node:http` | 20,642 (17,536 to 20,933) | 2,966 µs (2,806 to 3,578) | 6,771 µs (4,912 to 9,955) |
+
+## Where raden is slower
+
+- **The Rust edition on one CPU.** It answers about 30% fewer requests than the Blood edition.
+- **The Blood edition on several CPUs.** A second CPU does not make it faster, because it answers all requests on [one thread](./server.mdx#threads).
+
+The comparison has only one server that is not part of raden: a server with the HTTP module of Node.js and no framework. It shows the scale of the numbers. raden has not been compared with other frameworks yet.
+
+## Method
+
+- **App.** The app is [`examples/hello`](https://github.com/hatai/raden/tree/main/examples/hello), in a release build. It answers `GET /` with a short text. An app that does more work is slower, and the differences between the servers then matter less.
+- **Load.** A client keeps 64 connections open for 2 seconds. Each connection sends its next request only after it has the answer to the last one. A slow server therefore also gets fewer requests, so these times do not show what happens when more requests arrive than a server can answer.
+- **Order.** The rounds go through all servers in turn, so that a disturbance does not hit only one of them.
+- **CPUs.** The server and the client run on the same machine, on CPUs of their own. No network is between them.
+- **Machine.** A virtual machine in a cloud, with 4 CPUs of an Intel Xeon at 2.80 GHz and Linux 6.18. Other machines on the same hardware can disturb the results.
+- **Versions.** Rust 1.101.0, Blood 0.0.26, and Node.js 22.24.0.
+
+To measure on your machine, run `mise run bench:load`. `mise run bench` measures single functions, such as the parser and the router.

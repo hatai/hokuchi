@@ -145,6 +145,8 @@ impl RawEvent {
             token: self.udata,
             is_readable: self.filter == EVFILT_READ,
             is_writable: self.filter == EVFILT_WRITE,
+            // An urgent byte can split the data, so reads here always continue until `WouldBlock`.
+            has_more_after_short_read: true,
         }
     }
 }

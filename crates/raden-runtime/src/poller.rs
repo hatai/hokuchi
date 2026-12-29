@@ -57,6 +57,9 @@ pub struct Event {
     pub is_readable: bool,
     /// Whether a write makes progress. An error counts too.
     pub is_writable: bool,
+    /// Whether a read can take less than it has room for although something follows: the end of the
+    /// data, an error, or data after an urgent byte. No later event has to report it again.
+    pub(crate) has_more_after_short_read: bool,
 }
 
 impl Poller {
