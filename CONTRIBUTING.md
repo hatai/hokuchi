@@ -48,6 +48,8 @@ If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. 
 
 `mise run macos:rust` runs the Rust tests on macOS, and the mutation tests of the code that only macOS compiles. CI runs it on macOS.
 
+`mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
+
 To preview the documentation site, run `mise run docs:dev`.
 
 ### Meet the coverage and mutation limits
