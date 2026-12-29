@@ -409,3 +409,21 @@ fn a_body_that_would_become_much_longer_is_not_indented() {
     let response = post(&app, "/text?pretty", too_long.clone());
     assert_eq!(response.body, too_long);
 }
+
+#[test]
+fn a_body_with_indentation_gets_a_new_length() {
+    let mut app = App::new();
+    app.middleware("*", pretty_json).get("/", async |c| {
+        let mut response = c.json_text("[1]")?;
+        response.headers.set("content-length", "3")?;
+        Ok(response)
+    });
+    for (target, length) in [("/", "3"), ("/?pretty", "7")] {
+        let request = Request::new(Method::Head, target).expect("a valid target");
+        let response = block_on(app.request(request));
+        assert_eq!(
+            response.headers.get("content-length"),
+            Some(length.as_bytes())
+        );
+    }
+}

@@ -25,6 +25,8 @@ pub async fn pretty_json(context: Context, next: Next) -> Result {
         && let Some(body) = indent_body(&response.body)
     {
         response.body = body.into_bytes();
+        // The server writes the new length.
+        response.headers.remove("content-length");
     }
     Ok(response)
 }

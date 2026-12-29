@@ -233,3 +233,15 @@ test "a body that would become much longer is not indented" {
     too_long.body = nested_json(300, 27, 536)
     assert app.request(move too_long).body == nested_json(300, 27, 536)
 }
+
+test "a body with indentation gets a new length" {
+    let app = App.new()
+    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
+    app.get("/", { move c =>
+        let .Ok(response) = c.json_text("[1]") else { return .Err(Error.new("no response")) }
+        if (try response.headers.set("content-length", "3")).is_err() { return .Err(Error.new("no length")) }
+        .Ok(response)
+    })?
+    assert app.request(Request.new(.Head, "/")?).headers.get("content-length") == .Some(b"3")
+    assert app.request(Request.new(.Head, "/?pretty")?).headers.get("content-length") == .Some(b"7")
+}
