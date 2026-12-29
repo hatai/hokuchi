@@ -35,6 +35,27 @@ app.on([purge], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
 
 `QUERY` は `GET` に似ていますが、検索条件をリクエストの本文に持ちます。ハンドラーは `take_body` で読み取ります。
 
+### パスが対応するメソッドをクライアントに伝える
+
+パスにルートがあっても、リクエストのメソッドのルートがなければ、ステータスは 404 です。ミドルウェア `method_not_allowed` は、この動作を変えます。
+
+```rust
+use raden::{App, method_not_allowed};
+
+let mut app = App::new();
+app.middleware("*", method_not_allowed);
+app.get("/users", async |c| c.text("All users"));
+app.post("/users", async |c| c.text("Created"));
+```
+
+| リクエスト | ステータス | `Allow` |
+| --- | --- | --- |
+| `DELETE /users` | 405 | `GET, POST, HEAD, OPTIONS` |
+| `OPTIONS /users` | 204 | `GET, POST, HEAD, OPTIONS` |
+| `DELETE /missing` | 404 | なし |
+
+パスに自分で追加した `OPTIONS` のルートがあれば、そのルートが実行されます。ほかのミドルウェアは、追加した順番にかかわらず実行されます。そのため、CORS のミドルウェアはプリフライトリクエストに応答できます。
+
 ## パターン
 
 パターンの各セグメントは、パスの 1 つのセグメントと照合されます。
