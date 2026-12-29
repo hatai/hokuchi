@@ -1,7 +1,7 @@
 namespace raden
 
 /// An HTTP request method.
-@derive(Copy)
+@derive(Copy, Eq)
 pub enum Method {
     Connect,
     Delete,

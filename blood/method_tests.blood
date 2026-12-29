@@ -1,13 +1,19 @@
 namespace raden
 
-test "every method round trips" {
-    for name in ["CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"] {
-        assert Method.parse(name)?.as_str() == name
-    }
-}
-
-test "unknown methods are refused" {
-    for name in ["", "get", "GET ", "BREW"] {
-        assert (try Method.parse(name)).is_err()
+/// Runs `cases/method.tsv`, which the Rust tests also run.
+test "shared method cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0u64
+        for line in std.sys.Fs.read_text("../cases/method.tsv")?.lines() {
+            let columns = line.split("\t")
+            let parsed = try Method.parse(columns[0])
+            match columns[1] {
+                "ok" => { assert parsed?.as_str() == columns[0] }
+                "UnknownMethod" => { assert parsed.is_err() }
+                _ => { assert false }
+            }
+            count += 1u64
+        }
+        assert count > 0u64
     }
 }

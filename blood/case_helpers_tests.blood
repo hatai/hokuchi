@@ -1,0 +1,30 @@
+/// Helpers for the tests that read `cases/*.tsv`.
+namespace raden
+
+fn unescape_text(text: str) -> str fails { std.Malformed } {
+    std.text.from_utf8(unescape(text))?
+}
+
+/// Replaces `\r`, `\n` and each `\xHH` with the byte that it names. `""` is the empty string.
+fn unescape(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if text == "\"\"" { return out }
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) == '\\' && text.byte(at + 1) != 'x' {
+            out.push(if text.byte(at + 1) == 'r' { '\r' } else { '\n' })
+            at += 2
+        } else if text.byte(at) == '\\' {
+            out.push(hex_digit(text.byte(at + 2)) * 16 + hex_digit(text.byte(at + 3)))
+            at += 4
+        } else {
+            out.push(text.byte(at))
+            at += 1
+        }
+    }
+    out
+}
+
+fn hex_digit(byte: u8) -> u8 {
+    if byte <= '9' { byte - '0' } else { byte - 'a' + 10 }
+}

@@ -1,0 +1,49 @@
+namespace raden
+
+/// Decodes `%XX`, and `+` as a space where a form encodes it so.
+///
+/// An incomplete code stays as it is, and invalid UTF-8 becomes U+FFFD.
+fn decode(encoded: str, plus_is_space: bool) -> str {
+    if !is_encoded(encoded, plus_is_space) { return "$encoded" }
+    let text: [u8] = encoded
+    let decoded: Vec<u8> = Vec.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text[at]
+        at += 1
+        if plus_is_space && byte == '+' {
+            decoded.push(' ')
+        } else if byte == '%' && at + 2 <= text.len() && is_hex(text[at]) && is_hex(text[at + 1]) {
+            decoded.push(hex(text[at]) * 16 + hex(text[at + 1]))
+            at += 2
+        } else {
+            decoded.push(byte)
+        }
+    }
+    std.text.from_utf8_lossy(decoded)
+}
+
+/// Compares the decoded text. Most texts are not encoded, so they compare without a copy.
+fn decodes_to(encoded: str, text: str, plus_is_space: bool) -> bool {
+    if is_encoded(encoded, plus_is_space) { decode(encoded, plus_is_space) == text } else { encoded == text }
+}
+
+fn is_encoded(text: [u8], plus_is_space: bool) -> bool {
+    for byte in text {
+        if byte == '%' || (plus_is_space && byte == '+') { return true }
+    }
+    false
+}
+
+fn is_hex(byte: u8) -> bool {
+    match byte {
+        x if x >= '0' && x <= '9' => true
+        x if x >= 'a' && x <= 'f' => true
+        x if x >= 'A' && x <= 'F' => true
+        _ => false
+    }
+}
+
+fn hex(byte: u8) -> u8 {
+    if byte <= '9' { byte - '0' } else { (byte | 32) - 'a' + 10 }
+}

@@ -10,13 +10,14 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to main runs the full mutation tests, so let it finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
     name: ${{ matrix.task }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +26,10 @@ jobs:
             tools: arbitre shellcheck
           - task: lint:actions-lock
             tools: gh-actions-lock
+          - task: lint:skills
+            tools: node
+          - task: lint:editions
+            tools: node
           - task: lint:rust
             tools: rust mr-boxington
           - task: lint:blood
@@ -34,13 +39,16 @@ jobs:
           - task: format:blood
             tools: hk
           - task: test:rust
-            tools: rust mr-boxington cargo-nextest
+            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov
           - task: test:blood
             tools: blood
+          - task: test:fuzz
+            tools: blood rust mr-boxington
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: jdx/mise-action@v5.6.2
         with:
           install_args: ${{ matrix.tools }}
@@ -50,3 +58,29 @@ jobs:
           TASK: ${{ matrix.task }}
           GH_TOKEN: ${{ github.token }}
           MISE_AUTO_INSTALL: "false"
+          # A pull request mutates only the lines it changes. A push to main mutates everything.
+          MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
+
+  # A failure on main blocks no pull request, so an issue reports it.
+  report:
+    name: report a failure on main
+    needs: check
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.check.result != 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # This job does not check out the code, so nothing in the repository runs with this permission.
+    permissions:
+      issues: write
+    steps:
+      - run: |
+          body="CI failed on \`main\` at $GITHUB_SHA: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$body" -f "assignees[]=$GITHUB_REPOSITORY_OWNER"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: CI fails on main

@@ -17,6 +17,14 @@ local lint = new Mapping<String, Step> {
         glob = List(".github/**/*.yml")
         check = "mise run lint:workflows"
     }
+    ["skills"] {
+        glob = List(".agents/skills/**", ".claude/skills/**", "skills-lock.json")
+        check = "mise run lint:skills"
+    }
+    ["editions"] {
+        glob = List("src/**", "blood/**/*.blood", "tests/**", "cases/**")
+        check = "mise run lint:editions"
+    }
     ["rust"] {
         glob = List("**/*.rs", "Cargo.toml", "Cargo.lock")
         depends = List("rustfmt")
@@ -47,8 +55,8 @@ hooks {
     }
     ["pre-push"] {
         steps {
-            ["test-rust"] { check = "mise run test:rust" }
-            ["test-blood"] { check = "mise run test:blood" }
+            ["test-rust"] { check = "MUTANTS_SINCE=origin/main mise run test:rust" }
+            ["test-blood"] { check = "MUTANTS_SINCE=origin/main mise run test:blood" }
         }
     }
 }

@@ -19,7 +19,7 @@ mise run setup
 | --- | --- |
 | `pre-commit` | ステージしたファイルを整形し、linter を実行する |
 | `commit-msg` | メッセージが [Conventional Commits](https://www.conventionalcommits.org) に従っているか検査する |
-| `pre-push` | Rust と Blood のテストを実行する |
+| `pre-push` | `test:rust` と `test:blood` を実行する。mutation test の対象は `main` と差がある行だけ |
 
 ## 検査を実行する
 
@@ -29,23 +29,50 @@ mise run setup
 | --- | --- |
 | `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
+| `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
+| `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
 | `mise run lint:rust` | Clippy と、依存がないことの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | 行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
-| `mise run test:rust` | cargo-nextest によるテストと doctest |
-| `mise run test:blood` | ネイティブエンジンでの Blood のテスト |
+| `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
+| `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、mutation test |
+| `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
+| `mise run test:fuzz` | ランダムなリクエストに対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
 
+`test:fuzz` が違いを見つけたら、修正する前に、その入力を `cases/` に追加してください。`FUZZ_SEED=2 mise run test:fuzz` とすると、別のリクエストを試せます。
+
+`mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
+
+`mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
+
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
+
+### カバレッジと mutation test の条件を満たす
+
+カバレッジは、テストが実行したコードの割合です。mutation test は、関数の戻り値などのコードを 1 か所ずつ書き換え（変異）、テストが失敗することを確かめます。
+
+- [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) は、Rust のテストが行またはリージョンの 95% 以上を実行しないと失敗します。doctest は数えません。Blood にはまだカバレッジの検査がありません。
+- Rust の [cargo-mutants](https://mutants.rs) と Blood の [Pathogen](https://github.com/drj613/pathogen) は、テストが変異を 1 つでも見逃すと失敗します。Pathogen は、初回の実行時に `scripts/pathogen.sh` がビルドします。
+
+プルリクエストでは、変更した行だけに mutation test を実行します。変更していない行の変異が見逃されるようになることもあるため、`main` への push ごとにすべてのコードで実行します。`main` で検査が失敗すると、CI が「CI fails on main」という Issue を作成します。Issue がまだ開いている場合は、そこにコメントします。新しいプルリクエストで修正し、Issue を閉じてください。
+
+作業中は、`mise run mutants:changed` を使うと、`main` と差がある行の mutation test だけを実行できます。
+
+変異が見逃されたら、それを検出するテストを追加します。変異後の動作が元のコードと完全に同じ場合は、どのテストでも検出できません。その場合は、理由を付けて除外します。
+
+- Rust では、`.cargo/mutants.toml` の `exclude_re` にパターンを追加し、理由をコメントに書きます。
+- Blood では、`sh scripts/pathogen.sh FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。
+
+処理を省くだけの条件は、結果が変わらないため見逃されがちです。Blood では、余分な処理がメモリを確保する場合に限り、`@budget(max_heap_allocs: N)` を付けたテスト用の関数で検出できます。短い文字列はメモリを確保しないので、30 文字を超える文字列を使ってください。
 
 ## コードを変更する
 
 1. 機能の追加や API の変更をする場合は、先に Issue を作成します。
-2. `src/` に Rust で変更を書き、テストを付けます。
-3. `blood/` に Blood で移植し、同じテストケースを付けます。
+2. `src/` に Rust で変更を書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
+3. `blood/` に Blood で移植し、同じテストケースを読み込みます。
 4. Blood 版からより良い設計が見つかったら、Rust に戻します。
 5. 新しい部分を追加した場合は、README の状態の表を更新します。
 

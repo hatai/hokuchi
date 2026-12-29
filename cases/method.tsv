@@ -1,0 +1,13 @@
+CONNECT	ok
+DELETE	ok
+GET	ok
+HEAD	ok
+OPTIONS	ok
+PATCH	ok
+POST	ok
+PUT	ok
+TRACE	ok
+	UnknownMethod
+get	UnknownMethod
+GET 	UnknownMethod
+BREW	UnknownMethod

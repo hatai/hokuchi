@@ -70,24 +70,3 @@ impl fmt::Display for UnknownMethod {
 }
 
 impl Error for UnknownMethod {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_method_round_trips() {
-        for name in [
-            "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE",
-        ] {
-            assert_eq!(name.parse().map(Method::as_str), Ok(name));
-        }
-    }
-
-    #[test]
-    fn unknown_methods_are_refused() {
-        for name in ["", "get", "GET ", "BREW"] {
-            assert_eq!(name.parse::<Method>(), Err(UnknownMethod));
-        }
-    }
-}

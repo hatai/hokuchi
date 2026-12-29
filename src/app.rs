@@ -1,0 +1,408 @@
+use crate::{
+    Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
+    middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
+    router::parse_params,
+};
+use std::{fmt, sync::Arc};
+
+/// A web app: routes and their handlers.
+///
+/// A handler is an async function from a [`Context`] to a [`Result`]. See [`Router`] for the
+/// patterns and for the route that wins when several match.
+///
+/// ```
+/// use raden::{App, Method, Request};
+/// use std::sync::{Arc, Mutex};
+///
+/// let mut app = App::new();
+/// app.get("/", async |c| c.text("Hello"));
+/// app.get("/users/:id", async |c| {
+///     c.text(format!("User {}", c.param("id").unwrap_or_default()))
+/// });
+///
+/// // Each call gets its own handle to shared state.
+/// let names = Arc::new(Mutex::new(Vec::new()));
+/// app.post("/names", move |mut c| {
+///     let names = Arc::clone(&names);
+///     async move {
+///         let name = String::from_utf8(c.take_body())?;
+///         names.lock().unwrap().push(name);
+///         c.text("Added")
+///     }
+/// });
+///
+/// # let run = std::pin::pin!(async {
+/// let response = app.request(Request::new(Method::Get, "/users/42")?).await;
+/// assert_eq!(response.body, b"User 42");
+/// # Ok::<(), raden::InvalidTarget>(()) });
+/// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+/// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
+/// ```
+pub struct App {
+    router: Router<Handler>,
+    middleware: Router<Middleware>,
+    not_found: HandlerFn,
+    on_error: Option<ErrorFn>,
+}
+
+struct Handler {
+    run: HandlerFn,
+    /// The error handlers of the mounted apps around the route, from the inside to the outside.
+    on_error: Option<Arc<[ErrorFn]>>,
+}
+
+struct Middleware {
+    run: MiddlewareFn,
+    /// The error handlers of the mounted apps around it, from the inside to the outside.
+    on_error: Option<Arc<[ErrorFn]>>,
+    /// The number of routes that were added before it. It does not run for them.
+    routes_before: usize,
+}
+
+impl App {
+    /// Creates an app without routes.
+    pub fn new() -> Self {
+        Self {
+            router: Router::new(),
+            middleware: Router::new(),
+            not_found: boxed(async |c| c.text("404 Not Found")),
+            on_error: None,
+        }
+    }
+
+    /// Adds a handler for one method, or for every method with `None`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pattern is invalid. The other methods that add a handler do the same.
+    pub fn on<F, R>(
+        &mut self,
+        method: impl Into<Option<Method>>,
+        pattern: &str,
+        handler: F,
+    ) -> &mut Self
+    where
+        F: Fn(Context) -> R + Send + Sync + 'static,
+        R: Future<Output = Result> + Send + 'static,
+    {
+        let handler = Handler {
+            run: boxed(handler),
+            on_error: None,
+        };
+        check(pattern, self.router.add(method, pattern, handler));
+        self
+    }
+
+    /// Adds a middleware, which runs before and after the handlers whose path matches the pattern.
+    ///
+    /// [`Next::run`] runs the rest and returns its response. Without that call, the middleware
+    /// answers the request itself. Middleware runs in the order in which it was added. It runs for
+    /// the routes that are added after it, and for requests without a route.
+    ///
+    /// ```
+    /// use raden::{App, Status};
+    ///
+    /// let mut app = App::new();
+    /// app.middleware("*", async |c, next| {
+    ///     let mut response = next.run(c).await;
+    ///     response.headers.set("x-powered-by", "raden")?;
+    ///     Ok(response)
+    /// });
+    /// app.middleware("/admin/*", async |mut c, next| {
+    ///     if c.request().headers.get("authorization").is_none() {
+    ///         c.status(Status::UNAUTHORIZED);
+    ///         return c.text("Sign in first");
+    ///     }
+    ///     Ok(next.run(c).await)
+    /// });
+    /// app.get("/admin/users", async |c| c.text("Users"));
+    /// ```
+    ///
+    /// Middleware with settings clones them for each request:
+    ///
+    /// ```
+    /// use raden::App;
+    /// use std::sync::Arc;
+    ///
+    /// let server: Arc<str> = "raden".into();
+    /// let mut app = App::new();
+    /// app.middleware("*", move |c, next| {
+    ///     let server = Arc::clone(&server);
+    ///     async move {
+    ///         let mut response = next.run(c).await;
+    ///         response.headers.set("server", &*server)?;
+    ///         Ok(response)
+    ///     }
+    /// });
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pattern is invalid.
+    pub fn middleware<F, R>(&mut self, pattern: &str, middleware: F) -> &mut Self
+    where
+        F: Fn(Context, Next) -> R + Send + Sync + 'static,
+        R: Future<Output = Result> + Send + 'static,
+    {
+        let middleware = Middleware {
+            run: Arc::new(move |context, next| Box::pin(middleware(context, next))),
+            on_error: None,
+            routes_before: self.router.len(),
+        };
+        check(pattern, self.middleware.add(None, pattern, middleware));
+        self
+    }
+
+    /// Replaces the handler for requests without a route. Its status is 404 unless it sets another.
+    pub fn not_found<F, R>(&mut self, handler: F) -> &mut Self
+    where
+        F: Fn(Context) -> R + Send + Sync + 'static,
+        R: Future<Output = Result> + Send + 'static,
+    {
+        self.not_found = boxed(handler);
+        self
+    }
+
+    /// Sets the handler for errors of handlers and middleware. Its status is 500 unless it sets
+    /// another.
+    ///
+    /// The request in its context has no body, because the handler that failed owned the body. An
+    /// error of this handler gets the default response.
+    ///
+    /// ```
+    /// use raden::{App, Status};
+    ///
+    /// let mut app = App::new();
+    /// app.on_error(async |error, mut c| {
+    ///     if error.downcast_ref::<std::num::ParseIntError>().is_some() {
+    ///         c.status(Status::BAD_REQUEST);
+    ///         return c.text("Not a number");
+    ///     }
+    ///     eprintln!("{}: {error}", c.request().path());
+    ///     c.text("Something went wrong")
+    /// });
+    /// ```
+    pub fn on_error<F, R>(&mut self, handler: F) -> &mut Self
+    where
+        F: Fn(Error, Context) -> R + Send + Sync + 'static,
+        R: Future<Output = Result> + Send + 'static,
+    {
+        let handler = move |error, context| Box::pin(handler(error, context)) as BoxFuture;
+        self.on_error = Some(Arc::new(handler));
+        self
+    }
+
+    /// Adds the routes and the middleware of another app under a path.
+    ///
+    /// They behave as if they were added to this app with the prefix in front of their patterns, so
+    /// the route `/` of an app that is mounted at `/api` answers `/api`. Parameters of the prefix
+    /// also reach the handlers. An error goes to the error handler of the other app first, and to the
+    /// one of this app if that handler returns an error too. The handler of the other app for
+    /// requests without a route is not used.
+    ///
+    /// ```
+    /// use raden::App;
+    ///
+    /// let mut users = App::new();
+    /// users.get("/", async |c| c.text("All users"));
+    /// users.get("/:id", async |c| c.text("One user"));
+    ///
+    /// let mut app = App::new();
+    /// app.route("/users", users);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the prefix is invalid or ends with a `*`, or if a pattern repeats the name of a
+    /// parameter in it.
+    pub fn route(&mut self, prefix: &str, app: App) -> &mut Self {
+        // Checks everything first, so that a panic leaves no route without its middleware.
+        let join = |pattern: &str| join(prefix, pattern);
+        check(prefix, join("/").map(drop));
+        let mut routes = app.router.into_routes();
+        for route in &mut routes {
+            route.pattern = check(&route.pattern, join(&route.pattern));
+            add_outer(&mut route.handler.on_error, &app.on_error);
+        }
+        let mut middleware = app.middleware.into_routes();
+        for route in &mut middleware {
+            route.pattern = check(&route.pattern, join(&route.pattern));
+            add_outer(&mut route.handler.on_error, &app.on_error);
+            route.handler.routes_before += self.router.len();
+        }
+
+        for route in routes {
+            let added = self.router.add(route.method, &route.pattern, route.handler);
+            check(&route.pattern, added);
+        }
+        for route in middleware {
+            let added = self.middleware.add(None, &route.pattern, route.handler);
+            check(&route.pattern, added);
+        }
+        self
+    }
+
+    /// Handles a request in memory, without a server.
+    ///
+    /// A `HEAD` request also matches the routes for `GET`. Its response has the header
+    /// `content-length`, but no body. An error becomes a response with the status 500, without
+    /// details, unless [`on_error`](Self::on_error) sets a handler for it.
+    pub async fn request(&self, request: Request) -> Response {
+        let method = request.method;
+        let (next, context) = self.prepare(request);
+        let mut response = next.run(context).await;
+        if method == Method::Head {
+            remove_body(&mut response);
+        }
+        response
+    }
+
+    /// Finds the middleware and the handler for a request.
+    fn prepare(&self, request: Request) -> (Next, Context) {
+        let methods = match request.method {
+            Method::Head => [Method::Head, Method::Get],
+            method => [method; 2],
+        };
+        let found = self.router.find_route(methods, request.path());
+        let (handler, status) = match found.map(|index| self.router.route(index)) {
+            Some(route) => {
+                let handler = Step {
+                    run: Arc::clone(&route.handler.run),
+                    params: Arc::clone(&route.params),
+                    on_error: self.error_handlers(&route.handler.on_error),
+                };
+                (handler, None)
+            }
+            None => {
+                let handler = Step {
+                    run: Arc::clone(&self.not_found),
+                    params: Arc::default(),
+                    on_error: self.error_handlers(&None),
+                };
+                (handler, Some(Status::NOT_FOUND))
+            }
+        };
+
+        let mut middleware = Vec::new();
+        let indexes = self.middleware.find_routes(methods, request.path());
+        for index in indexes.into_iter().rev() {
+            let route = self.middleware.route(index);
+            if found.is_none_or(|found| route.handler.routes_before <= found) {
+                middleware.push(Step {
+                    run: Arc::clone(&route.handler.run),
+                    params: Arc::clone(&route.params),
+                    on_error: self.error_handlers(&route.handler.on_error),
+                });
+            }
+        }
+        let mut steps = middleware.iter().map(|step| &step.on_error);
+        let handles_errors = steps.any(|on_error| on_error.iter().next().is_some())
+            || handler.on_error.iter().next().is_some();
+        let head = handles_errors.then(|| Arc::new(request.head()));
+        let next = Next {
+            middleware,
+            handler,
+            status,
+            request: head,
+        };
+        (next, Context::new(request, None, Status::OK))
+    }
+
+    fn error_handlers(&self, mounted: &Option<Arc<[ErrorFn]>>) -> ErrorHandlers {
+        ErrorHandlers {
+            mounted: mounted.clone(),
+            app: self.on_error.clone(),
+        }
+    }
+}
+
+/// Generates `get`, `post` and the others.
+macro_rules! methods {
+    ($($name:ident $method:expr, $doc:literal;)*) => {
+        impl App {
+            $(
+                #[doc = $doc]
+                pub fn $name<F, R>(&mut self, pattern: &str, handler: F) -> &mut Self
+                where
+                    F: Fn(Context) -> R + Send + Sync + 'static,
+                    R: Future<Output = Result> + Send + 'static,
+                {
+                    self.on($method, pattern, handler)
+                }
+            )*
+        }
+    };
+}
+
+methods! {
+    get Method::Get, "Adds a handler for `GET`.";
+    post Method::Post, "Adds a handler for `POST`.";
+    put Method::Put, "Adds a handler for `PUT`.";
+    delete Method::Delete, "Adds a handler for `DELETE`.";
+    options Method::Options, "Adds a handler for `OPTIONS`.";
+    patch Method::Patch, "Adds a handler for `PATCH`.";
+    all None, "Adds a handler for every method.";
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for App {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("App").finish_non_exhaustive()
+    }
+}
+
+/// Keeps the length that a handler set, because it can know the length without the body.
+fn remove_body(response: &mut Response) {
+    // These responses never have a body, so its length would be wrong.
+    let has_length = response.status == Status::NO_CONTENT
+        || response.status == Status::NOT_MODIFIED
+        || response.headers.get("content-length").is_some();
+    if !has_length {
+        let name = b"content-length".iter().copied();
+        let length = response.body.len().to_string();
+        response.headers.push(name, length.as_bytes());
+    }
+    response.body = Vec::new();
+}
+
+fn check<T>(pattern: &str, result: std::result::Result<T, InvalidPattern>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("invalid route pattern {pattern:?}: {error}"),
+    }
+}
+
+/// Puts the prefix of a mounted app in front of a pattern. Only `/` itself ends with a `/` there.
+fn join(prefix: &str, pattern: &str) -> std::result::Result<String, InvalidPattern> {
+    let start = prefix.strip_suffix('/').unwrap_or(prefix);
+    if start.ends_with("/*") {
+        return Err(InvalidPattern::Prefix);
+    }
+    let joined = match pattern {
+        "/" if !start.is_empty() => start.to_owned(),
+        pattern => format!("{start}{pattern}"),
+    };
+    parse_params(&joined)?;
+    Ok(joined)
+}
+
+/// Adds the error handler of an app to the handlers of a route that it contains.
+fn add_outer(handlers: &mut Option<Arc<[ErrorFn]>>, outer: &Option<ErrorFn>) {
+    if let Some(outer) = outer {
+        let inner = handlers.iter().flat_map(|handlers| handlers.iter());
+        *handlers = Some(inner.chain([outer]).cloned().collect());
+    }
+}
+
+fn boxed<F, R>(handler: F) -> HandlerFn
+where
+    F: Fn(Context) -> R + Send + Sync + 'static,
+    R: Future<Output = Result> + Send + 'static,
+{
+    Arc::new(move |context| Box::pin(handler(context)))
+}
