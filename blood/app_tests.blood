@@ -130,3 +130,19 @@ test "an invalid redirect names the location" {
         assert false
     }
 }
+
+/// Without an error handler, only the two lists of middleware and the headers of the response
+/// allocate, not a copy of the request.
+@budget(max_heap_allocs: 4)
+fn answer_request(app: App, move request: Request) -> Response {
+    app.request(move request)
+}
+
+test "a request without an error handler is not copied" {
+    let app = App.new()
+    app.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
+    app.get("/a/path/that/is/longer/than/a/short/string", { move c => c.text("") })?
+    let request = Request.new(.Get, "/a/path/that/is/longer/than/a/short/string")?
+    request.headers.set("x-test", "a value that is longer than a short string")?
+    assert answer_request(app, move request).status == Status.OK
+}

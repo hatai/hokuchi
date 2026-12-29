@@ -6,33 +6,39 @@ namespace raden
 pub struct Next {
     /// The middleware in reverse order, so that the next one is at the end.
     priv middleware: Vec<MiddlewareStep>
-    priv handler: fn(move Context) -> Result<Response, Error>
-    priv handler_params: Vec<RouteParam>
-    /// The status that the handler starts with, if the middleware must not choose it.
-    priv handler_status: Option<Status>
-    /// `None` answers every error with the default response.
-    priv on_error: Option<OnError>
+    priv handler: HandlerStep
+    /// The request without its body, for error handlers. The handler of the route owns the rest.
+    priv request: Option<Request>
 }
 
 struct MiddlewareStep {
     run: fn(move Context, move Next) -> Result<Response, Error>
     params: Vec<RouteParam>
+    /// The error handlers, from the inside to the outside. The first one that returns a response wins.
+    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
 }
 
-/// The error handler, and what it can see of the request. The handler of the route owns the rest.
+struct HandlerStep {
+    run: fn(move Context) -> Result<Response, Error>
+    params: Vec<RouteParam>
+    /// The error handlers, from the inside to the outside. The first one that returns a response wins.
+    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
+    /// The status that the handler starts with, if the middleware must not choose it.
+    status: Option<Status>
+}
+
+/// The error handlers of a step, and what they can see of the request.
 struct OnError {
-    handler: fn(move Error, move Context) -> Result<Response, Error>
-    /// The request without its body.
+    handlers: Vec<fn(move Error, move Context) -> Result<Response, Error>>
     request: Request
-    /// The parameters of the step that failed.
     params: Vec<RouteParam>
 }
 
-/// Returns a copy for one step. Each middleware pays for a copy of the headers, because a shared
-/// value must be released by hand, also in a middleware that never uses its `Next`.
-fn copy_for_step(on_error: Option<OnError>, params: [RouteParam]) -> Option<OnError> {
-    match on_error {
-        .Some(found) => .Some(OnError { handler: found.handler, request: found.request.head(), params: params.to_vec() })
+/// Each step pays for a copy of the headers, because a shared value must be released by hand, also
+/// in a middleware that never uses its `Next`.
+fn new_on_error(move handlers: Vec<fn(move Error, move Context) -> Result<Response, Error>>, request: Option<Request>, params: [RouteParam]) -> Option<OnError> {
+    match request {
+        .Some(head) => .Some(OnError { handlers: handlers, request: head.head(), params: params.to_vec() })
         .None => .None
     }
 }
@@ -45,7 +51,7 @@ pub fn Next.run(move next: Next, move context: Context) -> Response {
     let current = move context
     if (try rest.middleware.pop()) is .Ok(step) {
         let run = step.run
-        let on_error = copy_for_step(rest.on_error, step.params)
+        let on_error = new_on_error(step.on_error, rest.request, step.params)
         current.params = step.params
         return match run(move current, move rest) {
             .Ok(response) => response
@@ -53,10 +59,11 @@ pub fn Next.run(move next: Next, move context: Context) -> Response {
         }
     }
 
-    let run = rest.handler
-    let on_error = copy_for_step(rest.on_error, rest.handler_params)
-    current.params = rest.handler_params
-    if rest.handler_status is .Some(status) { current.response_status = status }
+    let handler = rest.handler
+    let run = handler.run
+    let on_error = new_on_error(handler.on_error, rest.request, handler.params)
+    current.params = handler.params
+    if handler.status is .Some(status) { current.response_status = status }
     match run(move current) {
         .Ok(response) => response
         .Err(error) => respond_to(move error, move on_error)
@@ -67,9 +74,14 @@ pub fn Next.run(move next: Next, move context: Context) -> Response {
 fn respond_to(move error: Error, move on_error: Option<OnError>) -> Response {
     let status = Status.INTERNAL_SERVER_ERROR
     if move on_error is .Some(found) {
-        let handler = found.handler
-        let context = Context { request: found.request, params: found.params, response_status: status }
-        if handler(move error, move context) is .Ok(response) { return response }
+        let current = move error
+        for handler in found.handlers {
+            let context = Context { request: found.request.head(), params: found.params.clone(), response_status: status }
+            match handler(move current, move context) {
+                .Ok(response) => { return response }
+                .Err(next) => { current = next }
+            }
+        }
     }
     Response.text("500 Internal Server Error").with_status(status)
 }
