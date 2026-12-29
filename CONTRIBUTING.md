@@ -41,8 +41,6 @@ mise run setup
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
 
-`mise run mutants:changed` runs the mutation tests only for the files that differ from `main`, so it is faster while you work.
-
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
 
 To preview the documentation site, run `mise run docs:dev`.

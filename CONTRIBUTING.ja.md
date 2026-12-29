@@ -41,8 +41,6 @@ mise run setup
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
 
-`mise run mutants:changed` は、`main` と差があるファイルだけに mutation test を実行します。作業中の確認が速くなります。
-
 `mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
 
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
