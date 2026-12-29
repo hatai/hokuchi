@@ -138,7 +138,6 @@ test "shared json object cases" {
                 // The offset can be the one of blanks before the error, unlike in the Rust edition.
                 .Err(error) => "error ${error.path() ?? "-"} ${std.json.skip_ws(text, error.offset())}"
             }
-            if found != unescape_text(columns[1])? { dbg("$line: $found") }
             assert found == unescape_text(columns[1])?
             count += 1
         }
