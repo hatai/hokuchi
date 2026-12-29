@@ -27,6 +27,7 @@ After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it
 - `mise run check` runs everything. Run it before you finish.
 - `mise run test:rust` and `mise run test:blood` run the tests of one edition.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
+- `test:rust` and `test:blood` also run mutation tests, and `test:rust` needs 95% coverage. Add a test for each surviving mutant. If no test can catch it, accept it as CONTRIBUTING.md describes.
 - After you change a `uses:` line, run `gh-actions-lock`. Never edit `.github/workflows/actions.lock` by hand.
 
 Blood is pre-alpha and changes often. Read `.agents/skills/blood/SKILL.md` before you write Blood.

@@ -19,7 +19,7 @@ mise run setup
 | --- | --- |
 | `pre-commit` | ステージしたファイルを整形し、linter を実行する |
 | `commit-msg` | メッセージが [Conventional Commits](https://www.conventionalcommits.org) に従っているか検査する |
-| `pre-push` | Rust と Blood のテストを実行する |
+| `pre-push` | `test:rust` と `test:blood` を実行する |
 
 ## 検査を実行する
 
@@ -33,13 +33,25 @@ mise run setup
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | 行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
-| `mise run test:rust` | cargo-nextest によるテストと doctest |
-| `mise run test:blood` | ネイティブエンジンでの Blood のテスト |
+| `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、mutation test |
+| `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
 
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
+
+### カバレッジと mutation test の条件を満たす
+
+カバレッジは、テストが実行したコードの割合です。mutation test は、関数の戻り値などのコードを 1 か所ずつ書き換え（変異）、テストが失敗することを確かめます。
+
+- [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) は、Rust のテストが行またはリージョンの 95% 以上を実行しないと失敗します。doctest は数えません。Blood にはまだカバレッジの検査がありません。
+- Rust の [cargo-mutants](https://mutants.rs) と Blood の [Pathogen](https://github.com/drj613/pathogen) は、テストが変異を 1 つでも見逃すと失敗します。Pathogen は、初回の実行時に `scripts/pathogen.sh` がビルドします。
+
+変異が見逃されたら、それを検出するテストを追加します。変異後の動作が元のコードと完全に同じ場合は、どのテストでも検出できません。その場合は、理由を付けて除外します。
+
+- Rust では、`.cargo/mutants.toml` の `exclude_re` にパターンを追加し、理由をコメントに書きます。
+- Blood では、`sh scripts/pathogen.sh blood/FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。
 
 ## コードを変更する
 
