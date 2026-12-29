@@ -250,6 +250,21 @@ pub fn bench_conditions_not_modified(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Hashes a body of 10 KiB in the middleware.
+pub fn bench_etag_middleware(mut b: std.perf.Bencher) -> u64 {
+    let app = App.new()
+    let _ = try app.middleware("*", etag)
+    let _ = try app.get("/", { move c => c.text("0123456789abcdef".repeat(640)) })
+    let total: u64 = 0u64
+    while b.step() {
+        match move (try Request.new(.Get, "/")) {
+            .Ok(request) => { total = total.wrapping_add(app.request(move request).headers.len().black_box()) }
+            .Err(_) => {}
+        }
+    }
+    total
+}
+
 /// Adds a session cookie to a response.
 pub fn bench_cookie_set(mut b: std.perf.Bencher) -> u64 {
     let cookie = Cookie.new("session", "0123456789abcdef0123456789abcdef")

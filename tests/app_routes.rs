@@ -1,6 +1,6 @@
 //! Reads `cases/app_routes.tsv`, which the Blood tests also read.
 
-use raden::{App, AppOptions, Context, Next, Result};
+use raden::{App, AppOptions, Context, Method, Next, Result};
 
 async fn pass(c: Context, next: Next) -> Result {
     Ok(next.run(c).await)
@@ -31,7 +31,7 @@ fn shared_app_route_cases() {
 
     let mut lines = String::new();
     for route in app.routes() {
-        let method = route.method.map_or("ALL", |method| method.as_str());
+        let method = route.method.as_ref().map_or("ALL", Method::as_str);
         let kind = ["route", "middleware"][usize::from(route.is_middleware)];
         lines += &format!("{method} {}\t{kind}\n", route.pattern);
     }

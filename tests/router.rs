@@ -47,7 +47,11 @@ fn shared_route_list_cases() {
         for (index, route) in routes.split(',').enumerate() {
             let (method, pattern) = route.split_once(' ').expect("a method and a pattern");
             router
-                .add(method.parse::<Method>().ok(), pattern, index)
+                .add(
+                    (method != "ANY").then(|| method.parse().expect("a method")),
+                    pattern,
+                    index,
+                )
                 .expect(line);
         }
         let (method, path) = request.split_once(' ').expect("a method and a path");
