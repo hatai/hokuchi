@@ -8,6 +8,8 @@ since=${MUTANTS_SINCE:-}
 
 case ${1:-} in
 rust)
+	# With a shared target directory, a later build can take the code of a mutant for the real one.
+	unset CARGO_TARGET_DIR
 	# cargo-mutants skips a file that it cannot find, for example because of #[cfg_attr(path)], and
 	# only prints a warning.
 	mkdir -p target

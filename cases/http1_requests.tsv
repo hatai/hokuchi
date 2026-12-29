@@ -34,8 +34,8 @@ GET / HTTP/x.1\r\nHost: a\r\n\r\n	400
 GET / HTTPS/1.1\r\nHost: a\r\n\r\n	400
 GET /\r HTTP/1.1\r\nHost: a\r\n\r\n	400
 CONNECT a:443 HTTP/1.1\r\nHost: a\r\n\r\n	501
-BREW / HTTP/1.1\r\nHost: a\r\n\r\n	501
-get / HTTP/1.1\r\nHost: a\r\n\r\n	501
+BREW / HTTP/1.1\r\nHost: a\r\n\r\n	BREW / host=a - open | idle
+get / HTTP/1.1\r\nHost: a\r\n\r\n	get / host=a - open | idle
 PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n	505
 GET / HTTP/0.9\r\nHost: a\r\n\r\n	505
 GET / HTTP/1.2\r\nHost: a\r\n\r\n	GET / host=a - open | idle
@@ -166,7 +166,7 @@ POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nx:aaaaaaaaa
 POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n	431
 GET /\xff HTTP/2.0\r\n	505
 GET /\xff HTTP/1.1\r\n	400
-BREW /\xff HTTP/1.1\r\n	501
+ABCDEFGHIJKLMNOPQRSTUVWX /\xff HTTP/1.1\r\n	501
 CONNECT / HTTP/1.1\r\nHost: a\r\n\r\n	501
 CONNECT http://b/ HTTP/1.1\r\nHost: a\r\n\r\n	501
 GET / HTTP/1x1\r\nHost: a\r\n\r\n	400
@@ -195,3 +195,4 @@ GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\nGET /2 HTTP/1.1\r\nHost: a
 POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n123456789\r\n0\r\n\r\n	POST / host=a;content-length=9 123456789 open | idle
 POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nF\r\n123456789012345\r\n0\r\n\r\n	POST / host=a;content-length=15 123456789012345 open | idle
 GET / HTTP/1.0\r\n\r\nGET /2 HTTP/1.0\r\n\r\n	GET / - - close | idle
+QUERY / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\nx	QUERY / host=a;content-length=1 x open | idle
