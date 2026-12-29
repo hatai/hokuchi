@@ -249,7 +249,8 @@ impl Deadlines {
         let given = BODY_BYTE_TIME * u32::try_from(count).unwrap_or(u32::MAX);
         let deadline = self
             .body
-            .map_or(latest, |deadline| latest.min(deadline + given));
+            // The deadline can have passed while a handler computed and nobody read the data.
+            .map_or(latest, |deadline| latest.min(deadline.max(now) + given));
         *self.body.insert(deadline)
     }
 }
@@ -496,6 +497,7 @@ mod tests {
             second * 95 + Duration::from_millis(1)
         );
         assert_eq!(next(b"x", 8_000, 80), second * 100);
+        assert_eq!(next(b"x", 1_000, 110), second * 111);
     }
 
     #[test]
