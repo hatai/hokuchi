@@ -1,5 +1,5 @@
 use crate::{
-    Headers, Method,
+    FromJson, Headers, InvalidJson, Method, from_json,
     percent::{decode, decodes_to},
 };
 use std::{borrow::Cow, error::Error, fmt};
@@ -97,6 +97,30 @@ impl Request {
             .map(|field| field.split_once('=').unwrap_or((field, "")))
             .filter(move |(key, _)| decodes_to(key, name, true))
             .map(|(_, value)| decode(value, true))
+    }
+
+    /// Reads the body as JSON, whatever the header `content-type` says.
+    ///
+    /// ```
+    /// use raden::{App, Status, json_object};
+    ///
+    /// struct User {
+    ///     name: String,
+    /// }
+    ///
+    /// json_object!(User { name });
+    ///
+    /// let mut app = App::new();
+    /// app.post("/users", async |mut c| match c.request().json::<User>() {
+    ///     Ok(user) => c.json(&user),
+    ///     Err(error) => {
+    ///         c.status(Status::BAD_REQUEST);
+    ///         c.text(error.to_string())
+    ///     }
+    /// });
+    /// ```
+    pub fn json<T: FromJson>(&self) -> Result<T, InvalidJson> {
+        from_json(&self.body)
     }
 }
 

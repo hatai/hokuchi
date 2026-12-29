@@ -187,7 +187,8 @@ from_integers!(i32 i64 u32 u64 usize);
 impl fmt::Display for Json {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = to_json(self);
-        f.write_str(&if f.alternate() { indent(&text) } else { text })
+        let indented = f.alternate().then(|| indent(&text, usize::MAX));
+        f.write_str(&indented.flatten().unwrap_or(text))
     }
 }
 
@@ -368,12 +369,13 @@ fn write_string(text: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Adds line breaks and two spaces for each level to a valid text.
-fn indent(json: &str) -> String {
+/// Replaces the blanks of a valid text with line breaks and two spaces for each level. It is `None`
+/// if the result would have more than `limit` bytes.
+pub(super) fn indent(json: &str, limit: usize) -> Option<String> {
     let mut out = String::with_capacity(json.len() * 2);
     let mut depth = 0;
     let mut is_after_open = false;
-    let mut rest = json;
+    let mut rest = json.trim_ascii_start();
     while let Some(first) = rest.chars().next() {
         let is_close = matches!(first, ']' | '}');
         depth -= usize::from(is_close);
@@ -384,18 +386,21 @@ fn indent(json: &str) -> String {
         depth += usize::from(is_after_open);
 
         let token = match first {
-            '"' => &rest[..string_len(rest)],
-            _ => &rest[..first.len_utf8()],
+            '"' => string_len(rest),
+            _ => first.len_utf8(),
         };
-        out.push_str(token);
+        out.push_str(&rest[..token]);
         match first {
             ',' => break_line(depth, &mut out),
             ':' => out.push(' '),
             _ => {}
         }
-        rest = &rest[token.len()..];
+        rest = rest[token..].trim_ascii_start();
+        if out.len() > limit {
+            return None;
+        }
     }
-    out
+    Some(out)
 }
 
 /// Returns the length of the string that a valid text starts with, with its quotes.

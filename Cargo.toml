@@ -6,6 +6,9 @@ members = ["crates/*"]
 missing_docs = "warn"
 unsafe_code = "forbid"
 
+[workspace.lints.clippy]
+dbg_macro = "warn"
+
 [package]
 name = "raden"
 version = "0.1.0"
