@@ -31,3 +31,8 @@ harness = false
 
 [lints]
 workspace = true
+
+# scripts/mutants.sh builds once for each mutant, and nobody debugs those builds.
+[profile.mutants]
+inherits = "test"
+debug = "none"

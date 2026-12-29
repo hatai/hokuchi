@@ -45,7 +45,8 @@ jobs:
     needs: dynamic-ci
     if: ${{ !cancelled() && needs.dynamic-ci.outputs.check != 'false' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
+    # The merge queue tests a pull request together with those before it, so it has more lines to mutate.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     strategy:
       fail-fast: false
       # Trunk can leave out rows only if the rows are JSON.

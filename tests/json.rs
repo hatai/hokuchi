@@ -3,7 +3,7 @@
 mod common;
 
 use common::{RANDOM_CASES, Random, columns, random_inputs, unescape, write_cases};
-use raden::Json;
+use raden::{FromJson, Json, ToJson, from_json, json_object, to_json};
 
 /// Describes a value as JSON without escapes, or tells where the error is.
 fn describe(text: &[u8]) -> Vec<u8> {
@@ -99,6 +99,113 @@ fn shared_json_float_cases() {
     }
 }
 
+/// The type of `cases/json_objects.tsv`.
+#[derive(Debug, PartialEq)]
+struct User {
+    id: u32,
+    name: String,
+    admin: bool,
+    score: Option<f64>,
+    tags: Vec<String>,
+    home: Option<Home>,
+    extra: Option<Json>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Home {
+    zip: String,
+    city: Option<String>,
+}
+
+json_object!(User {
+    id,
+    name,
+    admin,
+    score,
+    tags,
+    home,
+    extra
+});
+json_object!(Home { zip, city => "cityName" });
+
+/// Reads a user and writes it, or tells the field and the offset of the error.
+fn describe_user(text: &[u8]) -> Vec<u8> {
+    let user = match from_json::<User>(text) {
+        Ok(user) => to_json(&user),
+        Err(error) => format!("error {} {}", error.field().unwrap_or("-"), error.offset()),
+    };
+    user.into_bytes()
+}
+
+/// Each line has a text, and what [`describe_user`] returns for it.
+#[test]
+fn shared_json_object_cases() {
+    for line in include_str!("../cases/json_objects.tsv").lines() {
+        let [text, expected] = columns(line).map(unescape);
+        let found = describe_user(&text);
+        assert_eq!(
+            found,
+            expected,
+            "{line}: {}",
+            String::from_utf8_lossy(&found)
+        );
+    }
+}
+
+#[test]
+fn rust_types_convert_to_json_and_back() {
+    fn check<T: FromJson + ToJson + PartialEq + std::fmt::Debug>(value: T, text: &str) {
+        assert_eq!(to_json(&value), text);
+        assert_eq!(from_json(text), Ok(value));
+    }
+    check(true, "true");
+    check(false, "false");
+    check("a\n".to_owned(), r#""a\n""#);
+    check(i8::MIN, "-128");
+    check(i16::MIN, "-32768");
+    check(i32::MIN, "-2147483648");
+    check(i64::MIN, "-9223372036854775808");
+    check(-1isize, "-1");
+    check(u8::MAX, "255");
+    check(u16::MAX, "65535");
+    check(u32::MAX, "4294967295");
+    check(u64::MAX, "18446744073709551615");
+    check(1usize, "1");
+    check(0.5, "0.5");
+    check(vec![Some(1), None], "[1,null]");
+    assert_eq!(to_json(&f64::NAN), "null");
+}
+
+#[test]
+fn a_type_can_have_only_one_direction() {
+    struct Page<'a> {
+        title: &'a str,
+        words: &'a [&'a str],
+    }
+    struct Query {
+        limit: u8,
+        r#type: String,
+    }
+    json_object!(ToJson for Page<'_> { title, words });
+    json_object!(FromJson for Query { limit, r#type });
+    let page = Page {
+        title: "a",
+        words: &["b"],
+    };
+    assert_eq!(to_json(&page), r#"{"title":"a","words":["b"]}"#);
+    let query: Query = from_json(r#"{"limit":7,"type":"b"}"#).expect("valid JSON");
+    assert_eq!((query.limit, query.r#type.as_str()), (7, "b"));
+}
+
+#[test]
+fn an_error_names_its_field() {
+    let error = from_json::<User>(r#"{"home": {"zip": 7}}"#).expect_err("a wrong type");
+    assert_eq!(
+        error.to_string(),
+        "invalid JSON: field `zip`: expected a string at byte 17"
+    );
+}
+
 #[test]
 fn rust_values_become_json() {
     for (value, text) in [
@@ -176,6 +283,21 @@ fn write_random_json_cases() {
     let texts = random_inputs(&inputs, &PARTS);
     let values = texts.iter().map(|text| [text.clone(), describe(text)]);
     write_cases("json_values.tsv", values);
+
+    // The members of the objects are parts too, so that more of the texts have the right fields.
+    let cases = include_str!("../cases/json_objects.tsv").lines();
+    let inputs: Vec<_> = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
+    let mut members = [&PARTS[..], &[b",", br#""id":1,"#, br#""zip":"a","#]].concat();
+    members.extend([
+        &br#""score":0.5,"#[..],
+        br#","tags":["b"]"#,
+        br#","home":{"zip":"c"}"#,
+    ]);
+    let users = random_inputs(&inputs, &members).into_iter().map(|text| {
+        let user = describe_user(&text);
+        [text, user]
+    });
+    write_cases("json_objects.tsv", users);
 
     let encodings = texts.iter().filter_map(|text| {
         let value = Json::parse(text).ok()?;
