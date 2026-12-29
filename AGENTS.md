@@ -41,6 +41,10 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 
 Blood is pre-alpha and changes often. Read `.agents/skills/blood/SKILL.md` before you write Blood.
 
+## Review guidelines
+
+When you review a commit or a pull request, read `REVIEW.md` first and apply all of it. For a security review, or a change to parsing, `unsafe` code, or CI, also apply the security review guidelines in `SECURITY.md`. Add new rules to the file that fits, not here. For a pull request, read "commit" in `REVIEW.md` as the whole diff against `main`. Check the invariants above too. For each finding, give the file, the line, and the input, the state, or the rule that shows the problem. If you find nothing, say so.
+
 ## Documents
 
 - English is the source. Update the Japanese version in the same change: `X.md` and `X.ja.md` at the root, `docs/content/` and `docs/content/ja/` for the site. `AGENTS.md` and `REVIEW.md` are for agents and have no Japanese version.
