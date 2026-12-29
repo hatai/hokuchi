@@ -210,7 +210,7 @@ pub fn bench_http1_encode(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64
     while b.step() {
         out.clear()
-        let _ = response.encode(.Get, true.black_box(), mut out)
+        let _ = response.encode(.Get, true.black_box(), .Some("Sun, 06 Nov 1994 08:49:37 GMT"), mut out)
         total = total.wrapping_add(out.len())
     }
     total

@@ -521,7 +521,7 @@ fn byte_set(bytes: [u8]) -> [bool; 256] {
 /// `content-length`, `transfer-encoding` and `connection` are written so that they fit the message.
 /// A `connection: close` in the response closes the connection, like a status below 200, because the
 /// client would take the next response for the final one.
-pub fn Response.encode(response: Response, method: Method, keep_alive: bool, mut out: Vec<u8>) -> bool {
+pub fn Response.encode(response: Response, method: Method, keep_alive: bool, date: Option<str>, mut out: Vec<u8>) -> bool {
     let status = response.status
     let is_final = status.code() >= 200
     let stays_open = keep_alive && is_final && !has_token(response.headers, "connection", "close")
@@ -536,6 +536,7 @@ pub fn Response.encode(response: Response, method: Method, keep_alive: bool, mut
             || is_same_token(name, "transfer-encoding")
         if !is_skipped { write_header(mut out, name, response.headers.value_at(i)) }
     }
+    if date is .Some(text) && response.headers.get("date") is .None { write_header(mut out, "date", text) }
     if has_body {
         write_header(mut out, "content-length", "${response.body.len()}")
     } else if can_have_length {
