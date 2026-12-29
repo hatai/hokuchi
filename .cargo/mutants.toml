@@ -1,0 +1,4 @@
+exclude_re = [
+    # Each flag has a bit of its own, so both operators give the same result.
+    'poller/.*: replace \| with \^',
+]

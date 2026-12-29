@@ -44,6 +44,7 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 | パス | 内容 |
 | --- | --- |
 | `src/` | Rust のクレート |
+| `crates/raden-runtime/` | Rust 版の非同期ランタイム（最初の部分のみ）。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |
 

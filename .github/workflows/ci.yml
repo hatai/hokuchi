@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: ${{ matrix.task }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ matrix.os || 'ubuntu-26.04' }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
     strategy:
       fail-fast: false
@@ -40,6 +40,9 @@ jobs:
             tools: hk
           - task: test:rust
             tools: rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov
+          - task: macos:rust
+            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants
+            os: macos-15
           - task: test:blood
             tools: blood
           - task: test:fuzz
