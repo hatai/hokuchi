@@ -24,6 +24,17 @@ pub struct AppOptions {
     pub base_path: str = ""
 }
 
+/// A route or a middleware of an `App`, from `App.routes`.
+@derive(Eq)
+pub struct RouteInfo {
+    /// `None` means every method. A middleware always has `None`.
+    pub method: Option<Method>
+    /// The whole pattern, with the base path and the prefix of a mounted app.
+    pub pattern: str
+    /// Whether it is a middleware.
+    pub is_middleware: bool
+}
+
 struct Handler {
     run: fn(move Context) -> Result<Response, Error>
     /// The error handlers of the mounted apps around the route, from the inside to the outside.
@@ -154,6 +165,26 @@ fn add_outer(handlers: [fn(move Error, move Context) -> Result<Response, Error>]
     let all = handlers.to_vec()
     if outer is .Some(handler) { all.push(handler) }
     all
+}
+
+/// Returns all routes and middleware, also those of mounted apps, in matching order.
+///
+/// The first route that matches wins. A middleware runs for the routes after it.
+pub fn App.routes(app: App) -> Vec<RouteInfo> {
+    let all: Vec<RouteInfo> = []
+    let start: u64 = 0
+    for next in app.middlewares.routes {
+        let end = next.handler.routes_before
+        for route in app.router.routes[start..end] { all.push(route_info(route, false)) }
+        all.push(route_info(next, true))
+        start = end
+    }
+    for route in app.router.routes[start..app.router.routes.len()] { all.push(route_info(route, false)) }
+    all
+}
+
+fn route_info<T>(route: Route<T>, is_middleware: bool) -> RouteInfo {
+    RouteInfo { method: route.method, pattern: "${route.pattern}", is_middleware: is_middleware }
 }
 
 /// Puts the base path and the prefix of a mounted app in front of a pattern.
