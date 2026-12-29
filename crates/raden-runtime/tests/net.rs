@@ -11,7 +11,7 @@ use std::{
     rc::Rc,
     task::Poll,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const SHORT: Duration = Duration::from_millis(50);
@@ -261,11 +261,10 @@ fn one_task_can_wait_for_one_listener_twice() -> io::Result<()> {
             }
             both
         });
-        assert!(
-            timeout(Duration::from_secs(5), both)
-                .await
-                .is_ok_and(|end| end.is_ok())
-        );
+        // Without its waker, it would take the second connection only when this timer ends.
+        let start = Instant::now();
+        assert!(timeout(Duration::from_secs(3), both).await.is_ok());
+        assert!(start.elapsed() < Duration::from_secs(2));
         assert_eq!(clients.await?.len(), 2);
         Ok(())
     })?
