@@ -186,6 +186,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "FallbackOperator",
+      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
+      "after": "errdefer ()",
+      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
+      "key": "d0a75fea77019c18fefe3a308ed3ab35"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "for _ in 0..BACKLOG {",
       "after": "for _ in 1..BACKLOG {",
