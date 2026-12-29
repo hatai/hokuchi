@@ -187,6 +187,52 @@ url = "https://github.com/github/gh-actions-lock/releases/download/v0.5.1/window
 url_api = "https://api.github.com/repos/github/gh-actions-lock/releases/assets/769472087"
 provenance = "github-attestations"
 
+[[tools."github:kenn-io/roborev"]]
+version = "0.80.0"
+backend = "github:kenn-io/roborev"
+specifiers = ["latest"]
+
+[tools."github:kenn-io/roborev"."platforms.linux-arm64"]
+checksum = "sha256:68d3bb649b840a18eaf13867d63a55efe321ba15adba2dd9189cb18b95671090"
+checksum_source = "mise-versions"
+url = "https://github.com/kenn-io/roborev/releases/download/v0.80.0/roborev_0.80.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/kenn-io/roborev/releases/assets/928987061"
+
+[tools."github:kenn-io/roborev"."platforms.linux-arm64-musl"]
+checksum = "sha256:68d3bb649b840a18eaf13867d63a55efe321ba15adba2dd9189cb18b95671090"
+checksum_source = "mise-versions"
+url = "https://github.com/kenn-io/roborev/releases/download/v0.80.0/roborev_0.80.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/kenn-io/roborev/releases/assets/928987061"
+
+[tools."github:kenn-io/roborev"."platforms.linux-x64"]
+checksum = "sha256:d5808aad6ac7897b160062ba0891e72a8a11b68c5fbaecef9ab46ba61e0f813a"
+url = "https://github.com/kenn-io/roborev/releases/download/v0.80.0/roborev_0.80.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/kenn-io/roborev/releases/assets/928986634"
+
+[tools."github:kenn-io/roborev"."platforms.linux-x64-musl"]
+checksum = "sha256:d5808aad6ac7897b160062ba0891e72a8a11b68c5fbaecef9ab46ba61e0f813a"
+checksum_source = "mise-versions"
+url = "https://github.com/kenn-io/roborev/releases/download/v0.80.0/roborev_0.80.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/kenn-io/roborev/releases/assets/928986634"
+
+[tools."github:kenn-io/roborev"."platforms.macos-arm64"]
+checksum = "sha256:87acc425cb68b47bade11031a6bd5530c82df3a423de50deff7c6d2206347667"
+checksum_source = "mise-versions"
+url = "https://github.com/kenn-io/roborev/releases/download/v0.80.0/roborev_0.80.0_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/kenn-io/roborev/releases/assets/928985661"
+
+[tools."github:kenn-io/roborev"."platforms.macos-x64"]
+checksum = "sha256:1abb72c2c338e545331bc99841d9abb3840ce3b4bd940309f0c558cb5a598b3e"
+checksum_source = "mise-versions"
+url = "https://github.com/kenn-io/roborev/releases/download/v0.80.0/roborev_0.80.0_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/kenn-io/roborev/releases/assets/928985597"
+
+[tools."github:kenn-io/roborev"."platforms.windows-x64"]
+checksum = "sha256:322ed3941bb57b7a9489a405095a32a79c55fc075f2e8a4bc1c21bf018d9df16"
+checksum_source = "mise-versions"
+url = "https://github.com/kenn-io/roborev/releases/download/v0.80.0/roborev_0.80.0_windows_amd64.zip"
+url_api = "https://api.github.com/repos/kenn-io/roborev/releases/assets/928987518"
+
 [[tools."github:taiki-e/cargo-llvm-cov"]]
 version = "0.9.4"
 backend = "github:taiki-e/cargo-llvm-cov"
