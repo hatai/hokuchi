@@ -50,11 +50,10 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 
 ## Work on raden
 
-Install [mise](https://mise.jdx.dev) and Clang 16 or newer. Then run these commands:
+Install [mise](https://mise.jdx.dev), then run the commands below. Blood also needs Clang 16 or newer, which `mise bootstrap` installs only on Linux.
 
 ```sh
-mise install      # install the tools
-mise run setup    # install the Git hooks
+mise bootstrap    # install the tools and the Git hooks, and Clang on Linux
 mise run check    # run every check that CI runs
 ```
 

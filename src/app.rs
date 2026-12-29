@@ -219,14 +219,15 @@ impl App {
         // Checks everything first, so that a panic leaves no route without its middleware.
         let join = |pattern: &str| join(prefix, pattern);
         check(prefix, join("/").map(drop));
+        let joined = |pattern: &str| check(&format!("{prefix}{pattern}"), join(pattern));
         let mut routes = app.router.into_routes();
         for route in &mut routes {
-            route.pattern = check(&route.pattern, join(&route.pattern));
+            route.pattern = joined(&route.pattern);
             add_outer(&mut route.handler.on_error, &app.on_error);
         }
         let mut middleware = app.middleware.into_routes();
         for route in &mut middleware {
-            route.pattern = check(&route.pattern, join(&route.pattern));
+            route.pattern = joined(&route.pattern);
             add_outer(&mut route.handler.on_error, &app.on_error);
             route.handler.routes_before += self.router.len();
         }

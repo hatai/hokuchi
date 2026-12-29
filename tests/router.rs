@@ -7,7 +7,7 @@ use raden::{InvalidPattern, Method, Router};
 use std::cell::Cell;
 
 /// Each line has routes, a request, the index of the route that wins, and its parameters.
-/// `ALL` means every method, and `-` means none.
+/// `ALL` means every method, and `-` means none. A parameter without a `=` has no value.
 #[test]
 fn shared_route_cases() {
     for line in include_str!("../cases/routes.tsv").lines() {
@@ -27,9 +27,13 @@ fn shared_route_cases() {
         let handler = found.map(|found| found.handler.to_string());
         assert_eq!(handler.as_deref().unwrap_or("-"), winner, "{line}");
         for param in params.split('|').filter(|params| *params != "-") {
-            let (name, value) = param.split_once('=').expect("a name and a value");
+            // A name without a value is a parameter that the path does not have.
+            let (name, value) = match param.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (param, None),
+            };
             let found = found.expect("a route").param(name);
-            assert_eq!(found.as_deref(), Some(value), "{line}");
+            assert_eq!(found.as_deref(), value, "{line}");
         }
     }
 }
@@ -106,6 +110,7 @@ fn errors_explain_the_pattern() {
         (InvalidPattern::Start, "must start"),
         (InvalidPattern::Param, "letters"),
         (InvalidPattern::DuplicateParam, "same name"),
+        (InvalidPattern::Optional, "follow"),
         (InvalidPattern::Character, "beside"),
         (InvalidPattern::Prefix, "mounted"),
     ] {
@@ -137,7 +142,12 @@ fn random_routes_match_like_a_scan() {
             0 => format!("/:p{at}"),
             other => ["/a", "/b", "/", "/*"][other - 1].to_owned(),
         };
-        (0..1 + random(4)).map(segment).collect()
+        let mut pattern: String = (0..random(5)).map(segment).collect();
+        // A `*` before an optional parameter is not at the end, so `scan` could not split it off.
+        if pattern.is_empty() || !pattern.ends_with('*') && random(3) == 0 {
+            pattern += "/:last?";
+        }
+        pattern
     };
 
     let mut hits = 0;
@@ -166,6 +176,10 @@ fn random_routes_match_like_a_scan() {
 }
 
 fn scan(pattern: &str, path: &str) -> bool {
+    if let Some(start) = pattern.strip_suffix("/:last?") {
+        let without = if start.is_empty() { "/" } else { start };
+        return scan(without, path) || scan(&format!("{start}/:last"), path);
+    }
     let (pattern, has_tail) = match pattern.strip_suffix("/*") {
         Some(pattern) => (pattern, true),
         None => (pattern, false),
