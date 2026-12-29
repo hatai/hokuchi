@@ -123,7 +123,7 @@ description = "Run the example apps of both editions and check their answers"
 run = "node scripts/check-examples.mjs"
 
 [tasks."test:fuzz"]
-description = "Give random requests, JSON texts and forms to both editions and compare the answers"
+description = "Give random requests, routes, host names, JSON texts and forms to both editions and compare the answers"
 run = "sh scripts/fuzz-editions.sh"
 
 [tasks."mutants:changed"]
