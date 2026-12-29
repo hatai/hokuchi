@@ -1,0 +1,19 @@
+---
+title: raden
+description: Rust と Blood のための、依存ゼロの Web フレームワーク。
+---
+
+raden（螺鈿）は、Rust のクレートと [Blood](https://github.com/anomalyco/blood) のパッケージの 2 つの版がある Web フレームワークです。API は [Hono](https://hono.dev) を手本にしています。
+
+:::warning
+raden は開発を始めたばかりです。まだリクエストを処理できません。動作するものは[状態の表](https://github.com/hatai/raden/blob/main/README.ja.md#現在の状態)にあります。
+:::
+
+## 依存ゼロ
+
+Rust 版は Rust の標準ライブラリだけを、Blood 版は `std` だけを使います。そのため、raden は独自の非同期ランタイムを持ちます。設計の参考にするのは [Tokio](https://tokio.rs) です。
+
+## 次に読むもの
+
+- [開発フロー](./development-flow.mdx)では、raden を 2 つの言語で書く理由を説明します。
+- [コントリビューションガイド](https://github.com/hatai/raden/blob/main/CONTRIBUTING.ja.md)では、開発環境の用意と検査の実行方法を説明します。
