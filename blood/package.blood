@@ -2,6 +2,6 @@
 Package {
     name: "raden"
     version: "0.1.0"
-    caps: []
-    test_caps: [.Fs]
+    caps: [.Clock, .Net]
+    test_caps: [.Fs, .Process, .Scheduler]
 }

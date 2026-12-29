@@ -14,6 +14,8 @@ mod percent;
 mod request;
 mod response;
 mod router;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod server;
 
 pub use app::App;
 pub use context::Context;
@@ -27,3 +29,5 @@ pub use middleware::Next;
 pub use request::{InvalidTarget, Request};
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use server::{Server, serve};

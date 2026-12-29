@@ -5,7 +5,7 @@
 raden（螺鈿）は、Rust と [Blood](https://github.com/anomalyco/blood) の両方で書かれた、依存ゼロの Web フレームワークです。API は [Hono](https://hono.dev) を手本にしています。
 
 > [!WARNING]
-> raden は開発を始めたばかりです。まだリクエストを処理できません。
+> raden は開発を始めたばかりです。サーバーには時間の制限がまだないため、インターネットに公開しないでください。
 
 ## 現在の状態
 
@@ -20,8 +20,8 @@ raden（螺鈿）は、Rust と [Blood](https://github.com/anomalyco/blood) の�
 | ミドルウェアとエラー処理 | 動作する | 動作する |
 | パスの下へのアプリのマウント | 動作する | 動作する |
 | HTTP/1.1 のパーサーとシリアライザー（通信なし） | 動作する | 動作する |
+| HTTP/1.1 サーバー（時間の制限なし） | 動作する | 動作する（1 コアのみ） |
 | JSON の値の解析、出力、整形 | 動作する | `std.json` |
-| 非同期ランタイムと HTTP サーバー | 未実装 | 未実装 |
 
 v1.0 までの計画は[マイルストーン](https://github.com/hatai/raden/milestones)にあります。
 
@@ -46,7 +46,7 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 | パス | 内容 |
 | --- | --- |
 | `src/` | Rust のクレート |
-| `crates/raden-runtime/` | Rust 版の非同期ランタイム（最初の部分のみ）。`unsafe` を使う唯一のクレート |
+| `crates/raden-runtime/` | Rust 版の非同期ランタイム。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |
 
