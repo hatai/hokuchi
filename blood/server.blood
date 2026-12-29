@@ -247,11 +247,13 @@ fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.byte
         buffer.clear()
         match connection.receive(mut buffer) {
             .Ok(0) => return false
-            .Ok(_) => connection.parser.push(buffer.view_of())
+            .Ok(_) => {}
             .Err(error) => return error.kind == .WouldBlock
         }
+        // Nobody reads this data, so it must not collect in the parser.
+        if connection.phase == .Closing { return true }
+        connection.parser.push(buffer.view_of())
     }
-    if connection.phase == .Closing { return true }
     let needs_data = false
     while !needs_data {
         needs_data = connection.phase == .Open && connection.answer(app)
