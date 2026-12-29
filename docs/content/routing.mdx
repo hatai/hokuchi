@@ -129,7 +129,7 @@ A request for `red.example.com` gets `Shop of red`. A request for `example.com` 
 
 raden compares host names without case and without the port. The value of a parameter is in small letters. The order in which you add routes counts here too, so add the apps for host names before the routes for all hosts.
 
-**The client controls the `Host` header.** A client can send any name to your server, also one that is not yours. Do not use the host name to decide who the client is, and do not build links from it, such as the one in an email to reset a password, unless you check it. The option `allowed_hosts` does this check before any middleware runs. A request without a host name then gets the status 400 too.
+**The client controls the `Host` header.** A client can send any name to your server, also one that is not yours. Do not use the host name to decide who the client is, and do not build links from it, such as the one in an email to reset a password, unless you check it. The option `allowed_hosts` does this check before any middleware runs. A request without a host name then gets the status 400 too. The check ignores the port, so the client can still choose the one in the header.
 
 ## List the routes
 
