@@ -113,6 +113,14 @@
       "key": "6f147b9cf0611649cfdc51f2f4977051"
     },
     {
+      "file": "blood/method.blood",
+      "mutator": "IntegerLiteral",
+      "before": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 0, 23, 0)])",
+      "after": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 1, 23, 0)])",
+      "reason": "A method name is never empty, so its first byte is never the zero after it.",
+      "key": "6ac8b8d7f2082da6d12294dc2ee07c45"
+    },
+    {
       "file": "blood/request.blood",
       "mutator": "IntegerLiteral",
       "before": "invalid = invalid | (if byte <= 32 || byte >= 127 || byte == '#' { 1 } else { 0 })",
