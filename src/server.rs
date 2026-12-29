@@ -1,13 +1,15 @@
 use crate::{App, Limits, Method, RequestParser, Response, Status};
-use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn, timeout};
+use raden_runtime::{Task, TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{
-    collections::VecDeque,
+    cell::{Cell, RefCell},
+    collections::{HashMap, VecDeque},
     future::poll_fn,
     io,
     net::{self, Shutdown, SocketAddr, ToSocketAddrs},
     num::NonZero,
     panic::{AssertUnwindSafe, catch_unwind},
     pin::pin,
+    rc::Rc,
     sync::{Arc, Mutex, PoisonError, mpsc},
     task::{Poll, Waker},
     thread,
@@ -32,6 +34,8 @@ const BODY_BYTE_TIME: Duration = Duration::from_millis(1);
 const WRITE_TIME: Duration = Duration::from_secs(60);
 /// How long a closing connection waits for the client to close too.
 const CLOSE_TIME: Duration = Duration::from_secs(2);
+/// How long a server that stops waits for the requests that it still answers.
+const STOP_TIME: Duration = Duration::from_secs(30);
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
 /// descriptor is free, and then the next attempt would fail at once too.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
@@ -56,10 +60,42 @@ pub fn serve(app: App, address: impl ToSocketAddrs) -> io::Result<()> {
 ///
 /// It closes a connection whose client is too slow, or sends no request for a minute. When a handler
 /// panics, its client gets the status 500, and the other connections go on.
+///
+/// A [`ServerHandle`] stops it:
+///
+/// ```
+/// use raden::{App, Server};
+/// use std::thread;
+///
+/// let server = Server::bind(App::new(), "127.0.0.1:0")?;
+/// let handle = server.handle();
+/// let running = thread::spawn(|| server.run());
+/// handle.stop();
+/// running.join().expect("no panic")?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub struct Server {
     app: Arc<App>,
     listener: net::TcpListener,
     limits: TimeLimits,
+    stop: Arc<Channel<()>>,
+}
+
+/// Stops a [`Server`] from another thread. [`Server::handle`] returns it.
+#[derive(Clone)]
+pub struct ServerHandle {
+    stop: Arc<Channel<()>>,
+}
+
+impl ServerHandle {
+    /// Lets the server finish the requests that it has begun to receive, and then ends
+    /// [`Server::run`]. It does not wait for that.
+    ///
+    /// The server takes no new connections, and closes the ones without a request at once. After 30
+    /// seconds, it closes the others too.
+    pub fn stop(&self) {
+        self.stop.send(());
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -69,6 +105,7 @@ struct TimeLimits {
     body: Duration,
     write: Duration,
     close: Duration,
+    stop: Duration,
 }
 
 impl Server {
@@ -84,7 +121,9 @@ impl Server {
                 body: BODY_TIME,
                 write: WRITE_TIME,
                 close: CLOSE_TIME,
+                stop: STOP_TIME,
             },
+            stop: Arc::default(),
         })
     }
 
@@ -93,13 +132,21 @@ impl Server {
         self.listener.local_addr()
     }
 
-    /// Answers requests, with one thread for each core. It returns only when it cannot start.
+    /// Returns a handle that stops the server. It also works before [`run`](Self::run).
+    pub fn handle(&self) -> ServerHandle {
+        ServerHandle {
+            stop: Arc::clone(&self.stop),
+        }
+    }
+
+    /// Answers requests, with one thread for each core. It returns after [`ServerHandle::stop`], or
+    /// when it cannot start.
     ///
     /// The connections are divided evenly between the threads. Each one stays on its thread, so a
     /// handler that computes for a long time delays the other connections of that thread.
     pub fn run(self) -> io::Result<()> {
         let threads = thread::available_parallelism().map_or(1, NonZero::get);
-        let inboxes: Vec<_> = (0..threads).map(|_| Inbox::default()).collect();
+        let inboxes: Vec<_> = (0..threads).map(|_| Channel::default()).collect();
         thread::scope(|scope| {
             let _close = CloseOnDrop(&inboxes);
             let (sender, starts) = mpsc::channel();
@@ -118,45 +165,69 @@ impl Server {
             for start in starts.iter().take(threads) {
                 start?;
             }
-            block_on(accept_all(self.listener, &inboxes))?
+            block_on(accept_all(self.listener, &inboxes, &self.stop))?
         })
     }
 }
 
-/// Gives each new connection to the next thread.
+/// Gives each new connection to the next thread, until the server stops.
 ///
 /// If the threads accepted the connections themselves, the first one that wakes would take most of
 /// them.
-async fn accept_all(listener: net::TcpListener, inboxes: &[Inbox]) -> io::Result<()> {
+async fn accept_all(
+    listener: net::TcpListener,
+    inboxes: &[Channel<net::TcpStream>],
+    stop: &Channel<()>,
+) -> io::Result<()> {
     let listener = TcpListener::from_std(listener)?;
     let mut next = inboxes.iter().cycle();
-    loop {
-        match listener.accept_std().await {
-            Ok((stream, _)) => next.next().expect("a thread").send(stream),
-            Err(_) => sleep(ACCEPT_PAUSE).await,
+    let mut accept = pin!(async {
+        loop {
+            match listener.accept_std().await {
+                Ok((stream, _)) => next.next().expect("a thread").send(stream),
+                Err(_) => sleep(ACCEPT_PAUSE).await,
+            }
         }
-    }
+    });
+    let mut stop = pin!(stop.receive());
+    poll_fn(|context| {
+        // It comes first, so that the clients that are already there still get their answers.
+        let _: Poll<()> = accept.as_mut().poll(context);
+        stop.as_mut().poll(context)
+    })
+    .await;
+    Ok(())
 }
 
-/// The new connections of a thread.
-#[derive(Default)]
-struct Inbox {
-    state: Mutex<InboxState>,
+/// A queue between threads. Only one of them receives.
+struct Channel<T> {
+    state: Mutex<ChannelState<T>>,
 }
 
-#[derive(Default)]
-struct InboxState {
-    streams: VecDeque<net::TcpStream>,
+struct ChannelState<T> {
+    items: VecDeque<T>,
     waker: Option<Waker>,
     is_closed: bool,
 }
 
-impl Inbox {
-    fn send(&self, stream: net::TcpStream) {
-        self.change(|state| state.streams.push_back(stream));
+impl<T> Default for Channel<T> {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(ChannelState {
+                items: VecDeque::new(),
+                waker: None,
+                is_closed: false,
+            }),
+        }
+    }
+}
+
+impl<T> Channel<T> {
+    fn send(&self, item: T) {
+        self.change(|state| state.items.push_back(item));
     }
 
-    fn change(&self, change: impl FnOnce(&mut InboxState)) {
+    fn change(&self, change: impl FnOnce(&mut ChannelState<T>)) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         change(&mut state);
         let waker = state.waker.take();
@@ -166,23 +237,23 @@ impl Inbox {
         }
     }
 
-    /// Waits for the next connection. It returns `None` after the end.
-    async fn receive(&self) -> Option<net::TcpStream> {
+    /// Waits for the next item. It returns `None` after the end.
+    async fn receive(&self) -> Option<T> {
         poll_fn(|context| {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            let stream = state.streams.pop_front();
-            if stream.is_none() && !state.is_closed {
+            let item = state.items.pop_front();
+            if item.is_none() && !state.is_closed {
                 state.waker = Some(context.waker().clone());
                 return Poll::Pending;
             }
-            Poll::Ready(stream)
+            Poll::Ready(item)
         })
         .await
     }
 }
 
-/// Ends the threads, so that [`Server::run`] can return an error.
-struct CloseOnDrop<'a>(&'a [Inbox]);
+/// Tells the threads that no more connections come, also when [`Server::run`] returns an error.
+struct CloseOnDrop<'a>(&'a [Channel<net::TcpStream>]);
 
 impl Drop for CloseOnDrop<'_> {
     fn drop(&mut self) {
@@ -192,18 +263,88 @@ impl Drop for CloseOnDrop<'_> {
     }
 }
 
-async fn serve_inbox(app: &Arc<App>, inbox: &Inbox, limits: TimeLimits) {
+async fn serve_inbox(app: &Arc<App>, inbox: &Channel<net::TcpStream>, limits: TimeLimits) {
+    let connections = Rc::new(Connections::default());
     while let Some(stream) = inbox.receive().await {
-        let app = Arc::clone(app);
-        let serve = async move {
-            let stream = TcpStream::from_std(stream)?;
-            serve_connection(&app, &stream, limits).await
-        };
-        spawn(async {
+        connections.add(Arc::clone(app), stream, limits);
+    }
+    connections.stop(limits.stop).await;
+}
+
+/// The connections of a thread.
+#[derive(Default)]
+struct Connections {
+    open: RefCell<HashMap<u64, Connection>>,
+    next_id: Cell<u64>,
+    is_stopping: Cell<bool>,
+    /// Waits until no connection is open.
+    waker: Cell<Option<Waker>>,
+}
+
+struct Connection {
+    /// Its end cancels the work for the connection, and closes it.
+    task: Task<()>,
+    /// Whether it waits for a request that has not begun.
+    is_idle: Rc<Cell<bool>>,
+}
+
+impl Connections {
+    fn add(self: &Rc<Self>, app: Arc<App>, stream: net::TcpStream, limits: TimeLimits) {
+        let id = self.next_id.get();
+        self.next_id.set(id + 1);
+        let is_idle = Rc::new(Cell::new(false));
+        let connections = Rc::clone(self);
+        let is_idle_too = Rc::clone(&is_idle);
+        let task = spawn(async move {
+            let serve = async {
+                let stream = TcpStream::from_std(stream)?;
+                serve_connection(
+                    &app,
+                    &stream,
+                    limits,
+                    &connections.is_stopping,
+                    &is_idle_too,
+                )
+                .await
+            };
             // An error means that the client is gone, so nobody needs to know it.
             let _ = serve.await;
-        })
-        .detach();
+            connections.remove(id);
+        });
+        self.open
+            .borrow_mut()
+            .insert(id, Connection { task, is_idle });
+    }
+
+    /// Forgets a connection at the end of its task.
+    fn remove(&self, id: u64) {
+        let connection = self.open.borrow_mut().remove(&id);
+        if let Some(connection) = connection {
+            connection.task.detach();
+        }
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+
+    /// Closes the connections without a request, and waits for the others for a while.
+    async fn stop(&self, time: Duration) {
+        self.is_stopping.set(true);
+        let idle: Vec<_> = {
+            let mut open = self.open.borrow_mut();
+            open.extract_if(|_, connection| connection.is_idle.get())
+                .collect()
+        };
+        drop(idle);
+        let end = poll_fn(|context| {
+            if self.open.borrow().is_empty() {
+                return Poll::Ready(());
+            }
+            self.waker.set(Some(context.waker().clone()));
+            Poll::Pending
+        });
+        // The end of the thread closes the connections that remain.
+        let _ = timeout(time, end).await;
     }
 }
 
@@ -254,7 +395,13 @@ impl Deadlines {
     }
 }
 
-async fn serve_connection(app: &App, stream: &TcpStream, limits: TimeLimits) -> io::Result<()> {
+async fn serve_connection(
+    app: &App,
+    stream: &TcpStream,
+    limits: TimeLimits,
+    is_stopping: &Cell<bool>,
+    is_idle: &Cell<bool>,
+) -> io::Result<()> {
     let mut parser = RequestParser::new(Limits::default());
     let mut buffer = [0; READ_SIZE];
     let mut count = 0;
@@ -269,7 +416,7 @@ async fn serve_connection(app: &App, stream: &TcpStream, limits: TimeLimits) -> 
                     let response = without_panic(app.request(message.request)).await;
                     response
                         .unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR))
-                        .encode(method, message.keep_alive, &mut out)
+                        .encode(method, message.keep_alive && !is_stopping.get(), &mut out)
                 }
                 Err(error) => plain(error.status()).encode(Method::Get, false, &mut out),
             };
@@ -287,8 +434,16 @@ async fn serve_connection(app: &App, stream: &TcpStream, limits: TimeLimits) -> 
         send(stream, &out, limits.write).await?;
         let now = Instant::now();
         let deadline = deadlines.next(&parser, &limits, count, now);
-        let time = deadline.saturating_duration_since(now);
-        match timeout(time, stream.read(&mut buffer)).await {
+        let time = if is_stopping.get() && parser.is_idle() {
+            // A request that has already arrived still gets its answer.
+            Duration::ZERO
+        } else {
+            deadline.saturating_duration_since(now)
+        };
+        is_idle.set(parser.is_idle());
+        let result = timeout(time, stream.read(&mut buffer)).await;
+        is_idle.set(false);
+        match result {
             Ok(result) => {
                 count = result?;
                 if count == 0 {
@@ -353,6 +508,7 @@ mod tests {
         body: LONG,
         write: LONG,
         close: LONG,
+        stop: LONG,
     };
 
     /// Starts a server that runs until the end of the test.
@@ -538,7 +694,7 @@ mod tests {
 
     #[test]
     fn an_inbox_ends_after_its_last_connection() -> io::Result<()> {
-        let inbox = Inbox::default();
+        let inbox = Channel::default();
         let listener = net::TcpListener::bind("127.0.0.1:0")?;
         let connect = || net::TcpStream::connect(listener.local_addr()?);
         thread::scope(|scope| {
@@ -559,5 +715,89 @@ mod tests {
             assert_eq!(count.join().expect("no panic")?, 2);
             Ok(())
         })
+    }
+
+    /// Runs a server, and returns how to stop it and how to wait for its end.
+    fn start_with_handle(
+        limits: TimeLimits,
+    ) -> io::Result<(SocketAddr, ServerHandle, thread::JoinHandle<io::Result<()>>)> {
+        let mut app = App::new();
+        app.get("/", async |c| c.text("Hello"));
+        app.post("/", async |c| c.text("Thanks"));
+        app.get("/slow", async |c| {
+            let begin = Instant::now();
+            poll_fn(|context| {
+                context.waker().wake_by_ref();
+                let is_done = begin.elapsed() >= Duration::from_millis(300);
+                if is_done {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+            c.text("Done")
+        });
+        let mut server = Server::bind(app, "127.0.0.1:0")?;
+        server.limits = limits;
+        let (address, handle) = (server.local_addr()?, server.handle());
+        Ok((address, handle, thread::spawn(|| server.run())))
+    }
+
+    #[test]
+    fn a_server_finishes_its_requests_before_it_stops() -> io::Result<()> {
+        let (address, handle, running) = start_with_handle(NO_LIMITS)?;
+        let mut idle = connect(address)?;
+        idle.write_all(REQUEST)?;
+        let mut computing = connect(address)?;
+        // The second request has not begun when the server stops, so it gets no answer.
+        computing.write_all(&b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n".repeat(2))?;
+        let mut sending = connect(address)?;
+        sending.write_all(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nx")?;
+        thread::sleep(Duration::from_millis(100));
+        let begin = Instant::now();
+        handle.clone().stop();
+
+        let answer = io::read_to_string(idle)?;
+        assert!(answer.ends_with("\r\n\r\nHello"), "{answer}");
+        assert!(!answer.contains("connection: close"), "{answer}");
+        assert!(begin.elapsed() < Duration::from_millis(150));
+        thread::sleep(Duration::from_millis(50));
+        assert!(net::TcpStream::connect(address).is_err());
+        sending.write_all(b"x")?;
+        for (client, body) in [(sending, "Thanks"), (computing, "Done")] {
+            let answer = io::read_to_string(client)?;
+            assert_eq!(answer.matches("HTTP/1.1 200 OK").count(), 1, "{answer}");
+            assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");
+            assert!(answer.ends_with(body), "{answer}");
+        }
+        running.join().expect("no panic")
+    }
+
+    #[test]
+    fn a_server_that_stops_does_not_wait_forever() -> io::Result<()> {
+        let stop = Duration::from_millis(300);
+        let (address, handle, running) = start_with_handle(TimeLimits { stop, ..NO_LIMITS })?;
+        let mut client = connect(address)?;
+        client.write_all(b"GET / HT")?;
+        thread::sleep(Duration::from_millis(100));
+        let begin = Instant::now();
+        handle.stop();
+        assert_eq!(io::read_to_string(client)?, "");
+        assert!(begin.elapsed() >= stop);
+        running.join().expect("no panic")
+    }
+
+    #[test]
+    fn a_client_that_came_before_the_stop_gets_its_answer() -> io::Result<()> {
+        let mut app = App::new();
+        app.get("/", async |c| c.text("Hello"));
+        let server = Server::bind(app, "127.0.0.1:0")?;
+        let mut client = connect(server.local_addr()?)?;
+        client.write_all(REQUEST)?;
+        server.handle().stop();
+        server.run()?;
+        assert!(io::read_to_string(client)?.ends_with("\r\n\r\nHello"));
+        Ok(())
     }
 }
