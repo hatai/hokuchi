@@ -46,6 +46,8 @@ mise run setup
 
 `mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
 
+`mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
+
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
 
 ### カバレッジと mutation test の条件を満たす
