@@ -15,7 +15,7 @@ After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it
 ## Invariants
 
 - **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
-- **Same behavior in both editions.** Give both the same type names, behavior, and test cases. Idioms may differ, such as `Result` in Rust and `fails` in Blood.
+- **Same behavior in both editions.** Give both the same type names and behavior. Put test cases in `cases/*.tsv`, which the tests of both editions read. Idioms may differ, such as `Result` in Rust and `fails` in Blood.
 - **Blood starts with no capabilities.** `blood/package.blood` has `caps: []`. Keep parsing and routing pure. Add a capability only for code that does I/O.
 - **Honest claims.** Do not document a feature before it works. Do not claim a speedup without a benchmark.
 - **References are for design.** Read Hono for the API, Tokio for the runtime, and [blood-web](https://github.com/anomalyco/blood-web) for Blood web code. If you copy code, keep its license notice.
@@ -26,6 +26,7 @@ After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it
 
 - `mise run check` runs everything. Run it before you finish.
 - `mise run test:rust` and `mise run test:blood` run the tests of one edition.
+- `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
 - After you change a `uses:` line, run `gh-actions-lock`. Never edit `.github/workflows/actions.lock` by hand.
 

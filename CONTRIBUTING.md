@@ -39,13 +39,15 @@ mise run setup
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
 
+`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
+
 To preview the documentation site, run `mise run docs:dev`.
 
 ## Change the code
 
 1. Open an issue first if you want to add a feature or change the API.
-2. Write the change in Rust in `src/`, with tests.
-3. Port the change to Blood in `blood/`, with the same test cases.
+2. Write the change in Rust in `src/`. Put its test cases in `cases/`, and read them from a test in `tests/`.
+3. Port the change to Blood in `blood/`, and read the same test cases.
 4. If the Blood version leads to a better design, bring it back to Rust.
 5. Update the status table in the README if the change adds a part.
 

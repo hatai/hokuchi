@@ -63,6 +63,10 @@ description = "Run the Blood tests"
 dir = "blood"
 run = "blood test --engine native"
 
+[tasks.bench]
+description = "Compare the speed of the Rust and Blood editions"
+run = "node scripts/bench.mjs"
+
 [tasks."docs:install"]
 description = "Install the packages of the documentation site"
 dir = "docs"
