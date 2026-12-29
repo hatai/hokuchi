@@ -74,6 +74,38 @@ test "shared json number cases" {
     }
 }
 
+/// Runs `cases/json_encodings.tsv`, which the Rust tests also run.
+/// Each line has a text, the same value without spaces, and the value with indentation.
+test "shared json encoding cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_encodings.tsv")?.lines() {
+            let columns = line.split("\t")
+            let value = std.json.Value.parse_bytes(unescape(columns[0]))?
+            assert value.encode() == unescape_text(columns[1])?
+            assert std.json.encode_pretty(value) == unescape_text(columns[2])?
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/json_floats.tsv`, which the Rust tests also run.
+/// Each line has the bits of an `f64`, and its JSON.
+test "shared json float cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_floats.tsv")?.lines() {
+            let columns = line.split("\t")
+            let bits: u64 = 0
+            for i in 0..16 { bits = bits * 16 + hex_digit(columns[0].byte(i)).to_u64() }
+            assert std.json.Value.from_f64(std.f64.from_bits(bits)).encode() == columns[1]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
 test "the last value of a name counts" {
     let value = std.json.Value.parse("{\"a\": 1, \"a\": 2}")?
     let .Some(found) = value.get_view("a") else { fail std.NotFound {} }

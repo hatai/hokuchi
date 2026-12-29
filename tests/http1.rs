@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{columns, escape, unescape, write_random_cases};
+use common::{columns, escape, random_inputs, unescape, write_cases};
 use raden::{InvalidMessage, Limits, Message, RequestParser, Response, Status};
 
 fn new_parser() -> RequestParser {
@@ -205,10 +205,11 @@ fn write_random_request_cases() {
         b"Transfer-Encoding: chunked\r\n",
     ];
     let cases = include_str!("../cases/http1_requests.tsv").lines();
-    let inputs = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
-    write_random_cases("http1_requests.tsv", inputs, &PARTS, |input| {
-        let expected = describe([input]);
-        assert_eq!(describe(input.chunks(1)), expected, "{}", escape(input));
-        expected
+    let inputs: Vec<_> = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
+    let cases = random_inputs(&inputs, &PARTS).into_iter().map(|input| {
+        let expected = describe([&input[..]]);
+        assert_eq!(describe(input.chunks(1)), expected, "{}", escape(&input));
+        [input, expected]
     });
+    write_cases("http1_requests.tsv", cases);
 }
