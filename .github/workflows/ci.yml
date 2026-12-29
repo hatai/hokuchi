@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - task: lint:workflows
+            tools: arbitre shellcheck
+          - task: lint:actions-lock
+            tools: gh-actions-lock
+          - task: lint:rust
+            tools: rust mr-boxington
+          - task: lint:blood
+            tools: blood
+          - task: format:rust
+            tools: rust mr-boxington
+          - task: format:blood
+            tools: hk
+          - task: test:rust
+            tools: rust mr-boxington cargo-nextest
+          - task: test:blood
+            tools: blood
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.6.2
+        with:
+          install_args: ${{ matrix.tools }}
+          cache_key_prefix: mise-${{ matrix.task }}
+      - run: mise run "$TASK"
+        env:
+          TASK: ${{ matrix.task }}
+          GH_TOKEN: ${{ github.token }}
+          MISE_AUTO_INSTALL: "false"

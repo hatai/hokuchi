@@ -1,0 +1,57 @@
+# raden
+
+[日本語](README.ja.md) | [Documentation](https://hatai.github.io/raden/)
+
+raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies, written in both Rust and [Blood](https://github.com/anomalyco/blood). Its API takes after [Hono](https://hono.dev).
+
+> [!WARNING]
+> raden is at the start of its development. It cannot serve a request yet.
+
+## Status
+
+| Part | Rust | Blood |
+| --- | --- | --- |
+| HTTP methods | Works | Works |
+| Requests and responses | Not built | Not built |
+| Router and middleware | Not built | Not built |
+| Async runtime and HTTP server | Not built | Not built |
+
+## Design
+
+- **No dependencies.** The Rust edition uses only the Rust standard library, and the Blood edition uses only `std`. CI fails when either edition gains a dependency.
+- **Its own async runtime.** [Tokio](https://tokio.rs) is a reference for the design of the runtime, not a dependency.
+- **Two editions.** The Rust crate and the Blood package offer the same features. You can use either one.
+
+## How raden is written
+
+Each feature goes through three steps:
+
+1. Write it in Rust.
+2. Rewrite it in Blood, and optimize it for speed.
+3. Bring what the Blood version taught us back to Rust.
+
+The Blood code stays in the repository as the Blood edition. [Development flow](https://hatai.github.io/raden/development-flow) explains the steps.
+
+## Repository layout
+
+| Path | Content |
+| --- | --- |
+| `src/` | The Rust crate |
+| `blood/` | The Blood package |
+| `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
+
+## Work on raden
+
+Install [mise](https://mise.jdx.dev) and Clang 16 or newer. Then run these commands:
+
+```sh
+mise install      # install the tools
+mise run setup    # install the Git hooks
+mise run check    # run every check that CI runs
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the details.
+
+## License
+
+[MIT](LICENSE)

@@ -13,3 +13,11 @@ mise.local.lock
 .env
 .env.*
 !.env.example
+
+# Blood の store とキャッシュ
+.blood/
+
+# ドキュメントサイトの依存と生成物
+/docs/node_modules/
+/docs/.blume/
+/docs/dist/

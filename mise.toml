@@ -1,6 +1,81 @@
 [tools]
 arbitre = "latest"
 blood = "0.0.26"
+cargo-nextest = "latest"
+gh-actions-lock = "latest"
 hk = "latest"
 mr-boxington = "latest"
-rust = { version = "latest", mr_boxington = true }
+node = "24"
+pnpm = "11"
+rust = { version = "latest", components = "clippy,rustfmt", mr_boxington = true }
+shellcheck = "latest"
+
+# The Git hooks (hk.pkl) and the CI workflows call these tasks.
+# Change a command here, not in those files.
+
+[tasks.setup]
+description = "Install the Git hooks"
+run = "hk install"
+
+[tasks.check]
+description = "Run every check that CI runs"
+depends = ["lint:*", "format:*", "test:*", "docs:build"]
+
+[tasks."lint:workflows"]
+description = "Check the GitHub Actions workflows with arbitre"
+run = "arbitre --strict-exit"
+
+[tasks."lint:actions-lock"]
+description = "Compare .github/workflows/actions.lock with the workflows and GitHub"
+run = "gh-actions-lock --verify"
+
+[tasks."lint:rust"]
+description = "Run Clippy and refuse runtime dependencies"
+run = [
+  "cargo clippy --all-targets --locked -- -D warnings",
+  "sh scripts/check-zero-deps.sh",
+]
+
+[tasks."lint:blood"]
+description = "Type-check and lint the Blood package"
+dir = "blood"
+run = ["blood check", "blood lint"]
+
+[tasks."format:rust"]
+description = "Check the Rust formatting"
+run = "cargo fmt --all --check"
+
+# Blood 0.0.26 has no formatter ("blood fmt" is not implemented).
+# Replace these whitespace checks when it ships.
+[tasks."format:blood"]
+description = "Check the whitespace of the Blood files"
+run = [
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' | xargs -0 hk util trailing-whitespace",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' | xargs -0 hk util end-of-file-fixer",
+]
+
+[tasks."test:rust"]
+description = "Run the Rust tests with nextest, then the doctests"
+run = ["cargo nextest run --locked", "cargo test --doc --locked"]
+
+[tasks."test:blood"]
+description = "Run the Blood tests"
+dir = "blood"
+run = "blood test --engine native"
+
+[tasks."docs:install"]
+description = "Install the packages of the documentation site"
+dir = "docs"
+run = "pnpm install --frozen-lockfile"
+
+[tasks."docs:dev"]
+description = "Serve the documentation site locally"
+depends = ["docs:install"]
+dir = "docs"
+run = "pnpm exec blume dev"
+
+[tasks."docs:build"]
+description = "Check the links and build the documentation site"
+depends = ["docs:install"]
+dir = "docs"
+run = ["pnpm exec blume validate", "pnpm exec blume build"]

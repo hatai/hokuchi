@@ -1,0 +1,50 @@
+namespace raden
+
+/// An HTTP request method.
+@derive(Copy)
+pub enum Method {
+    Connect,
+    Delete,
+    Get,
+    Head,
+    Options,
+    Patch,
+    Post,
+    Put,
+    Trace,
+}
+
+/// The error for a method name that raden does not know.
+@derive(Copy)
+pub struct UnknownMethod {}
+
+/// Parses a method. Method names are case-sensitive.
+pub fn Method.parse(name: str) -> Method fails { UnknownMethod } {
+    match name {
+        "CONNECT" => .Connect
+        "DELETE" => .Delete
+        "GET" => .Get
+        "HEAD" => .Head
+        "OPTIONS" => .Options
+        "PATCH" => .Patch
+        "POST" => .Post
+        "PUT" => .Put
+        "TRACE" => .Trace
+        _ => fail UnknownMethod {}
+    }
+}
+
+/// Returns the method as it appears in a request line.
+pub fn Method.as_str(method: Method) -> str {
+    match method {
+        .Connect => "CONNECT"
+        .Delete => "DELETE"
+        .Get => "GET"
+        .Head => "HEAD"
+        .Options => "OPTIONS"
+        .Patch => "PATCH"
+        .Post => "POST"
+        .Put => "PUT"
+        .Trace => "TRACE"
+    }
+}

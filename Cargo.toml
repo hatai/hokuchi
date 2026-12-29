@@ -1,0 +1,18 @@
+[package]
+name = "raden"
+version = "0.1.0"
+edition = "2024"
+description = "A zero-dependency web framework for Rust and Blood"
+license = "MIT"
+repository = "https://github.com/hatai/raden"
+readme = "README.md"
+include = ["/src/**", "/README.md", "/LICENSE"]
+# Another project owns the name "raden" on crates.io.
+publish = false
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

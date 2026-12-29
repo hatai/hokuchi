@@ -1,0 +1,58 @@
+# raden へのコントリビューション
+
+[English](CONTRIBUTING.md)
+
+Issue と Pull Request は英語でも日本語でも書けます。すべてのコントリビューションに[行動規範](CODE_OF_CONDUCT.ja.md)が適用されます。脆弱性は Issue に書かず、[SECURITY.ja.md](SECURITY.ja.md) の手順で報告してください。
+
+## 開発環境を用意する
+
+[mise](https://mise.jdx.dev) と Clang 16 以降が必要です。ほかのツールは、`mise.lock` に記録されたバージョンを mise がインストールします。
+
+```sh
+mise install
+mise run setup
+```
+
+`mise run setup` は、`hk.pkl` で定義した Git hooks をインストールします。
+
+| Hook | 内容 |
+| --- | --- |
+| `pre-commit` | ステージしたファイルを整形し、linter を実行する |
+| `commit-msg` | メッセージが [Conventional Commits](https://www.conventionalcommits.org) に従っているか検査する |
+| `pre-push` | Rust と Blood のテストを実行する |
+
+## 検査を実行する
+
+`mise run check` は CI と同じ検査をすべて実行します。個別に実行することもできます。
+
+| タスク | 検査の内容 |
+| --- | --- |
+| `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
+| `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
+| `mise run lint:rust` | Clippy と、依存がないことの確認 |
+| `mise run lint:blood` | `blood check` と `blood lint` |
+| `mise run format:rust` | rustfmt |
+| `mise run format:blood` | 行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
+| `mise run test:rust` | cargo-nextest によるテストと doctest |
+| `mise run test:blood` | ネイティブエンジンでの Blood のテスト |
+| `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
+
+`lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
+
+ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
+
+## コードを変更する
+
+1. 機能の追加や API の変更をする場合は、先に Issue を作成します。
+2. `src/` に Rust で変更を書き、テストを付けます。
+3. `blood/` に Blood で移植し、同じテストケースを付けます。
+4. Blood 版からより良い設計が見つかったら、Rust に戻します。
+5. 新しい部分を追加した場合は、README の状態の表を更新します。
+
+1 つの Pull Request を手順 2 で終えてもかまいません。その場合は、残りの手順を Pull Request に書いてください。
+
+すべての変更に次の 3 つの規則が適用されます。
+
+- どちらの版にも依存を追加しないでください。Rust の `dev-dependencies` を追加する場合は、理由を Pull Request に書いてください。
+- 変更によって速くなったと主張する場合は、ベンチマークとその結果を含めてください。
+- 英語版と日本語版のドキュメントは同時に更新してください。英語版が原文です。

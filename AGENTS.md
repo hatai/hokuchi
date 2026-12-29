@@ -1,0 +1,36 @@
+# raden
+
+A zero-dependency, Hono-like web framework with two editions: a Rust crate (`src/`) and a Blood package (`blood/`). The README status table lists what exists.
+
+## Development flow
+
+1. Write the feature in Rust.
+2. Port it to Blood and optimize it for speed.
+3. Port the improvements back to Rust.
+
+Never delete the Blood code after step 3. It is a product of its own.
+
+## Invariants
+
+- **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
+- **Same behavior in both editions.** Give both the same type names, behavior, and test cases. Idioms may differ, such as `Result` in Rust and `fails` in Blood.
+- **Blood starts with no capabilities.** `blood/package.blood` has `caps: []`. Keep parsing and routing pure. Add a capability only for code that does I/O.
+- **Honest claims.** Do not document a feature before it works. Do not claim a speedup without a benchmark.
+- **References are for design.** Read Hono for the API, Tokio for the runtime, and [blood-web](https://github.com/anomalyco/blood-web) for Blood web code. If you copy code, keep its license notice.
+
+## Commands
+
+`mise.toml` defines every command. The hooks (`hk.pkl`) and CI call the same tasks.
+
+- `mise run check` runs everything. Run it before you finish.
+- `mise run test:rust` and `mise run test:blood` run the tests of one edition.
+- `mise run lint:blood` also prints advice without failing. Fix the advice too.
+- After you change a `uses:` line, run `gh-actions-lock`. Never edit `.github/workflows/actions.lock` by hand.
+
+Blood is pre-alpha and changes often. Read `.agents/skills/blood/SKILL.md` before you write Blood.
+
+## Documents
+
+- English is the source. Update the Japanese version in the same change: `X.md` and `X.ja.md` at the root, `docs/content/` and `docs/content/ja/` for the site.
+- Commit messages follow Conventional Commits. The subject can be in Japanese.
+- `.agents/skills/` and `.claude/skills/` hold third-party skills. Do not edit them.
