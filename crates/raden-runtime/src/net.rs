@@ -123,13 +123,18 @@ impl TcpStream {
         self.socket.run(|source| &source.read, read).await
     }
 
+    /// Sends a part of `data`, and returns how many bytes that is. It waits while the other side is slower.
+    pub async fn write(&self, data: &[u8]) -> io::Result<usize> {
+        let write = |mut stream: &net::TcpStream| stream.write(data);
+        self.socket.run(|source| &source.write, write).await
+    }
+
     /// Sends all of `data`. It waits while the other side is slower.
     ///
     /// If the future is dropped before its end, a part of the data can be sent.
     pub async fn write_all(&self, mut data: &[u8]) -> io::Result<()> {
         while !data.is_empty() {
-            let write = |mut stream: &net::TcpStream| stream.write(data);
-            let count = self.socket.run(|source| &source.write, write).await?;
+            let count = self.write(data).await?;
             data = &data[count..];
         }
         Ok(())

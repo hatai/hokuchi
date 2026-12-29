@@ -1,0 +1,65 @@
+namespace raden
+
+/// A middleware that adds an `ETag` to responses, and answers 304 when the client has the content
+/// already.
+///
+/// The tag is a hash of the body, so the handler still runs and only the transfer is saved. A response
+/// keeps the `ETag` that it has. Only a response to `GET` or `HEAD` with the status 200 gets a new one.
+/// `Conditions` describes the answers with 304 and 412. `If-Match` is not checked against a response
+/// without a tag.
+///
+/// The hash is fast, but not safe against an author who builds two bodies with the same tag on purpose.
+/// Clients could then keep the old one. Set an `ETag` of your own if that matters.
+///
+/// Add this before any middleware that changes the body, because the tag must fit the final body.
+pub fn etag(move context: Context, move next: Next) -> Result<Response, Error> {
+    let method = context.request().method
+    let conditions = Conditions.of(context.request())
+    let response = next.run(move context)
+    if needs_etag(method, response) {
+        response.headers.push_valid("etag", etag_of(response.body))
+    }
+    // The tag is unknown, which does not mean that it is a wrong one.
+    if response.headers.get("etag").is_none() { conditions.if_match = .None }
+    .Ok(conditions.apply(move response))
+}
+
+fn needs_etag(method: Method, response: Response) -> bool {
+    // A handler for `HEAD` can leave the body out. A tag of the empty body would then be wrong.
+    let has_content = method == .Get || (method == .Head && !response.body.is_empty())
+    has_content && response.status == Status.OK && response.headers.get("etag").is_none()
+}
+
+/// Returns a strong tag from the length and the hash of a body.
+fn etag_of(body: [u8]) -> Vec<u8> {
+    let tag: Vec<u8> = Vec.with_capacity(40)
+    tag.push('"')
+    tag.push_hex(body.len(), 1, .Lower)
+    tag.push('-')
+    tag.push_hex(murmur_hash(body), 16, .Lower)
+    tag.push('"')
+    tag
+}
+
+const MURMUR_FACTOR: u64 = 0xc6a4_a793_5bd1_e995
+
+/// MurmurHash64A by Austin Appleby, with the seed 0. It is fast, but anyone can find two texts with the
+/// same hash.
+fn murmur_hash(bytes: [u8]) -> u64 {
+    let hash = bytes.len().wrapping_mul(MURMUR_FACTOR)
+    let at: u64 = 0
+    while at + 8 <= bytes.len() {
+        let word = std.bytes.load_u64_le(bytes, at).wrapping_mul(MURMUR_FACTOR)
+        word = word ^ (word >> 47)
+        hash = (hash ^ word.wrapping_mul(MURMUR_FACTOR)).wrapping_mul(MURMUR_FACTOR)
+        at += 8
+    }
+    if at < bytes.len() {
+        let word: u64 = 0
+        for i in at..bytes.len() { word = word | (bytes[i].to_u64() << ((i - at) * 8)) }
+        hash = (hash ^ word).wrapping_mul(MURMUR_FACTOR)
+    }
+    hash = hash ^ (hash >> 47)
+    hash = hash.wrapping_mul(MURMUR_FACTOR)
+    hash ^ (hash >> 47)
+}
