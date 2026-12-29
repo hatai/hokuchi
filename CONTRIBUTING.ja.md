@@ -30,6 +30,7 @@ mise run setup
 | `mise run lint:workflows` | arbitre による GitHub Actions ワークフローの検査 |
 | `mise run lint:actions-lock` | `.github/workflows/actions.lock` とワークフローおよび GitHub との一致 |
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
+| `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
 | `mise run lint:rust` | Clippy と、依存がないことの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -39,6 +40,8 @@ mise run setup
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
+
+`mise run mutants:changed` は、`main` と差があるファイルだけに mutation test を実行します。作業中の確認が速くなります。
 
 `mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
 
@@ -55,6 +58,8 @@ mise run setup
 
 - Rust では、`.cargo/mutants.toml` の `exclude_re` にパターンを追加し、理由をコメントに書きます。
 - Blood では、`sh scripts/pathogen.sh FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。
+
+処理を省くだけの条件は、結果が変わらないため見逃されがちです。Blood では、余分な処理がメモリを確保する場合に限り、`@budget(max_heap_allocs: N)` を付けたテスト用の関数で検出できます。短い文字列はメモリを確保しないので、30 文字を超える文字列を使ってください。
 
 ## コードを変更する
 

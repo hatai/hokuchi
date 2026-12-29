@@ -30,6 +30,7 @@ mise run setup
 | `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
+| `mise run lint:editions` | That both editions have the same public names and read the same test cases |
 | `mise run lint:rust` | Clippy, and that raden has no dependencies |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -39,6 +40,8 @@ mise run setup
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
+
+`mise run mutants:changed` runs the mutation tests only for the files that differ from `main`, so it is faster while you work.
 
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
 
@@ -55,6 +58,8 @@ When a mutant survives, add a test that catches it. If the mutant behaves exactl
 
 - In Rust, add a pattern to `exclude_re` in `.cargo/mutants.toml`, with the reason in a comment.
 - In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`.
+
+A condition that only skips work often survives, because the result stays the same. In Blood, a test function with `@budget(max_heap_allocs: N)` catches it if the extra work allocates memory. Use strings of more than 30 characters, because shorter ones need no allocation.
 
 ## Change the code
 

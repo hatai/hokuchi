@@ -77,6 +77,10 @@ description = "Run the Blood tests, then the mutation tests"
 dir = "blood"
 run = ["blood test --engine native", "sh ../scripts/pathogen.sh --break 100"]
 
+[tasks."mutants:changed"]
+description = "Run the mutation tests only for the files that differ from main"
+run = "sh scripts/mutants-changed.sh"
+
 [tasks.bench]
 description = "Compare the speed of the Rust and Blood editions"
 run = "node scripts/bench.mjs"
