@@ -85,7 +85,7 @@ struct EventLoop {
     /// The times when the server looks at a slot, the next one first. A deadline that moves back leaves
     /// its timer here, and the server only then sets the next one.
     timers: std.BinaryHeap<std.Reverse<Timer>>
-    /// When the server accepts connections again after a failure.
+    /// When the server accepts connections again after a failure, by the clock of the system.
     paused_until: Option<u64>
     /// How long the long turns took. The clock of the event loop stands still meanwhile, because the
     /// server did not look for the data of its clients.
