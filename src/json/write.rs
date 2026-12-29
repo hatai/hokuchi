@@ -4,6 +4,133 @@ use std::fmt::{self, Write};
 /// The space that a text reserves at first. It fits most bodies, so they allocate only once.
 const FIRST_BYTES: usize = 512;
 
+/// Writes a value as JSON without spaces.
+///
+/// ```
+/// assert_eq!(raden::to_json(&["a", "b"][..]), r#"["a","b"]"#);
+/// ```
+pub fn to_json(value: &(impl ToJson + ?Sized)) -> String {
+    let mut out = String::with_capacity(FIRST_BYTES);
+    value.write_json(&mut out);
+    out
+}
+
+/// A type that can be written as JSON.
+///
+/// [`json_object!`](crate::json_object) implements it for a struct. For another type, write a type
+/// that has it already:
+///
+/// ```
+/// use raden::ToJson;
+///
+/// enum Color {
+///     Red,
+///     Blue,
+/// }
+///
+/// impl ToJson for Color {
+///     fn write_json(&self, out: &mut String) {
+///         let name = match self {
+///             Self::Red => "red",
+///             Self::Blue => "blue",
+///         };
+///         name.write_json(out);
+///     }
+/// }
+///
+/// assert_eq!(raden::to_json(&vec![Color::Red, Color::Blue]), r#"["red","blue"]"#);
+/// ```
+pub trait ToJson {
+    /// Adds the value to the end of `out`.
+    fn write_json(&self, out: &mut String);
+}
+
+/// Implements [`ToJson`] and [`FromJson`](crate::FromJson) for a struct with named fields.
+///
+/// The list must have every field. A field has its own name in JSON, or the one after `=>`. When an
+/// object is read, an `Option` can be missing, other fields cannot, and unknown names are skipped.
+///
+/// ```
+/// use raden::json_object;
+///
+/// struct User {
+///     id: u32,
+///     full_name: String,
+///     email: Option<String>,
+/// }
+///
+/// json_object!(User { id, full_name => "fullName", email });
+///
+/// let user: User = raden::from_json(r#"{"id": 7, "fullName": "Mio"}"#)?;
+/// assert_eq!(raden::to_json(&user), r#"{"id":7,"fullName":"Mio","email":null}"#);
+///
+/// let error = raden::from_json::<User>(r#"{"id": "7"}"#).err().expect("an error");
+/// assert_eq!(error.field(), Some("id"));
+/// # Ok::<(), raden::InvalidJson>(())
+/// ```
+///
+/// To implement only one of the traits, for example because a field borrows its value, name it:
+///
+/// ```
+/// struct Page<'a> {
+///     title: &'a str,
+/// }
+///
+/// raden::json_object!(ToJson for Page<'_> { title });
+/// assert_eq!(raden::to_json(&Page { title: "Home" }), r#"{"title":"Home"}"#);
+/// ```
+#[macro_export]
+macro_rules! json_object {
+    (ToJson for $type:ty { $($field:ident $(=> $name:literal)?),+ $(,)? }) => {
+        impl $crate::ToJson for $type {
+            fn write_json(&self, out: &mut ::std::string::String) {
+                let Self { $($field),+ } = self;
+                $crate::write_json_object(
+                    &[$(($crate::json_object!(@name $field $($name)?), $field)),+],
+                    out,
+                );
+            }
+        }
+    };
+    (FromJson for $type:ty { $($field:ident $(=> $name:literal)?),+ $(,)? }) => {
+        impl $crate::FromJson for $type {
+            fn read_json(
+                reader: &mut $crate::JsonReader<'_>,
+            ) -> ::std::result::Result<Self, $crate::InvalidJson> {
+                $(let mut $field = ::std::option::Option::None;)+
+                reader.object(|reader, name| {
+                    $(if name == $crate::json_object!(@name $field $($name)?) {
+                        return reader.field(name, &mut $field);
+                    })+
+                    reader.skip()
+                })?;
+                ::std::result::Result::Ok(Self {
+                    $($field: reader
+                        .require($crate::json_object!(@name $field $($name)?), $field)?),+
+                })
+            }
+        }
+    };
+    // A field such as `r#type` has the name `type`.
+    (@name $field:ident) => {
+        const { $crate::json_field_name(::std::stringify!($field)) }
+    };
+    (@name $field:ident $name:literal) => { $name };
+    ($type:ty { $($fields:tt)+ }) => {
+        $crate::json_object!(ToJson for $type { $($fields)+ });
+        $crate::json_object!(FromJson for $type { $($fields)+ });
+    };
+}
+
+/// Returns the name of a field without the `r#` that a keyword needs in Rust.
+#[doc(hidden)]
+pub const fn json_field_name(field: &'static str) -> &'static str {
+    match field.as_bytes() {
+        [b'r', b'#', ..] => field.split_at(2).1,
+        _ => field,
+    }
+}
+
 impl From<bool> for Json {
     fn from(value: bool) -> Self {
         Self::Bool(value)
@@ -25,29 +152,11 @@ impl From<String> for Json {
 /// NaN and the infinities become `null`, because JSON has no text for them.
 impl From<f64> for Json {
     fn from(value: f64) -> Self {
-        if !value.is_finite() {
-            return Self::Null;
+        if value.is_finite() {
+            Self::Number(JsonNumber(Digits::Text(to_json(&value).into())))
+        } else {
+            Self::Null
         }
-        // Both forms have the shortest digits that give the same value again. The exponents follow
-        // the rules of `std.json` in Blood, which `{:?}` breaks for these small values.
-        let shortest = if (1e-5..1e-4).contains(&value.abs()) {
-            value.to_string()
-        } else {
-            format!("{value:?}")
-        };
-        // Two texts of this length can be equally close. Blood takes the even one, as `{:.1}` does. A
-        // power of two has closer neighbors below it, so there the even one can mean another value.
-        let (digits, exponent) = shortest.split_once('e').unwrap_or((&shortest, ""));
-        let precision = digits.split_once('.').map_or(0, |(_, after)| after.len());
-        let even = if exponent.is_empty() {
-            format!("{value:.precision$}")
-        } else {
-            format!("{value:.precision$e}")
-        };
-        let is_same = even.parse() == Ok(value);
-        let text = if is_same { even } else { shortest };
-        let text = text.replace('e', "e+").replace("+-", "-");
-        Self::Number(JsonNumber(Digits::Text(text.into())))
     }
 }
 
@@ -77,47 +186,162 @@ from_integers!(i32 i64 u32 u64 usize);
 /// ```
 impl fmt::Display for Json {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut text = String::with_capacity(FIRST_BYTES);
-        self.write(&mut text);
+        let text = to_json(self);
         f.write_str(&if f.alternate() { indent(&text) } else { text })
     }
 }
 
-impl Json {
-    fn write(&self, out: &mut String) {
+impl ToJson for Json {
+    fn write_json(&self, out: &mut String) {
         match self {
             Self::Null => out.push_str("null"),
-            Self::Bool(true) => out.push_str("true"),
-            Self::Bool(false) => out.push_str("false"),
+            Self::Bool(value) => value.write_json(out),
             Self::Number(JsonNumber(Digits::Text(text))) => out.push_str(text),
-            Self::Number(JsonNumber(Digits::Integer(integer))) => {
-                write!(out, "{integer}").expect("a string takes every text");
-            }
-            Self::String(text) => write_string(text, out),
-            Self::Array(items) => {
-                out.push('[');
-                for (index, item) in items.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    item.write(out);
-                }
-                out.push(']');
-            }
+            Self::Number(JsonNumber(Digits::Integer(integer))) => integer.write_json(out),
+            Self::String(text) => text.write_json(out),
+            Self::Array(items) => items.write_json(out),
             Self::Object(members) => {
-                out.push('{');
-                for (index, (name, value)) in members.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    write_string(name, out);
-                    out.push(':');
-                    value.write(out);
-                }
-                out.push('}');
+                let members = members.iter();
+                let members = members.map(|(name, value)| (name.as_str(), value as &dyn ToJson));
+                write_members(members, out);
             }
         }
     }
+}
+
+impl ToJson for bool {
+    fn write_json(&self, out: &mut String) {
+        out.push_str(if *self { "true" } else { "false" });
+    }
+}
+
+impl ToJson for str {
+    fn write_json(&self, out: &mut String) {
+        write_string(self, out);
+    }
+}
+
+impl ToJson for String {
+    fn write_json(&self, out: &mut String) {
+        write_string(self, out);
+    }
+}
+
+impl<T: ToJson + ?Sized> ToJson for &T {
+    fn write_json(&self, out: &mut String) {
+        (**self).write_json(out);
+    }
+}
+
+/// `None` is `null`.
+impl<T: ToJson> ToJson for Option<T> {
+    fn write_json(&self, out: &mut String) {
+        match self {
+            Some(value) => value.write_json(out),
+            None => out.push_str("null"),
+        }
+    }
+}
+
+impl<T: ToJson> ToJson for Vec<T> {
+    fn write_json(&self, out: &mut String) {
+        self.as_slice().write_json(out);
+    }
+}
+
+impl<T: ToJson> ToJson for [T] {
+    fn write_json(&self, out: &mut String) {
+        out.push('[');
+        for (index, item) in self.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            item.write_json(out);
+        }
+        out.push(']');
+    }
+}
+
+/// NaN and the infinities are `null`, because JSON has no text for them.
+impl ToJson for f64 {
+    fn write_json(&self, out: &mut String) {
+        if self.is_finite() {
+            write_float(*self, out);
+        } else {
+            out.push_str("null");
+        }
+    }
+}
+
+macro_rules! integers_to_json {
+    ($($integer:ty)*) => {$(
+        impl ToJson for $integer {
+            fn write_json(&self, out: &mut String) {
+                write!(out, "{self}").expect("a string takes every text");
+            }
+        }
+    )*};
+}
+
+integers_to_json!(i8 i16 i32 i64 isize u8 u16 u32 u64 usize);
+
+/// Writes an object, for an implementation of [`ToJson`]. Its names must differ.
+pub fn write_json_object(members: &[(&str, &dyn ToJson)], out: &mut String) {
+    write_members(members.iter().copied(), out);
+}
+
+fn write_members<'a>(members: impl Iterator<Item = (&'a str, &'a dyn ToJson)>, out: &mut String) {
+    out.push('{');
+    for (index, (name, value)) in members.enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_string(name, out);
+        out.push(':');
+        value.write_json(out);
+    }
+    out.push('}');
+}
+
+/// Writes the shortest digits that give the same value again, in the same form as `std.json` of Blood.
+fn write_float(value: f64, out: &mut String) {
+    let start = out.len();
+    // `{:?}` writes an exponent for these small values, unlike Blood.
+    let written = if (1e-5..1e-4).contains(&value.abs()) {
+        write!(out, "{value}")
+    } else {
+        write!(out, "{value:?}")
+    };
+    written.expect("a string takes every text");
+    if let Some(even) = even_digits(value, &out[start..]) {
+        out.truncate(start);
+        out.push_str(&even);
+    }
+    // Rust writes `1e16`, and Blood writes `1e+16`.
+    if let Some((_, exponent)) = out[start..].split_once('e')
+        && !exponent.starts_with('-')
+    {
+        out.insert(out.len() - exponent.len(), '+');
+    }
+}
+
+/// Returns the other text of the same length if it is as close to the value and its last digit is
+/// even, because Blood chooses that one.
+fn even_digits(value: f64, shortest: &str) -> Option<String> {
+    // Decimals of up to 15 digits are too far apart for this, and a longer one also has a point.
+    if matches!(shortest.len(), ..17) {
+        return None;
+    }
+    let (digits, exponent) = shortest.split_once('e').unwrap_or((shortest, ""));
+    let precision = digits.split_once('.').map_or(0, |(_, after)| after.len());
+    let even = if exponent.is_empty() {
+        format!("{value:.precision$}")
+    } else {
+        format!("{value:.precision$e}")
+    };
+    // The values below a power of two are closer to it than the ones above, so there the even text
+    // can mean another value.
+    (even.parse() == Ok(value)).then_some(even)
 }
 
 fn write_string(text: &str, out: &mut String) {
