@@ -30,6 +30,7 @@ mise run setup
 | `mise run lint:workflows` | The GitHub Actions workflows, with arbitre |
 | `mise run lint:actions-lock` | That `.github/workflows/actions.lock` matches the workflows and GitHub |
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
+| `mise run lint:editions` | That both editions have the same public names and read the same test cases |
 | `mise run lint:rust` | Clippy, and that raden has no dependencies |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -59,6 +60,8 @@ When a mutant survives, add a test that catches it. If the mutant behaves exactl
 
 - In Rust, add a pattern to `exclude_re` in `.cargo/mutants.toml`, with the reason in a comment.
 - In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`.
+
+A condition that only skips work often survives, because the result stays the same. In Blood, a test function with `@budget(max_heap_allocs: N)` catches it if the extra work allocates memory. Use strings of more than 30 characters, because shorter ones need no allocation.
 
 ## Change the code
 
