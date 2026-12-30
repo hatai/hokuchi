@@ -100,7 +100,7 @@ jobs:
       # Skipped until the variables exist. A pull request from a fork has no secrets,
       # so it uploads with its own token if the collection in Trunk allows that.
       - name: Upload the test results to Trunk
-        if: ${{ !cancelled() && contains(fromJSON('["test:rust", "test:blood"]'), matrix.task) && vars.TRUNK_TEST_COLLECTION_ID != '' }}
+        if: ${{ !cancelled() && contains(fromJSON('["test:rust", "test:blood"]'), matrix.task) && vars.TRUNK_TEST_COLLECTION_ID != '' && github.ref_type != 'tag' }}
         continue-on-error: true
         uses: trunk-io/analytics-uploader@v3.0.1
         with:

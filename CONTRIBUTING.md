@@ -14,7 +14,7 @@ mise bootstrap
 
 It does these steps, and you can run it again at any time:
 
-1. On Linux, it installs the `clang` package of your distribution if it is missing. Blood needs Clang 16 or newer, so install a newer one yourself if your distribution has an older one. On macOS, Clang comes with the Xcode Command Line Tools. On Windows, install Clang yourself.
+1. On Linux, it installs the packages `clang` and `valgrind` of your distribution if they are missing. Valgrind counts the instructions of the benchmarks. Blood needs Clang 16 or newer, so install a newer one yourself if your distribution has an older one. On macOS, Clang comes with the Xcode Command Line Tools. On Windows, install Clang yourself.
 2. It installs every other tool at the version in `mise.lock`.
 3. It installs the Git hooks that `hk.pkl` defines.
 
@@ -72,6 +72,8 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. `FUZZ_SEED=2 mise run test:fuzz` tries other requests.
 
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine. `mise run bench 5 cookie` runs only the benchmarks with `cookie` in their name, five times. `BENCH_BASE=origin/main mise run bench` compares each edition with `main` instead, to find what a change made slower. Another layout of the program alone can move a result by about 10%, so also run it with a filter before you trust a small difference.
+
+`mise run bench:count` counts the instructions of each benchmark in both editions, with [Valgrind](https://valgrind.org). It works only on Linux. The time of a benchmark changes from run to run, but the count of the same program stays the same. A count does not show everything: two programs with the same count can take a different time, for example when one of them waits for memory more often. `mise run bench:count 5 cookie` counts only the benchmarks with `cookie` in their name, five times.
 
 `mise run bench:load` starts the server of each edition, and sends requests over 64 connections. It reports the requests per second and the time for an answer. On Linux, the server and the client get CPUs of their own, so close other programs first. `mise run bench:load 3 10` does three runs of ten seconds for each server.
 
