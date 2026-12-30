@@ -17,6 +17,9 @@ const filter = process.argv[3] ?? "";
 const FEW = 1000;
 const MANY = 2000;
 
+// The flags of the user would change the result. Both editions build with overflow checks.
+const { RUSTFLAGS, BLOOD_CPU, ...environment } = process.env;
+
 const namesIn = (file, pattern) => [...readFileSync(file, "utf8").matchAll(pattern)].map(([, name]) => name);
 
 // For each edition, a function that builds the benchmarks in the checkout `root`. It returns their names, and
@@ -25,8 +28,7 @@ const editions = {
   rust(root) {
     const messages = execFileSync("cargo", ["bench", "--quiet", "--locked", "--bench", "hokuchi", "--no-run", "--message-format=json"], {
       cwd: root,
-      // The flags of the user would change the result.
-      env: { ...process.env, CARGO_TARGET_DIR: `${root}/target/bench-count`, RUSTFLAGS: "" },
+      env: { ...environment, CARGO_TARGET_DIR: `${root}/target/bench-count`, CARGO_PROFILE_BENCH_OVERFLOW_CHECKS: "true" },
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
       stdio: ["ignore", "pipe", "inherit"],
@@ -70,7 +72,7 @@ ${names.map((name) => `            "${name}" => bench_${name}(mut b)`).join("\n"
 `,
     );
     const program = `${folder}/count`;
-    execFileSync("blood", ["build", "--release", "-o", program], { cwd: folder, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("blood", ["build", "--release", "-o", program], { cwd: folder, env: environment, stdio: ["ignore", "ignore", "inherit"] });
     return { names, command: (name, iterations) => [program, [name, `${iterations}`], {}] };
   },
 };
