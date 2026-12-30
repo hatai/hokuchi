@@ -28,20 +28,24 @@ namespace hello
 
 fn hello(move c: raden.Context) -> Result<raden.Response, raden.Error> { c.text("Hello") }
 
+fn app() -> raden.App fails { raden.InvalidPattern } {
+    let app = raden.App.new()
+    app.get("/", hello)?
+    app
+}
+
 pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host } {
-        let app = raden.App.new()
-        app.get("/", hello)?
-        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-`package.blood` では、raden の `Dep` に `caps: [.Clock, .Net]` が必要です。
+Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。`package.blood` では、raden の `Dep` に `caps: [.Clock, .Net]` が必要です。
 
 [hello の例](https://github.com/hatai/raden/tree/main/examples/hello)は、このようなアプリを両方の言語で書いたもので、そのまま動かせます。[books の例](https://github.com/hatai/raden/tree/main/examples/books)は、パラメーター、マウントしたアプリ、ミドルウェア、エラー処理を使う小さな REST API です。
 
-`Server` を使うと、同じことを 2 段階に分けられます。`Server::bind`（Blood では `Server.bind`）の後でポート番号を調べられるので、ポート 0 を指定してシステムに番号を選ばせるテストで役立ちます。その後、`run` でリクエストへの応答を始めます。
+`Server` を使うと、同じことを 2 段階に分けられます。`Server::bind`（Blood では `Server.bind`）の後でポート番号を調べられるので、ポート 0 を指定してシステムに番号を選ばせるテストで役立ちます。その後、`run` でリクエストへの応答を始めます。Blood では、アプリを作る関数を `run` に渡します。
 
 ## 接続
 
@@ -87,16 +91,17 @@ Blood では、`Server.run` を元のタスクで動かし、別のタスクか�
 ```blood
 namespace stop
 
-pub fn main() fails { std.sys.IoError } {
+fn app() -> raden.App fails { raden.InvalidPattern } { raden.App.new() }
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let server = raden.Server.bind(raden.App.new(), std.sys.SocketAddr.localhost(0))?
+        let server = raden.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
         defer raden.ServerHandle.release(move handle)
         scope {
             let stopping = fork { handle.stop() }
-            let result = try raden.Server.run(move server)
-            std.tasks.Task.join_ok(move stopping)
-            result?
+            defer std.tasks.Task.join_ok(move stopping)
+            raden.Server.run(move server, { => try app() })?
         }
     }
 }
@@ -118,8 +123,10 @@ SIGTERM などのシグナルによる停止には、まだ対応していませ
 
 | | Rust | Blood |
 | --- | --- | --- |
-| リクエストに応答するスレッド | コアごとに 1 つ | 1 つ |
-| ハンドラーの計算が長い場合 | 同じスレッドの接続が待たされる | すべての接続が待たされる |
+| リクエストに応答するスレッド | コアごとに 1 つ | コアごとに 1 つ |
+| ハンドラーの計算が長い場合 | 同じスレッドの接続が待たされる | 同じスレッドの接続が待たされる |
 | ハンドラーがクラッシュした場合 | クライアントにステータス 500 が返る | プログラムが止まる |
 
-Blood 版のスレッドが 1 つなのは、Blood 0.0.26 では `App` をスレッド間で共有できないためです。複数のコアを使うには、別々のポートで複数のプロセスを起動し、その前にプロキシを置いてください。
+Rust 版のスレッドは、1 つの `App` を共有します。Blood 0.0.26 では `App` をスレッド間で共有できないため、Blood 版ではサーバーの起動時にスレッドごとに `App` を作ります。つまり、アプリを作る関数はスレッドごとに 1 回呼ばれます。関数が失敗すると、`serve` と `run` がそのエラーを返します。
+
+Blood 版は、新しい接続を各スレッドに順番に渡します。スレッドの数は `std.tasks.Tasks.width()` で決まり、環境変数 `BLOOD_THREADS` で変更できます。これらのスレッドは、プログラムのほかのタスクと同じプールを使います。休みなく計算するタスクがプールをすべて使っている間、サーバーは応答できません。
