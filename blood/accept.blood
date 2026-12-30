@@ -1,0 +1,283 @@
+namespace hokuchi
+
+/// What a client accepts, so that a handler can choose between several versions of a response.
+///
+/// It is one of the headers `Accept`, `Accept-Language` and `Accept-Encoding` of RFC 9110, section 12.5.
+/// A part of the header that breaks the rules is ignored.
+@derive(Eq)
+pub struct Accept {
+    priv kind: AcceptKind
+    /// The values of the header with a `,` between them.
+    priv ranges: Vec<u8>
+}
+
+@derive(Copy, Eq)
+enum AcceptKind {
+    Types,
+    Languages,
+    Encodings,
+}
+
+/// How exactly a part of the header names an offer, the number of parameters that it asks for, and how
+/// much the client likes the offer, in thousandths. The largest one decides, so the order of the fields
+/// matters.
+@derive(Copy, Eq, Ord)
+struct AcceptFit {
+    closeness: u64
+    params: u64
+    liking: AcceptLiking
+}
+
+/// How much a client likes an offer, in thousandths, and whether the header accepts the offer directly. If
+/// it has only `en-US`, `en` is a fallback, and loses to `en-US` although both have the same quality.
+@derive(Copy, Eq, Ord)
+struct AcceptLiking {
+    quality: u64
+    is_exact: bool
+}
+
+/// The quality of a part of the header that names none.
+const MAX_QUALITY: u64 = 1000
+
+/// Reads `Accept`, which has media types such as `text/html`, `text/*` or `*/*`.
+pub fn Accept.types(request: Request) -> Accept {
+    read_accept(request, .Types)
+}
+
+/// Reads `Accept-Language`, which has languages such as `ja`, `en-US` or `*`.
+pub fn Accept.languages(request: Request) -> Accept {
+    read_accept(request, .Languages)
+}
+
+/// Reads `Accept-Encoding`, which has the names of compressions such as `gzip`, and `identity` for none.
+pub fn Accept.encodings(request: Request) -> Accept {
+    read_accept(request, .Encodings)
+}
+
+fn read_accept(request: Request, kind: AcceptKind) -> Accept {
+    Accept { kind: kind, ranges: joined_values(request.headers, accept_header(kind)) ?? [] }
+}
+
+fn accept_header(kind: AcceptKind) -> str {
+    match kind {
+        .Types => "accept"
+        .Languages => "accept-language"
+        .Encodings => "accept-encoding"
+    }
+}
+
+/// Returns the offer that the client likes best, or `.None` if it accepts none of them.
+///
+/// Of two offers that the client likes the same, the first one wins. So start with your favorite, and use
+/// `??` for a default.
+///
+/// - Types: a parameter that the client asks for, as in `text/html;level=1`, must be in the offer too.
+///   The offer can have more, such as `text/html; charset=UTF-8`. Without the header, the client accepts
+///   every type.
+/// - Languages: `en` accepts the offer `en-US`. The offer `en` is also a fallback for `en-US`, unless
+///   another language in the header accepts it, such as `en`. Without the header, the client accepts
+///   every language.
+/// - Encodings: the client accepts the offer `identity` unless it refuses that, but likes everything in
+///   the header more. Without the header, it accepts only `identity`.
+pub fn Accept.best(accept: Accept, offers: [str]) -> Option<view str> from { offers } {
+    let best: Option<u64> = .None
+    let best_liking = AcceptLiking { quality: 0, is_exact: true }
+    let unnamed: Option<u64> = .None
+    for i in 0..offers.len() {
+        if accept.liking(offers[i]) is .Some(liking) {
+            if liking > best_liking {
+                best = .Some(i)
+                best_liking = liking
+            }
+        } else if unnamed.is_none() && accept.accepts_unnamed(offers[i]) {
+            unnamed = .Some(i)
+        }
+    }
+    if best.is_none() { best = unnamed }
+    let .Some(index) = best else { return .None }
+    .Some(offers[index])
+}
+
+/// Adds the name of the header to `Vary`, unless it is there already.
+///
+/// Do this for every response that depends on the choice. A cache could otherwise give it to a client
+/// that accepts something else.
+pub fn Accept.vary(accept: Accept, mut response: Response) {
+    let name: [u8] = accept_header(accept.kind)
+    for i in 0..response.headers.len() {
+        if response.headers.has_name(i, "vary") && lists_name(response.headers.value_at(i), name) { return }
+    }
+    response.headers.push_valid("vary", name)
+}
+
+/// Returns whether a `Vary` header has the name, or is `*`.
+fn lists_name(names: [u8], name: [u8]) -> bool {
+    let at: u64 = 0
+    while next_part(names, mut at, ',') is .Some(listed) {
+        if listed == b"*" || equals_ignoring_case(listed, name) { return true }
+    }
+    false
+}
+
+/// Returns how much the client likes an offer, or `.None` if no part of the header names it. The part
+/// that names it most exactly decides, so `text/html;q=0` refuses HTML although `*/*` allows it.
+fn Accept.liking(accept: Accept, offer: [u8]) -> Option<AcceptLiking> {
+    let ranges = accept.ranges.view_of()
+    let best: Option<AcceptFit> = .None
+    let at: u64 = 0
+    while next_part(ranges, mut at, ',') is .Some(range) {
+        let .Some(fit) = fit_offer(accept.kind, range, offer) else { continue }
+        best = .Some(std.num.max(fit, best ?? fit))
+    }
+    let .Some(fit) = best else { return .None }
+    .Some(fit.liking)
+}
+
+/// Returns whether the client accepts an offer that no part of the header names.
+fn Accept.accepts_unnamed(accept: Accept, offer: [u8]) -> bool {
+    if accept.kind == .Encodings { equals_ignoring_case(offer, "identity") } else { accept.ranges.is_empty() }
+}
+
+/// Returns `.None` if the range does not name the offer, or is invalid.
+fn fit_offer(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<AcceptFit> {
+    let at: u64 = 0
+    let params_at: u64 = 0
+    let .Some(name) = next_part(range, mut at, ';') else { return .None }
+    // Only a media type has parameters.
+    let .Some(offered) = next_part(offer, mut params_at, ';') else { return .None }
+    let .Some(closeness) = closeness_of(kind, name, offered) else { return .None }
+    let is_exact = offered.len() >= name.len()
+    let params: u64 = 0
+    while next_part(range, mut at, ';') is .Some(param) {
+        if has_prefix_ignoring_case(param, "q=") {
+            let .Some(quality) = parse_quality(param[2..param.len()]) else { return .None }
+            return .Some(AcceptFit { closeness: closeness, params: params, liking: AcceptLiking { quality: quality, is_exact: is_exact } })
+        }
+        if !param.is_empty() {
+            if !has_param(offer, params_at, param) { return .None }
+            params += 1
+        }
+    }
+    .Some(AcceptFit { closeness: closeness, params: params, liking: AcceptLiking { quality: MAX_QUALITY, is_exact: is_exact } })
+}
+
+/// Returns whether a media type, whose parameters start at `params_at`, has the parameter.
+fn has_param(media_type: [u8], params_at: u64, param: [u8]) -> bool {
+    let at = params_at
+    while next_part(media_type, mut at, ';') is .Some(offered) {
+        if is_same_param(offered, param) { return true }
+    }
+    false
+}
+
+/// Compares two parameters. The quotes around a value make no difference, as in `charset="utf-8"`. Upper and
+/// lower case make none either. RFC 9110 leaves that to each parameter, and a client gains nothing if a type is
+/// refused for it.
+fn is_same_param(param: [u8], other: [u8]) -> bool {
+    let param_at: u64 = 0
+    let other_at: u64 = 0
+    let is_param_quoted = false
+    let is_other_quoted = false
+    while true {
+        let byte = next_unquoted(param, mut param_at, mut is_param_quoted)
+        if byte != next_unquoted(other, mut other_at, mut is_other_quoted) { return false }
+        if byte.is_none() { break }
+    }
+    true
+}
+
+/// Returns the next character in lower case, without the quotes and the `\` in them, and moves `at` behind
+/// it.
+fn next_unquoted(text: [u8], mut at: u64, mut is_quoted: bool) -> Option<u8> {
+    while at < text.len() {
+        let byte = text[at]
+        at += 1
+        if byte == '"' {
+            is_quoted = !is_quoted
+        } else if is_quoted && byte == '\\' {
+            if at == text.len() { return .None }
+            at += 1
+            return .Some(std.text.ascii_lower(text[at - 1]))
+        } else {
+            return .Some(std.text.ascii_lower(byte))
+        }
+    }
+    .None
+}
+
+/// Returns the length of the text that the range and the offer share, which is 0 for `*` and for a
+/// fallback. So the client likes `en` as much as the better one of `en-US` and `*`.
+fn closeness_of(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<u64> {
+    let is_any = if kind == .Types { range == b"*/*" } else { range == b"*" }
+    if is_any { return .Some(0) }
+    let is_named = match kind {
+        .Types => {
+            if std.bytes.ends_with(range, "/*") {
+                let class = range[0..range.len() - 1]
+                return if has_prefix_ignoring_case(offer, class) { .Some(class.len()) } else { .None }
+            }
+            equals_ignoring_case(range, offer)
+        }
+        .Languages => {
+            if offer.len() < range.len() && includes_language(offer, range) { return .Some(0) }
+            includes_language(range, offer)
+        }
+        .Encodings => equals_ignoring_case(range, offer)
+    }
+    if is_named { .Some(range.len()) } else { .None }
+}
+
+/// Returns whether the second language is the first one or a variant of it, as `en-US` is of `en`.
+fn includes_language(language: [u8], other: [u8]) -> bool {
+    has_prefix_ignoring_case(other, language) && (other.len() == language.len() || other[language.len()] == '-')
+}
+
+fn has_prefix_ignoring_case(text: [u8], prefix: [u8]) -> bool {
+    text.len() >= prefix.len() && equals_ignoring_case(text[0..prefix.len()], prefix)
+}
+
+fn equals_ignoring_case(text: [u8], other: [u8]) -> bool {
+    if text.len() != other.len() { return false }
+    for i in 0..text.len() {
+        if std.text.ascii_lower(text[i]) != std.text.ascii_lower(other[i]) { return false }
+    }
+    true
+}
+
+/// Returns the text up to the next separator that is not in double quotes, without the blanks around it,
+/// and moves `at` behind the separator. In the quotes, a `\` escapes the next character.
+fn next_part(text: [u8], mut at: u64, separator: u8) -> Option<[u8]> from { text } {
+    // The last part has no separator, and ends one byte before this.
+    if at == text.len() + 1 { return .None }
+    let is_quoted = false
+    let start = at
+    let end = start
+    while end < text.len() {
+        let byte = text[end]
+        if byte == '"' {
+            is_quoted = !is_quoted
+        } else if is_quoted && byte == '\\' {
+            end += 1
+        } else if !is_quoted && byte == separator {
+            break
+        }
+        end += 1
+    }
+    // The text can end behind a `\`.
+    end = std.num.min(end, text.len())
+    at = end + 1
+    .Some(trim_blanks(text[start..end]))
+}
+
+/// Parses a number from 0 to 1 with up to three decimals, in thousandths.
+fn parse_quality(text: [u8]) -> Option<u64> {
+    if text.is_empty() || text.len() > 5 || (text.len() > 1 && text[1] != '.') { return .None }
+    let quality: u64 = 0
+    for i in 0..5u64 {
+        if i == 1 { continue }
+        let digit = if i < text.len() { text[i] } else { '0' }
+        if digit < '0' || digit > '9' { return .None }
+        quality = quality * 10 + (digit - '0').to_u64()
+    }
+    if quality <= MAX_QUALITY { .Some(quality) } else { .None }
+}
