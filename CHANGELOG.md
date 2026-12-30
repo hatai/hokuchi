@@ -22,6 +22,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
 - The server can stop on SIGTERM and SIGINT (Ctrl+C) after it finishes its open requests. In Rust, `Server::run_until_signal` does this. In Blood, use the new package `hokuchi_signals`, because code for signals needs the capability `.Process`.
 - The server can listen at a Unix socket: with `Server::bind_unix` in Rust, and with the new package `hokuchi_unix` in Blood, which needs the capability `.Fs`.
+- A handler can send a response body in pieces while it still produces it, with `Context::stream`. The producer waits for a slow client, and stops when the client leaves. In a test, `Response::collect` (`App.collect` in Blood) returns the whole body.
 
 ### Changed
 

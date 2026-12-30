@@ -27,7 +27,8 @@ pub fn etag<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move n
 fn needs_etag(method: Method, response: Response) -> bool {
     // A handler for `HEAD` can leave the body out. A tag of the empty body would then be wrong.
     let has_content = method == .Get || (method == .Head && !response.body.is_empty())
-    has_content && response.status == Status.OK && response.headers.get("etag").is_none()
+    // The tag of a streamed body would need the whole body in memory.
+    has_content && response.stream.is_none() && response.status == Status.OK && response.headers.get("etag").is_none()
 }
 
 /// Returns a strong tag from the length and the hash of a body.

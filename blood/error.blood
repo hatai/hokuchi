@@ -95,3 +95,9 @@ struct LogReason {
     message: str
     cause: str
 }
+
+/// Returns why a streamed body has no end. The client gets nothing of it.
+fn Error.stream_cause(error: Error) -> str {
+    let cause = if error.cause is .Some(cause) { ": $cause" } else { "" }
+    "${error.message}$cause"
+}

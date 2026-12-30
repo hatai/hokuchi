@@ -1,4 +1,4 @@
-use crate::{LogHandle, LogLevel, LogValue, Response, Status, log::TARGET};
+use crate::{LogHandle, LogLevel, Response, Status, log::TARGET};
 use std::{
     error::Error as StdError,
     fmt::{self, Write as _},
@@ -165,14 +165,6 @@ impl Error {
             }
             Kind::Other(error) => (Status::INTERNAL_SERVER_ERROR, INTERNAL, &**error),
         };
-        // An error that cannot describe itself must not stop the answer.
-        let mut cause = String::new();
-        let _ = write!(cause, "{first}");
-        let mut next = first.source();
-        while let Some(error) = next {
-            let _ = write!(cause, ": {error}");
-            next = error.source();
-        }
         let level = if status.code() < 500 {
             LogLevel::Warn
         } else {
@@ -180,10 +172,37 @@ impl Error {
         };
         let fields = [
             ("status", status.code().into()),
-            ("cause", LogValue::from(cause)),
+            ("cause", join_causes(first, first.source()).into()),
         ];
         log.log(level, TARGET, message, &fields);
     }
+
+    /// Writes to the log why a streamed body has no end. The client gets nothing of the error.
+    pub(crate) fn log_stream(&self, log: &LogHandle) {
+        let cause = match &self.0 {
+            Kind::Http(error) => error.cause.as_deref().map(|cause| cause as &dyn StdError),
+            Kind::Other(error) => error.source(),
+        };
+        let fields = [("cause", join_causes(self, cause).into())];
+        log.log(
+            LogLevel::Error,
+            TARGET,
+            "response body ended early",
+            &fields,
+        );
+    }
+}
+
+/// Returns the text of an error, the text of its cause, the text of the cause of that, and so on.
+fn join_causes(error: &dyn fmt::Display, mut cause: Option<&dyn StdError>) -> String {
+    let mut text = String::new();
+    // An error that cannot describe itself must not stop the answer.
+    let _ = write!(text, "{error}");
+    while let Some(error) = cause {
+        let _ = write!(text, ": {error}");
+        cause = error.source();
+    }
+    text
 }
 
 // `Error` cannot implement `std::error::Error`, because this would then convert it into itself.

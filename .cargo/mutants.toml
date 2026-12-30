@@ -7,4 +7,6 @@ exclude_re = [
     'poller/.*: replace \| with \^',
     # `Some(Default::default())` is the original value `Some(None)`.
     'impl From(Json|Text) for Option<T>>::missing .* with Some\(Default::default\(\)\)',
+    # The limit for early requests is a rough one, because each read adds a whole buffer.
+    'replace < with <= in .*::client_end',
 ]

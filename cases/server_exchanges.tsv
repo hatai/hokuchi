@@ -13,3 +13,13 @@ GET / HTTP/2.0\r\n\r\n	HTTP/1.1 505 HTTP Version Not Supported\r\ncontent-type: 
 POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\n\r\n	HTTP/1.1 400 Bad Request\r\ncontent-type: text/plain; charset=UTF-8\r\ndate: {date}\r\ncontent-length: 15\r\nconnection: close\r\n\r\n400 Bad Request
 GET / HTTP/1.1\r\nHost	""
 ""	""
+GET /stream HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\ntransfer-encoding: chunked\r\n\r\n5\r\nzero,\r\n4\r\none,\r\n10\r\nsixteen letters.\r\n0\r\n\r\nHTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=UTF-8\r\ndate: {date}\r\ncontent-length: 5\r\n\r\nHello
+GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n5\r\nzero,\r\n4\r\none,\r\n10\r\nsixteen letters.\r\n0\r\n\r\n
+GET /stream HTTP/1.0\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\nconnection: close\r\n\r\nzero,one,sixteen letters.
+HEAD /stream HTTP/1.1\r\nHost: a\r\n\r\nHEAD /length/7 HTTP/1.1\r\nHost: a\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\n\r\nHTTP/1.1 200 OK\r\ndate: {date}\r\ncontent-length: 7\r\n\r\n
+GET /length/7 HTTP/1.1\r\nHost: a\r\n\r\nGET /length/7 HTTP/1.0\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\ncontent-length: 7\r\n\r\none,twoHTTP/1.1 200 OK\r\ndate: {date}\r\ncontent-length: 7\r\nconnection: close\r\n\r\none,two
+GET /length/8 HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\ncontent-length: 8\r\n\r\none,two
+GET /length/6 HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\ncontent-length: 6\r\n\r\none
+GET /length/3 HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\ncontent-length: 3\r\n\r\none
+GET /stream/fail HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	HTTP/1.1 200 OK\r\ndate: {date}\r\ntransfer-encoding: chunked\r\n\r\n3\r\none\r\n
+GET /stream/304 HTTP/1.1\r\nHost: a\r\n\r\n	HTTP/1.1 304 Not Modified\r\ndate: {date}\r\n\r\n

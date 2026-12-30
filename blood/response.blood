@@ -7,8 +7,10 @@ pub struct Response {
     status: Status
     /// The headers.
     headers: Headers
-    /// The whole body.
+    /// The whole body, or its start if there is a `stream`.
     body: Vec<u8>
+    /// Produces the rest of the body over time. See `Context.stream`.
+    stream: Option<BodyStream> = .None
 }
 
 /// Creates a response without headers and body.
@@ -124,6 +126,11 @@ pub fn Status.new(code: u16) -> Status fails { InvalidStatus } {
 /// Returns the number.
 pub fn Status.code(status: Status) -> u16 {
     status.number
+}
+
+/// Returns whether a response with this status can have a body.
+fn Status.allows_body(status: Status) -> bool {
+    status.number >= 200 && status != Status.NO_CONTENT && status != Status.NOT_MODIFIED
 }
 
 /// Returns the text for the status line, or an empty text for a code without a constant. Clients

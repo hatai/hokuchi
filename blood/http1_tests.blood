@@ -162,3 +162,11 @@ test "bytes that are read need no memory" {
         assert parser.buffer.len() == 27
     }
 }
+
+test "a status without a body needs no chunks" {
+    let response = Response.new(Status.NO_CONTENT)
+    response.stream = .Some(BodyStream { id: 0 })
+    let out: Vec<u8> = []
+    assert response.encode(.Get, true, .None, mut out)
+    assert std.text.from_utf8_lossy(out) == "HTTP/1.1 204 No Content\r\n\r\n"
+}

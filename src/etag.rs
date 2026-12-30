@@ -54,7 +54,12 @@ fn needs_tag(method: Method, response: &Response) -> bool {
         Method::Head => !response.body.is_empty(),
         _ => false,
     };
-    has_content && response.status == Status::OK && response.headers.get("etag").is_none()
+    // The tag of a streamed body would need the whole body in memory.
+    let is_whole = response.stream.is_none();
+    has_content
+        && is_whole
+        && response.status == Status::OK
+        && response.headers.get("etag").is_none()
 }
 
 /// Returns a strong tag from the length and the hash of a body.
