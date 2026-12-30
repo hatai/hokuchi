@@ -76,7 +76,8 @@ impl Accept {
     ///   too. The offer can have more, such as `text/html; charset=UTF-8`. Without the header, the client
     ///   accepts every type.
     /// - Languages: `en` accepts the offer `en-US`. The offer `en` is also a fallback for `en-US`, unless
-    ///   another language in the header accepts it, such as `en`. Without the header, the client accepts every language.
+    ///   another language in the header accepts it, such as `en`. Without the header, the client accepts
+    ///   every language.
     /// - Encodings: the client accepts the offer `identity` unless it refuses that, but likes everything
     ///   in the header more. Without the header, it accepts only `identity`.
     ///
