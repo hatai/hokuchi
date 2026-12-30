@@ -6,7 +6,7 @@ test "shared etag cases" {
     provide { std.sys.Host } {
         let app = App.new()
         app.middleware("*", etag)?
-        app.get("/", { move c =>
+        app.get("/", { c =>
             let response = Response.new(Status.OK)
             response.body = c.take_body()
             .Ok(response)
@@ -27,19 +27,19 @@ test "shared etag cases" {
 fn etag_app() -> App fails { InvalidPattern } {
     let app = App.new()
     app.middleware("*", etag)?
-    app.get("/", { move c => c.text("home") })?
-    app.post("/", { move c => c.text("posted") })?
-    app.get("/tagged", { move _ =>
+    app.get("/", { c => c.text("home") })?
+    app.post("/", { c => c.text("posted") })?
+    app.get("/tagged", { _ =>
         let response = Response.text("tagged")
         response.headers.push_valid("etag", "\"v1\"")
         .Ok(response)
     })?
-    app.get("/created", { move c =>
+    app.get("/created", { c =>
         c.status(Status.CREATED)
         c.text("created")
     })?
-    app.get("/empty", { move c => c.text("") })?
-    app.get("/failing", { move _ => .Err(Error.new("secret")) })?
+    app.get("/empty", { c => c.text("") })?
+    app.get("/failing", { _ => .Err(Error.new("secret")) })?
     app
 }
 

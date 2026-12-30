@@ -14,7 +14,7 @@ mise bootstrap
 
 このコマンドは次の手順を実行します。何度実行してもかまいません。
 
-1. Linux では、`clang` パッケージがなければ、ディストリビューションのものをインストールします。Blood には Clang 16 以降が必要です。ディストリビューションの Clang がそれより古い場合は、新しいものを自分でインストールしてください。macOS では、Clang は Xcode Command Line Tools に含まれています。Windows では、Clang を自分でインストールしてください。
+1. Linux では、`clang` と `valgrind` のパッケージがなければ、ディストリビューションのものをインストールします。Valgrind は、ベンチマークの命令を数えるために使います。Blood には Clang 16 以降が必要です。ディストリビューションの Clang がそれより古い場合は、新しいものを自分でインストールしてください。macOS では、Clang は Xcode Command Line Tools に含まれています。Windows では、Clang を自分でインストールしてください。
 2. ほかのツールを、`mise.lock` に記録されたバージョンでインストールします。
 3. `hk.pkl` で定義した Git hooks をインストールします。
 
@@ -64,14 +64,14 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、リリースビルドでの再テスト、mutation test |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
 | `mise run test:examples` | `examples/` のアプリのビルドと、`cases.tsv` に対する両版の答え。ポート 3000 を使う |
-| `mise run test:fuzz` | ランダムなリクエスト、ルート、ホスト名、JSON、フォームに対する両版の答えの一致 |
+| `mise run test:fuzz` | ランダムなリクエスト、URL、ルート、ヘッダー、JSON、フォームに対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
 
-`test:fuzz` が違いを見つけたら、修正する前に、その入力を `cases/` に追加してください。`FUZZ_SEED=2 mise run test:fuzz` とすると、別のリクエストを試せます。
-
 `mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。`mise run bench 5 cookie` とすると、名前に `cookie` を含むベンチマークだけを 5 回測ります。`BENCH_BASE=origin/main mise run bench` は、代わりに各版を `main` と比較し、変更で遅くなった処理を見つけます。プログラムの配置が変わるだけでも結果は 10% ほど動くため、小さな差は、名前で絞った実行でも確かめてください。
+
+`mise run bench:count` は、[Valgrind](https://valgrind.org) を使って、両方の版の各ベンチマークが実行する命令を数えます。Linux だけで動きます。ベンチマークの時間は実行のたびに変わりますが、同じプログラムの命令数は変わりません。ただし、命令数ですべてが分かるわけではありません。メモリを待つ回数が違う場合など、命令数が同じでも時間が変わることがあります。`mise run bench:count 5 cookie` とすると、名前に `cookie` を含むベンチマークだけを 5 回数えます。
 
 `mise run bench:load` は、両方の版のサーバーを起動し、64 本の接続からリクエストを送ります。1 秒あたりのリクエスト数と、応答までの時間を表示します。Linux ではサーバーとクライアントに別々の CPU を割り当てるので、先にほかのプログラムを終了してください。`mise run bench:load 3 10` とすると、サーバーごとに 10 秒の測定を 3 回行います。
 
@@ -85,7 +85,20 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 `main` の ruleset で新しい検査を必須にしたら、開いているすべての Pull Request のブランチを **Update branch** ボタンで更新してください。その検査より古いブランチでは検査が一度も実行されないため、表示される検査がすべて成功していても、Pull Request はマージできないままになります。これを避けるために `renovate.json` の `rebaseWhen` を `behind-base-branch` にしないでください。マージキューに入っている Pull Request は、リベースされると[検査の完了待ちに戻ります](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems)。
 
-ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
+ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。`main` への push がサイトを公開するのは、`CHANGELOG.md` に「not released yet」のバージョンがないときだけです。手順のページは最後にリリースしたバージョンをインストールするためです。それ以降の変更は、次のリリースでサイトに反映されます。
+
+### ランダムなテストを実行する
+
+`mise run test:fuzz` は、共有のケースをランダムに変えます。Rust 版が `cases/` のコピーに答えを書き、Blood のテストがそのコピーを読みます。失敗すると、入力とシードを表示します。違いを修正する前に、その入力を `cases/` に追加してください。
+
+CI は、どの pull request でも同じシードを使います。`.github/workflows/fuzz.yml` のワークフローは毎晩、新しいシードで 20 回実行します。失敗すると issue「Random tests fail」を作り、すでに開いていればコメントします。`FUZZ_SEED=2 mise run test:fuzz` とすると別のシードを使い、`mise run test:fuzz 20` とすると 20 回実行します。
+
+新しいパーサーなど、クライアントからの入力を読むコードには、このテストが必要です。
+
+1. ケースを `cases/` のファイルに書き、両版のテストから読みます。
+2. Rust のテストファイルに、名前が `write_random_` で始まる ignored なテストを追加します。`random_inputs` で入力を作り、ケースのファイルの形式で答えと一緒に書き出します。短い例は `tests/fields.rs` です。
+
+新しいテストと、そのファイルを読む Blood のテストは、`test:fuzz` が自動で見つけます。
 
 ### カバレッジと mutation test の条件を満たす
 

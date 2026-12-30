@@ -153,8 +153,8 @@ test "the last value of a name counts" {
 
 fn json_app() -> App fails { InvalidPattern } {
     let app = App.new()
-    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
-    app.post("/user", { move c =>
+    app.middleware("*", { c, move next => pretty_json(mut c, move next) })?
+    app.post("/user", { c =>
         match (try c.request().json<JsonUser>()) {
             .Ok(user) => {
                 c.status(Status.CREATED)
@@ -166,14 +166,14 @@ fn json_app() -> App fails { InvalidPattern } {
             }
         }
     })?
-    app.post("/value", { move c =>
+    app.post("/value", { c =>
         match (try c.request().json<std.json.Value>()) {
             .Ok(value) => c.json(value)
             .Err(_) => .Err(Error.new("invalid JSON"))
         }
     })?
-    app.post("/text", { move c => c.json_text(std.text.from_utf8_lossy(c.take_body())) })?
-    app.post("/type", { move c =>
+    app.post("/text", { c => c.json_text(std.text.from_utf8_lossy(c.take_body())) })?
+    app.post("/type", { c =>
         let response = Response.new(Status.OK)
         if (try response.headers.set("content-type", c.request().query("is") ?? "")).is_err() {
             return .Err(Error.new("invalid type"))
@@ -181,7 +181,7 @@ fn json_app() -> App fails { InvalidPattern } {
         response.body = c.take_body()
         .Ok(response)
     })?
-    app.post("/none", { move c =>
+    app.post("/none", { c =>
         let response = Response.new(Status.OK)
         response.body = c.take_body()
         .Ok(response)
@@ -236,8 +236,8 @@ test "a body that would become much longer is not indented" {
 
 test "a body with indentation loses the headers of the old one" {
     let app = App.new()
-    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
-    app.get("/", { move c =>
+    app.middleware("*", { c, move next => pretty_json(mut c, move next) })?
+    app.get("/", { c =>
         let .Ok(response) = c.json_text("[1]") else { return .Err(Error.new("no response")) }
         if (try response.headers.set("content-length", "3")).is_err() { return .Err(Error.new("no length")) }
         for name in ["content-digest", "repr-digest", "etag"] {
@@ -258,8 +258,8 @@ test "a body with indentation loses the headers of the old one" {
 
 test "a part of a body gets no indentation" {
     let app = App.new()
-    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
-    app.get("/", { move c =>
+    app.middleware("*", { c, move next => pretty_json(mut c, move next) })?
+    app.get("/", { c =>
         let .Ok(response) = c.json_text("[1]") else { return .Err(Error.new("no response")) }
         if (try response.headers.set("content-range", "bytes 0-2/3")).is_err() { return .Err(Error.new("no range")) }
         .Ok(response)

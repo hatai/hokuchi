@@ -42,14 +42,14 @@ assert_eq!(response.body, b"Hello");
 ```blood
 namespace echo
 
-fn echo(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+fn echo(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
     let body = std.text.from_utf8_lossy(c.take_body())
     c.text(body)
 }
 
 fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
     let app = hokuchi.App.new()
-    app.post("/echo", { move c => echo(move c) })?
+    app.post("/echo", { c => echo(mut c) })?
     app
 }
 

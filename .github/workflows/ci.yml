@@ -71,7 +71,7 @@ jobs:
           {"task": "test:rust", "tools": "rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov node"},
           {"task": "test:blood", "tools": "blood node"},
           {"task": "test:examples", "tools": "blood node rust mr-boxington"},
-          {"task": "test:fuzz", "tools": "blood rust mr-boxington"}
+          {"task": "test:fuzz", "tools": "blood node rust mr-boxington"}
         ]}') }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -100,7 +100,7 @@ jobs:
       # Skipped until the variables exist. A pull request from a fork has no secrets,
       # so it uploads with its own token if the collection in Trunk allows that.
       - name: Upload the test results to Trunk
-        if: ${{ !cancelled() && contains(fromJSON('["test:rust", "test:blood"]'), matrix.task) && vars.TRUNK_TEST_COLLECTION_ID != '' }}
+        if: ${{ !cancelled() && contains(fromJSON('["test:rust", "test:blood"]'), matrix.task) && vars.TRUNK_TEST_COLLECTION_ID != '' && github.ref_type != 'tag' }}
         continue-on-error: true
         uses: trunk-io/analytics-uploader@v3.0.1
         with:

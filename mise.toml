@@ -17,9 +17,11 @@ rust = { version = "latest", components = "clippy,llvm-tools,rustfmt", mr_boxing
 shellcheck = "latest"
 
 # "mise bootstrap" installs these packages and [tools], then runs the bootstrap task.
+# "bench:count" needs Valgrind.
 # Blood needs Clang 16 or newer, but mise does not check the version. On macOS, Clang comes with the Xcode Command Line Tools.
 [bootstrap.packages]
 clang = { os = "linux" }
+valgrind = { os = "linux" }
 
 # The Git hooks (hk.pkl) and the CI workflows call these tasks.
 # Change a command here, not in those files.
@@ -140,8 +142,8 @@ description = "Run the example apps of both editions and check their answers"
 run = "node scripts/check-examples.mjs"
 
 [tasks."test:fuzz"]
-description = "Give random requests, routes, host names, JSON texts and forms to both editions and compare the answers"
-run = "sh scripts/fuzz-editions.sh"
+description = "Give random requests, URLs, routes, headers, JSON texts and forms to both editions and compare the answers"
+run = "node scripts/fuzz-editions.mjs"
 
 [tasks."mutants:changed"]
 description = "Run the mutation tests of both editions only for the lines that differ from main"
@@ -167,6 +169,10 @@ run = "node scripts/check-plan.mjs"
 [tasks.bench]
 description = "Compare the speed of the Rust and Blood editions"
 run = "node scripts/bench.mjs"
+
+[tasks."bench:count"]
+description = "Count the instructions of the benchmarks of both editions with Valgrind, on Linux"
+run = "node scripts/bench-count.mjs"
 
 [tasks."bench:load"]
 description = "Compare the speed of the servers of both editions under load"
