@@ -10,7 +10,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     pin::pin,
     rc::Rc,
-    sync::{Arc, Mutex, PoisonError, mpsc},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
     task::{Poll, Waker},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -139,6 +139,7 @@ where
     /// handler that computes for a long time delays the other connections of that thread.
     pub fn run(self) -> io::Result<()> {
         let threads = thread::available_parallelism().map_or(1, NonZero::get);
+        let places = Arc::new(Places::new(self.options.max_connections));
         let inboxes: Vec<_> = (0..threads).map(|_| Channel::default()).collect();
         thread::scope(|scope| {
             let _close = CloseOnDrop(&inboxes);
@@ -158,7 +159,7 @@ where
             for start in starts.iter().take(threads) {
                 start?;
             }
-            block_on(accept_all(self.listener, &inboxes, &self.stop))?
+            block_on(accept_all(self.listener, &places, &inboxes, &self.stop))?
         })
     }
 }
@@ -169,17 +170,19 @@ where
 /// them.
 async fn accept_all(
     listener: net::TcpListener,
-    inboxes: &[Channel<net::TcpStream>],
+    places: &Arc<Places>,
+    inboxes: &[Channel<Client>],
     stop: &Channel<()>,
 ) -> io::Result<()> {
     let listener = TcpListener::from_std(listener)?;
     let mut next = inboxes.iter().cycle();
-    let mut give = |stream| next.next().expect("a thread").send(stream);
+    let mut give = |client| next.next().expect("a thread").send(client);
     {
         let mut accept = pin!(async {
             loop {
+                let place = places.take().await;
                 match listener.accept_std().await {
-                    Ok((stream, _)) => give(stream),
+                    Ok((stream, _)) => give(Client { stream, place }),
                     Err(_) => sleep(ACCEPT_PAUSE).await,
                 }
             }
@@ -191,17 +194,86 @@ async fn accept_all(
         })
         .await;
     }
-    // The clients that are already there still get their answers. An error can concern only one of them.
-    // While the system has no descriptor left, the rest of them get none.
+    // The clients that are already there still get their answers, as far as there are places. An error can
+    // concern only one of them. While the system has no descriptor left, the rest of them get none.
     (0..BACKLOG)
-        .map(|_| listener.try_accept_std())
-        .take_while(|result| {
+        .map_while(|_| places.try_take())
+        .map(|place| Ok((listener.try_accept_std()?.0, place)))
+        .take_while(|result: &io::Result<_>| {
             let error = result.as_ref().err().map(io::Error::kind);
             error != Some(io::ErrorKind::WouldBlock)
         })
         .flatten()
-        .for_each(|(stream, _)| give(stream));
+        .for_each(|(stream, place)| give(Client { stream, place }));
     Ok(())
+}
+
+/// A connection on its way to a thread.
+struct Client {
+    stream: net::TcpStream,
+    place: Place,
+}
+
+/// The places for connections. All threads share them, so that the server never has more connections than
+/// its options allow.
+struct Places {
+    state: Mutex<PlacesState>,
+}
+
+struct PlacesState {
+    free: usize,
+    /// Waits for a free place.
+    waker: Option<Waker>,
+}
+
+/// The place of one connection. Its end makes the place free again.
+struct Place(Arc<Places>);
+
+impl Places {
+    fn new(count: usize) -> Self {
+        Self {
+            state: Mutex::new(PlacesState {
+                free: count,
+                waker: None,
+            }),
+        }
+    }
+
+    /// Waits for a free place.
+    async fn take(self: &Arc<Self>) -> Place {
+        poll_fn(|context| {
+            let mut state = self.lock();
+            let Some(free) = state.free.checked_sub(1) else {
+                state.waker = Some(context.waker().clone());
+                return Poll::Pending;
+            };
+            state.free = free;
+            Poll::Ready(Place(Arc::clone(self)))
+        })
+        .await
+    }
+
+    fn try_take(self: &Arc<Self>) -> Option<Place> {
+        let mut state = self.lock();
+        state.free = state.free.checked_sub(1)?;
+        Some(Place(Arc::clone(self)))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, PlacesState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.free += 1;
+        let waker = state.waker.take();
+        drop(state);
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
 }
 
 /// A queue between threads. Only one of them receives.
@@ -258,7 +330,7 @@ impl<T> Channel<T> {
 }
 
 /// Tells the threads that no more connections come, also when [`Server::run`] returns an error.
-struct CloseOnDrop<'a>(&'a [Channel<net::TcpStream>]);
+struct CloseOnDrop<'a>(&'a [Channel<Client>]);
 
 impl Drop for CloseOnDrop<'_> {
     fn drop(&mut self) {
@@ -268,17 +340,14 @@ impl Drop for CloseOnDrop<'_> {
     }
 }
 
-async fn serve_inbox<S, V>(
-    app: &Arc<App<S, V>>,
-    inbox: &Channel<net::TcpStream>,
-    options: ServerOptions,
-) where
+async fn serve_inbox<S, V>(app: &Arc<App<S, V>>, inbox: &Channel<Client>, options: ServerOptions)
+where
     S: Send + Sync + 'static,
     V: Default + Send + 'static,
 {
     let connections = Rc::new(Connections::default());
-    while let Some(stream) = inbox.receive().await {
-        connections.add(Arc::clone(app), stream, options);
+    while let Some(client) = inbox.receive().await {
+        connections.add(Arc::clone(app), client, options);
     }
     connections.stop(options.stop_time).await;
 }
@@ -301,12 +370,8 @@ struct Connection {
 }
 
 impl Connections {
-    fn add<S, V>(
-        self: &Rc<Self>,
-        app: Arc<App<S, V>>,
-        stream: net::TcpStream,
-        options: ServerOptions,
-    ) where
+    fn add<S, V>(self: &Rc<Self>, app: Arc<App<S, V>>, client: Client, options: ServerOptions)
+    where
         S: Send + Sync + 'static,
         V: Default + Send + 'static,
     {
@@ -316,12 +381,14 @@ impl Connections {
         let connections = Rc::clone(self);
         let waker_too = Rc::clone(&waker);
         let task = spawn(async move {
+            let Client { stream, place } = client;
             let serve = async {
                 let stream = TcpStream::from_std(stream)?;
                 serve_connection(&app, &stream, options, &connections.is_stopping, &waker_too).await
             };
             // An error means that the client is gone, so nobody needs to know it.
             let _ = serve.await;
+            drop(place);
             connections.remove(id);
         });
         self.open
@@ -611,6 +678,7 @@ mod tests {
             headers: 100,
             body: 5_000,
         },
+        max_connections: 1_000,
         idle_time: LONG,
         header_time: LONG,
         body_time: LONG,
@@ -643,6 +711,12 @@ mod tests {
         client.set_nodelay(true)?;
         client.set_read_timeout(Some(Duration::from_secs(5)))?;
         Ok(client)
+    }
+
+    /// Gives a connection a place of its own.
+    fn client(stream: net::TcpStream) -> Client {
+        let place = Arc::new(Places::new(1)).try_take().expect("a place");
+        Client { stream, place }
     }
 
     /// Waits until all data of `count` clients that ended their data has arrived at the server.
@@ -807,6 +881,7 @@ mod tests {
         let forever = Duration::MAX;
         let (address, handle, _) = start_with_handle(ServerOptions {
             limits: NO_LIMITS.limits,
+            max_connections: usize::MAX,
             idle_time: forever,
             header_time: forever,
             body_time: forever,
@@ -1045,9 +1120,9 @@ mod tests {
                     count
                 })
             });
-            inbox.send(connect()?);
+            inbox.send(client(connect()?));
             thread::sleep(Duration::from_millis(50));
-            inbox.send(connect()?);
+            inbox.send(client(connect()?));
             drop(close);
             assert_eq!(count.join().expect("no panic")?, 2);
             Ok(())
@@ -1133,6 +1208,49 @@ mod tests {
         running.join().expect("no panic")
     }
 
+    /// Sends a request, and returns whether an answer comes within the time.
+    fn is_answered(client: &mut net::TcpStream, time: Duration) -> io::Result<bool> {
+        client.write_all(REQUEST)?;
+        client.set_read_timeout(Some(time))?;
+        let count = client.peek(&mut [0]);
+        client.set_read_timeout(Some(Duration::from_secs(5)))?;
+        Ok(count.is_ok_and(|count| count > 0))
+    }
+
+    #[test]
+    fn new_clients_wait_at_the_limit_until_a_connection_ends() -> io::Result<()> {
+        // The server also needs to count over all of its threads.
+        let (long, short) = (Duration::from_secs(5), Duration::from_millis(300));
+        let (address, handle, running) = start_with_handle(ServerOptions {
+            max_connections: 2,
+            ..NO_LIMITS
+        })?;
+        let (mut first, mut second) = (connect(address)?, connect(address)?);
+        assert!(is_answered(&mut first, long)? && is_answered(&mut second, long)?);
+        let mut third = connect(address)?;
+        assert!(!is_answered(&mut third, short)?);
+        drop(first);
+        third.read_exact(&mut [0; 20])?;
+
+        // When the server stops, the clients that still wait get no answer.
+        let mut fourth = connect(address)?;
+        assert!(!is_answered(&mut fourth, short)?);
+        handle.stop();
+        assert!(!fourth.read(&mut [0]).is_ok_and(|count| count > 0));
+        drop((second, third));
+        running.join().expect("no panic")
+    }
+
+    #[test]
+    fn a_server_answers_at_least_one_client() -> io::Result<()> {
+        let mut client = connect(start(ServerOptions {
+            max_connections: 0,
+            ..NO_LIMITS
+        })?)?;
+        assert!(is_answered(&mut client, Duration::from_secs(5))?);
+        Ok(())
+    }
+
     #[test]
     fn a_thread_serves_several_connections() -> io::Result<()> {
         let mut app = App::new();
@@ -1143,11 +1261,11 @@ mod tests {
         let clients = block_on(async {
             let mut clients = Vec::new();
             for _ in 0..3 {
-                let mut client = connect(listener.local_addr()?)?;
-                client.write_all(REQUEST)?;
-                client.shutdown(Shutdown::Write)?;
-                connections.add(Arc::clone(&app), listener.accept()?.0, NO_LIMITS);
-                clients.push(client);
+                let mut stream = connect(listener.local_addr()?)?;
+                stream.write_all(REQUEST)?;
+                stream.shutdown(Shutdown::Write)?;
+                connections.add(Arc::clone(&app), client(listener.accept()?.0), NO_LIMITS);
+                clients.push(stream);
             }
             wait_for_requests(listener.local_addr()?, clients.len())?;
             connections.stop(LONG).await;
@@ -1272,7 +1390,7 @@ mod tests {
         block_on(async {
             let stream = listener.accept()?.0;
             let arrivals = stream.try_clone()?;
-            connections.add(Arc::new(app), stream, NO_LIMITS);
+            connections.add(Arc::new(app), self::client(stream), NO_LIMITS);
             // The first answer makes the client an idle one.
             client.write_all(REQUEST)?;
             client.set_nonblocking(true)?;
