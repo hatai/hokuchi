@@ -307,16 +307,24 @@ fn a_server_goes_on_after_a_time_without_free_file_descriptors() -> io::Result<(
     // The client takes the only free descriptor, so the server gets none.
     files.pop();
     let mut client = TcpStream::connect(address)?;
-    client.write_all(request)?;
-    client.set_read_timeout(Some(Duration::from_millis(500)))?;
+    // macOS closes the connection as soon as the server cannot accept it, so the calls on the client
+    // fail there. Linux keeps the connection until the server has a descriptor for it.
+    let _ = client.write_all(request);
+    let _ = client.set_read_timeout(Some(Duration::from_millis(500)));
     let before = processor_time.read()?;
+    // On macOS, the error comes from the closed connection, and on Linux from the end of the wait.
     assert!(client.read(&mut [0]).is_err());
     let used = processor_time.read()? - before;
     // A server that tries again without a pause needs all of the 50 ticks.
     assert!(used < 25, "{used}");
     drop(files);
-    client.set_read_timeout(Some(Duration::from_secs(5)))?;
-    client.shutdown(Shutdown::Write)?;
-    assert!(io::read_to_string(client)?.ends_with("Hello"));
+    if cfg!(target_os = "linux") {
+        client.set_read_timeout(Some(Duration::from_secs(5)))?;
+        client.shutdown(Shutdown::Write)?;
+        assert!(io::read_to_string(client)?.ends_with("Hello"));
+    } else {
+        // The client that waited is gone, so a new one gets its answer.
+        assert!(exchange(address, [&request[..]])?.ends_with(b"Hello"));
+    }
     Ok(())
 }
