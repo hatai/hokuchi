@@ -80,6 +80,11 @@ fn accept_header(kind: AcceptKind) -> str {
 /// - Encodings: the client accepts the offer `identity` unless it refuses that, but likes everything in
 ///   the header more. Without the header, it accepts only `identity`.
 pub fn Accept.best(accept: Accept, offers: [str]) -> Option<view str> from { offers } {
+    let .Some(index) = accept.best_index(offers) else { return .None }
+    .Some(offers[index])
+}
+
+fn Accept.best_index(accept: Accept, offers: [str]) -> Option<u64> {
     let best: Option<u64> = .None
     let best_liking = AcceptLiking { quality: 0, is_exact: true }
     let unnamed: Option<u64> = .None
@@ -93,9 +98,7 @@ pub fn Accept.best(accept: Accept, offers: [str]) -> Option<view str> from { off
             unnamed = .Some(i)
         }
     }
-    if best.is_none() { best = unnamed }
-    let .Some(index) = best else { return .None }
-    .Some(offers[index])
+    if best.is_none() { unnamed } else { best }
 }
 
 /// Adds the name of the header to `Vary`, unless it is there already.
@@ -103,7 +106,14 @@ pub fn Accept.best(accept: Accept, offers: [str]) -> Option<view str> from { off
 /// Do this for every response that depends on the choice. A cache could otherwise give it to a client
 /// that accepts something else.
 pub fn Accept.vary(accept: Accept, mut response: Response) {
-    let name: [u8] = accept_header(accept.kind)
+    add_vary(mut response, accept_header(accept.kind))
+}
+
+/// Returns whether the request has no such header, or an empty one.
+fn Accept.is_empty(accept: Accept) -> bool { accept.ranges.is_empty() }
+
+/// Adds the name of a request header to `Vary`, unless it is there already.
+fn add_vary(mut response: Response, name: [u8]) {
     for i in 0..response.headers.len() {
         if response.headers.has_name(i, "vary") && lists_name(response.headers.value_at(i), name) { return }
     }
@@ -135,7 +145,7 @@ fn Accept.liking(accept: Accept, offer: [u8]) -> Option<AcceptLiking> {
 
 /// Returns whether the client accepts an offer that no part of the header names.
 fn Accept.accepts_unnamed(accept: Accept, offer: [u8]) -> bool {
-    if accept.kind == .Encodings { equals_ignoring_case(offer, "identity") } else { accept.ranges.is_empty() }
+    if accept.kind == .Encodings { equals_ignoring_case(offer, "identity") } else { accept.is_empty() }
 }
 
 /// Returns `.None` if the range does not name the offer, or is invalid.

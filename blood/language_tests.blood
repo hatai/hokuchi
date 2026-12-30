@@ -1,0 +1,67 @@
+namespace hokuchi
+
+struct LanguageCase {
+    sources: Vec<LanguageSource>
+    languages: Vec<str>
+}
+
+@derive(Default)
+struct LanguageVars {
+    language: str
+}
+
+/// Reads sources such as `path:0,query:lang,header`. `-` means none.
+fn language_sources(text: str) -> Vec<LanguageSource> {
+    let sources: Vec<LanguageSource> = []
+    for source in text.split(",") {
+        let parts = source.split(":")
+        match parts[0] {
+            "-" => {}
+            "path" => sources.push(.Path((parts[1].byte(0) - '0').to_u64()))
+            "query" => sources.push(.Query("${parts[1]}"))
+            "cookie" => sources.push(.Cookie("${parts[1]}"))
+            "header" => sources.push(.Header)
+            _ => assert false
+        }
+    }
+    sources
+}
+
+fn detect_case(mut c: Context<LanguageCase, LanguageVars>, move next: Next<LanguageCase, LanguageVars>) -> Result<Response, Error> {
+    let sources = c.state().sources.clone()
+    let languages = c.state().languages.clone()
+    detect_language(mut c, move next, sources, languages, { vars, language => vars.language = "$language" })
+}
+
+/// Runs `cases/languages.tsv`, which the Rust tests also run.
+/// Each line has the sources, the languages with a `|` between them, the target, the headers `Cookie` and
+/// `Accept-Language`, the language, and the values of `Vary` with a `|` between them. `-` means none.
+test "shared language cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/languages.tsv")?.lines() {
+            let columns = line.split("\t")
+            let languages: Vec<str> = []
+            for language in columns[1].split("|") {
+                if language != "-" { languages.push("$language") }
+            }
+            let state = LanguageCase { sources: language_sources(columns[0]), languages: languages }
+            let app = App.with_state<LanguageCase, LanguageVars>(move state, AppOptions {})?
+            app.middleware("*", { c, move next => detect_case(mut c, move next) })?
+            app.get("*", { c => c.text("${c.vars.language}") })?
+            let request = Request.new(.Get, unescape_text(columns[2])?)?
+            if columns[3] != "-" { request.headers.append("cookie", unescape(columns[3]))? }
+            if columns[4] != "-" { request.headers.append("accept-language", unescape(columns[4]))? }
+            let response = app.request(move request)
+            assert response.body.to_str()? == (if columns[5] == "-" { "" } else { columns[5] })
+            let vary = ""
+            for value in response.headers.get_all("vary") {
+                if !vary.is_empty() { vary.push("|") }
+                vary.push(value.to_str()?)
+            }
+            assert vary == (if columns[6] == "-" { "" } else { columns[6] })
+            count += 1
+        }
+        assert count > 0
+    }
+}
