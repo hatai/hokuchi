@@ -1,7 +1,7 @@
-// Builds and starts the apps in examples/. The other scripts import this file.
+// Builds, starts and checks the apps in examples/ and integrations/. The other scripts import this file.
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -63,4 +63,40 @@ export const withServer = async (command, args, use) => {
     server.kill();
     await exit;
   }
+};
+
+const unescape = (text) => text.replace(/\\([rnt])/g, (_, letter) => ({ r: "\r", n: "\n", t: "\t" })[letter]);
+const errors = [];
+let count = 0;
+
+/**
+ * Compares the answers of a server with the cases.tsv in the folder of its app. Each line there has the
+ * arguments of curl and the expected output, like cases/curl.tsv.
+ */
+export const checkCases = async (folder, title, [command, args]) => {
+  const cases = readFileSync(`${root}${folder}/cases.tsv`, "utf8").split("\n").filter(Boolean);
+  if (cases.length === 0) errors.push(`${folder}/cases.tsv is empty`);
+  await withServer(command, args, () => {
+    for (const line of cases) {
+      const [args, expected] = line.split("\t");
+      const url = `http://127.0.0.1:${port}`;
+      const { stdout } = spawnSync("curl", ["--silent", "--show-error", "--max-time", "5", ...args.replace("{url}", url).split(" ")], {
+        encoding: "utf8",
+      });
+      if (stdout !== unescape(expected)) {
+        errors.push(`${folder} in ${title}: curl ${args}\n  expected ${expected}\n  received ${JSON.stringify(stdout)}`);
+      }
+      count += 1;
+    }
+  });
+};
+
+/** Ends the program with an error if `checkCases` found a wrong answer, or no answer at all. */
+export const report = () => {
+  if (count === 0) errors.push("found no app, so this check no longer works");
+  if (errors.length > 0) {
+    console.error(errors.join("\n"));
+    process.exit(1);
+  }
+  console.log(`The apps gave ${count} right answers`);
 };

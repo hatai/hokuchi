@@ -65,6 +65,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
 | `mise run test:speed` | 両方の版で、ベンチマークに必要な命令が `main` より大幅に増えていないこと。Linux 以外では省略 |
 | `mise run test:examples` | `examples/` のアプリのビルドと、`cases.tsv` に対する両版の答え。ポート 3000 を使う |
+| `mise run test:integrations` | `integrations/` のプログラムがほかのライブラリと一緒にビルドできること、`cases.tsv` どおりに答えること。ポート 3000 を使う |
 | `mise run test:fuzz` | ランダムなリクエスト、URL、ルート、ヘッダー、JSON、フォームに対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
@@ -158,7 +159,7 @@ Slower: rust http1_encode: each response now has a Date header
 タグを付けると、両方の版が公開されます。Blood は Git から直接インストールするので、Blood 版ではタグがそのまま公開版になります。crate と [GitHub Release](https://github.com/hatai/hokuchi/releases) は、`.github/workflows/release.yml` のワークフローが公開します。crates.io でも GitHub でも、公開したバージョンはあとから差し替えられません。
 
 1. リリースを準備する Pull Request を作成します。
-   - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
+   - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新し、`cargo update --workspace --manifest-path integrations/sqlx/Cargo.toml` で `integrations/sqlx` の `Cargo.lock` も更新します。
    - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
    - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
 

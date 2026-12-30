@@ -65,6 +65,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
 | `mise run test:speed` | That no benchmark needs many more instructions than on `main`, in both editions. It needs Linux and is skipped elsewhere |
 | `mise run test:examples` | That the apps in `examples/` build, and that both editions give the answers in their `cases.tsv`. They use port 3000 |
+| `mise run test:integrations` | That the programs in `integrations/` build with other libraries, and give the answers in their `cases.tsv`. They use port 3000 |
 | `mise run test:fuzz` | That both editions give the same answer to random requests, URLs, routes, headers, JSON texts and forms |
 | `mise run docs:build` | The links and the build of the documentation site |
 
@@ -158,7 +159,7 @@ Three rules apply to every change:
 A tag publishes both editions. The Blood edition is the tag itself, because Blood installs it from Git. The workflow in `.github/workflows/release.yml` publishes the crates and the [GitHub Release](https://github.com/hatai/hokuchi/releases). Nobody can replace a published version, on crates.io or on GitHub.
 
 1. Open a pull request that prepares the release:
-   - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
+   - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`, and `cargo update --workspace --manifest-path integrations/sqlx/Cargo.toml` for the one of the program there.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
    - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
 

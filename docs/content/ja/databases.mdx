@@ -1,0 +1,118 @@
+---
+title: データベースなどのクライアント
+description: データベースのクライアントなど、Tokio を必要とするライブラリをハンドラーから呼び出す方法と、そのコスト。
+---
+
+[sqlx](https://docs.rs/sqlx) など、Rust の非同期ライブラリの多くは [Tokio](https://tokio.rs) を必要とします。hokuchi は[独自のランタイム](./runtime.mdx)を持つため、ハンドラーの中でそれらを直接 await することはできません。サーバーと並べて Tokio のランタイムを起動し、そこに処理を渡してください。
+
+## Rust の場合
+
+アプリに Tokio とライブラリを追加します。hokuchi 自体は、依存がないままです。
+
+```sh
+cargo add tokio --features rt-multi-thread
+cargo add sqlx --no-default-features --features runtime-tokio,sqlite
+```
+
+クエリは普通の async 関数です。
+
+```rs
+async fn find_title(pool: SqlitePool, id: i64) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT title FROM books WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&pool)
+        .await
+}
+```
+
+Tokio のランタイムは `main` で作り、そのまま持ち続けます。破棄すると、そのタスクも終わるためです。
+
+```rs
+// The server of hokuchi has threads of its own, so one thread is enough for the I/O of the database.
+let runtime = tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(1)
+    .enable_all()
+    .build()?;
+let pool = runtime.block_on(open())?;
+```
+
+ハンドラーは、Tokio とプールを[アプリの状態](./state.mdx)から取り出します。
+
+```rs
+struct State {
+    tokio: tokio::runtime::Handle,
+    pool: SqlitePool,
+}
+```
+
+ハンドラーは、`spawn` でクエリを Tokio に渡し、結果を await します。
+
+```rs
+let state = State {
+    tokio: runtime.handle().clone(),
+    pool,
+};
+let mut app: App<State> = App::with_state(state, AppOptions::default());
+app.get("/books/:id", async |mut c| {
+    let id = c.param("id").unwrap_or_default().parse()?;
+    let State { tokio, pool } = c.state();
+    // The query runs on the thread of Tokio. The handler waits for it without blocking its own.
+    match tokio.spawn(find_title(pool.clone(), id)).await?? {
+        Some(title) => c.text(title),
+        None => {
+            c.status(Status::NOT_FOUND);
+            c.text("no such book")
+        }
+    }
+});
+```
+
+最初の `?` はクエリがパニックした場合、2 つ目の `?` はデータベースのエラーの場合です。どちらも、クライアントには 500 を返します。
+
+プログラムの全体は [`integrations/sqlx`](https://github.com/hatai/hokuchi/tree/main/integrations/sqlx) にあります。CI がビルドして、応答を検査しています。
+
+### スレッドを止めるクライアント
+
+[rusqlite](https://docs.rs/rusqlite) のように async に対応しないクライアントは、処理が終わるまで、ハンドラーと同じスレッドの接続をすべて止めてしまいます。`spawn` の代わりに `tokio.spawn_blocking(move || ...)` で実行してください。Tokio は、そのような処理のためのスレッドを別に持っています。
+
+同じ理由で、ハンドラーの中で `block_on` を呼び出さないでください。
+
+### コスト
+
+タスクとその結果は、2 つのスレッドの間を移動します。[測定](https://github.com/hatai/hokuchi/pull/556)では、短いテキストを返すハンドラーが Tokio の空のタスクを先に await すると、1 秒あたりに応答できるリクエスト数が約 26% 減りました。ハンドラーだけでできる処理は、Tokio に渡さないでください。
+
+### 対応しない方法
+
+- **ライブラリを直接 await する。** sqlx が `this functionality requires a Tokio context` というメッセージでパニックし、クライアントには 500 が返ります。
+- **Tokio の中でアプリを動かす。** `RequestParser`、`App::request`、`Response::encode` は公開されているため、プログラムを書けば実現できます。ただし、`serve` が持つ時間の制限、安全な停止、パニックの処理がなくなります。
+
+## Blood の場合
+
+`App` のハンドラーからは、まだデータベースを呼び出せません。`bsqlite` や `pg` などの Blood のデータベース用パッケージは、`std.sys.Fs` や `std.sys.Net` などのサービスを必要とします。`App` はハンドラーを保存しますが、Blood 0.0.26 には、サービスを必要とする関数を保存するための型がありません。
+
+[`Router`](./routing.mdx) は、関数ではなく好きな値を保存するため、この制限を受けません。ルートの enum を保存し、`match` の中でデータベースを呼び出してください。次の関数はファイルを読みます。ファイルを読むときも、同じようにサービスが必要です。
+
+```blood
+namespace example
+
+enum Route {
+    Book
+}
+
+fn answer(router: hokuchi.Router<Route>, request: hokuchi.Request) -> hokuchi.Response needs { std.sys.Fs } {
+    match router.find(request.method, request.path()) {
+        .Some(found) => match found.handler {
+            .Book => {
+                let text: Option<str> = try std.sys.Fs.read_text("book.txt")
+                match text {
+                    .Some(text) => hokuchi.Response.text(text)
+                    .None => hokuchi.Response.new(hokuchi.Status.INTERNAL_SERVER_ERROR)
+                }
+            }
+        }
+        .None => hokuchi.Response.new(hokuchi.Status.NOT_FOUND)
+    }
+}
+```
+
+hokuchi のサーバーが受け取るのは `App` だけです。そのため、このようなプログラムでは、`RequestParser` でリクエストを読み、応答を書き込むループも自分で書く必要があります。

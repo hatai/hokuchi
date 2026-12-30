@@ -9,6 +9,7 @@ import { test } from "node:test";
 const READY = {
   "Cargo.toml": '[package]\nversion = "0.2.0"\n\n[dependencies]\nhokuchi-runtime = { path = "crates/hokuchi-runtime", version = "0.2.0" }\n',
   "crates/hokuchi-runtime/Cargo.toml": '[package]\nversion = "0.2.0"\n',
+  "integrations/sqlx/Cargo.lock": '[[package]]\nname = "hokuchi"\nversion = "0.2.0"\n',
   "blood/package.blood": 'Package {\n    version: "0.2.0"\n}\n',
   "CHANGELOG.md": "# Changelog\n\n## 0.2.0 (2027-01-31)\n\nNew.\n\n### Apps\n\n- One.\n\n## 0.1.0 (2027-01-01)\n\nOld.\n",
   "CHANGELOG.ja.md": "# 変更履歴\n\n## 0.2.0（2027-01-31）\n\n新版。\n\n### アプリ\n\n- 1 つ。\n\n## 0.1.0（2027-01-01）\n\n旧版。\n",
@@ -81,6 +82,7 @@ test("accepts the fix of a withdrawn version while the guides install the versio
     ["Cargo.toml", '[package]\nversion = "0.2.0"', '[package]\nversion = "0.2.1"'],
     ["Cargo.toml", 'runtime", version = "0.2.0"', 'runtime", version = "0.2.1"'],
     ["crates/hokuchi-runtime/Cargo.toml", "0.2.0", "0.2.1"],
+    ["integrations/sqlx/Cargo.lock", "0.2.0", "0.2.1"],
     ["blood/package.blood", "0.2.0", "0.2.1"],
   );
   assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
@@ -100,6 +102,7 @@ for (const [name, message, tag, ...edits] of [
     ["CHANGELOG.md", "## 0.2.0", "## 0.3.0 (2027-02-01)\n\n## 0.2.0"],
     ["CHANGELOG.ja.md", "## 0.2.0", "## 0.3.0（2027-02-01）\n\n## 0.2.0"]],
   ["a heading of another form", /needs a version and a date/, undefined, ["CHANGELOG.md", "(2027-01-31)", "- 2027-01-31"]],
+  ["another version in a lock file", /sqlx\/Cargo\.lock has the version 0\.1\.0/, undefined, ["integrations/sqlx/Cargo.lock", "0.2.0", "0.1.0"]],
   ["another version in Blood", /blood\/package\.blood has the version 0\.2\.1/, undefined, ["blood/package.blood", "0.2.0", "0.2.1"]],
   ["another version in the runtime", /hokuchi-runtime\/Cargo\.toml has the version 0\.2\.1/, undefined,
     ["crates/hokuchi-runtime/Cargo.toml", "0.2.0", "0.2.1"]],

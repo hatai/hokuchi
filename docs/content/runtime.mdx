@@ -8,7 +8,7 @@ The Rust edition has its own async runtime, the crate `hokuchi-runtime`. The Blo
 The [server](./server.mdx) uses this runtime, so an app needs no code for it. The runtime has tasks, timers and TCP sockets.
 
 :::note
-A handler of an app cannot await these parts yet. Its future must be `Send`, and the futures of the runtime are not. [Issue 134](https://github.com/hatai/hokuchi/issues/134) decides how this will change.
+A handler of an app cannot await these parts. Its future must be `Send`, and the futures of the runtime are not. To wait for a database or another client in a handler, [use Tokio next to the server](./databases.mdx).
 :::
 
 ## A task stays on its thread
