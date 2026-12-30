@@ -1,0 +1,39 @@
+namespace hokuchi
+
+/// Where a `POST` request names another method, for `AppOptions`. An HTML form can only send `GET` and
+/// `POST`, so it needs this to delete something.
+///
+/// Only a `POST` request can change its method, and only to `PUT`, `PATCH` or `DELETE`. The case of the
+/// name does not matter. Any other value changes nothing.
+///
+/// Another site can send such a form too. If the app signs users in with a cookie, protect the routes for
+/// these methods against that like the routes for `POST`.
+@derive(Eq)
+pub enum MethodOverride {
+    /// A field of a form in the body, with this name. `Request.form` says which forms it reads. The field
+    /// stays in the body.
+    Form(str)
+    /// A header with this name, such as `x-http-method-override`.
+    Header(str)
+    /// A parameter of the query with this name.
+    Query(str)
+}
+
+/// Returns the method that the request gets.
+fn MethodOverride.method_of(option: MethodOverride, request: Request) -> Method {
+    if request.method != .Post { return request.method }
+    let name = match option {
+        .Form(field) => form_field(request, field)
+        .Header(header) => if request.headers.get(header) is .Some(value) { value.to_vec() } else { [] }
+        .Query(parameter) => if request.query(parameter) is .Some(value) { std.bytes.of_str(value) } else { [] }
+    }
+    for method in [Method.Put, Method.Patch, Method.Delete] {
+        if std.bytes.eq_ignore_ascii_case(name, 0, name.len(), method.as_str()) { return method }
+    }
+    .Post
+}
+
+fn form_field(request: Request, name: str) -> Vec<u8> {
+    let fields: Option<Fields> = try request.form(FieldLimits.new())
+    if fields is .Some(known) && known.get(name) is .Some(value) { std.bytes.of_str(value) } else { [] }
+}

@@ -1,0 +1,17 @@
+namespace hokuchi
+
+/// A middleware that refuses a request whose body has more than `max` bytes, with the status 413. The
+/// handler then does not run. A closure adds the limit, such as
+/// `{ c, move next => body_limit(mut c, move next, 10_000) }`.
+///
+/// It counts the bytes of the body, so it also works for a client that does not tell the length. The
+/// server has read the whole body at this point, up to the limit of its own. So this middleware can make
+/// the limit smaller for some paths, but not larger.
+///
+/// The refusal is an `Error.http`, so a handler of `App.on_error` can answer it.
+pub fn body_limit<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, max: u64) -> Result<Response, Error> {
+    if context.request.body.len() > max {
+        return .Err(Error.http(Status.CONTENT_TOO_LARGE, "Content Too Large"))
+    }
+    .Ok(next.run(mut context))
+}

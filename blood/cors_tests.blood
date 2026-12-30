@@ -1,0 +1,86 @@
+namespace hokuchi
+
+fn full_cors() -> Cors {
+    let options = Cors.origins_with_credentials(["https://example.com"])
+    options.methods = [.Get, Method.parse("PURGE") ?? .Get]
+    options.headers = ["content-type", "x-a"]
+    options.exposed_headers = ["x-b", "x-c"]
+    options.max_age = .Some(600)
+    options
+}
+
+fn cors_app(name: str) -> App fails { InvalidPattern } {
+    let app = App.new()
+    match name {
+        "any" => app.middleware("*", { c, move next => cors(mut c, move next, Cors.any_origin()) })?
+        "list" => app.middleware("*", { c, move next => cors(mut c, move next, Cors.origins(["https://example.com", "http://localhost:5173"])) })?
+        "empty" => app.middleware("*", { c, move next => cors(mut c, move next, Cors.origins([])) })?
+        _ => app.middleware("*", { c, move next => cors(mut c, move next, full_cors()) })?
+    }
+    app.all("/", { _ => .Ok(Response.new(Status.OK)) })?
+    app.get("/error", { _ => .Err(Error.new("an example")) })?
+    app
+}
+
+/// Runs `cases/cors.tsv`, which the Rust tests also run.
+/// Each line has the options, the method, the three headers of the request, the status, and the headers of
+/// the response. `-` means none.
+test "shared CORS cases" {
+    let any = cors_app("any")?
+    let list = cors_app("list")?
+    let empty = cors_app("empty")?
+    let full = cors_app("full")?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/cors.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(Method.parse(columns[1])?, "/")?
+            let names = ["origin", "access-control-request-method", "access-control-request-headers"]
+            for i in 0..3 {
+                if columns[i + 2] != "-" { request.headers.append(names[i], unescape(columns[i + 2]))? }
+            }
+            let response = match columns[0] {
+                "any" => any.request(move request)
+                "list" => list.request(move request)
+                "empty" => empty.request(move request)
+                _ => full.request(move request)
+            }
+            assert "${response.status.code()}" == columns[5]
+            assert show_headers(response.headers) == std.text.from_utf8_lossy(unescape(columns[6]))
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn show_headers(headers: Headers) -> str {
+    let lines: Vec<str> = []
+    for i in 0..headers.len() {
+        lines.push("${std.text.from_utf8_lossy(headers.name_at(i))}: ${std.text.from_utf8_lossy(headers.value_at(i))}")
+    }
+    if lines.is_empty() { "-" } else { std.text.join(lines, "|") }
+}
+
+test "an error gets the CORS headers too" {
+    let app = cors_app("any")?
+    let response = app.request(Request.new(.Get, "/error")?)
+    assert response.status == Status.INTERNAL_SERVER_ERROR
+    assert response.headers.get("access-control-allow-origin") == .Some(b"*")
+}
+
+fn cors_with_header(mut c: Context, move next: Next, name: str, is_exposed: bool) -> Result<Response, Error> {
+    let options = Cors.any_origin()
+    if is_exposed { options.exposed_headers = ["$name"] } else { options.headers = ["$name"] }
+    cors(mut c, move next, options)
+}
+
+test "an invalid header name is an error" {
+    let app = App.new()
+    app.middleware("/headers", { c, move next => cors_with_header(mut c, move next, "x a", false) })?
+    app.middleware("/exposed", { c, move next => cors_with_header(mut c, move next, "x a", true) })?
+    for path in ["/headers", "/exposed"] {
+        let (response, log) = app.answer(Request.new(.Get, "$path")?)
+        assert response.status == Status.INTERNAL_SERVER_ERROR
+        assert log[0].text == "500 Internal Server Error: invalid header name \"x a\""
+    }
+}

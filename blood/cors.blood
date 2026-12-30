@@ -1,0 +1,119 @@
+namespace hokuchi
+
+/// Which pages of other origins can use an app from a browser. See `cors`.
+///
+/// An origin is the scheme, the host and the port of a page, such as `https://example.com` or
+/// `http://localhost:5173`, without a slash at the end.
+pub struct Cors {
+    /// `None` allows every origin.
+    priv origins: Option<Vec<str>>
+    priv has_credentials: bool
+    /// The methods that a page can use. The default is `GET`, `HEAD`, `PUT`, `POST`, `DELETE`, `PATCH`
+    /// and `QUERY`.
+    pub methods: Vec<Method>
+    /// The request headers that a page can set. The default is empty, which allows the ones that the
+    /// browser asks for.
+    pub headers: Vec<str>
+    /// The response headers that a page can read, besides the few that it always can. The default is
+    /// empty.
+    pub exposed_headers: Vec<str>
+    /// How many seconds the browser can keep the answer to a preflight request.
+    pub max_age: Option<u64>
+}
+
+fn new_cors(move origins: Option<Vec<str>>, has_credentials: bool) -> Cors {
+    Cors {
+        origins: origins,
+        has_credentials: has_credentials,
+        methods: [.Get, .Head, .Put, .Post, .Delete, .Patch, .Query],
+        headers: [],
+        exposed_headers: [],
+        max_age: .None,
+    }
+}
+
+/// Allows the pages of every origin, without credentials.
+pub fn Cors.any_origin() -> Cors {
+    new_cors(.None, false)
+}
+
+/// Allows the pages of these origins, without credentials.
+pub fn Cors.origins(move origins: Vec<str>) -> Cors {
+    new_cors(.Some(origins), false)
+}
+
+/// Allows the pages of these origins to send credentials, such as cookies, and to read the answers.
+/// They can then do everything that the user can do.
+///
+/// No function allows this for every origin, because then any page could act for the user.
+pub fn Cors.origins_with_credentials(move origins: Vec<str>) -> Cors {
+    new_cors(.Some(origins), true)
+}
+
+/// A middleware that lets pages of other origins use the app from a browser. A closure adds the options,
+/// such as `{ c, move next => cors(mut c, move next, Cors.any_origin()) }`.
+///
+/// A browser asks with a preflight request before it sends a request that a form could not send. The
+/// middleware answers it with the status 204, so no handler runs. A preflight request has the method
+/// `OPTIONS` and the headers `origin` and `access-control-request-method`. Any other `OPTIONS` request
+/// goes on to the handler.
+///
+/// This does not protect the app. A request that a form can send reaches the handler from every page,
+/// and only the browser hides the response.
+///
+/// An invalid name of a header in the options is an error, and gives the status 500.
+pub fn cors<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, options: Cors) -> Result<Response, Error> {
+    for name in options.headers { if !is_header_name(name) { return .Err(invalid_name(name)) } }
+    for name in options.exposed_headers { if !is_header_name(name) { return .Err(invalid_name(name)) } }
+    let allowed = options.allowed_origin(context.request.headers.get("origin"))
+    let is_preflight = is_preflight(context.request)
+    let response = if is_preflight {
+        let answer = Response.new(Status.NO_CONTENT)
+        if allowed.is_some() {
+            options.allow(context.request.headers.get("access-control-request-headers"), mut answer)
+        }
+        answer
+    } else {
+        next.run(mut context)
+    }
+    if allowed is .Some(origin) {
+        response.headers.set_valid("access-control-allow-origin", origin)
+        if options.has_credentials { response.headers.set_valid("access-control-allow-credentials", "true") }
+        if !is_preflight && !options.exposed_headers.is_empty() {
+            response.headers.set_valid("access-control-expose-headers", std.text.join(options.exposed_headers, ", "))
+        }
+    }
+    // A cache must not give the answer for one origin to another one.
+    if options.origins.is_some() { response.headers.push_valid("vary", "origin") }
+    .Ok(response)
+}
+
+fn invalid_name(name: str) -> Error {
+    Error.new("invalid header name \"$name\"")
+}
+
+fn is_preflight(request: Request) -> bool {
+    request.method == .Options && request.headers.get("origin").is_some() && request.headers.get("access-control-request-method").is_some()
+}
+
+/// Returns the value of `access-control-allow-origin`.
+fn Cors.allowed_origin(options: Cors, origin: Option<[u8]>) -> Option<Vec<u8>> {
+    let .Some(origins) = options.origins else { return .Some(std.bytes.of_str("*")) }
+    let given = origin?
+    for known in origins { if std.bytes.eq(known, given) { return .Some(given.to_vec()) } }
+    .None
+}
+
+/// Tells the browser what it can send after its preflight request.
+fn Cors.allow(options: Cors, asked: Option<[u8]>, mut response: Response) {
+    let methods: Vec<str> = []
+    for method in options.methods { methods.push(method.as_str()) }
+    response.headers.push_valid("access-control-allow-methods", std.text.join(methods, ", "))
+    if !options.headers.is_empty() {
+        response.headers.push_valid("access-control-allow-headers", std.text.join(options.headers, ", "))
+    } else if asked is .Some(headers) {
+        response.headers.push_valid("access-control-allow-headers", headers)
+        response.headers.push_valid("vary", "access-control-request-headers")
+    }
+    if options.max_age is .Some(seconds) { response.headers.push_valid("access-control-max-age", "$seconds") }
+}
