@@ -128,7 +128,7 @@ Slower: rust http1_encode: each response now has a Date header
 
 プルリクエストでは、変更した行だけに mutation test を実行します。変更していない行の変異が見逃されるようになることもあるため、`main` への push ごとにすべてのコードで実行します。`main` で検査が失敗すると、CI が「CI fails on main」という Issue を作成します。Issue がまだ開いている場合は、そこにコメントします。新しいプルリクエストで修正し、Issue を閉じてください。
 
-作業中は、`mise run mutants:changed` を使うと、`main` と差がある行の mutation test だけを実行できます。
+作業中は、`mise run mutants:changed` を使うと、`main` と差がある行の mutation test だけを実行できます。`mise run mutants:rust` と `mise run mutants:blood` はコード全体を検査するので、1 時間以上かかることがあります。そのため CI では、`MUTANTS_SHARD` で複数のマシンに分けて実行します。
 
 変異が見逃されたら、それを検出するテストを追加します。変異後の動作が元のコードと完全に同じ場合は、どのテストでも検出できません。その場合は、理由を付けて除外します。
 

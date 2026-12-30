@@ -149,6 +149,14 @@ run = "node scripts/fuzz-editions.mjs"
 description = "Count the instructions of the benchmarks on Linux, and fail if a change needs many more than main"
 run = ["node --test scripts/bench-limit.test.mjs scripts/bench-lines.test.mjs", "BENCH_BASE=${BENCH_BASE-origin/main} node scripts/bench-count.mjs"]
 
+[tasks."mutants:rust"]
+description = "Run the mutation tests of the Rust edition for all the code, or for the part in MUTANTS_SHARD, such as 0/4"
+run = "sh scripts/mutants.sh rust"
+
+[tasks."mutants:blood"]
+description = "Run the mutation tests of the Blood edition for all the code, or for the part in MUTANTS_SHARD, such as 0/4"
+run = "sh scripts/mutants.sh blood"
+
 [tasks."mutants:changed"]
 description = "Run the mutation tests of both editions only for the lines that differ from main"
 env = { MUTANTS_SINCE = "origin/main" }
