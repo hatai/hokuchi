@@ -170,11 +170,11 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "FallbackOperator",
-      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
-      "after": "errdefer ()",
-      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
-      "key": "28c2753ab3b4570bb913f04e1c110120"
+      "mutator": "IntegerLiteral",
+      "before": "write_deadline: 0,",
+      "after": "write_deadline: 1,",
+      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
+      "key": "1ebc3a41b55d39dfc7ebca668eafee8b"
     },
     {
       "file": "blood/server.blood",
@@ -186,19 +186,11 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
-      "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "2face94c7e3bc3f6cd2305b98f6fef42"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "write_deadline: 0,",
-      "after": "write_deadline: 1,",
-      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
-      "key": "57c89b4a01ef1c5b6ad56df35aae8914"
+      "mutator": "FallbackOperator",
+      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
+      "after": "errdefer ()",
+      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
+      "key": "3b90c3aad73e5ae87f75dc26c8fd8268"
     },
     {
       "file": "blood/server.blood",
@@ -215,6 +207,14 @@
       "after": "for _ in 1..BACKLOG {",
       "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
       "key": "a60f454885be20040606e9fe01ac5f38"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
+      "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "b235dc846869b8fffbb722294ad60f49"
     },
     {
       "file": "blood/server.blood",
