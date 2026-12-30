@@ -56,6 +56,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:doc-examples` | ドキュメントのコード例がコンパイルでき、英語版と日本語版で同じであること |
 | `mise run lint:links` | Markdown ファイル間のリンク先のファイルと見出しが存在すること。サイトのリンクは `docs:build` が検査します |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
+| `mise run lint:release` | 両版のバージョンが同じであることと、日英の変更履歴にあるバージョンと日付が一致すること |
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -119,3 +120,23 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 - どちらの版にも依存を追加しないでください。Rust の `dev-dependencies` を追加する場合は、理由を Pull Request に書いてください。
 - 変更によって速くなったと主張する場合は、ベンチマークとその結果を含めてください。
 - 英語版と日本語版のドキュメントは同時に更新してください。英語版が原文です。
+
+## バージョンをリリースする
+
+タグを付けると、[GitHub Release](https://github.com/hatai/raden/releases) が作られます。パッケージのレジストリへの公開は、まだ行いません。
+
+1. リリースを準備する Pull Request を作成します。
+   - `Cargo.toml`、`crates/raden-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `raden-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
+   - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
+   - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
+2. マージされたら、`main` のコミットにタグを付けて push します。
+
+   ```sh
+   git fetch origin main
+   git tag v0.1.0 origin/main
+   git push origin v0.1.0
+   ```
+
+3. `.github/workflows/release.yml` のワークフローが同じ検査をもう一度行い、タグが `main` にない場合も停止します。その後、[create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) が、日英の変更履歴を本文にしたリリースを公開します。`0.2.0-beta.1` のようなバージョンは、プレリリースになります。
+
+リリースが作られる前にワークフローが失敗した場合は、GitHub のタグを `git push origin --delete v0.1.0` で、手元のタグを `git tag -d v0.1.0` で削除します。その後、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。
