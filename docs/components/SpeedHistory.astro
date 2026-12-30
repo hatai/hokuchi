@@ -1,0 +1,134 @@
+---
+// One small chart for each benchmark, with the instructions of both editions over the newest commits of
+// main. The browser reads the counts that scripts/bench-history.mjs adds after each merge, because the site
+// itself is built only for a release.
+interface Props {
+  /** The text for a browser that cannot show the charts. */
+  failed: string;
+}
+const { failed } = Astro.props;
+const source = "https://raw.githubusercontent.com/hatai/hokuchi/bench-history/history.jsonl";
+---
+
+<speed-history class="not-prose" data-source={source}><p><a href={source}>{failed}</a></p></speed-history>
+
+<script>
+  interface Entry {
+    commit: string;
+    date: string;
+    title: string;
+    counts: Record<string, number>;
+  }
+
+  const shown = 100;
+  const editions = ["Rust", "Blood"];
+  const [width, height, margin] = [240, 72, 5];
+  const format = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
+
+  /** Creates an HTML element, or an SVG element inside of `svg`. */
+  function create(parent: Element, tag: string, attributes: Record<string, string | number> = {}, text = "") {
+    const namespace = tag === "svg" ? "http://www.w3.org/2000/svg" : parent.namespaceURI;
+    const element = document.createElementNS(namespace, tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, `${value}`);
+    element.textContent = text;
+    return parent.appendChild(element);
+  }
+
+  function draw(parent: Element, name: string, entries: Entry[]) {
+    const valueOf = ({ counts }: Entry, edition: string) => counts[`${edition.toLowerCase()} ${name}`];
+    const top = Math.max(...entries.flatMap((entry) => editions.map((edition) => valueOf(entry, edition) ?? 0)));
+    const x = (index: number) => width - margin - ((entries.length - 1 - index) * (width - 2 * margin)) / Math.max(entries.length - 1, 1);
+    const y = (value: number) => height - margin - (value / top) * (height - 2 * margin);
+
+    const figure = create(parent, "figure");
+    create(figure, "figcaption", {}, name);
+    const svg = create(figure, "svg", { viewBox: `0 0 ${width} ${height}`, role: "img" });
+    create(svg, "line", { class: "base", x1: 0, x2: width, y1: height - margin, y2: height - margin });
+    const list = create(figure, "dl");
+    const labels = editions.flatMap((edition) => {
+      const points = entries.flatMap((entry, index) => {
+        const value = valueOf(entry, edition);
+        return value === undefined ? [] : [{ x: x(index), y: y(value), value }];
+      });
+      const [first, last] = [points[0], points[points.length - 1]];
+      if (!first || !last) return [];
+      const percent = ((last.value / first.value - 1) * 100).toFixed(1).replace(/^-0\.0$/, "0.0");
+      const change = `${percent.startsWith("-") ? "−" : "+"}${percent.replace("-", "")}%`;
+      const line = create(svg, "g", { class: edition.toLowerCase() });
+      create(line, "polyline", { points: points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ") });
+      create(line, "circle", { cx: last.x, cy: last.y, r: 4 });
+      const row = create(list, "div", { class: edition.toLowerCase() });
+      create(row, "dt", {}, edition);
+      create(create(row, "dd", {}, `${format(last.value)} `), "span", {}, change);
+      return [`${edition} ${format(last.value)} (${change})`];
+    });
+    svg.setAttribute("aria-label", `${name}: ${labels.join(", ")}`);
+
+    const step = width / entries.length;
+    entries.forEach((entry, index) => {
+      const values = editions.flatMap((edition) => {
+        const value = valueOf(entry, edition);
+        return value === undefined ? [] : [`${edition} ${format(value)}`];
+      });
+      const area = create(svg, "rect", { class: "hit", x: x(index) - step / 2, y: 0, width: step, height });
+      create(area, "title", {}, `${entry.title}\n${entry.commit.slice(0, 7)}, ${entry.date}\n${values.join(", ")}`);
+    });
+  }
+
+  class SpeedHistory extends HTMLElement {
+    async connectedCallback() {
+      const response = await fetch(this.dataset.source ?? "");
+      if (!response.ok) return;
+      const lines = (await response.text()).split("\n").filter(Boolean).slice(-shown);
+      const entries: Entry[] = lines.map((line) => JSON.parse(line));
+      const newest = entries[entries.length - 1];
+      if (!newest) return;
+      const charts = document.createElement("div");
+      // A benchmark that the newest commit does not have is gone.
+      const names = new Set(Object.keys(newest.counts).map((key) => key.split(" ")[1] ?? key));
+      for (const name of [...names].sort()) draw(charts, name, entries);
+      this.replaceChildren(charts);
+    }
+  }
+  if (!customElements.get("speed-history")) customElements.define("speed-history", SpeedHistory);
+</script>
+
+<style is:global>
+  speed-history {
+    --rust: #f47230;
+    --blood: #257de0;
+    --surface: #ffffff;
+    --quiet: #666666;
+    --grid: #d9d9d9;
+    display: block;
+    margin-block: 1.5rem;
+  }
+  [data-theme="dark"] speed-history {
+    --rust: #e76624;
+    --blood: #338ced;
+    --surface: #191919;
+    --quiet: #9c9c9c;
+    --grid: #3d3d3d;
+  }
+  speed-history > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 1.75rem 1.5rem; }
+  speed-history figure { margin: 0; min-width: 0; }
+  speed-history figcaption { font-size: 0.8125rem; font-weight: 600; overflow-wrap: anywhere; }
+  speed-history svg { display: block; width: 100%; height: auto; margin-block: 0.375rem; overflow: visible; }
+  speed-history .base { stroke: var(--grid); stroke-width: 1; }
+  speed-history polyline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  speed-history circle { stroke: var(--surface); stroke-width: 2; }
+  speed-history .rust polyline { stroke: var(--rust); }
+  speed-history .blood polyline { stroke: var(--blood); }
+  speed-history .rust circle { fill: var(--rust); }
+  speed-history .blood circle { fill: var(--blood); }
+  speed-history .hit { fill: transparent; }
+  speed-history .hit:hover { fill: var(--quiet); fill-opacity: 0.12; }
+  speed-history dl { display: grid; gap: 0.125rem; margin: 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+  speed-history dl div { display: flex; align-items: center; gap: 0.375rem; }
+  speed-history dl div::before { content: ""; width: 0.75rem; height: 2px; flex: none; }
+  speed-history dl .rust::before { background: var(--rust); }
+  speed-history dl .blood::before { background: var(--blood); }
+  speed-history dt { min-width: 2.25rem; }
+  speed-history dd { margin: 0 0 0 auto; }
+  speed-history dd span { display: inline-block; min-width: 3.25rem; text-align: right; color: var(--quiet); }
+</style>
