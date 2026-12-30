@@ -1,0 +1,96 @@
+namespace hokuchi_signals
+
+/// Like `hokuchi.serve`, but the server also stops on signals, as `run` describes.
+pub fn serve<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<hokuchi.App<S, V>, hokuchi.InvalidPattern>, address: std.sys.SocketAddr) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process, std.Log } fails { std.sys.IoError, hokuchi.InvalidPattern } {
+    let server = hokuchi.Server.bind(address)?
+    run(move server, build)?
+}
+
+/// Like `hokuchi.Server.run`, but the first SIGTERM or SIGINT (Ctrl+C) also stops the server, as
+/// `hokuchi.ServerHandle.stop` does. A second one ends the process at once, with the status 128 plus the
+/// number of the signal.
+///
+/// Call it before the first `fork` of the program. On Linux, a signal still ends the process at once if a
+/// thread is older than this call. Only one server of a process can use it, because each signal reaches only
+/// one of them. To stop another server too, call `stop` of its handle after this one returns.
+pub fn run<S: std.Storable, V: std.Default + std.Storable>(move server: hokuchi.Server, build: () -> Result<hokuchi.App<S, V>, hokuchi.InvalidPattern>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process, std.Log } fails { std.sys.IoError, hokuchi.InvalidPattern } {
+    let guard = hold_signals() catch {
+        error => {
+            hokuchi.Server.close(move server)
+            fail error
+        }
+    }
+    defer release_signals(move guard)
+    let handle = server.handle()
+    defer hokuchi.ServerHandle.release(move handle)
+    let ends: std.sync.Channel<std.sys.Waker> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move ends) { move end => std.sys.Waker.release(move end) }
+    let waited: Result<(), std.sys.IoError> = .Ok(())
+    scope {
+        let waiting = fork { try stop_on_signals(handle, ends) }
+        defer {
+            end_waiting(ends)
+            waited = std.tasks.Task.join_ok(move waiting)
+        }
+        hokuchi.Server.run(move server, build)?
+    }
+    waited?
+}
+
+/// Ends the task that waits for signals.
+fn end_waiting(ends: std.sync.Channel<std.sys.Waker>) {
+    if move (try ends.recv()) is .Ok(end) {
+        end.wake()
+        std.sys.Waker.release(move end)
+    }
+}
+
+/// Linux holds signals back for each thread, and a new thread takes that over from the one that starts it. So
+/// this comes before the threads start, although only their task reads the signals. macOS holds them back for
+/// the whole process, and gives them to every watcher that is there. A signal that arrived only here would
+/// be lost.
+fn hold_signals() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } fails { std.sys.IoError } {
+    if std.os.target() is .Linux { .Some(watch_signals()?) } else { .None }
+}
+
+fn release_signals(move guard: Option<std.sys.SignalWatcher>) needs { std.sys.Signals } {
+    if move guard is .Some(watcher) { std.sys.Signals.close(move watcher) ?? () }
+}
+
+fn watch_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } fails { std.sys.IoError } {
+    std.sys.Signals.open([.Term, .Int])?
+}
+
+fn end_token() -> std.sys.Token { std.sys.Token { raw: 0 } }
+
+fn signal_token() -> std.sys.Token { std.sys.Token { raw: 1 } }
+
+/// Waits for signals until the waker that it sends wakes it.
+fn stop_on_signals(handle: hokuchi.ServerHandle, ends: std.sync.Channel<std.sys.Waker>) needs { std.sys.Poll, std.sys.Signals, std.sys.Process } fails { std.sys.IoError } {
+    // After an error here, no signal would stop the server.
+    defer handle.stop()
+    defer std.sync.Channel.close(ends)
+    let watcher = watch_signals()?
+    defer std.sys.Signals.close(move watcher) ?? ()
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    if std.sys.Signals.poll_fd(watcher) is .Some(fd) {
+        std.sys.Poll.register_fd(mut poller, fd, signal_token(), std.sys.Interest.of(.Readable))?
+    }
+    match move ends.send(poller.waker(end_token())?) {
+        .Ok(_) => {}
+        .Err(.Full { item }) => std.sys.Waker.release(move item)
+        .Err(.Closed { item }) => std.sys.Waker.release(move item)
+    }
+    let events: Vec<std.sys.PollEvent> = []
+    let is_stopping = false
+    while true {
+        let count = std.sys.Poll.wait(mut poller, mut events, .None)?
+        for i in 0..count { if events[i].token == end_token() { return } }
+        while std.sys.Signals.try_recv(watcher)? is .Some(signal) {
+            if is_stopping { std.sys.Process.exit(if signal == .Int { 130 } else { 143 }) }
+            handle.stop()
+            is_stopping = true
+        }
+    }
+}

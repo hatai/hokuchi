@@ -125,11 +125,37 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 
 A handler gets the whole body in memory, so a larger `limits.body` lets each client use more memory.
 
-At `max_connections`, the server accepts the next connection only when another one ends. New clients wait until then, and a client that waits when the server stops gets no answer. An idle connection also counts, so a shorter `idle_time` makes places free sooner. Each connection needs a file descriptor. If the process may open fewer files than that (`ulimit -n`), this lower limit counts, and the server goes on in the same way when files are free again.
+At `max_connections`, the server accepts the next connection only when another one ends. New clients wait until then, and a client that waits when the server stops gets no answer. An idle connection also counts, so a shorter `idle_time` makes places free sooner. Each connection needs a file descriptor. If the process may open fewer files than that (`ulimit -n`), this lower limit counts, and the server goes on in the same way when files are free again. On macOS, however, the system closes the connections of clients that come while no file is free.
 
 To turn a time limit off, use `Duration::MAX` in Rust and `std.time.nanos(std.u64.MAX)` in Blood.
 
 ## Stop a server
+
+### On a signal
+
+In Rust, `serve` and `Server::run_until_signal` stop the server on the signal SIGTERM, which process managers and containers send, and on SIGINT (Ctrl+C). The server first [finishes its requests](#what-happens-at-the-end). A second signal ends the process at once, with the status 143 for SIGTERM and 130 for SIGINT.
+
+In Blood, `serve` and `run` of the package `hokuchi_signals` do the same:
+
+```blood
+namespace signals
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
+        hokuchi_signals.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+It is a package of its own, because code for signals needs the capability `.Process`. That capability also allows a package to start other programs, so an app without `hokuchi_signals` does not have to give it to anyone. To install it, run the [command for hokuchi](./getting-started.mdx) again with `--path=blood-signals --name=hokuchi_signals`, and add `--caps=Process`. Without this package, a signal ends a Blood server at once.
+
+Call `serve` or `run` of this package before the first `fork` of your program. On Linux, a thread that is older than the call can still let a signal end the process at once. Use it for one server only, because each signal reaches only one of them. After it returns, stop the others [from your code](#from-your-code).
+
+If your program handles signals itself, use `Server::run` in Rust and `hokuchi.Server.run` in Blood. They leave signals alone, and your code stops the server.
+
+### From your code
 
 A `ServerHandle` stops the server from another thread, for example at the end of a test.
 
@@ -167,7 +193,9 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 }
 ```
 
-After `stop`, the server does this:
+### What happens at the end
+
+After `stop` or the first signal, the server does this:
 
 1. It accepts no more connections, and ends the ones that wait for their next request.
 2. A client that has sent no request yet gets 1 second for the first byte of one, because its request can already be on its way. After that, the server ends the connection.
@@ -177,8 +205,6 @@ After `stop`, the server does this:
 A thread notices `stop` only when no handler computes there. So a handler that computes without an `await`, or any handler in Blood, delays all of this.
 
 A request that arrives on a connection that already had an answer can still get none, if the client sends it at the moment of the stop. The client then sees the end of the connection. Many clients send a `GET` again by themselves then, but not a `POST`.
-
-The server does not stop on signals such as SIGTERM yet.
 
 ## Threads
 

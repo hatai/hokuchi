@@ -1,7 +1,11 @@
 // Fails when an app in examples/ does not build, or gives other answers than its cases.tsv says. Each
 // line there has the arguments of curl and the expected output, like cases/curl.tsv.
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync, readdirSync } from "node:fs";
+import { connect } from "node:net";
+import { text } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
 import { editions, port, withServer } from "./examples.mjs";
 
 process.chdir(new URL("..", import.meta.url).pathname);
@@ -12,6 +16,27 @@ const unescape = (text) => text.replace(/\\([rnt])/g, (_, letter) => ({ r: "\r",
 // `Tasks.carrier_limit()`, so the pool has no place for the last thread. The server must answer anyway.
 // The threads need more open files than some systems allow at first.
 const manyThreads = 'ulimit -n 10240; BLOOD_THREADS=4096 exec "$0"';
+
+// This example stops on signals in both editions.
+const stopsOnSignals = "books";
+
+/** Returns what a server does on signals while it has received only the start of a request. */
+const stop = async (server, ...signals) => {
+  const exit = once(server, "exit");
+  const client = connect(port, "127.0.0.1");
+  client.on("error", () => {});
+  client.write("GET /missing HTTP/1.1\r\nHost: a\r\n");
+  // Nothing shows that the server has the start of the request.
+  await sleep(300);
+  for (const signal of signals) {
+    server.kill(signal);
+    await sleep(300);
+  }
+  client.end("\r\n");
+  const answer = await text(client).catch(() => "");
+  const [code] = await exit;
+  return `${answer.split("\r\n")[0]}, status ${code}`;
+};
 
 const errors = [];
 let count = 0;
@@ -36,6 +61,17 @@ for (const name of readdirSync("examples")) {
           count += 1;
         }
       });
+      if (name !== stopsOnSignals) continue;
+      for (const [signals, expected] of [
+        [["SIGTERM"], "HTTP/1.1 404 Not Found, status 0"],
+        [["SIGINT"], "HTTP/1.1 404 Not Found, status 0"],
+        [["SIGINT", "SIGTERM"], ", status 143"],
+        [["SIGTERM", "SIGINT"], ", status 130"],
+      ]) {
+        const result = await withServer(...command, (server) => stop(server, ...signals));
+        if (result !== expected) errors.push(`${name} in ${title}: ${signals.join(", ")}\n  expected ${expected}\n  received ${result}`);
+        count += 1;
+      }
     }
   }
 }

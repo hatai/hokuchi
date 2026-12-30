@@ -17,9 +17,11 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。
 - サーバーの設定 `ServerOptions` で、制限時間、リクエストの大きさの上限、同時に開ける接続の数を変更できるようにしました。接続の数には、これまで上限がありませんでした。今後は、すべてのスレッドを合わせて 10,000 までです。それ以上のクライアントは、接続が 1 つ終わるまで待ちます。
+- SIGTERM と SIGINT（Ctrl+C）を受けたサーバーが、処理中のリクエストを終えてから止まるようにできます。Rust 版では `Server::run_until_signal` を使います。シグナルを扱うコードには権限 `.Process` が必要なので、Blood 版では新しいパッケージ `hokuchi_signals` を使います。
 
 ### 変更
 
+- Rust 版：`serve` は、SIGTERM か SIGINT を受けると、処理中のリクエストを終えてから戻ります。2 回目のシグナルを受けると、すぐにプロセスを終了します。`Server::run` は、これまでどおりシグナルに触れません。
 - Blood 版：ハンドラーは `move c` の代わりに `mut c` を受け取り、ミドルウェアは `next.run(mut c)` を呼びます。クロージャは `{ move c => ... }` ではなく、`{ c => c.text("Hello") }` のように書きます。
 - Blood 版：`App.request` には `mut` のアプリが必要です。
 - Blood 版：サーバーには `hokuchi.StderrLog` や `std.Log.Null` など、`std.Log` のレイヤーが必要です。また、hokuchi に機能 `.Stdio` の許可が必要です。
