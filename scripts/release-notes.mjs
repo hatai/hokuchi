@@ -43,6 +43,9 @@ const readable = [...english, ...japanese].every((section) => section.version);
 if (readable && headings(english) !== headings(japanese)) {
   errors.push(`CHANGELOG.md lists ${headings(english)}, but CHANGELOG.ja.md lists ${headings(japanese)}`);
 }
+if (readable && !english.some((section) => section.version === version)) {
+  errors.push(`CHANGELOG.md has no section for ${version}, the version of the packages`);
+}
 // A date on the newest section means that this commit is ready for its tag.
 if (english[0]?.date && english[0].version !== version) {
   errors.push(`CHANGELOG.md has a date for ${english[0].version}, but the packages have the version ${version}`);

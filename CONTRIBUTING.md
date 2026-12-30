@@ -139,4 +139,4 @@ A tag makes the [GitHub Release](https://github.com/hatai/raden/releases). The w
 
 3. The workflow in `.github/workflows/release.yml` repeats the check, and stops if the tag is not on `main`. Then [create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) publishes the release, with the changelog in both languages. A version such as `0.2.0-beta.1` becomes a pre-release.
 
-If the workflow fails before the release exists, delete the tag with `git push origin --delete v0.1.0`, fix the problem in a pull request, and tag the new commit.
+If the workflow fails before the release exists, delete the tag on GitHub with `git push origin --delete v0.1.0` and in your clone with `git tag -d v0.1.0`. Then fix the problem in a pull request, and tag the new commit.

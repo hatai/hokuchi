@@ -139,4 +139,4 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 3. `.github/workflows/release.yml` のワークフローが同じ検査をもう一度行い、タグが `main` にない場合も停止します。その後、[create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) が、日英の変更履歴を本文にしたリリースを公開します。`0.2.0-beta.1` のようなバージョンは、プレリリースになります。
 
-リリースが作られる前にワークフローが失敗した場合は、`git push origin --delete v0.1.0` でタグを削除し、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。
+リリースが作られる前にワークフローが失敗した場合は、GitHub のタグを `git push origin --delete v0.1.0` で、手元のタグを `git tag -d v0.1.0` で削除します。その後、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。
