@@ -79,6 +79,11 @@ jobs:
         with:
           install_args: ${{ matrix.tools }}
           cache_key_prefix: mise-${{ matrix.task }}
+      # Linux usually hands data to a socket on the same machine before `write` returns, but not on a busy
+      # machine. Here another CPU always does it, so a test that expects the data at once fails in CI too.
+      - name: Deliver the data between local sockets late
+        if: ${{ contains(fromJSON('["test:rust", "test:blood"]'), matrix.task) }}
+        run: printf '%x' $(((1 << $(nproc)) - 1)) | sudo tee /sys/class/net/lo/queues/rx-0/rps_cpus
       - run: mise run "$TASK"
         env:
           TASK: ${{ matrix.task }}
