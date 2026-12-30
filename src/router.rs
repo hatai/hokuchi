@@ -433,8 +433,8 @@ pub(crate) fn find_param<'a>(
     segment_at(path, param.index).map(|text| decode(text, false))
 }
 
-/// Returns the segment of a parameter. It is missing for an optional parameter without a value.
-fn segment_at(path: &str, index: usize) -> Option<&str> {
+/// Returns the segment of a path with the index. An empty segment counts as missing.
+pub(crate) fn segment_at(path: &str, index: usize) -> Option<&str> {
     let mut rest = path;
     for _ in 0..index {
         rest = rest.get(segment_len(rest) + 1..)?;

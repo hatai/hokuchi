@@ -53,8 +53,8 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
 | `mise run lint:tasks` | ファイルに書かれた mise のタスクがすべて存在することと、`mise bootstrap --dry-run` が動くこと |
 | `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
-| `mise run lint:doc-examples` | ドキュメントのコード例がコンパイルでき、英語版と日本語版で同じであること |
-| `mise run lint:links` | Markdown ファイル間のリンク先のファイルと見出しが存在すること。サイトのリンクは `docs:build` が検査します |
+| `mise run lint:doc-examples` | ドキュメントのコード例がコンパイルでき、サーバーを起動しない例は動作し、英語版と日本語版で同じであること |
+| `mise run lint:links` | サイトのページを含む Markdown ファイル間のリンク先のファイルと見出しが存在すること |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
 | `mise run lint:release` | 両版のバージョンが同じであること、日英の変更履歴にあるバージョンと日付が一致すること。リリース用のスクリプトのテストも実行します |
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `hokuchi-runtime` だけであることの確認 |

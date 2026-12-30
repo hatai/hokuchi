@@ -15,6 +15,7 @@ mod host;
 mod http1;
 mod http_date;
 mod json;
+mod language;
 mod limits;
 mod log;
 mod logger;
@@ -50,6 +51,7 @@ pub use json::{
     FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
     pretty_json, to_json, write_json_object,
 };
+pub use language::{LanguageSource, detect_language};
 pub use limits::body_limit;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use limits::timeout;

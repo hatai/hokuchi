@@ -113,13 +113,12 @@ impl Accept {
     /// Do this for every response that depends on the choice. A cache could otherwise give it to a client
     /// that accepts something else.
     pub fn vary(&self, response: &mut Response) {
-        let name = self.kind.header().as_bytes();
-        let is_listed = response.headers.get_all("vary").any(|value| {
-            split(value, b',').any(|listed| listed == b"*" || listed.eq_ignore_ascii_case(name))
-        });
-        if !is_listed {
-            response.headers.push(b"vary".iter().copied(), name);
-        }
+        add_vary(response, self.kind.header());
+    }
+
+    /// Returns whether the request has no such header, or an empty one.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
     }
 
     /// Returns how much the client likes an offer, or `None` if no part of the header names it. The part
@@ -134,7 +133,7 @@ impl Accept {
     fn accepts_unnamed(&self, offer: &str) -> bool {
         match self.kind {
             Kind::Encodings => offer.eq_ignore_ascii_case("identity"),
-            _ => self.ranges.is_empty(),
+            _ => self.is_empty(),
         }
     }
 }
@@ -194,6 +193,17 @@ impl Kind {
             _ => range.eq_ignore_ascii_case(offer),
         };
         is_named.then_some(range.len())
+    }
+}
+
+/// Adds the name of a request header to `Vary`, unless it is there already.
+pub(crate) fn add_vary(response: &mut Response, header: &str) {
+    let name = header.as_bytes();
+    let is_listed = response.headers.get_all("vary").any(|value| {
+        split(value, b',').any(|listed| listed == b"*" || listed.eq_ignore_ascii_case(name))
+    });
+    if !is_listed {
+        response.headers.push(b"vary".iter().copied(), name);
     }
 }
 

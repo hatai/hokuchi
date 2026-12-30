@@ -53,8 +53,8 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
 | `mise run lint:tasks` | That the files name only mise tasks that exist, and that `mise bootstrap --dry-run` works |
 | `mise run lint:editions` | That both editions have the same public names and read the same test cases |
-| `mise run lint:doc-examples` | That the examples of the documentation compile, and are the same in English and Japanese |
-| `mise run lint:links` | That the links between the Markdown files lead to files and headings that exist. `docs:build` checks the links of the site |
+| `mise run lint:doc-examples` | That the examples of the documentation compile, that those without a server run, and that they are the same in English and Japanese |
+| `mise run lint:links` | That the links between the Markdown files, also the pages of the site, lead to files and headings that exist |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
 | `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, and the tests of the scripts for a release |
 | `mise run lint:rust` | Clippy, that hokuchi has no dependencies, and that only `hokuchi-runtime` can use `unsafe` |

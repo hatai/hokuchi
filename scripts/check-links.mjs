@@ -1,5 +1,6 @@
 // Fails when a Markdown file links to a file or a heading of this repository that does not exist, also with the
-// address of GitHub. It does not open links to other sites. `mise run docs:build` checks the links of the site.
+// address of GitHub. It does not open links to other sites. The pages of the site count too, because
+// `mise run docs:build` only warns about a missing heading.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
