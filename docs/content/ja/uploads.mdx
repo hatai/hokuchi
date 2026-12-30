@@ -1,0 +1,84 @@
+---
+title: 大きなリクエストを読む
+description: リクエストの本文を少しずつ読む方法と、クライアントが送る前に拒否する方法。
+---
+
+通常、サーバーは本文全体を受け取ってからハンドラーを呼びます。この方法は簡単ですが、本文がメモリに収まる必要があり、拒否する場合もクライアントは全体を送り終えなければなりません。`stream_requests` で指定したパスでは、サーバーがヘッダーを受け取った時点でハンドラーが動き、本文を自分で読みます。
+
+## Rust 版
+
+`c.read()` は、次の部分が届くまで待ちます。
+
+```rust
+use hokuchi::{App, BodyStream, Method, Request, Status};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.stream_requests("/lines");
+app.post("/lines", async |mut c| {
+    if c.request().headers.get("authorization").is_none() {
+        c.status(Status::UNAUTHORIZED);
+        return c.text("Sign in first");
+    }
+    let mut count = 0;
+    while let Some(piece) = c.read().await? {
+        count += piece.iter().filter(|byte| **byte == b'\n').count();
+    }
+    c.text(format!("{count} lines"))
+});
+
+let mut request = Request::new(Method::Post, "/lines")?;
+request.headers.append("authorization", "secret")?;
+request.stream = Some(BodyStream::new(async |mut out| {
+    out.write("one\ntw").await?;
+    out.write("o\n").await
+}));
+assert_eq!(block_on(app.request(request))?.body, b"2 lines");
+```
+
+[`c.stream`](./streaming.mdx) のプロデューサーは、レスポンスを書きながらリクエストを読むこともできます。`c.take_stream()` で受け取った本文を渡してください。
+
+## Blood 版
+
+Blood のハンドラーは待つことができません。そのため、`c.read` には 2 つの関数を渡します。1 つ目は届いた部分を順に受け取り、2 つ目は最後の部分の後でレスポンスを作ります。どちらも外側の変数を使えないので、値は [`c.vars`](./state.mdx) に保存します。
+
+```blood
+namespace lines
+
+fn count_lines(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
+    if c.request().headers.get("authorization").is_none() {
+        c.status(hokuchi.Status.UNAUTHORIZED)
+        return c.text("Sign in first")
+    }
+    c.read(
+        { c, move piece =>
+            for byte in piece { if byte == '\n' { c.vars += 1 } }
+            .Ok(())
+        },
+        { c => c.text("${c.vars} lines") },
+    )
+}
+
+test "a handler counts lines" {
+    let app: hokuchi.App<(), u64> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.stream_requests("/lines")?
+    app.post("/lines", count_lines)?
+
+    let request = hokuchi.Request.new(.Post, "/lines")?
+    request.headers.append("authorization", "secret")?
+    let response = app.request_in_pieces(move request, ["one\ntw", "o\n"])
+    assert std.text.from_utf8_lossy(response.body) == "2 lines"
+}
+```
+
+ミドルウェアも待つことができません。本文が届く前に終わるため、ミドルウェアが受け取るレスポンスは空です。ミドルウェアが付けたヘッダーは、同じ名前のヘッダーがレスポンスになければ、クライアントに届きます。Cookie は必ず届きます。
+
+## 規則
+
+- **上限。** 本文の大きさに上限はなく、[設定](./server.mdx#設定)の `limits.body` も適用されません。自分でバイト数を数えるか、`c.collect(limit)` を使ってください。`c.collect` は本文の残りを `request.body` に読み込むので、その後で `json` を使えます。本文が上限より大きければ、ステータス 413 のエラーになります。Blood 版では、レスポンスを作る関数を 2 つ目の引数に渡します。
+- **遅いハンドラー。** ハンドラーが読んでいない部分はクライアント側に残るので、本文がメモリにたまりません。
+- **本文の拒否。** ハンドラーが本文を最後まで読まずに応答すると、サーバーは応答の後で接続を閉じます。ただし、本文全体がすでに届いていれば閉じません。
+- **`Expect: 100-continue`。** curl などのクライアントは、大きな本文を送る前に、このヘッダーで送ってよいかを確認します。サーバーは、ハンドラーが読み始めたときに `100 Continue` を返します。
+- **エラー。** クライアントが遅すぎる場合はステータス 408、途中で接続を閉じた場合と正しくない本文を送った場合は 400 のエラーになります。Rust 版では `?` で返せます。Blood 版では、自動的に [`on_error`](./middleware.mdx#エラー) に届きます。
+- **ほかのパス。** `stream_requests` を使わないパスでも `c.read` を使えます。その場合は、本文全体を 1 つの部分として受け取ります。
+- **ミドルウェア。** このパスでは、どのミドルウェアでも `request.body` は空です。そのため、[`body_limit`](./built-in-middleware.mdx#本文の大きさを制限する) の上限は適用されず、`method_override` もフォームを見つけられません。

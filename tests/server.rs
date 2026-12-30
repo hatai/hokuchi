@@ -67,6 +67,22 @@ fn start() -> io::Result<SocketAddr> {
         c.status(Status::NOT_MODIFIED);
         c.stream(async |mut out| out.write("one").await)
     });
+    app.stream_requests("/read/*");
+    app.all("/read", async |mut c| {
+        let mut count = 0;
+        while let Some(piece) = c.read().await? {
+            count += piece.len();
+        }
+        let headers = &c.request().headers;
+        let is_chunked = headers.get("transfer-encoding").is_some();
+        c.text(format!("{is_chunked},{count}"))
+    });
+    app.post("/read/refused", async |c| c.text("No"));
+    app.post("/read/collected", async |mut c| {
+        c.collect(5).await?;
+        let body = String::from_utf8(c.take_body())?;
+        c.text(body)
+    });
     app.get("/panic", async |_| panic!("a handler panics on purpose"));
     app.get("/thread", async |c| {
         c.text(format!("{:?}", thread::current().id()))

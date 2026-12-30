@@ -39,8 +39,10 @@ pub fn Next.run<S: std.Storable, V: std.Storable>(move next: Next<S, V>, mut con
     if (try rest.middleware.pop()) is .Ok(step) {
         let MiddlewareStep { run, params, on_error } = move step
         let caller_params = std.mem.replace(mut context.params, move params)
-        let result = run(mut context, move rest)
-        let response = respond_to(own(mut result), on_error, mut context)
+        let returned = run(mut context, move rest)
+        let result = own(mut returned)
+        context.keep_handlers(on_error)
+        let response = respond_to(move result, on_error, mut context)
         context.leave(move caller_params, caller_status)
         return response
     }
@@ -49,8 +51,10 @@ pub fn Next.run<S: std.Storable, V: std.Storable>(move next: Next<S, V>, mut con
     let HandlerStep { run, params, on_error, status } = rest.handler
     let caller_params = std.mem.replace(mut context.params, move params)
     if status is .Some(known) { context.response_status = known }
-    let result = run(mut context)
-    let response = respond_to(own(mut result), on_error, mut context)
+    let returned = run(mut context)
+    let result = own(mut returned)
+    context.keep_handlers(on_error)
+    let response = respond_to(move result, on_error, mut context)
     context.leave(move caller_params, caller_status)
     response
 }

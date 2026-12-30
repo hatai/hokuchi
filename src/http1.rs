@@ -45,6 +45,8 @@ pub struct RequestParser {
     /// The number of empty lines before this message.
     empty_lines: usize,
     expects_continue: bool,
+    /// Whether the body of the current request goes out in pieces.
+    is_streaming: bool,
 }
 
 /// The largest message that a [`RequestParser`] accepts, in bytes.
@@ -108,6 +110,7 @@ impl RequestParser {
             header_bytes: 0,
             empty_lines: 0,
             expects_continue: false,
+            is_streaming: false,
         }
     }
 
@@ -129,11 +132,36 @@ impl RequestParser {
     /// Call it until it returns `None`, because a client can send several requests at once. After an
     /// error, the rest of the connection has no meaning, and every call returns the error again.
     pub fn parse(&mut self) -> Result<Option<Message>, InvalidMessage> {
-        let result = self.advance();
+        self.parse_or_stream(|_| false)
+    }
+
+    /// Does the same as [`parse`](Self::parse), but returns a request for which `streams` is true before its
+    /// body. Then [`is_streaming`](Self::is_streaming) is true, and [`next_piece`](Self::next_piece) returns the
+    /// body. It has no limit.
+    pub(crate) fn parse_or_stream(
+        &mut self,
+        streams: impl Fn(&Request) -> bool,
+    ) -> Result<Option<Message>, InvalidMessage> {
+        let result = self.advance(streams);
         if let Err(error) = result {
             self.state = State::Failed(error);
         }
         result
+    }
+
+    /// Returns whether a request has been returned before the end of its body.
+    pub(crate) fn is_streaming(&self) -> bool {
+        self.is_streaming
+    }
+
+    /// Returns the bytes of the body that have arrived. They are the last ones if `is_streaming` is false
+    /// afterwards.
+    pub(crate) fn next_piece(&mut self) -> Result<Vec<u8>, InvalidMessage> {
+        let end = self.parse()?;
+        Ok(end.map_or_else(
+            || mem::take(&mut self.message.request.body),
+            |message| message.request.body,
+        ))
     }
 
     /// Returns whether no request has started, so that the connection can close without an error.
@@ -158,7 +186,10 @@ impl RequestParser {
         mem::take(&mut self.expects_continue)
     }
 
-    fn advance(&mut self) -> Result<Option<Message>, InvalidMessage> {
+    fn advance(
+        &mut self,
+        streams: impl Fn(&Request) -> bool,
+    ) -> Result<Option<Message>, InvalidMessage> {
         loop {
             match self.state {
                 State::RequestLine => {
@@ -183,6 +214,13 @@ impl RequestParser {
                     };
                     if line.is_empty() {
                         self.state = self.start_body()?;
+                        if self.state != State::Body(0) && streams(&self.message.request) {
+                            self.is_streaming = true;
+                            return Ok(Some(self.message_without_body()));
+                        }
+                        if matches!(self.state, State::Body(length) if length > self.limits.body) {
+                            return Err(InvalidMessage::BodyTooLarge);
+                        }
                     } else {
                         let (name, value) = split_field(&self.buffer[line])?;
                         let headers = &mut self.message.request.headers;
@@ -203,7 +241,9 @@ impl RequestParser {
                     };
                     let (size, extension) = split_chunk_size(&self.buffer[line])?;
                     self.header_bytes += extension;
-                    if size > self.limits.body - self.message.request.body.len() {
+                    if !self.is_streaming
+                        && size > self.limits.body - self.message.request.body.len()
+                    {
                         return Err(InvalidMessage::BodyTooLarge);
                     }
                     self.state = match size {
@@ -324,7 +364,7 @@ impl RequestParser {
         };
         self.message.keep_alive =
             self.version == Version::Http11 && !has_token(headers, "connection", "close");
-        let state = body_state(headers, self.version, self.limits.body)?;
+        let state = body_state(headers, self.version)?;
         self.expects_continue =
             self.version == Version::Http11 && has_token(headers, "expect", "100-continue");
         Ok(state)
@@ -351,6 +391,18 @@ impl RequestParser {
         message
     }
 
+    /// Returns the request, and keeps what the end of the body needs.
+    fn message_without_body(&mut self) -> Message {
+        let mut message = Message {
+            keep_alive: self.message.keep_alive,
+            ..Message::empty()
+        };
+        mem::swap(&mut message, &mut self.message);
+        // The app gets the body without chunks.
+        message.request.headers.remove("transfer-encoding");
+        message
+    }
+
     fn finish(&mut self) -> Message {
         self.state = match self.message.keep_alive {
             true => State::RequestLine,
@@ -358,6 +410,7 @@ impl RequestParser {
         };
         self.header_bytes = 0;
         self.expects_continue = false;
+        self.is_streaming = false;
         mem::replace(&mut self.message, Message::empty())
     }
 }
@@ -439,7 +492,7 @@ fn split_chunk_size(line: &[u8]) -> Result<(usize, usize), InvalidMessage> {
 }
 
 /// Finds out how the body is sent (RFC 9112, section 6.3).
-fn body_state(headers: &Headers, version: Version, limit: usize) -> Result<State, InvalidMessage> {
+fn body_state(headers: &Headers, version: Version) -> Result<State, InvalidMessage> {
     let length_digits = content_length(headers)?;
     if headers.get("transfer-encoding").is_some() {
         if length_digits.is_some() || version == Version::Http10 {
@@ -460,10 +513,7 @@ fn body_state(headers: &Headers, version: Version, limit: usize) -> Result<State
         return Ok(State::ChunkSize);
     }
 
-    match parse_length(length_digits.unwrap_or_default()) {
-        length if length > limit => Err(InvalidMessage::BodyTooLarge),
-        length => Ok(State::Body(length)),
-    }
+    Ok(State::Body(parse_length(length_digits.unwrap_or_default())))
 }
 
 /// Reads the digits of `content-length`. A number that is too large for `usize` becomes the largest one.

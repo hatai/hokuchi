@@ -86,7 +86,7 @@ The package needs the capability `.Fs`, because it removes old socket files. To 
 - A client can send several requests without waiting for the answers. They come back in the same order.
 - The server refuses a request that it cannot read, for example with the status 400 or 413, and then closes the connection.
 - The server adds the header `Date` with the current time to a response that has none.
-- A handler gets the whole body at once. The server accepts bodies of up to 2 MiB, unless you [change the limit](#settings).
+- A handler gets the whole body at once. The server accepts bodies of up to 2 MiB, unless you [change the limit](#settings) or [read the body in pieces](./uploads.mdx).
 
 ## Time limits
 
@@ -156,7 +156,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 | `first_request_time` | 1 second | The wait for the first request of a new client when the server [stops](#stop-a-server) |
 | `stop_time` | 30 seconds | The time for the open requests when the server stops |
 
-A handler gets the whole body in memory, so a larger `limits.body` lets each client use more memory.
+A handler gets the whole body in memory, so a larger `limits.body` lets each client use more memory. For large files, [read the body in pieces](./uploads.mdx) instead.
 
 At `max_connections`, the server accepts the next connection only when another one ends. New clients wait until then, and a client that waits when the server stops gets no answer. An idle connection also counts, so a shorter `idle_time` makes places free sooner. Each connection needs a file descriptor. If the process may open fewer files than that (`ulimit -n`), this lower limit counts, and the server goes on in the same way when files are free again. On macOS, however, the system closes the connections of clients that come while no file is free.
 

@@ -27,6 +27,8 @@ pub struct RequestParser {
     /// The number of empty lines before this message.
     priv empty_lines: u64
     priv expects_continue: bool
+    /// Whether the body of the current request goes out in pieces.
+    priv is_streaming: bool
 }
 
 /// The largest message that a `RequestParser` accepts, in bytes.
@@ -125,6 +127,7 @@ pub fn RequestParser.new(limits: Limits) -> RequestParser {
         header_bytes: 0,
         empty_lines: 0,
         expects_continue: false,
+        is_streaming: false,
     }
 }
 
@@ -149,12 +152,27 @@ pub fn RequestParser.push(mut parser: RequestParser, bytes: [u8]) {
 /// Call it until it returns `None`, because a client can send several requests at once. After an
 /// error, the rest of the connection has no meaning, and every call fails with the error again.
 pub fn RequestParser.parse(mut parser: RequestParser) -> Option<Message> fails { InvalidMessage } {
-    match move (try parser.advance()) {
+    parser.parse_or_stream({ _request => false })?
+}
+
+/// Does the same as `parse`, but returns a request for which `streams` is true before its body. Then
+/// `is_streaming` is true, and `next_piece` returns the body. It has no limit.
+fn RequestParser.parse_or_stream(mut parser: RequestParser, streams: (Request) -> bool) -> Option<Message> fails { InvalidMessage } {
+    match move (try parser.advance(streams)) {
         .Ok(found) => found
         .Err(error) => {
             parser.state = .Failed(error)
             fail error
         }
+    }
+}
+
+/// Returns the bytes of the body that have arrived. They are the last ones if `is_streaming` is false
+/// afterwards.
+fn RequestParser.next_piece(mut parser: RequestParser) -> Vec<u8> fails { InvalidMessage } {
+    match move parser.parse()? {
+        .Some(message) => message.request.body
+        .None => std.mem.take(mut parser.message.request.body)
     }
 }
 
@@ -174,7 +192,7 @@ pub fn RequestParser.take_continue(mut parser: RequestParser) -> bool {
     std.mem.replace(mut parser.expects_continue, false)
 }
 
-fn RequestParser.advance(mut parser: RequestParser) -> Option<Message> fails { InvalidMessage } {
+fn RequestParser.advance(mut parser: RequestParser, streams: (Request) -> bool) -> Option<Message> fails { InvalidMessage } {
     while true {
         match parser.state {
             .RequestLine => {
@@ -193,6 +211,11 @@ fn RequestParser.advance(mut parser: RequestParser) -> Option<Message> fails { I
                 if parser.header_line()? is .Some(line) {
                     if line.start == line.end {
                         parser.state = parser.start_body()?
+                        if parser.state != .Body(0) && streams(parser.message.request) {
+                            parser.is_streaming = true
+                            return .Some(parser.message_without_body())
+                        }
+                        if parser.state is .Body(length) && length > parser.limits.body { fail InvalidMessage.BodyTooLarge }
                     } else {
                         append_field(mut parser.message.request.headers, parser.buffer.view_of()[line.start..line.end])?
                     }
@@ -342,7 +365,7 @@ fn RequestParser.start_body(mut parser: RequestParser) -> ParserState fails { In
 
     let headers = parser.message.request.headers
     let keep_alive = !parser.is_old && !has_token(headers, "connection", "close")
-    let state = body_state(headers, parser.is_old, parser.limits.body)?
+    let state = body_state(headers, parser.is_old)?
     let expects_continue = !parser.is_old && has_token(headers, "expect", "100-continue")
     parser.message.framing = if parser.is_old { .Close } else { .Chunks }
     parser.message.keep_alive = keep_alive
@@ -351,7 +374,7 @@ fn RequestParser.start_body(mut parser: RequestParser) -> ParserState fails { In
 }
 
 /// Finds out how the body is sent (RFC 9112, section 6.3).
-fn body_state(headers: Headers, is_old: bool, limit: u64) -> ParserState fails { InvalidMessage } {
+fn body_state(headers: Headers, is_old: bool) -> ParserState fails { InvalidMessage } {
     let found = content_length(headers)?
     if headers.get("transfer-encoding").is_some() {
         if found.is_some() || is_old { fail InvalidMessage.Syntax }
@@ -365,9 +388,7 @@ fn body_state(headers: Headers, is_old: bool, limit: u64) -> ParserState fails {
         return .ChunkSize
     }
 
-    let length = if found is .Some(digits) { parse_length(digits) } else { 0 }
-    if length > limit { fail InvalidMessage.BodyTooLarge }
-    .Body(length)
+    .Body(if found is .Some(digits) { parse_length(digits) } else { 0 })
 }
 
 /// Reads the digits of `content-length`. A number that is too large becomes the largest one.
@@ -396,7 +417,7 @@ fn RequestParser.start_chunk(mut parser: RequestParser, line: LineSpan) -> Parse
         size = size * 16 + hex_value(digit)?
     }
     parser.header_bytes += line.end - line.start - digits
-    if size > parser.limits.body - parser.message.request.body.len() { fail InvalidMessage.BodyTooLarge }
+    if !parser.is_streaming && size > parser.limits.body - parser.message.request.body.len() { fail InvalidMessage.BodyTooLarge }
     if size == 0 { .Trailers } else { .Chunk(size) }
 }
 
@@ -427,10 +448,21 @@ fn RequestParser.finish_chunks(mut parser: RequestParser) -> Message {
     message
 }
 
+/// Returns the request, and keeps what the end of the body needs.
+fn RequestParser.message_without_body(mut parser: RequestParser) -> Message {
+    let rest = empty_message()
+    rest.keep_alive = parser.message.keep_alive
+    let message = std.mem.replace(mut parser.message, rest)
+    // The app gets the body without chunks.
+    message.request.headers.remove("transfer-encoding")
+    message
+}
+
 fn RequestParser.finish(mut parser: RequestParser) -> Message {
     parser.state = if parser.message.keep_alive { .RequestLine } else { .Closed }
     parser.header_bytes = 0
     parser.expects_continue = false
+    parser.is_streaming = false
     std.mem.replace(mut parser.message, empty_message())
 }
 

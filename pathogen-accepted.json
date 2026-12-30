@@ -29,6 +29,14 @@
       "mutator": "IntegerLiteral",
       "before": "app.next_stream += 1",
       "after": "app.next_stream += 2",
+      "reason": "Any step gives each upload a number of its own.",
+      "key": "0db4cbbe2ee1e5ce92bc92030901e1c7"
+    },
+    {
+      "file": "blood/body.blood",
+      "mutator": "IntegerLiteral",
+      "before": "app.next_stream += 1",
+      "after": "app.next_stream += 2",
       "reason": "Any step gives each stream a number of its own.",
       "key": "9085e0d66a4718d278c4e77d71b8ac86"
     },
@@ -242,19 +250,19 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "reason": "The app gives the request its number later, and nobody reads this one.",
+      "key": "4d6cef64e370fe70f736c0560011d584"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "EqualityOperator",
       "before": "if connection.out.len() < WRITE_SIZE && connection.rest is .Some(rest) {",
       "after": "if connection.out.len() <= WRITE_SIZE && connection.rest is .Some(rest) {",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "3c90b8028a6147ce7b087bdac7aa9b60"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "write_deadline: 0,",
-      "after": "write_deadline: 1,",
-      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
-      "key": "479f5aba632f8f9ff2d44b37bc2885e7"
+      "key": "63d6bb9635038eec05b356291fa72082"
     },
     {
       "file": "blood/server.blood",
@@ -266,11 +274,19 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "BooleanLiteral",
+      "before": "false",
+      "after": "true",
+      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
+      "key": "8e0a75dbf9094286f902995a0a2a0940"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "EqualityOperator",
       "before": "while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {",
       "after": "while connection.phase == .Open && connection.out.len() <= WRITE_SIZE && connection.rest.is_none() {",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "7e1f87d4c56aca642b6559704519cb2e"
+      "key": "900e399e9618695d559e27e378177a0e"
     },
     {
       "file": "blood/server.blood",
@@ -319,6 +335,14 @@
       "after": "priv const WRITE_SIZE: u64 = 65537",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f62ba1e2df8ce40186b42629a14c31b0"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "write_deadline: 0,",
+      "after": "write_deadline: 1,",
+      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
+      "key": "fa272faa495ffed54fbbbc0adc1f900b"
     }
   ]
 }

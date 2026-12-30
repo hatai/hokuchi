@@ -46,6 +46,18 @@ fn stream_without_body_handler(mut c: Context<(), u64>) -> Result<Response, Erro
         .Ok(())
     })
 }
+fn count_handler(mut c: Context<(), u64>) -> Result<Response, Error> {
+    c.read(
+        { c, move piece =>
+            c.vars += piece.len()
+            .Ok(())
+        },
+        { c =>
+            let is_chunked = c.request().headers.get("transfer-encoding").is_some()
+            c.text("$is_chunked,${c.vars}")
+        },
+    )
+}
 
 fn test_app() -> App<(), u64> fails { InvalidPattern } {
     let app: App<(), u64> = App.with_state((), AppOptions {})?
@@ -64,6 +76,11 @@ fn test_app() -> App<(), u64> fails { InvalidPattern } {
     app.get("/length/:length", length_handler)?
     app.get("/stream/fail", failing_stream_handler)?
     app.get("/stream/304", stream_without_body_handler)?
+    app.stream_requests("/read/*")?
+    app.all("/read", count_handler)?
+    app.post("/read/refused", { c => c.text("No") })?
+    app.post("/read/ignored", stream_without_body_handler)?
+    app.post("/read/collected", { c => c.collect(5, { c => c.text(std.text.from_utf8_lossy(c.take_body())) }) })?
     app
 }
 
@@ -662,6 +679,8 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
     defer std.sync.Channel.release(move waiting)
     let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     run_check({ move work => app.work(move work, waiting, lost) }, check, probe)?
+    // The app forgets the clients that are gone.
+    assert app.uploads.len() == 0
     // The producers of all streams are gone with their clients.
     assert app.streams.len() == 0
 }
@@ -673,6 +692,7 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
         defer Server.close(move server)
         let event_loop = EventLoop.new(std.sys.Poll.open()?, ServerOptions { max_connections: 200 }, server.handle())
+        event_loop.streamed.add(.None, "/read/*", ()) ?? ()
         defer EventLoop.release(move event_loop)
         let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
         defer std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) }
@@ -702,6 +722,8 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
             19 => check_first_request_time(app, mut event_loop, inbox, peer)?
             20 => check_stream(app, mut event_loop, inbox, peer, probe)?
             21 => check_stream_end(app, mut event_loop, inbox, peer, probe)?
+            22 => check_upload(app, mut event_loop, inbox, peer)?
+            23 => check_upload_end(app, mut event_loop, inbox, peer, probe)?
             _ => check_options(app, mut event_loop, inbox, peer, probe)?
         }
     }
@@ -1221,6 +1243,78 @@ fn check_stream_end(app: (move Work) -> Response, mut event_loop: EventLoop, inb
     assert event_loop.slots[0].phase == .Closing
 }
 
+/// Takes answers until they end with this text, because they can come late.
+fn take_until(client: std.os.Fd, end: str) -> str needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let answer = std.bytes.Bytes.with_capacity(0)
+    for _ in 0..5_000 {
+        if std.text.from_utf8_lossy(answer.view_of()).ends_with(end) { break }
+        take(client, mut answer)?
+    }
+    std.text.from_utf8_lossy(answer.view_of())
+}
+
+const UPLOAD: str = "POST /read HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 6\r\n\r\n"
+
+fn check_upload(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, UPLOAD)?
+    event_loop.turn(app, inbox)?
+    assert take_until(client, "\r\n\r\n")? == "HTTP/1.1 100 Continue\r\n\r\n"
+    assert event_loop.slots[0].upload.is_some() && deadline(mut event_loop, 0) == 40_000_000_000
+    std.sys.Net.send(client, "one")?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].upload.is_some() && deadline(mut event_loop, 0) == 40_000_000_000
+    // The rest of the body comes with the next requests.
+    std.sys.Net.send(client, "two${HELLO}POST /read/refused HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\none")?
+    event_loop.turn(app, inbox)?
+    let answers = take_until(client, "No")?
+    assert answers.contains("false,6HTTP") && answers.contains("HelloHTTP") && !answers.contains("connection: close")
+    assert event_loop.slots[0].upload.is_none() && event_loop.slots[0].phase == .Open
+    std.sys.Net.send(client, "POST /read/ignored HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\none")?
+    event_loop.turn(app, inbox)?
+    assert !take_until(client, "\r\n\r\n")?.contains("connection: close") && event_loop.slots[0].phase == .Open
+
+    // Nobody asks for a body that the app does not need.
+    std.sys.Net.send(client, UPLOAD.replace("/read", "/read/refused"))?
+    event_loop.turn(app, inbox)?
+    let refusal = take_until(client, "connection: close\r\n\r\nNo")?
+    assert refusal.starts_with("HTTP/1.1 200 OK\r\n") && refusal.ends_with("No")
+    assert event_loop.slots[0].phase == .Closing
+}
+
+fn check_upload_end(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let slow = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move slow)
+    std.sys.Net.send(slow, "POST /read HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\none")?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].upload.is_some()
+    // The body of the next request has its own time.
+    std.sys.Clock.Test.advance(std.time.seconds(20))
+    std.sys.Net.send(slow, "twoPOST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\none")?
+    event_loop.turn(app, inbox)?
+    assert take_until(slow, "false,6")?.starts_with("HTTP/1.1 200 OK\r\n")
+    assert event_loop.slots[0].upload.is_none() && seconds_left(mut event_loop, 0) == 30
+    std.sys.Net.send(slow, "twoPOST /read HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\none")?
+    event_loop.turn(app, inbox)?
+    assert take_until(slow, "onetwo")?.starts_with("HTTP/1.1 200 OK\r\n")
+    assert event_loop.slots[0].upload.is_some()
+    std.sys.Clock.Test.advance(std.time.seconds(30))
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].upload.is_none()
+    check_refusal(mut event_loop, slow)?
+
+    let broken = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move broken)
+    std.sys.Net.send(broken, "POST /read HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\none")?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[1].upload.is_some()
+    probe.receive_fails.store(true, .Release)
+    std.sys.Net.send(broken, "t")?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[1].phase == .Closed
+}
+
 /// The systems can still hold a large answer when the next one begins.
 fn check_write_time_of_next_answer(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, inbox, peer)?
@@ -1726,6 +1820,6 @@ test "a server that does not run closes its poller" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..23 { run_stepped(check, new_probe())? }
+        for check in 0..25 { run_stepped(check, new_probe())? }
     }
 }
