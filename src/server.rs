@@ -29,11 +29,12 @@ const BODY_TIME: Duration = Duration::from_secs(30);
 /// How much time each byte of a body or an answer gives a client. So a client that sends or takes less
 /// than 1000 bytes per second for a long time is too slow, although it never stops.
 const BYTE_TIME: Duration = Duration::from_millis(1);
-/// How long a client that takes nothing keeps an answer waiting.
+/// How long a client has for an answer, before the bytes that it takes give it more time.
 const WRITE_TIME: Duration = Duration::from_secs(60);
 /// The most time that a client can have left for an answer. The systems of both sides hold data back,
 /// so the server sees nothing for a while and then a large part at once, although the client reads all
-/// the time. This is enough for parts of 600 kB.
+/// the time. This is enough for parts of 600 kB. It is also the longest time that a client that stops
+/// reading can keep its connection, because the server cannot tell the two apart.
 const MAX_WRITE_TIME: Duration = Duration::from_secs(600);
 /// How long a closing connection waits for the client to close too.
 const CLOSE_TIME: Duration = Duration::from_secs(2);
@@ -734,6 +735,7 @@ mod tests {
         assert_eq!(next(b"x", 1_000, 110), second * 111);
     }
 
+    /// The buffers of the system take a part of the answer, so only `max_write` limits the time here.
     #[test]
     fn a_client_that_takes_no_answer_loses_its_connection() -> io::Result<()> {
         let write = Duration::from_millis(300);

@@ -16,11 +16,12 @@ priv const BODY_TIME: u64 = 30_000_000_000
 /// How many nanoseconds each byte of a body or an answer gives a client. So a client that sends or
 /// takes less than 1000 bytes per second for a long time is too slow, although it never stops.
 priv const BYTE_TIME: u64 = 1_000_000
-/// How many nanoseconds a client that takes nothing keeps an answer waiting.
+/// How many nanoseconds a client has for an answer, before the bytes that it takes give it more time.
 priv const WRITE_TIME: u64 = 60_000_000_000
 /// The most nanoseconds that a client can have left for an answer. The systems of both sides hold data
 /// back, so the server sees nothing for a while and then a large part at once, although the client
-/// reads all the time. This is enough for parts of 600 kB.
+/// reads all the time. This is enough for parts of 600 kB. It is also the longest time that a client
+/// that stops reading can keep its connection, because the server cannot tell the two apart.
 priv const MAX_WRITE_TIME: u64 = 600_000_000_000
 /// How many nanoseconds a closing connection waits for the client to close too.
 priv const CLOSE_TIME: u64 = 2_000_000_000
