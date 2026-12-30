@@ -82,7 +82,7 @@ The package needs the capability `.Fs`, because it removes old socket files. To 
 
 ## Connections
 
-- A connection stays open for the next request, unless the client or the response has the header `Connection: close`. With HTTP/1.0, it closes after each response, unless the client asks for `Connection: keep-alive`.
+- A connection stays open for the next request, unless the client or the response has the header `Connection: close`. With HTTP/1.0, it closes after each response.
 - A client can send several requests without waiting for the answers. They come back in the same order.
 - The server refuses a request that it cannot read, for example with the status 400 or 413, and then closes the connection.
 - The server adds the header `Date` with the current time to a response that has none.

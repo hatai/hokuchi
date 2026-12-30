@@ -47,6 +47,8 @@ pub struct Message {
     request: Request
     /// Whether the client allows another request on the connection.
     keep_alive: bool
+    /// How to send a body of unknown length to the client.
+    priv framing: Framing
 }
 
 @derive(Copy, Eq)
@@ -128,7 +130,7 @@ pub fn RequestParser.new(limits: Limits) -> RequestParser {
 
 fn empty_message() -> Message {
     let request = Request { method: .Get, headers: Headers.new(), body: [], target: "/", path_len: 1 }
-    Message { request: request, keep_alive: false }
+    Message { request: request, keep_alive: false, framing: .Close }
 }
 
 /// Adds bytes from the connection. Call `parse` afterwards.
@@ -342,6 +344,7 @@ fn RequestParser.start_body(mut parser: RequestParser) -> ParserState fails { In
     let keep_alive = !parser.is_old && !has_token(headers, "connection", "close")
     let state = body_state(headers, parser.is_old, parser.limits.body)?
     let expects_continue = !parser.is_old && has_token(headers, "expect", "100-continue")
+    parser.message.framing = if parser.is_old { .Close } else { .Chunks }
     parser.message.keep_alive = keep_alive
     parser.expects_continue = expects_continue
     state
@@ -362,14 +365,16 @@ fn body_state(headers: Headers, is_old: bool, limit: u64) -> ParserState fails {
         return .ChunkSize
     }
 
-    let length: u64 = 0
-    if found is .Some(digits) {
-        for digit in digits {
-            length = length.saturating_mul(10).saturating_add((digit - '0').to_u64())
-            if length > limit { fail InvalidMessage.BodyTooLarge }
-        }
-    }
+    let length = if found is .Some(digits) { parse_length(digits) } else { 0 }
+    if length > limit { fail InvalidMessage.BodyTooLarge }
     .Body(length)
+}
+
+/// Reads the digits of `content-length`. A number that is too large becomes the largest one.
+fn parse_length(digits: [u8]) -> u64 {
+    let length: u64 = 0
+    for digit in digits { length = length.saturating_mul(10).saturating_add((digit - '0').to_u64()) }
+    length
 }
 
 /// Returns the digits of the header `content-length`. More than one value, or a value that is not a
@@ -521,12 +526,54 @@ fn byte_set(bytes: [u8]) -> [bool; 256] {
 /// `content-length`, `transfer-encoding` and `connection` are written so that they fit the message.
 /// A `connection: close` in the response closes the connection, like a status below 200, because the
 /// client would take the next response for the final one.
+///
+/// If the response has a `stream`, this writes only the headers. A server sends the body after them.
 pub fn Response.encode(response: Response, method: Method, keep_alive: bool, date: Option<HttpDate>, mut out: Vec<u8>) -> bool {
+    response.encode_start(method, keep_alive, .Chunks, date, mut out).keep_alive
+}
+
+@derive(Copy)
+struct Encoded {
+    keep_alive: bool
+    /// How to send the rest of the body, if the response has a stream.
+    rest: Option<Framing>
+}
+
+/// How the client finds the end of a streamed body.
+@derive(Copy, Eq)
+enum Framing {
+    Chunks,
+    /// The handler has set `content-length`. This is the number of bytes that are still missing.
+    Length(u64),
+    /// The end of the connection is the end of the body, because HTTP/1.0 has no chunks.
+    Close,
+}
+
+/// Does the same as `encode`, and tells how to send the rest of the body. `framing` is for a body of
+/// unknown length. If it is `Close`, `keep_alive` must be `false`.
+fn Response.encode_start(response: Response, method: Method, keep_alive: bool, framing: Framing, date: Option<HttpDate>, mut out: Vec<u8>) -> Encoded {
     let status = response.status
     let is_final = status.code() >= 200
-    let stays_open = keep_alive && is_final && !has_token(response.headers, "connection", "close")
     let can_have_length = is_final && status != Status.NO_CONTENT
-    let has_body = can_have_length && method != .Head && status != Status.NOT_MODIFIED
+    let has_body = status.allows_body() && method != .Head
+    let is_streamed = has_body && response.stream.is_some()
+    // The length says how long the body of `GET` or the stream would be.
+    let given_length: Option<[u8]> = if is_streamed || !has_body {
+        match (try content_length(response.headers)) {
+            .Ok(found) => found
+            .Err(_) => .None
+        }
+    } else {
+        .None
+    }
+    let rest: Option<Framing> = if !is_streamed {
+        .None
+    } else if given_length is .Some(digits) {
+        .Some(.Length(parse_length(digits)))
+    } else {
+        .Some(framing)
+    }
+    let stays_open = keep_alive && is_final && !has_token(response.headers, "connection", "close")
 
     out.push_bytes("HTTP/1.1 ${status.code()} ${status.reason()}\r\n")
     for i in 0..response.headers.len() {
@@ -541,19 +588,48 @@ pub fn Response.encode(response: Response, method: Method, keep_alive: bool, dat
         time.write(mut out)
         out.push_bytes("\r\n")
     }
-    if has_body {
+    if has_body && !is_streamed {
         write_header(mut out, "content-length", "${response.body.len()}")
-    } else if can_have_length {
-        // The length says how long the body of `GET` would be.
-        match (try content_length(response.headers)) {
-            .Ok(.Some(length)) => write_header(mut out, "content-length", length)
-            _ => {}
-        }
+    } else if can_have_length && given_length is .Some(length) {
+        write_header(mut out, "content-length", length)
+    } else if rest == .Some(.Chunks) {
+        write_header(mut out, "transfer-encoding", "chunked")
     }
     if !stays_open { write_header(mut out, "connection", "close") }
     out.push_bytes("\r\n")
-    if has_body { out.push_bytes(response.body) }
-    stays_open
+    if has_body && !is_streamed { out.push_bytes(response.body) }
+    Encoded { keep_alive: stays_open, rest: rest }
+}
+
+/// Adds a piece of the body. It returns `false` if the body is longer than its header says. The client
+/// would take the bytes after that for the next response.
+fn Framing.write(mut framing: Framing, piece: [u8], mut out: Vec<u8>) -> bool {
+    match framing {
+        .Chunks => {
+            // An empty chunk would be the end.
+            if piece.is_empty() { return true }
+            out.push_hex(piece.len(), 1, .Lower)
+            out.push_bytes("\r\n")
+            out.push_bytes(piece)
+            out.push_bytes("\r\n")
+        }
+        .Length(missing) => {
+            if piece.len() > missing { return false }
+            framing = .Length(missing - piece.len())
+            out.push_bytes(piece)
+        }
+        .Close => out.push_bytes(piece)
+    }
+    true
+}
+
+/// Adds the end of the body. It returns `false` if the body is shorter than its header says.
+fn Framing.finish(framing: Framing, mut out: Vec<u8>) -> bool {
+    if framing == .Chunks { out.push_bytes("0\r\n\r\n") }
+    match framing {
+        .Length(missing) => missing == 0
+        _ => true
+    }
 }
 
 fn write_header(mut out: Vec<u8>, name: [u8], value: [u8]) {

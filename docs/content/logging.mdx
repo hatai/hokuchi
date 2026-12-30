@@ -118,7 +118,7 @@ A request does not wait for the output. In Rust, the server has a thread that wr
 
 - When the Rust server stops, it writes the records that still wait, but for at most 2 seconds.
 - The Blood server ends only after it has written all of them.
-- In Blood, the records of a request arrive together when its response is ready. A request that adds more than 10,000 can lose some, also with a fast output.
+- In Blood, the records of a request arrive together when its response is ready, and those of a [producer](./streaming.mdx) with each piece. A request that adds more than 10,000 can lose some, also with a fast output.
 - In Blood, the time of a record is the one when the layer writes it. In Rust, it is the one when the record was created.
 - `App::request` has no server. In Rust, it writes each record at once. In Blood, `App.request` drops them.
 

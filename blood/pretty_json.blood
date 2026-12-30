@@ -3,12 +3,13 @@ namespace hokuchi
 /// Middleware that indents JSON responses if the query of the request has the name `pretty`.
 ///
 /// It works for the content type `application/json` and for types that end with `+json`. A body that
-/// is not valid JSON stays as it is, and so do a part of a body with `content-range` and a body that
-/// would become much longer. The limit is 32 times its length plus 64 KiB, and at most 64 MiB.
+/// is not valid JSON stays as it is, and so do a part of a body with `content-range`, a streamed
+/// body, and a body that would become much longer. The limit is 32 times its length plus 64 KiB, and at most 64 MiB.
 pub fn pretty_json<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
     let is_asked = context.request().query("pretty").is_some()
     let response = next.run(mut context)
-    if is_asked && is_json(response) && response.headers.get("content-range").is_none() {
+    let is_whole = response.stream.is_none() && response.headers.get("content-range").is_none()
+    if is_asked && is_json(response) && is_whole {
         let body = std.bytes.Bytes.new()
         // The default options have the limit for the length.
         if (try std.json.format_pretty_into(response.body, std.json.PrettyOptions {}, mut body)).is_ok() {

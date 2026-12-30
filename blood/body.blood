@@ -1,0 +1,162 @@
+namespace hokuchi
+
+/// The part of a response body that a producer writes over time. See `Context.stream`.
+///
+/// Only the app that answered the request knows the producer.
+@derive(Copy, Eq)
+pub struct BodyStream {
+    /// The number of the stream in its app. Until the handler has returned, it is the number of the
+    /// producer in its context.
+    priv id: u64
+}
+
+/// Takes the next piece of a response body. The producer of `Context.stream` gets it.
+pub struct BodyWriter {
+    priv piece: Vec<u8>
+}
+
+/// Adds bytes to the piece.
+pub fn BodyWriter.write(mut writer: BodyWriter, bytes: [u8]) {
+    writer.piece.push_bytes(bytes)
+}
+
+/// A producer with the context of its request.
+struct Stream<S, V> {
+    produce: fn(mut Context<S, V>, mut BodyWriter) -> Result<(), Error>
+    /// It has the state only while the producer runs.
+    context: Context<S, V>
+    /// The error that ends the body after the last piece.
+    failure: Option<Error>
+}
+
+/// Creates a response whose body the producer writes over time. It has no `content-type`.
+///
+/// The server calls the producer for each piece, whenever the client has room for it, until the producer
+/// writes nothing. The producer can keep its place in `Context.vars`. It gets the context of the handler,
+/// also after other requests. When the client is gone, the server does not call it again. When it returns an
+/// error, the status is already on its way, so the server closes the connection in the middle of the body,
+/// and the client notices that a part is missing. The reason goes to the log.
+///
+/// ```
+/// fn countdown(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.vars = 3
+///     let response = c.stream({ c, out =>
+///         if c.vars > 0 {
+///             out.write("${c.vars}\n")
+///             c.vars -= 1
+///         }
+///         .Ok(())
+///     })?
+///     response.headers.append("content-type", "text/plain") ?? ()
+///     .Ok(response)
+/// }
+/// ```
+pub fn Context.stream<S, V>(mut context: Context<S, V>, producer: fn(mut Context<S, V>, mut BodyWriter) -> Result<(), Error>) -> Result<Response, Error> {
+    let response = Response.new(context.response_status)
+    response.stream = .Some(BodyStream { id: context.producers.len() })
+    context.producers.push(producer)
+    .Ok(response)
+}
+
+/// What the server asks an app for.
+enum Work {
+    Request(Request)
+    /// The next piece of a body.
+    Piece(BodyStream)
+    /// Nobody reads the rest of the body.
+    Cancel(BodyStream)
+}
+
+/// Does what the server asks for, and adds the records for the log to the ones that wait.
+///
+/// The answer to `Piece` is a response again. Its body is the piece, and its stream is what comes after it.
+/// It has the status 500 after an error.
+fn App.work<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move work: Work, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>) -> Response {
+    match move work {
+        .Request(request) => {
+            let (response, lines) = app.answer(move request)
+            add_lines(waiting, lost, move lines)
+            response
+        }
+        .Piece(stream) => {
+            let lines: Vec<LogLine> = []
+            let part = app.next_piece(stream, mut lines)
+            add_lines(waiting, lost, move lines)
+            match move part {
+                .Ok(part) => part
+                .Err(_) => Response.new(Status.INTERNAL_SERVER_ERROR)
+            }
+        }
+        .Cancel(stream) => {
+            let _ = app.streams.remove(stream.id)
+            Response.new(Status.OK)
+        }
+    }
+}
+
+/// Keeps the context of a response that has a stream, for its producer.
+fn App.keep_stream<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move context: Context<S, V>) -> BodyStream {
+    let id = app.next_stream
+    app.next_stream += 1
+    // A response of another context has a number without a producer. Its stream then fails.
+    if stream.id < context.producers.len() {
+        let produce = context.producers[stream.id]
+        app.streams.insert(id, Stream { produce: produce, context: move context, failure: .None })
+    }
+    BodyStream { id: id }
+}
+
+/// Returns the next piece, and adds the records of its producer to `lines`.
+fn App.next_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, mut lines: Vec<LogLine>) -> Result<Response, Error> {
+    let .Some(entry) = app.streams.remove(stream.id) else {
+        let error = Error.new("the app does not know the stream")
+        let log = RequestLog { levels: LogLevels.new(.Info), lines: [], request_id: .None }
+        log.add_stream_end(error)
+        log.lines.drain_with { move line => lines.push(move line) }
+        return .Err(error)
+    }
+    if std.mem.take(mut entry.failure) is .Some(error) { return .Err(error) }
+    entry.context.state = std.mem.take(mut app.state)
+    entry.context.records.levels = std.mem.replace(mut app.log_levels, LogLevels.new(.Info))
+    let writer = BodyWriter { piece: [] }
+    let produce = entry.produce
+    let result = produce(mut entry.context, mut writer)
+    // Blood 0.0.26 takes the result for a view of the context, as `own` in `middleware.blood` says.
+    let written: Result<(), Error> = .Ok(())
+    std.mem.swap(mut written, mut result)
+    if written is .Err(error) { entry.context.records.add_stream_end(error) }
+    app.take_back(mut entry.context).drain_with { move line => lines.push(move line) }
+    if move written is .Err(error) {
+        // The client first gets what the producer wrote before the error.
+        if writer.piece.is_empty() { return .Err(error) }
+        entry.failure = .Some(error)
+    }
+    let response = Response.new(Status.OK)
+    if !writer.piece.is_empty() {
+        response.body = std.mem.take(mut writer.piece)
+        response.stream = .Some(stream)
+        app.streams.insert(stream.id, move entry)
+    }
+    .Ok(response)
+}
+
+/// Returns the whole body of a response of this app, also the part that a producer writes.
+///
+/// It fails when the producer fails, or when the body has more than `limit` bytes.
+pub fn App.collect<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move response: Response, limit: u64) -> Result<Vec<u8>, Error> {
+    let Response { body, stream, .. } = move response
+    // Like `request`, this drops the records.
+    let lines: Vec<LogLine> = []
+    while body.len() <= limit && stream is .Some(rest) {
+        match move app.next_piece(rest, mut lines) {
+            .Ok(part) => {
+                body.push_bytes(part.body)
+                stream = part.stream
+            }
+            .Err(error) => return .Err(error)
+        }
+    }
+    if stream is .Some(rest) { let _ = app.streams.remove(rest.id) }
+    if body.len() > limit { return .Err(Error.new("the response body is too large")) }
+    .Ok(body)
+}

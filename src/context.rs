@@ -1,6 +1,6 @@
 use crate::{
-    Error, Input, InvalidHeader, InvalidInput, LogHandle, LogLevel, LogValue, Request, Response,
-    Result, Status, ToJson,
+    BodyStream, BodyWriter, Error, Input, InvalidHeader, InvalidInput, LogHandle, LogLevel,
+    LogValue, Request, Response, Result, Status, ToJson,
     host::host_name,
     input::invalid_input,
     request_id,
@@ -308,6 +308,37 @@ impl<S, V: Default> Context<S, V> {
     /// Creates a JSON response from a text that is JSON already.
     pub fn json_text(&self, body: impl Into<String>) -> Result {
         Ok(Response::json_text(body).with_status(self.status))
+    }
+
+    /// Creates a response whose body the producer writes over time. It has no `content-type`.
+    ///
+    /// The server sends each piece at once, and [`BodyWriter::write`] waits while the client is slower than
+    /// the producer. When the client is gone, the server drops the producer at its next `await`. When the
+    /// producer fails or panics, the status is already on its way, so the server closes the connection in the
+    /// middle of the body, and the client notices that a part is missing.
+    ///
+    /// ```
+    /// use hokuchi::App;
+    ///
+    /// let mut app = App::new();
+    /// app.get("/countdown", async |c| {
+    ///     let mut response = c.stream(async |mut out| {
+    ///         for number in (1..=3).rev() {
+    ///             out.write(format!("{number}\n")).await?;
+    ///         }
+    ///         Ok(())
+    ///     })?;
+    ///     response.headers.append("content-type", "text/plain")?;
+    ///     Ok(response)
+    /// });
+    /// ```
+    pub fn stream<F>(&self, producer: impl FnOnce(BodyWriter) -> F) -> Result
+    where
+        F: Future<Output = Result<()>> + Send + 'static,
+    {
+        let mut response = Response::new(self.status);
+        response.stream = Some(BodyStream::new(self.log.clone(), producer));
+        Ok(response)
     }
 
     /// Creates a response with the status 302 that sends the client to another URL.

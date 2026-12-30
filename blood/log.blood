@@ -259,6 +259,11 @@ fn RequestLog.add(mut log: RequestLog, level: std.log.Level, target: str, messag
     log.lines.push(LogLine { level: level, target: "$target", message: "$message", fields: owned })
 }
 
+/// Keeps the reason why a streamed body has no end. No level leaves out an error.
+fn RequestLog.add_stream_end(mut log: RequestLog, error: Error) {
+    log.add(.Error, TARGET, "response body ended early", [.Str("cause", error.stream_cause())])
+}
+
 /// Keeps the reason for an error, unless the client gets all of the error.
 fn Context.log_error<S, V>(mut context: Context<S, V>, error: Error) {
     let .Some(reason) = error.reason() else { return }

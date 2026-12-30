@@ -23,6 +23,9 @@ pub struct App<S = (), V = ()> {
     priv method_override: Option<MethodOverride>
     priv log_levels: LogLevels
     priv id_source: IdSource
+    /// The bodies that the app still produces, by the number of the stream.
+    priv streams: std.Map<u64, Stream<S, V>>
+    priv next_stream: u64 = 0
 }
 
 /// The settings of an `App`, such as `AppOptions { base_path: "/api" }`.
@@ -132,6 +135,7 @@ fn empty_app<S, V>(move state: Vec<S>) -> App<S, V> {
         method_override: .None,
         log_levels: LogLevels.new(.Info),
         id_source: std.Default.default<IdSource>(),
+        streams: std.Map.new(),
     }
 }
 
@@ -337,11 +341,11 @@ pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<
     response
 }
 
-/// Handles a request, and adds its records to the ones that wait for the log.
-fn App.request_with_log<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>) -> Response {
-    let (response, log) = app.answer(move request)
-    add_lines(waiting, lost, move log)
-    response
+/// Takes what only one context can have at a time out of a context that has run, and returns its records.
+fn App.take_back<S: std.Storable, V>(mut app: App<S, V>, mut context: Context<S, V>) -> Vec<LogLine> {
+    app.state = std.mem.take(mut context.state)
+    app.log_levels = std.mem.replace(mut context.records.levels, LogLevels.new(.Info))
+    std.mem.take(mut context.records.lines)
 }
 
 /// Returns the response, and the records for the log.
@@ -362,11 +366,10 @@ fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>
     app.id_source.request += 1
     let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, records: RequestLog { levels: levels, lines: [], request_id: .None }, id_source: app.id_source, timings: .None }
     let response = next.run(mut context)
-    let Context { state, records, .. } = move context
-    let RequestLog { levels, lines, .. } = move records
-    app.state = state
-    app.log_levels = levels
+    let lines = app.take_back(mut context)
     if method == .Head { response.remove_body() }
+    if !response.status.allows_body() { response.stream = .None }
+    if response.stream is .Some(stream) { response.stream = .Some(app.keep_stream(stream, move context)) }
     (response, lines)
 }
 
@@ -419,6 +422,7 @@ fn Response.remove_body(mut response: Response) {
     let has_length = response.status == Status.NO_CONTENT
         || response.status == Status.NOT_MODIFIED
         || response.headers.get("content-length").is_some()
-    if !has_length { response.headers.push_valid("content-length", "${response.body.len()}") }
+    if !has_length && response.stream.is_none() { response.headers.push_valid("content-length", "${response.body.len()}") }
     response.body = []
+    response.stream = .None
 }

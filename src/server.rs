@@ -1,17 +1,18 @@
 use crate::{
-    App, HttpDate, Method, RequestParser, Response, ServerOptions, Status, listener::Listener,
+    App, BodyStream, HttpDate, Method, RequestParser, Response, ServerOptions, Status,
+    http1::Framing, listener::Listener,
 };
 use hokuchi_runtime::{Socket, Task, TcpStream, block_on, on_stop_signal, sleep, spawn, timeout};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
-    future::poll_fn,
+    future::{self, poll_fn},
     io,
     net::{self, Shutdown, SocketAddr, ToSocketAddrs},
     num::NonZero,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
-    pin::pin,
+    pin::{Pin, pin},
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
     task::{Poll, Waker},
@@ -568,14 +569,30 @@ where
                 Ok(message) => {
                     let method = message.request.method;
                     let response = without_panic(app.request(message.request)).await;
-                    response
-                        .unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR))
-                        .encode(
-                            method,
-                            message.keep_alive && !is_stopping.get(),
-                            http_now(),
-                            &mut out,
-                        )
+                    let response = response.unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR));
+                    let encoded = response.encode_start(
+                        method,
+                        message.keep_alive && !is_stopping.get(),
+                        message.framing,
+                        http_now(),
+                        &mut out,
+                    );
+                    let is_whole =
+                        if let (Some(framing), Some(body)) = (encoded.rest, response.stream) {
+                            let mut sender = StreamSender {
+                                stream,
+                                parser: &mut parser,
+                                buffer: &mut buffer,
+                                out: &mut out,
+                                options,
+                                write_deadline: &mut write_deadline,
+                            };
+                            sender.send(body, &response.body, framing).await?
+                        } else {
+                            true
+                        };
+                    // Without the end of the body, the client notices that something is wrong.
+                    is_whole && encoded.keep_alive
                 }
                 Err(error) => {
                     plain(error.status()).encode(Method::Get, false, http_now(), &mut out)
@@ -643,6 +660,96 @@ where
             }
         }
     }
+}
+
+/// Sends the body of a response that has a [`BodyStream`].
+struct StreamSender<'a> {
+    stream: &'a TcpStream,
+    /// Keeps what the client sends before the end of the body.
+    parser: &'a mut RequestParser,
+    buffer: &'a mut [u8],
+    out: &'a mut Vec<u8>,
+    options: ServerOptions,
+    write_deadline: &'a mut Instant,
+}
+
+impl StreamSender<'_> {
+    /// Returns whether the body is complete. Its last part is still in `out`.
+    async fn send(
+        &mut self,
+        mut body: BodyStream,
+        start: &[u8],
+        mut framing: Framing,
+    ) -> io::Result<bool> {
+        let mut is_right = framing.write(start, self.out);
+        while is_right {
+            // The producer can compute for a long time before the next piece.
+            self.flush().await?;
+            let piece = {
+                let mut next = pin!(without_panic(body.next()));
+                match poll_once(next.as_mut()).await {
+                    Some(piece) => piece,
+                    None => match before_end(self.client_end(), next).await {
+                        Some(piece) => piece,
+                        None => return Ok(false),
+                    },
+                }
+            };
+            match piece {
+                Some(Some(Ok(piece))) => is_right = framing.write(&piece, self.out),
+                Some(None) if framing.finish(self.out) => return Ok(true),
+                Some(Some(Err(error))) => {
+                    body.log_error(&error);
+                    is_right = false;
+                }
+                // The body is too short, or the producer has panicked.
+                _ => is_right = false,
+            }
+        }
+        Ok(false)
+    }
+
+    async fn flush(&mut self) -> io::Result<()> {
+        send(self.stream, self.out, self.options, self.write_deadline).await?;
+        self.out.clear();
+        Ok(())
+    }
+
+    /// Waits until the client closes the connection. It keeps the next requests. While too many of them wait, it
+    /// waits forever, so that they do not fill the memory.
+    async fn client_end(&mut self) {
+        while self.parser.unread() < WRITE_SIZE {
+            match self.stream.read(self.buffer).await {
+                Ok(count @ 1..) => self.parser.push(&self.buffer[..count]),
+                _ => return,
+            }
+        }
+        future::pending().await
+    }
+}
+
+/// Returns the result if the future is ready without waiting.
+async fn poll_once<T>(mut future: Pin<&mut impl Future<Output = T>>) -> Option<T> {
+    poll_fn(|context| match future.as_mut().poll(context) {
+        Poll::Ready(result) => Poll::Ready(Some(result)),
+        Poll::Pending => Poll::Ready(None),
+    })
+    .await
+}
+
+/// Returns `None` if `end` is ready before the future.
+async fn before_end<T>(
+    end: impl Future<Output = ()>,
+    mut future: Pin<&mut impl Future<Output = T>>,
+) -> Option<T> {
+    let mut end = pin!(end);
+    poll_fn(|context| {
+        if let Poll::Ready(result) = future.as_mut().poll(context) {
+            return Poll::Ready(Some(result));
+        }
+        end.as_mut().poll(context).map(|()| None)
+    })
+    .await
 }
 
 /// Sends all of `data`, unless the client is too slow.
@@ -797,6 +904,18 @@ mod tests {
         answer.starts_with("HTTP/1.1 408 Request Timeout\r\n")
             && answer.contains("\r\nconnection: close\r\n")
             && answer.ends_with("\r\n\r\n408 Request Timeout")
+    }
+
+    #[test]
+    fn poll_once_does_not_wait() {
+        assert_eq!(
+            hokuchi_runtime::block_on(poll_once(pin!(async { 1 }))).expect("a runtime"),
+            Some(1)
+        );
+        assert_eq!(
+            hokuchi_runtime::block_on(poll_once(pin!(future::pending::<()>()))).expect("a runtime"),
+            None
+        );
     }
 
     #[test]
