@@ -7,5 +7,6 @@ overrides:
   css-select@<7: ^7.0.0
   css-what@<8.1.0: ^8.1.0
   domutils@<4.1.0: ^4.1.0
+  glob@>=10.4.0 <15.0.5: ^15.0.5
   postcss-selector-parser@<6.1.6: ^7.0.0
   tar@<8.0.2: ^8.0.2
