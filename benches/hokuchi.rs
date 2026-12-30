@@ -490,6 +490,14 @@ fn request_headers() -> Headers {
 }
 
 fn bench(name: &str, run: impl Fn(u64) -> u64) {
+    // scripts/bench-count.mjs counts the instructions of one benchmark with a fixed number of iterations.
+    if let Ok(iterations) = std::env::var("BENCH_ITERATIONS") {
+        if std::env::args().any(|arg| arg == name) {
+            black_box(run(iterations.parse().expect("a number of iterations")));
+        }
+        return;
+    }
+
     // `cargo bench` adds the option `--bench`.
     let mut filters = std::env::args().skip(1).filter(|arg| !arg.starts_with('-'));
     if filters.any(|filter| !name.contains(&filter)) {

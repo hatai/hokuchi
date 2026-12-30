@@ -14,7 +14,7 @@ mise bootstrap
 
 このコマンドは次の手順を実行します。何度実行してもかまいません。
 
-1. Linux では、`clang` パッケージがなければ、ディストリビューションのものをインストールします。Blood には Clang 16 以降が必要です。ディストリビューションの Clang がそれより古い場合は、新しいものを自分でインストールしてください。macOS では、Clang は Xcode Command Line Tools に含まれています。Windows では、Clang を自分でインストールしてください。
+1. Linux では、`clang` と `valgrind` のパッケージがなければ、ディストリビューションのものをインストールします。Valgrind は、ベンチマークの命令を数えるために使います。Blood には Clang 16 以降が必要です。ディストリビューションの Clang がそれより古い場合は、新しいものを自分でインストールしてください。macOS では、Clang は Xcode Command Line Tools に含まれています。Windows では、Clang を自分でインストールしてください。
 2. ほかのツールを、`mise.lock` に記録されたバージョンでインストールします。
 3. `hk.pkl` で定義した Git hooks をインストールします。
 
@@ -70,6 +70,8 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
 
 `mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。`mise run bench 5 cookie` とすると、名前に `cookie` を含むベンチマークだけを 5 回測ります。`BENCH_BASE=origin/main mise run bench` は、代わりに各版を `main` と比較し、変更で遅くなった処理を見つけます。プログラムの配置が変わるだけでも結果は 10% ほど動くため、小さな差は、名前で絞った実行でも確かめてください。
+
+`mise run bench:count` は、[Valgrind](https://valgrind.org) を使って、両方の版の各ベンチマークが実行する命令を数えます。Linux だけで動きます。ベンチマークの時間は実行のたびに変わりますが、同じプログラムの命令数は変わりません。ただし、命令数ですべてが分かるわけではありません。メモリを待つ回数が違う場合など、命令数が同じでも時間が変わることがあります。`mise run bench:count 5 cookie` とすると、名前に `cookie` を含むベンチマークだけを 5 回数えます。
 
 `mise run bench:load` は、両方の版のサーバーを起動し、64 本の接続からリクエストを送ります。1 秒あたりのリクエスト数と、応答までの時間を表示します。Linux ではサーバーとクライアントに別々の CPU を割り当てるので、先にほかのプログラムを終了してください。`mise run bench:load 3 10` とすると、サーバーごとに 10 秒の測定を 3 回行います。
 
