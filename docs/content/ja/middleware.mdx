@@ -71,34 +71,74 @@ app.get("/admin/users", async |c| c.text("All users"));
 
 ## エラー
 
-ハンドラーとミドルウェアは、エラーを返せます。Rust 版では、`?` がどのエラー型も `hokuchi::Error` に変換します。Blood 版では、`.Err(hokuchi.Error.new("no such user"))` のように、メッセージからエラーを作ります。
-
-メッセージには秘密の情報が含まれることがあるため、クライアントには詳細のない 500 を返します。別の応答を返すには `on_error` を使います。
+ハンドラーとミドルウェアは、エラーを返せます。クライアントに返す内容は次のように決めます。
 
 ```rust
-use hokuchi::{App, Status};
+use hokuchi::{App, Error, Response, Status};
 
 let mut app = App::new();
 app.get("/double/:number", async |c| {
-    let number: u32 = c.param("number").unwrap_or_default().parse()?;
+    let number = c.param("number").unwrap_or_default().parse::<u32>();
+    let number = number.map_err(|error| Error::http(Status::BAD_REQUEST, "Not a number").with_cause(error))?;
     c.text((u64::from(number) * 2).to_string())
 });
-app.on_error(async |error, mut c| {
-    if error.downcast_ref::<std::num::ParseIntError>().is_some() {
-        c.status(Status::BAD_REQUEST);
-        return c.text("Not a number");
+app.get("/account", async |_| {
+    let mut response = Response::text("Sign in first");
+    response.headers.set("www-authenticate", "Basic")?;
+    Err(Error::http(Status::UNAUTHORIZED, "Sign in first").with_response(response))
+});
+```
+
+- `Error::http` には、クライアントに返すステータスとメッセージを渡します。Blood 版では `hokuchi.Error.http(hokuchi.Status.BAD_REQUEST, "Not a number")` と書きます。
+- `with_cause` は、エラーの原因を付けます。原因はクライアントに送りません。
+- `with_response` は、メッセージの代わりに送るレスポンスを決めます。ステータスはエラーのものになります。
+- それ以外のエラーでは、詳細のない 500 を返します。エラーの文には秘密の情報が含まれることがあるためです。Rust 版では、`?` がどのエラー型も `hokuchi::Error` に変換します。Blood 版では、`hokuchi.Error.new("no such user")` のように文から作ります。
+
+クライアントに送らない原因は、`hokuchi: 400 Not a number: invalid digit found in string` のような 1 行で標準エラー出力に書き出します。Blood 版では、サーバーが原因を `std.Log` に渡し、レイヤー `hokuchi.StderrLog` がこの行を書き出します。Blood 版の `App.request` はログを出力しません。
+
+### Problem Details
+
+API では、エラーを [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) の JSON 形式 `application/problem+json` で返すことがよくあります。ハンドラー `problem_details` は、すべてのエラーをこの形式で返します。`Problem` を使うと、独自の項目を加えられます。
+
+```rust
+use hokuchi::{App, Problem, Status, problem_details};
+
+let mut app = App::new();
+app.post("/orders", async |_| {
+    let problem = Problem::new(Status::FORBIDDEN, "Your balance is 30, but this costs 50.")
+        .with("type", "https://example.com/problems/balance")
+        .with("balance", &30);
+    Err(problem.into_error())
+});
+app.on_error(problem_details);
+```
+
+Blood 版では `app.on_error({ move error, c => hokuchi.problem_details(move error, mut c) })` と書きます。
+
+### 自分で応答する
+
+すべての応答を自分で決めるには `on_error` を使います。
+
+```rust
+use hokuchi::App;
+
+let mut app = App::new();
+app.on_error(async |error, c| {
+    if error.status().is_some() {
+        return c.html("<p>Please check your request.</p>");
     }
     eprintln!("{}: {error}", c.request().path());
-    c.text("Something went wrong")
+    c.html("<p>Something went wrong.</p>")
 });
 app.not_found(async |c| c.text("No such page"));
 ```
 
-- `on_error` の応答のステータスは、別の値を設定しない限り 500 です。
+- `on_error` の応答のステータスは、別の値を設定しない限り、エラーのステータスです。ステータスのないエラーでは 500 です。
+- Rust 版では、`error.downcast_ref` で元のエラーを取り出せます。`with_cause` で付けた原因も対象です。Blood 版のエラーが持つのは文だけで、`error.message()` と `error.cause()` で読みます。
+- `on_error` がエラーを返すと、クライアントへの応答は `on_error` がない場合と同じになり、原因を標準エラー出力に書き出します。`on_error` が応答した場合、原因は自分のコードで出力します。`problem_details` は、上と同じように出力します。
 - `on_error` で参照するリクエストには、本文がありません。失敗したハンドラーが本文を受け取っているためです。
 - `next.run` はエラーを返しません。後のハンドラーのエラーは、この時点でレスポンスになっています。ミドルウェアは、ほかのレスポンスと同じように変更できます。
 - [マウントしたアプリ](./routing.mdx#アプリをマウントする)のエラーは、まずそのアプリの `on_error` が受け取ります。それもエラーを返すと、外側のアプリが応答します。
-- Blood 版のエラーには型の区別がないため、`on_error` では `error.message()` で内容を読みます。
 
 `not_found` は、ルートのないリクエストへの応答を決めます。ステータスは、別の値を設定しない限り 404 です。
 

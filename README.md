@@ -22,6 +22,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Router | Works | Works |
 | App and handlers, without a server | Works | Works |
 | Middleware and error handling | Works | Works |
+| Errors with a status, also as `application/problem+json` | Works | Works |
 | State that handlers share, and values for one request | Works | Works |
 | Mounting an app under a path | Works | Works |
 | Middleware that answers with 405 and `Allow`, and answers `OPTIONS` | Works | Works |

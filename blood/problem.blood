@@ -1,0 +1,81 @@
+namespace hokuchi
+
+/// The details of an error as JSON, in the format `application/problem+json` of RFC 9457.
+///
+/// The body of `Problem.new(Status.FORBIDDEN, "It costs 50.").with("balance", 30)` is
+/// `{"title":"Forbidden","status":403,"detail":"It costs 50.","balance":30}`.
+pub struct Problem {
+    priv status: Status
+    priv detail: str
+    priv fields: Vec<ProblemField>
+}
+
+struct ProblemField {
+    name: str
+    /// The value as JSON.
+    json: str
+}
+
+/// Creates the details of an error from its status and an explanation for the client.
+///
+/// The `title` is the text of the status, if hokuchi has a constant for it.
+pub fn Problem.new(status: Status, detail: str) -> Problem {
+    let problem = problem_without_detail(status).with("detail", detail)
+    problem.detail = "$detail"
+    problem
+}
+
+fn problem_without_detail(status: Status) -> Problem {
+    let title = status.reason()
+    let problem = Problem { status: status, detail: title.clone(), fields: [] }
+    if !title.is_empty() { problem = problem.with("title", title) }
+    problem.with("status", status.code())
+}
+
+/// Sets a field: `type`, `title`, `instance`, or one of your own. It replaces a field with the same name.
+pub fn Problem.with<T: std.Json>(move problem: Problem, name: str, value: T) -> Problem {
+    let json = std.json.encode(value)
+    for i in 0..problem.fields.len() {
+        if problem.fields[i].name == name {
+            problem.fields[i].json = json
+            return problem
+        }
+    }
+    problem.fields.push(ProblemField { name: "$name", json: json })
+    problem
+}
+
+/// Returns the response, for a handler that does not fail.
+pub fn Problem.into_response(move problem: Problem) -> Response {
+    let body = "{"
+    for i in 0..problem.fields.len() {
+        if i > 0 { body.push(",") }
+        body.push(std.json.encode(problem.fields[i].name))
+        body.push(":")
+        body.push(problem.fields[i].json)
+    }
+    body.push("}")
+    response_with_type("application/problem+json", move body).with_status(problem.status)
+}
+
+/// Returns an error that the client gets as this problem. Its message is the explanation.
+pub fn Problem.into_error(move problem: Problem) -> Error {
+    let error = Error.http(problem.status, problem.detail)
+    error.with_response(problem.into_response())
+}
+
+/// A handler for `App.on_error` that answers every error as a `Problem`.
+///
+/// The client gets the status and the message of `Error.http`, and only the status 500 for any other
+/// error. An error that has a response of its own gives that one. The reason for an error goes to the
+/// log, as without this handler.
+pub fn problem_details<S, V>(move error: Error, mut c: Context<S, V>) -> Result<Response, Error> {
+    if error.log_line() is .Some(line) { c.log.push(line) }
+    if error.response.is_some() { return .Ok(error.into_response()) }
+    let problem = if error.status is .Some(status) {
+        Problem.new(status, error.message)
+    } else {
+        problem_without_detail(Status.INTERNAL_SERVER_ERROR)
+    }
+    .Ok(problem.into_response())
+}

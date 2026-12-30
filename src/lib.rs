@@ -17,6 +17,7 @@ mod json;
 mod method;
 mod middleware;
 mod percent;
+mod problem;
 mod request;
 mod response;
 mod router;
@@ -42,6 +43,7 @@ pub use json::{
 };
 pub use method::{CustomMethod, InvalidMethod, Method};
 pub use middleware::{Next, method_not_allowed};
+pub use problem::{Problem, problem_details};
 pub use request::{InvalidTarget, Request};
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
