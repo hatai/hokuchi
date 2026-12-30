@@ -10,7 +10,7 @@ description: サーバーを使わずにアプリをテストする方法。
 `request` は async なので、テストではランタイムの `block_on` で実行します。テスト用にランタイムを追加します。
 
 ```sh
-cargo add --dev hokuchi-runtime --git https://github.com/hatai/hokuchi
+cargo add --dev hokuchi-runtime
 ```
 
 `main` とテストの両方で使えるように、アプリは専用の関数で作ります。この例の最後の部分は、`#[test]` を付けた関数に書きます。
