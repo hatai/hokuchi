@@ -153,6 +153,6 @@ A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The
 
    If only `hokuchi-runtime` gets published, run `cargo publish -p hokuchi --locked` to finish.
 
-5. Open a pull request that sets the version in the `blood pkg add` command of `docs/content/getting-started.mdx` and `docs/content/ja/getting-started.mdx`. `cargo add` needs no change. Skip this step for a pre-release.
+5. Follow the guide in an empty folder with the published version. Then open a pull request that sets the version in the `blood pkg add` command of `docs/content/getting-started.mdx` and `docs/content/ja/getting-started.mdx`. `cargo add` needs no change. Skip this step for a pre-release.
 
 If the workflow fails before the release exists, delete the tag on GitHub with `git push origin --delete v0.1.0` and in your clone with `git tag -d v0.1.0`. Then fix the problem in a pull request, and tag the new commit.

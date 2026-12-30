@@ -153,6 +153,6 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
    `hokuchi-runtime` だけが公開された場合は、`cargo publish -p hokuchi --locked` で残りを公開します。
 
-5. `docs/content/getting-started.mdx` と `docs/content/ja/getting-started.mdx` の `blood pkg add` コマンドのバージョンを変更する Pull Request を作成します。`cargo add` は変更不要です。プレリリースでは、この手順は要りません。
+5. 空のフォルダーで、公開したバージョンを使って導入ガイドのとおりに試します。その後、`docs/content/getting-started.mdx` と `docs/content/ja/getting-started.mdx` の `blood pkg add` コマンドのバージョンを変更する Pull Request を作成します。`cargo add` は変更不要です。プレリリースでは、この手順は要りません。
 
 リリースが作られる前にワークフローが失敗した場合は、GitHub のタグを `git push origin --delete v0.1.0` で、手元のタグを `git tag -d v0.1.0` で削除します。その後、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。
