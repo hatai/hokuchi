@@ -1,6 +1,14 @@
 {
   "accepted": [
     {
+      "file": "blood/accept.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let params: u64 = 0",
+      "after": "let params: u64 = 1",
+      "reason": "Only the order of the lengths matters, and all of them start at the same number.",
+      "key": "05a5eb812b919aff9994acfee5a795b7"
+    },
+    {
       "file": "blood/app.blood",
       "mutator": "LogicalOperand",
       "before": "let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {",
