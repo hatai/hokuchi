@@ -42,6 +42,8 @@ rust)
 	exec cargo mutants "$@" -- --locked
 	;;
 blood)
+	# This takes less than a second, unlike the tests.
+	node scripts/check-accepted.mjs
 	if [ -n "$shard" ]; then
 		# Pathogen has no shards, so each one gets its own lines.
 		sh scripts/pathogen.sh --list >target/mutants.list

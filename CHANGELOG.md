@@ -23,9 +23,11 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The server can stop on SIGTERM and SIGINT (Ctrl+C) after it finishes its open requests. In Rust, `Server::run_until_signal` does this. In Blood, use the new package `hokuchi_signals`, because code for signals needs the capability `.Process`.
 - The server can listen at a Unix socket: with `Server::bind_unix` in Rust, and with the new package `hokuchi_unix` in Blood, which needs the capability `.Fs`.
 - A handler can send a response body in pieces while it still produces it, with `Context::stream`. The producer waits for a slow client, and stops when the client leaves. In a test, `Response::collect` (`App.collect` in Blood) returns the whole body.
+- A handler can read a request body in pieces, for the paths of `App::stream_requests`. The body then has no limit, and the handler can refuse it before the client sends it. `Context::read` returns the pieces, and `Context::collect` the whole body up to a limit. In Blood, both take a function that creates the response.
 
 ### Changed
 
+- Rust: `Request` has the new field `stream`. Code that lists all fields must add it, or start with `Request::new`.
 - Rust: `serve` stops on SIGTERM and SIGINT after it finishes its open requests, and then returns. A second signal ends the process at once. `Server::run` still leaves signals alone.
 - Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
 - Blood: `App.request` needs a `mut` app.

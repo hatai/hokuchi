@@ -25,7 +25,11 @@ pub struct App<S = (), V = ()> {
     priv id_source: IdSource
     /// The bodies that the app still produces, by the number of the stream.
     priv streams: std.Map<u64, Stream<S, V>>
+    /// The requests whose bodies the app still reads, by the number of the stream.
+    priv uploads: std.Map<u64, Upload<S, V>>
     priv next_stream: u64 = 0
+    /// The paths whose handlers read the body themselves.
+    priv streamed: Router<()>
 }
 
 /// The settings of an `App`, such as `AppOptions { base_path: "/api" }`.
@@ -116,6 +120,7 @@ pub fn App.without_state<S, V>(move options: AppOptions) -> App<S, V> fails { In
     let app: App<S, V> = empty_app([])
     app.router.strict = options.strict
     app.middlewares.strict = options.strict
+    app.streamed.strict = options.strict
     for host in options.allowed_hosts { app.allowed_hosts.push(HostPattern.parse(host)?) }
     app.base_path = options.base_path
     app.method_override = options.method_override
@@ -136,6 +141,8 @@ fn empty_app<S, V>(move state: Vec<S>) -> App<S, V> {
         log_levels: LogLevels.new(.Info),
         id_source: std.Default.default<IdSource>(),
         streams: std.Map.new(),
+        uploads: std.Map.new(),
+        streamed: Router.new(),
     }
 }
 
@@ -203,6 +210,20 @@ pub fn App.middleware<S, V>(mut app: App<S, V>, pattern: str, middleware: fn(mut
     app.middlewares.add(.None, app.full_pattern("", pattern, .None)?, Middleware { run: middleware, on_error: [], routes_before: routes_before })?
 }
 
+/// Lets the handlers of a path read the request body in pieces, with `Context.read`.
+///
+/// Without it, the server collects the whole body before it calls the app, and refuses a body that is larger
+/// than `Limits.body`. For this path, it calls the app as soon as it has the headers. The body has no limit
+/// then, and the server gives it to the app piece by piece. If the handler answers without it, the server
+/// closes the connection after the answer.
+///
+/// This also concerns the middleware of the path: `Request.body` is empty.
+///
+/// Fails if the pattern is invalid.
+pub fn App.stream_requests<S, V>(mut app: App<S, V>, pattern: str) fails { InvalidPattern } {
+    app.streamed.add(.None, app.full_pattern("", pattern, .None)?, ())?
+}
+
 /// Sets the handler for errors of handlers and middleware. It starts with the status of `Error.http`, or
 /// with 500 for any other error.
 ///
@@ -250,7 +271,11 @@ pub fn App.host<S, V>(mut app: App<S, V>, name: str, move other: App<S, V>) fail
 fn App.mount<S, V>(mut app: App<S, V>, prefix: str, host: Option<HostPattern>, move other: App<S, V>) fails { InvalidPattern } {
     for route in other.router.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
     for route in other.middlewares.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
+    for route in other.streamed.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
 
+    for route in other.streamed.routes {
+        app.streamed.add_for_host(.None, app.full_pattern(prefix, route.pattern, .None)?, inner_host(route.host, host), ())?
+    }
     let routes_before = app.router.routes.len()
     for route in other.router.routes {
         let handler = Handler { run: route.handler.run, on_error: add_outer(route.handler.on_error, other.error_handler) }
@@ -341,7 +366,33 @@ pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<
     response
 }
 
-/// Takes what only one context can have at a time out of a context that has run, and returns its records.
+/// Handles a request in memory like `App.request`, but gives the app the body in these pieces, as the server does
+/// for a path of `App.stream_requests`. It does so for every path. An empty piece is ignored.
+///
+/// A handler that answers without the body does not get the pieces.
+pub fn App.request_in_pieces<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request, pieces: [str]) -> Response {
+    request.is_streamed = true
+    let (response, _) = app.answer(move request)
+    for piece in pieces {
+        if response.stream is .Some(stream) && stream.is_request && !piece.is_empty() {
+            let (next, _) = app.read_piece(stream, std.bytes.of_str(piece))
+            response = next
+        }
+    }
+    if response.stream is .Some(stream) && stream.is_request {
+        let (last, _) = app.finish_upload(stream, .None)
+        response = last
+    }
+    response
+}
+
+/// Gives a context what only one can have at a time, before a handler runs.
+fn App.lend<S: std.Storable, V>(mut app: App<S, V>, mut context: Context<S, V>) {
+    context.state = std.mem.take(mut app.state)
+    context.records.levels = std.mem.replace(mut app.log_levels, LogLevels.new(.Info))
+}
+
+/// Takes that back after the handler, and returns the records of the context.
 fn App.take_back<S: std.Storable, V>(mut app: App<S, V>, mut context: Context<S, V>) -> Vec<LogLine> {
     app.state = std.mem.take(mut context.state)
     app.log_levels = std.mem.replace(mut context.records.levels, LogLevels.new(.Info))
@@ -366,8 +417,19 @@ fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>
     app.id_source.request += 1
     let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, records: RequestLog { levels: levels, lines: [], request_id: .None }, id_source: app.id_source, timings: .None }
     let response = next.run(mut context)
+    app.complete(move response, move context)
+}
+
+/// Takes the state back, and keeps the context if the app still needs it for a body.
+fn App.complete<S: std.Storable, V: std.Storable>(mut app: App<S, V>, move answer: Response, move ended: Context<S, V>) -> (Response, Vec<LogLine>) {
+    let response = move answer
+    let context = move ended
     let lines = app.take_back(mut context)
-    if method == .Head { response.remove_body() }
+    if response.stream is .Some(stream) && stream.is_request {
+        app.keep_upload(mut response, stream.id, move context)
+        return (response, lines)
+    }
+    if context.request.method == .Head { response.remove_body() }
     if !response.status.allows_body() { response.stream = .None }
     if response.stream is .Some(stream) { response.stream = .Some(app.keep_stream(stream, move context)) }
     (response, lines)

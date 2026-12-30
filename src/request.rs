@@ -1,5 +1,5 @@
 use crate::{
-    FromJson, Headers, InvalidJson, Method, from_json,
+    BodyStream, FromJson, Headers, InvalidJson, Method, from_json,
     percent::{decode, decodes_to},
 };
 use std::{borrow::Cow, error::Error, fmt};
@@ -20,8 +20,11 @@ pub struct Request {
     pub method: Method,
     /// The headers.
     pub headers: Headers,
-    /// The whole body.
+    /// The whole body. It is empty for a path of [`App::stream_requests`](crate::App::stream_requests).
     pub body: Vec<u8>,
+    /// The body of a request for a path of [`App::stream_requests`](crate::App::stream_requests).
+    /// [`Context::read`](crate::Context::read) reads it.
+    pub stream: Option<BodyStream>,
     target: String,
     path_len: usize,
 }
@@ -33,6 +36,7 @@ impl Request {
             method: self.method,
             headers: self.headers.clone(),
             body: Vec::new(),
+            stream: None,
             target: self.target.clone(),
             path_len: self.path_len,
         }
@@ -62,6 +66,7 @@ impl Request {
             method,
             headers: Headers::new(),
             body: Vec::new(),
+            stream: None,
             target,
             path_len,
         })

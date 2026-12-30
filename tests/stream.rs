@@ -1,18 +1,18 @@
-//! Tests response bodies that a handler produces over time.
+//! Tests bodies that a handler reads or produces over time.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 mod common;
 
 use common::KeptLog;
 use hokuchi::{
-    App, Conditions, Context, Error, LogLevel, Method, Request, Response, Result, Server, Status,
-    etag, pretty_json, request_id,
+    App, AppOptions, BodyStream, Conditions, Context, Error, LogLevel, Method, Request, Response,
+    Result, Server, ServerOptions, Status, etag, pretty_json, request_id,
 };
 use hokuchi_runtime::block_on;
 use std::{
     future::{pending, poll_fn},
     io::{self, ErrorKind, Read, Write},
-    net::{SocketAddr, TcpStream},
+    net::{Shutdown, SocketAddr, TcpStream},
     pin::pin,
     sync::{
         Arc, Mutex,
@@ -490,17 +490,28 @@ fn the_log_gets_the_records_of_a_stream() -> io::Result<()> {
             Err(Error::http(Status::BAD_REQUEST, "Gone\n").with_cause(io::Error::other("secret")))
         })
     });
+    app.get("/own", async |_c| {
+        let mut response = Response::new(Status::OK);
+        response.stream = Some(BodyStream::new(async |_out| Err(Error::new("no luck"))));
+        Ok(response)
+    });
     let server = Server::bind(app, "127.0.0.1:0")?;
     let (address, handle) = (server.local_addr()?, server.handle());
     let server = thread::spawn(|| server.run());
-    let mut client = TcpStream::connect(address)?;
-    client.write_all(b"GET / HTTP/1.1\r\nHost: a\r\nX-Request-ID: a-1\r\n\r\n")?;
-    let _ = io::read_to_string(client)?;
+    for path in ["/", "/own"] {
+        let mut client = TcpStream::connect(address)?;
+        write!(
+            client,
+            "GET {path} HTTP/1.1\r\nHost: a\r\nX-Request-ID: a-1\r\n\r\n"
+        )?;
+        let _ = io::read_to_string(client)?;
+    }
     handle.stop();
     server.join().expect("no panic")?;
     let expected = [
         "info steps step request_id=a-1",
         "error hokuchi response body ended early cause=\"Gone\\n: secret\" request_id=a-1",
+        "error hokuchi response body ended early cause=\"no luck\"",
     ];
     assert_eq!(log.take(), expected);
     Ok(())
@@ -538,5 +549,334 @@ fn a_failed_stream_has_no_last_chunk() -> io::Result<()> {
     });
     let answer = io::read_to_string(ask(start(app)?)?)?;
     assert!(answer.ends_with("\r\n\r\n"), "{answer}");
+    Ok(())
+}
+
+fn post(address: SocketAddr, headers: &str) -> io::Result<TcpStream> {
+    let mut client = TcpStream::connect(address)?;
+    client.set_write_timeout(Some(Duration::from_millis(500)))?;
+    client.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let head = format!("POST / HTTP/1.1\r\nHost: a\r\n{headers}\r\n");
+    client.write_all(head.as_bytes())?;
+    Ok(client)
+}
+
+/// Starts a server whose handler for `/` reads the body itself.
+fn start_reader<F>(handler: impl Fn(Context) -> F + Send + Sync + 'static) -> io::Result<SocketAddr>
+where
+    F: Future<Output = Result> + Send + 'static,
+{
+    let mut app = App::new();
+    app.stream_requests("/").post("/", handler);
+    app.get("/", async |c| c.text("next"));
+    start(app)
+}
+
+async fn count_bytes(mut c: Context) -> Result {
+    let mut count = 0;
+    while let Some(piece) = c.read().await? {
+        count += piece.len();
+    }
+    c.text(format!("{count} bytes"))
+}
+
+#[test]
+fn a_streamed_request_has_no_limit() -> io::Result<()> {
+    let mut client = post(start_reader(count_bytes)?, "Content-Length: 9000000\r\n")?;
+    client.set_write_timeout(Some(Duration::from_secs(5)))?;
+    client.write_all(&vec![b'x'; 9_000_000])?;
+    read_until(&mut client, "\r\n\r\n9000000 bytes")?;
+    client.write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")?;
+    read_until(&mut client, "\r\n\r\nnext")?;
+    Ok(())
+}
+
+#[test]
+fn the_end_of_the_chunks_can_come_alone() -> io::Result<()> {
+    let address = start_reader(async |mut c| {
+        // The answer to the first piece tells the client that the handler has read it.
+        let first = c.read().await?.unwrap_or_default().len();
+        let mut body = c.take_stream().expect("a stream");
+        c.stream(async move |mut out| {
+            out.write(format!("{first} bytes")).await?;
+            while let Some(piece) = body.next().await {
+                out.write(piece?).await?;
+            }
+            out.write("end").await
+        })
+    })?;
+    let mut client = post(address, "Transfer-Encoding: chunked\r\n")?;
+    client.write_all(b"3\r\none\r\n")?;
+    read_until(&mut client, "3 bytes\r\n")?;
+    client.write_all(b"0\r\n\r\n")?;
+    read_until(&mut client, "\r\nend\r\n0\r\n\r\n")?;
+    Ok(())
+}
+
+#[test]
+fn a_client_waits_until_the_handler_reads() -> io::Result<()> {
+    let may_read = Arc::new(AtomicBool::new(false));
+    let may_read_too = Arc::clone(&may_read);
+    let address = start_reader(move |mut c| {
+        let may_read = Arc::clone(&may_read_too);
+        async move {
+            assert!(!c.read().await?.unwrap_or_default().is_empty());
+            while !may_read.load(Ordering::Relaxed) {
+                pause(PAUSE).await;
+            }
+            count_bytes(c).await
+        }
+    })?;
+    let mut client = post(address, "Content-Length: 100000000\r\n")?;
+    let data = vec![b'x'; 100_000_000];
+    // The buffers of the system take a part of it.
+    let mut sent = 0;
+    let error = loop {
+        match client.write(&data[sent..]) {
+            Ok(count) => sent += count,
+            Err(error) => break error,
+        }
+    };
+    assert!(matches!(
+        error.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut
+    ));
+    may_read.store(true, Ordering::Relaxed);
+    client.write_all(&data[sent..])?;
+    read_until(&mut client, " bytes")?;
+    Ok(())
+}
+
+#[test]
+fn a_client_gets_the_status_100_when_the_handler_reads() -> io::Result<()> {
+    let address = start_reader(async |c| {
+        if c.request().headers.get("authorization").is_none() {
+            return c.text("refused");
+        }
+        count_bytes(c).await
+    })?;
+    let expect = "Expect: 100-continue\r\nContent-Length: 3\r\n";
+    let answer = io::read_to_string(post(address, expect)?)?;
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+    assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");
+
+    let mut client = post(address, &format!("{expect}Authorization: a\r\n"))?;
+    let answer = read_until(&mut client, "\r\n\r\n")?;
+    assert_eq!(answer, "HTTP/1.1 100 Continue\r\n\r\n");
+    client.write_all(b"one")?;
+    let answer = read_until(&mut client, "\r\n\r\n3 bytes")?;
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+
+    // A body that is here already needs no permission.
+    let mut client = TcpStream::connect(address)?;
+    client.write_all(
+        format!("POST / HTTP/1.1\r\nHost: a\r\nAuthorization: a\r\n{expect}\r\none").as_bytes(),
+    )?;
+    let answer = read_until(&mut client, "\r\n\r\n3 bytes")?;
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+    Ok(())
+}
+
+#[test]
+fn a_refused_body_that_is_here_does_not_end_the_connection() -> io::Result<()> {
+    let mut client = TcpStream::connect(start_reader(async |c| c.text("refused"))?)?;
+    client.write_all(
+        b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\noneGET / HTTP/1.1\r\nHost: a\r\n\r\n",
+    )?;
+    read_until(&mut client, "\r\n\r\nrefused")?;
+    read_until(&mut client, "\r\n\r\nnext")?;
+
+    let address = start_reader(async |c| c.stream(async |mut out| out.write("refused").await))?;
+    let mut client = TcpStream::connect(address)?;
+    client.write_all(
+        b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\noneGET / HTTP/1.1\r\nHost: a\r\n\r\n",
+    )?;
+    read_until(&mut client, "\r\n\r\n7\r\nrefused\r\n0\r\n\r\n")?;
+    read_until(&mut client, "\r\n\r\nnext")?;
+    Ok(())
+}
+
+#[test]
+fn a_slow_client_gets_an_error_and_a_slow_handler_does_not() -> io::Result<()> {
+    let mut app = App::new();
+    app.stream_requests("/").post("/", async |mut c| {
+        c.read().await?;
+        pause(14 * PAUSE).await;
+        count_bytes(c).await
+    });
+    let server = Server::bind(app, "127.0.0.1:0")?;
+    let options = ServerOptions {
+        body_time: 10 * PAUSE,
+        ..ServerOptions::default()
+    };
+    let server = server.with_options(options);
+    let address = server.local_addr()?;
+    thread::spawn(|| server.run());
+    let mut client = post(address, "Content-Length: 6\r\n")?;
+    client.write_all(b"one")?;
+    let answer = io::read_to_string(client)?;
+    assert!(answer.starts_with("HTTP/1.1 408 "), "{answer}");
+    assert!(answer.ends_with("\r\n\r\n408 Request Timeout"), "{answer}");
+
+    let mut client = post(address, "Content-Length: 6\r\n")?;
+    client.write_all(b"one")?;
+    // The time only counts while the handler reads, which it does 14 pauses after the first part.
+    thread::sleep(15 * PAUSE);
+    client.write_all(b"two")?;
+    read_until(&mut client, "\r\n\r\n3 bytes")?;
+    Ok(())
+}
+
+#[test]
+fn a_producer_can_read_the_request() -> io::Result<()> {
+    let address = start_reader(async |mut c| {
+        let Some(mut body) = c.take_stream() else {
+            return c.text("no stream");
+        };
+        c.stream(async move |mut out| {
+            while let Some(piece) = body.next().await {
+                out.write(piece?.to_ascii_uppercase()).await?;
+            }
+            out.write("!").await
+        })
+    })?;
+    let mut client = post(address, "Expect: 100-continue\r\nContent-Length: 6\r\n")?;
+    let head = read_until(&mut client, "\r\n\r\n")?;
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    client.write_all(b"one")?;
+    read_until(&mut client, "ONE\r\n")?;
+    client.write_all(b"two")?;
+    assert_eq!(
+        io::read_to_string(client)?,
+        "3\r\nTWO\r\n1\r\n!\r\n0\r\n\r\n"
+    );
+    // The producer ends with the body.
+    let mut client = post(address, "Content-Length: 6\r\n")?;
+    client.write_all(b"one")?;
+    read_until(&mut client, "ONE\r\n")?;
+    client.shutdown(Shutdown::Write)?;
+    assert_eq!(io::read_to_string(client)?, "");
+    Ok(())
+}
+
+#[test]
+fn a_slow_producer_takes_no_time_from_the_client() -> io::Result<()> {
+    let mut app = App::new();
+    app.stream_requests("/").post("/", async |mut c| {
+        let Some(mut body) = c.take_stream() else {
+            return c.text("no stream");
+        };
+        c.stream(async move |mut out| {
+            while let Some(piece) = body.next().await {
+                let piece = piece?;
+                pause(4 * PAUSE).await;
+                out.write("working").await?;
+                pause(4 * PAUSE).await;
+                out.write(piece).await?;
+            }
+            Ok(())
+        })
+    });
+    let options = ServerOptions {
+        body_time: 6 * PAUSE,
+        ..ServerOptions::default()
+    };
+    let server = Server::bind(app, "127.0.0.1:0")?.with_options(options);
+    let address = server.local_addr()?;
+    thread::spawn(|| server.run());
+    let mut client = post(address, "Content-Length: 6\r\n")?;
+    // The time starts when the server waits for the body.
+    thread::sleep(PAUSE);
+    client.write_all(b"one")?;
+    read_until(&mut client, "one\r\n")?;
+    thread::sleep(2 * PAUSE);
+    client.write_all(b"two")?;
+    let answer = io::read_to_string(client)?;
+    assert!(answer.ends_with("two\r\n0\r\n\r\n"), "{answer}");
+    Ok(())
+}
+
+#[test]
+fn a_reader_gets_an_error_after_the_answer() -> io::Result<()> {
+    let (sender, receiver) = mpsc::channel();
+    let address = start_reader(move |mut c| {
+        let sender = sender.clone();
+        let body = c.take_stream();
+        thread::spawn(move || {
+            thread::sleep(PAUSE);
+            let next = block_on(body.expect("a stream").next()).expect("a runtime");
+            let _ = sender.send(next.expect("no end").map_err(|error| error.to_string()));
+        });
+        async move { c.text("done") }
+    })?;
+    read_until(&mut post(address, "Content-Length: 6\r\n")?, "done")?;
+    let result = receiver.recv_timeout(Duration::from_secs(5));
+    let error = result.expect("a result").unwrap_err();
+    assert_eq!(error, "the server has stopped to read the request body");
+    Ok(())
+}
+
+#[test]
+fn a_request_in_memory_can_have_a_stream() -> io::Result<()> {
+    let mut app = App::new();
+    app.post("/count", count_bytes);
+    app.post("/:limit", async |mut c| {
+        let limit = c.param("limit").unwrap_or_default().parse()?;
+        c.collect(limit).await?;
+        c.text(String::from_utf8_lossy(&c.request().body))
+    });
+    let ask = |path, is_stream| {
+        let mut request = Request::new(Method::Post, path).expect("valid");
+        request.body = b"one,two".to_vec();
+        if is_stream {
+            request.body.clear();
+            request.stream = Some(BodyStream::new(async |mut out| {
+                out.write("one,").await?;
+                out.write("two").await
+            }));
+        }
+        let response = block_on(app.request(request)).expect("a runtime");
+        (
+            response.status.code(),
+            String::from_utf8_lossy(&response.body).into_owned(),
+        )
+    };
+    for is_stream in [false, true] {
+        assert_eq!(ask("/count", is_stream), (200, "7 bytes".into()));
+        assert_eq!(ask("/7", is_stream), (200, "one,two".into()));
+        assert_eq!(ask("/6", is_stream), (413, "413 Content Too Large".into()));
+    }
+    Ok(())
+}
+
+#[test]
+fn mounted_apps_keep_their_streamed_paths() -> io::Result<()> {
+    let mut files = App::new();
+    files.stream_requests("/files/:name");
+    let mut tenant = App::new();
+    tenant.stream_requests("/");
+    let mut app = App::with_options(AppOptions {
+        strict: false,
+        base_path: "/api".into(),
+        ..AppOptions::default()
+    });
+    app.route("/v1", files).host("files.example.com", tenant);
+    app.all("/*", async |c| {
+        let is_streamed = c.request().stream.is_some();
+        c.text(format!("{is_streamed};"))
+    });
+    let address = start(app)?;
+    for (path, host, is_streamed) in [
+        ("/api/v1/files/a", "a", true),
+        ("/api/v1/files/a/", "a", true),
+        ("/api/v1/files", "a", false),
+        ("/api", "files.example.com", true),
+        ("/api", "a", false),
+    ] {
+        let mut client = TcpStream::connect(address)?;
+        let head = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 1\r\n\r\nx");
+        client.write_all(head.as_bytes())?;
+        read_until(&mut client, &format!("\r\n\r\n{is_streamed};"))?;
+    }
     Ok(())
 }

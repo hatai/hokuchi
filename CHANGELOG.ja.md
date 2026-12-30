@@ -23,9 +23,11 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - SIGTERM と SIGINT（Ctrl+C）を受けたサーバーが、処理中のリクエストを終えてから止まるようにできます。Rust 版では `Server::run_until_signal` を使います。シグナルを扱うコードには権限 `.Process` が必要なので、Blood 版では新しいパッケージ `hokuchi_signals` を使います。
 - Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
+- `App::stream_requests` で指定したパスでは、ハンドラーがリクエストの本文を少しずつ読めるようにしました。この本文には上限がなく、クライアントが送る前に拒否することもできます。`Context::read` は届いた部分を順に返し、`Context::collect` は上限を決めて本文全体を読みます。Blood 版では、どちらもレスポンスを作る関数を受け取ります。
 
 ### 変更
 
+- Rust 版：`Request` にフィールド `stream` を加えました。フィールドをすべて書いて作るコードでは、このフィールドを足すか、`Request::new` を使ってください。
 - Rust 版：`serve` は、SIGTERM か SIGINT を受けると、処理中のリクエストを終えてから戻ります。2 回目のシグナルを受けると、すぐにプロセスを終了します。`Server::run` は、これまでどおりシグナルに触れません。
 - Blood 版：ハンドラーは `move c` の代わりに `mut c` を受け取り、ミドルウェアは `next.run(mut c)` を呼びます。クロージャは `{ move c => ... }` ではなく、`{ c => c.text("Hello") }` のように書きます。
 - Blood 版：`App.request` には `mut` のアプリが必要です。

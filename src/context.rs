@@ -216,6 +216,80 @@ impl<S, V: Default> Context<S, V> {
         mem::take(&mut self.request.body)
     }
 
+    /// Waits for the next piece of the request body. It returns `None` after the last one.
+    ///
+    /// A path of [`App::stream_requests`](crate::App::stream_requests) gets the pieces as the client sends
+    /// them. The next one stays with the client until the handler reads it. Any other path gets the whole body
+    /// as one piece.
+    ///
+    /// The error has the status that fits, such as 408 for a client that is too slow, so a handler can return it
+    /// with `?`. After an error, the body has ended too soon, and further calls return `None`.
+    ///
+    /// ```
+    /// use hokuchi::App;
+    ///
+    /// let mut app = App::new();
+    /// app.stream_requests("/count");
+    /// app.post("/count", async |mut c| {
+    ///     let mut lines = 0;
+    ///     while let Some(piece) = c.read().await? {
+    ///         lines += piece.iter().filter(|byte| **byte == b'\n').count();
+    ///     }
+    ///     c.text(lines.to_string())
+    /// });
+    /// ```
+    pub async fn read(&mut self) -> Result<Option<Vec<u8>>> {
+        if !self.request.body.is_empty() {
+            return Ok(Some(self.take_body()));
+        }
+        match &mut self.request.stream {
+            Some(stream) => stream.next().await.transpose(),
+            None => Ok(None),
+        }
+    }
+
+    /// Takes the rest of a streamed body out of the request, for example for the producer of
+    /// [`stream`](Self::stream). It is `None` for a path without
+    /// [`App::stream_requests`](crate::App::stream_requests), and for a request without a body. A body
+    /// in chunks can still turn out to be empty.
+    ///
+    /// Read it to the end or drop it. The server reads nothing else from the client before that, so it does
+    /// not notice when the client leaves.
+    pub fn take_stream(&mut self) -> Option<BodyStream> {
+        self.request.stream.take()
+    }
+
+    /// Reads the rest of the request body into [`Request::body`], for example for [`Request::json`].
+    ///
+    /// It fails with the status 413 if the body has more than `limit` bytes.
+    ///
+    /// ```
+    /// use hokuchi::{App, Status};
+    ///
+    /// let mut app = App::new();
+    /// app.stream_requests("/notes");
+    /// app.post("/notes", async |mut c| {
+    ///     if c.request().headers.get("authorization").is_none() {
+    ///         // The client has not sent the body yet if it waits for the status 100.
+    ///         c.status(Status::UNAUTHORIZED);
+    ///         return c.text("Sign in first");
+    ///     }
+    ///     c.collect(50_000_000).await?;
+    ///     c.text(format!("{} bytes", c.request().body.len()))
+    /// });
+    /// ```
+    pub async fn collect(&mut self, limit: usize) -> Result<()> {
+        let mut body = Vec::new();
+        while let Some(piece) = self.read().await? {
+            if piece.len() > limit - body.len() {
+                return Err(Error::from_status(Status::CONTENT_TOO_LARGE));
+            }
+            body.extend_from_slice(&piece);
+        }
+        self.request.body = body;
+        Ok(())
+    }
+
     /// Returns the decoded value of a path parameter, such as `id` for the pattern `/users/:id`.
     ///
     /// It is `None` for an optional parameter that the path does not have. An incomplete percent code
@@ -337,7 +411,7 @@ impl<S, V: Default> Context<S, V> {
         F: Future<Output = Result<()>> + Send + 'static,
     {
         let mut response = Response::new(self.status);
-        response.stream = Some(BodyStream::new(self.log.clone(), producer));
+        response.stream = Some(BodyStream::with_log(Some(self.log.clone()), producer));
         Ok(response)
     }
 

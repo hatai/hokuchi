@@ -374,11 +374,13 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     // An app without a state cannot answer any request, so the server does not start with it.
     assert !app.state.is_empty()
     app.id_source.start = std.time.wall_ns().to_u64()
-    run_event_loop({ move work => app.work(move work, waiting, lost) }, options, handle, starts) catch { error => fail ServeError.Io(error) }
+    let streamed = std.mem.replace(mut app.streamed, Router.new())
+    run_event_loop({ move work => app.work(move work, waiting, lost) }, move streamed, options, handle, starts) catch { error => fail ServeError.Io(error) }
 }
 
-fn run_event_loop(app: (move Work) -> Response, options: ServerOptions, handle: ServerHandle, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+fn run_event_loop(app: (move Work) -> Response, move streamed: Router<()>, options: ServerOptions, handle: ServerHandle, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let event_loop = EventLoop.new(std.sys.Poll.open()?, options.clone(), handle.share())
+    event_loop.streamed = move streamed
     defer EventLoop.release(move event_loop)
     let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
     defer std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) }
@@ -402,6 +404,8 @@ fn release_start(move start: Option<Peer>) {
 /// The connections of a thread. It serves all of them, and never waits for a single one.
 struct EventLoop {
     options: ServerOptions
+    /// The paths whose handlers read the body themselves.
+    streamed: Router<()>
     /// Tells the acceptor about the connections that end.
     handle: ServerHandle
     poller: std.sys.Poller
@@ -428,6 +432,7 @@ struct Timer {
 fn EventLoop.new(move poller: std.sys.Poller, move options: ServerOptions, move handle: ServerHandle) -> EventLoop {
     EventLoop {
         options: move options,
+        streamed: Router.new(),
         handle: move handle,
         poller: move poller,
         events: [],
@@ -565,7 +570,7 @@ fn EventLoop.find(event_loop: EventLoop, token: u64) -> Option<u64> {
 /// Goes on with the connection of an event, as far as it can without waiting.
 fn EventLoop.advance(mut event_loop: EventLoop, token: u64, app: (move Work) -> Response) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     if event_loop.find(token) is .Some(index) {
-        let is_alive = event_loop.slots[index].advance(app, event_loop.options, mut event_loop.buffer)
+        let is_alive = event_loop.slots[index].advance(app, event_loop.streamed, event_loop.options, mut event_loop.buffer)
         event_loop.go_on(index, is_alive, app)
     }
 }
@@ -604,7 +609,7 @@ fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, app: (move Work)
     let deadline = event_loop.slots[index].next_deadline(event_loop.options, now)
     while deadline <= now {
         // While a handler computed, the server did not look for data, so it looks before it gives up.
-        if !event_loop.slots[index].advance(app, event_loop.options, mut event_loop.buffer) { return event_loop.end_connection(index, app) }
+        if !event_loop.slots[index].advance(app, event_loop.streamed, event_loop.options, mut event_loop.buffer) { return event_loop.end_connection(index, app) }
         let next = event_loop.slots[index].next_deadline(event_loop.options, now)
         // Long headers need several reads, which do not move their deadline.
         let has_more = event_loop.buffer.len() != 0 && event_loop.slots[index].is_receiving()
@@ -615,16 +620,17 @@ fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, app: (move Work)
                 event_loop.slots[index].first_request = .None
                 break
             }
-            return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app, event_loop.options), app)
+            return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app, event_loop.streamed, event_loop.options), app)
         }
         deadline = next
     }
     event_loop.go_on(index, true, app)
 }
 
-/// Closes a connection. If it still sends a stream, the app forgets the producer.
+/// Closes a connection. The app forgets the handler that still reads or writes a body.
 fn EventLoop.end_connection(mut event_loop: EventLoop, index: u64, app: (move Work) -> Response) needs { std.sys.Net, std.sys.Poll } {
     if event_loop.slots[index].rest is .Some(rest) { let _ = app(.Cancel(rest.stream)) }
+    if event_loop.slots[index].upload is .Some(upload) { let _ = app(.Cancel(upload.stream)) }
     event_loop.close_connection(index)
 }
 
@@ -650,6 +656,8 @@ struct Connection {
     sent: u64
     /// The rest of an answer that has a stream.
     rest: Option<Rest>
+    /// The request whose body the app reads.
+    upload: Option<PendingAnswer>
     phase: Phase
     /// Whether the poller watches for writing, not for reading.
     waits_to_write: bool
@@ -666,6 +674,16 @@ struct Connection {
     write_deadline: u64
     /// When the next timer of the slot ends. The next connection of the slot takes it over.
     timer: Option<u64>
+}
+
+/// What the answer needs from a request whose body is not complete yet.
+@derive(Copy)
+struct PendingAnswer {
+    stream: BodyStream
+    method: Method
+    framing: Framing
+    /// Whether the connection stays open after it.
+    keep_alive: bool
 }
 
 /// The part of an answer that its producer still has to write.
@@ -710,6 +728,7 @@ fn new_connection(generation: u64, options: ServerOptions) -> Connection {
         out: [],
         sent: 0,
         rest: .None,
+        upload: .None,
         phase: .Closed,
         waits_to_write: false,
         is_last: false,
@@ -723,11 +742,17 @@ fn new_connection(generation: u64, options: ServerOptions) -> Connection {
 }
 
 /// Reads, answers and writes. It returns `false` when the connection is over.
-fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, options: ServerOptions, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>, options: ServerOptions, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
     if !connection.is_answering() {
         buffer.clear()
         match connection.receive(mut buffer) {
-            .Ok(0) => return false
+            .Ok(0) => {
+                if connection.upload is .Some(upload) {
+                    connection.finish_upload(upload, .Some(Status.BAD_REQUEST), app)
+                    return connection.respond(app, streamed, options)
+                }
+                return false
+            }
             .Ok(count) => {
                 if connection.deadlines.body is .Some(time) {
                     connection.deadlines.body = .Some(options.extend(time, count, std.sys.Clock.now()))
@@ -739,14 +764,14 @@ fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, 
         if connection.phase == .Closing { return true }
         connection.parser.push(buffer.view_of())
     }
-    connection.respond(app, options)
+    connection.respond(app, streamed, options)
 }
 
 /// Answers and writes. It returns `false` when the connection is over.
-fn Connection.respond(mut connection: Connection, app: (move Work) -> Response, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.respond(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
     let needs_data = false
     while !needs_data {
-        needs_data = connection.phase == .Open && connection.answer(app)
+        needs_data = connection.answer(app, streamed)
         match (try connection.send(options)) {
             .Ok(_) => {}
             .Err(error) => return error.kind == .WouldBlock
@@ -800,10 +825,14 @@ fn Connection.is_receiving(connection: Connection) -> bool {
 
 /// Tells a client whose request takes too long that the server gives up. It returns `false` when there
 /// is nobody to tell.
-fn Connection.refuse_slow_request(mut connection: Connection, app: (move Work) -> Response, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.refuse_slow_request(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
     if !connection.is_receiving() { return false }
-    connection.refuse(Status.REQUEST_TIMEOUT)
-    connection.respond(app, options)
+    if connection.upload is .Some(upload) {
+        connection.finish_upload(upload, .Some(Status.REQUEST_TIMEOUT), app)
+    } else {
+        connection.refuse(Status.REQUEST_TIMEOUT)
+    }
+    connection.respond(app, streamed, options)
 }
 
 /// Returns the time for the header `date`, or `None` if the clock of the system is far off.
@@ -821,7 +850,7 @@ fn Connection.refuse(mut connection: Connection, status: Status) needs { std.sys
 
 /// Answers the requests that are complete. It returns whether it needs more data. Otherwise it stopped
 /// to send the answers, and there can be more requests.
-fn Connection.answer(mut connection: Connection, app: (move Work) -> Response) -> bool needs { std.sys.Clock } {
+fn Connection.answer(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>) -> bool needs { std.sys.Clock } {
     if connection.out.len() < WRITE_SIZE && connection.rest is .Some(rest) {
         connection.rest = .None
         let part = app(.Piece(rest.stream))
@@ -832,29 +861,81 @@ fn Connection.answer(mut connection: Connection, app: (move Work) -> Response) -
     }
     // The client gets each piece at once, because the producer can need a long time for the next one.
     while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {
-        match move (try connection.parser.parse()) {
-            .Ok(.Some(message)) => {
-                let Message { request, keep_alive, framing } = move message
-                connection.deadlines = no_deadlines()
-                connection.had_request = true
-                let method = request.method
-                let response = app(.Request(move request))
-                let encoded = response.encode_start(method, keep_alive && !connection.is_last, framing, http_now(), mut connection.out)
-                let goes_on = if encoded.rest is .Some(rest) {
-                    connection.add_part(response, rest, encoded.keep_alive, app)
-                } else {
-                    encoded.keep_alive
-                }
-                if !goes_on { connection.phase = .Ending }
-            }
-            .Ok(.None) => {
-                if connection.parser.take_continue() { connection.out.push_bytes("HTTP/1.1 100 Continue\r\n\r\n") }
-                return true
-            }
-            .Err(error) => connection.refuse(error.status())
+        let needs_data = if connection.upload is .Some(upload) {
+            connection.read_piece(upload, app)
+        } else {
+            connection.read_request(app, streamed)
+        }
+        if needs_data {
+            if connection.parser.take_continue() { connection.out.push_bytes("HTTP/1.1 100 Continue\r\n\r\n") }
+            return true
         }
     }
     false
+}
+
+/// Answers the next request. It returns whether it needs more data.
+fn Connection.read_request(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>) -> bool needs { std.sys.Clock } {
+    match move (try connection.parser.parse_or_stream({ request => streamed.find_route([request.method, request.method], request.path(), request.headers).is_some() })) {
+        .Ok(.Some(message)) => {
+            let Message { request, keep_alive, framing } = move message
+            connection.had_request = true
+            request.is_streamed = connection.parser.is_streaming
+            let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }
+            connection.take_answer(app(.Request(move request)), pending, app)
+            false
+        }
+        .Ok(.None) => true
+        .Err(error) => {
+            connection.refuse(error.status())
+            false
+        }
+    }
+}
+
+/// Gives the app the part of the body that has arrived. It returns whether it needs more data.
+fn Connection.read_piece(mut connection: Connection, upload: PendingAnswer, app: (move Work) -> Response) -> bool needs { std.sys.Clock } {
+    if !connection.parser.is_streaming {
+        connection.finish_upload(upload, .None, app)
+        return false
+    }
+    match move (try connection.parser.next_piece()) {
+        .Ok(piece) => {
+            if piece.is_empty() { return connection.parser.is_streaming }
+            connection.take_answer(app(.Read(upload.stream, move piece)), upload, app)
+        }
+        .Err(error) => connection.finish_upload(upload, .Some(error.status()), app)
+    }
+    false
+}
+
+/// Tells the app that the body of the request is complete, or that it failed with this status.
+fn Connection.finish_upload(mut connection: Connection, upload: PendingAnswer, failure: Option<Status>, app: (move Work) -> Response) needs { std.sys.Clock } {
+    connection.take_answer(app(.Finish(upload.stream, failure)), upload, app)
+}
+
+/// Adds the answer to a request, unless the app first needs more of the body.
+fn Connection.take_answer(mut connection: Connection, response: Response, pending: PendingAnswer, app: (move Work) -> Response) needs { std.sys.Clock } {
+    connection.upload = .None
+    if response.stream is .Some(stream) && stream.is_request {
+        connection.upload = .Some(PendingAnswer { stream: stream, method: pending.method, framing: pending.framing, keep_alive: pending.keep_alive })
+        return
+    }
+    connection.deadlines = no_deadlines()
+    // The connection can stay open if the rest of the body is here already.
+    let is_read = if connection.parser.is_streaming {
+        (try connection.parser.next_piece()).is_ok() && !connection.parser.is_streaming
+    } else {
+        true
+    }
+    let keep_alive = pending.keep_alive && !connection.is_last && is_read
+    let encoded = response.encode_start(pending.method, keep_alive, pending.framing, http_now(), mut connection.out)
+    let goes_on = if encoded.rest is .Some(rest) {
+        connection.add_part(response, rest, encoded.keep_alive, app)
+    } else {
+        encoded.keep_alive
+    }
+    if !goes_on { connection.phase = .Ending }
 }
 
 /// Adds a part of a streamed body, which is its start or a piece. It returns `false` if the connection must

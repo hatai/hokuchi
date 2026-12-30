@@ -1,6 +1,6 @@
 use crate::{
-    App, BodyStream, HttpDate, Method, RequestParser, Response, ServerOptions, Status,
-    http1::Framing, listener::Listener,
+    App, BodyStream, Error, HttpDate, Method, Request, RequestParser, Response, ServerOptions,
+    Status, body::BodyInput, http1::Framing, listener::Listener, log::Log,
 };
 use hokuchi_runtime::{Socket, Task, TcpStream, block_on, on_stop_signal, sleep, spawn, timeout};
 use std::{
@@ -24,6 +24,8 @@ use std::{
 const READ_SIZE: usize = 8_192;
 /// Answers to several requests go out together, up to about this size.
 const WRITE_SIZE: usize = 65_536;
+/// Tells a client that it can send the body.
+const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
 /// descriptor is free, and then the next attempt would fail at once too.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
@@ -490,6 +492,8 @@ struct Deadlines {
     idle: Option<Instant>,
     header: Option<Instant>,
     body: Option<Instant>,
+    /// Since when the server does not read, because the app takes its time.
+    pause: Option<Instant>,
     /// Counts only for a client that has sent no request before the server stops.
     first_request: Option<Instant>,
 }
@@ -517,6 +521,13 @@ impl Deadlines {
             .body
             .map_or(now + most, |deadline| extend(deadline, now, given, most));
         *self.body.insert(deadline)
+    }
+
+    /// The server reads again, so it moves the end of the body by the time since `pause`.
+    fn go_on(&mut self, now: Instant) {
+        if let (Some(start), Some(body)) = (self.pause.take(), &mut self.body) {
+            *body += now - start;
+        }
     }
 }
 
@@ -562,32 +573,39 @@ where
     let mut write_deadline = Instant::now();
     let mut out = Vec::new();
     loop {
-        while let Some(message) = parser.parse().transpose() {
+        while let Some(message) = parser
+            .parse_or_stream(|request| app.streams(request))
+            .transpose()
+        {
             deadlines = Deadlines::default();
             had_request = true;
             let stays_open = match message {
                 Ok(message) => {
+                    let mut exchange = Exchange {
+                        stream,
+                        log: &app.log,
+                        parser: &mut parser,
+                        buffer: &mut buffer,
+                        out: &mut out,
+                        options,
+                        write_deadline: &mut write_deadline,
+                        input: None,
+                        deadlines: Deadlines::default(),
+                        count: 0,
+                    };
                     let method = message.request.method;
-                    let response = without_panic(app.request(message.request)).await;
-                    let response = response.unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR));
+                    let response = exchange.respond(app, message.request).await?;
+                    let can_go_on = message.keep_alive && !is_stopping.get();
                     let encoded = response.encode_start(
                         method,
-                        message.keep_alive && !is_stopping.get(),
+                        can_go_on && !exchange.parser.is_streaming(),
                         message.framing,
                         http_now(),
-                        &mut out,
+                        exchange.out,
                     );
                     let is_whole =
                         if let (Some(framing), Some(body)) = (encoded.rest, response.stream) {
-                            let mut sender = StreamSender {
-                                stream,
-                                parser: &mut parser,
-                                buffer: &mut buffer,
-                                out: &mut out,
-                                options,
-                                write_deadline: &mut write_deadline,
-                            };
-                            sender.send(body, &response.body, framing).await?
+                            exchange.send(body, &response.body, framing).await?
                         } else {
                             true
                         };
@@ -607,7 +625,7 @@ where
             }
         }
         if parser.take_continue() {
-            out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
+            out.extend_from_slice(CONTINUE);
         }
         send(stream, &out, options, &mut write_deadline).await?;
         out.clear();
@@ -662,18 +680,112 @@ where
     }
 }
 
-/// Sends the body of a response that has a [`BodyStream`].
-struct StreamSender<'a> {
+/// The connection while the app answers a request.
+struct Exchange<'a> {
     stream: &'a TcpStream,
-    /// Keeps what the client sends before the end of the body.
+    log: &'a Arc<Log>,
+    /// Keeps what the client sends before the end of the answer.
     parser: &'a mut RequestParser,
     buffer: &'a mut [u8],
     out: &'a mut Vec<u8>,
     options: ServerOptions,
     write_deadline: &'a mut Instant,
+    /// Where the rest of the request body goes, if the app reads it in pieces.
+    input: Option<BodyInput>,
+    deadlines: Deadlines,
+    /// The size of the last part of the request body.
+    count: usize,
 }
 
-impl StreamSender<'_> {
+impl Exchange<'_> {
+    /// Runs the app, and gives it the body of the request.
+    async fn respond<S, V>(&mut self, app: &App<S, V>, mut request: Request) -> io::Result<Response>
+    where
+        S: Send + Sync + 'static,
+        V: Default + Send + 'static,
+    {
+        let is_streaming = self.parser.is_streaming();
+        if is_streaming {
+            // The client can wait for the answers to its earlier requests before it sends the body.
+            self.flush().await?;
+            let (input, body) = BodyStream::pipe();
+            self.input = Some(input);
+            request.stream = Some(body);
+        }
+        let handler = pin!(without_panic(app.request(request)));
+        let response = if is_streaming {
+            let feed = async {
+                self.feed().await;
+                future::pending().await
+            };
+            before_end(feed, handler).await.flatten()
+        } else {
+            handler.await
+        };
+        let response = response.unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR));
+        let is_unread = self.input.as_ref().is_some_and(BodyInput::is_closed);
+        if self.parser.is_streaming() && (is_unread || response.stream.is_none()) {
+            // The connection can stay open if the rest of the body is here already. An error comes again.
+            let _ = self.parser.next_piece();
+            self.input = None;
+        }
+        Ok(response)
+    }
+
+    /// Gives the app the body of the request, as fast as it reads. It returns `false` if the client does not
+    /// send all of it.
+    ///
+    /// The caller can drop it at any `await` and start it again.
+    async fn feed(&mut self) -> bool {
+        let Some(input) = &self.input else {
+            return true;
+        };
+        while self.parser.is_streaming() {
+            // The time that the app takes does not count for the client, also if this future is dropped meanwhile.
+            self.deadlines.pause.get_or_insert_with(Instant::now);
+            if !input.is_wanted().await {
+                return true;
+            }
+            self.deadlines.go_on(Instant::now());
+            let error = match self.parser.next_piece() {
+                Ok(piece) if !piece.is_empty() => {
+                    input.write(piece);
+                    continue;
+                }
+                Ok(_) if !self.parser.is_streaming() => break,
+                Ok(_) => {
+                    if self.parser.take_continue() {
+                        self.out.extend_from_slice(CONTINUE);
+                    }
+                    let received = async {
+                        while !self.out.is_empty() {
+                            let count = self.stream.write(self.out).await?;
+                            self.out.drain(..count);
+                        }
+                        self.stream.read(self.buffer).await
+                    };
+                    let now = Instant::now();
+                    let count = std::mem::take(&mut self.count);
+                    let deadline = self.deadlines.next(self.parser, &self.options, count, now);
+                    match timeout(deadline.saturating_duration_since(now), received).await {
+                        Ok(Ok(count @ 1..)) => {
+                            self.count = count;
+                            self.parser.push(&self.buffer[..count]);
+                            continue;
+                        }
+                        Ok(_) => Status::BAD_REQUEST,
+                        Err(_) => Status::REQUEST_TIMEOUT,
+                    }
+                }
+                Err(error) => error.status(),
+            };
+            input.end(Err(Error::from_status(error)));
+            return false;
+        }
+        input.end(Ok(()));
+        true
+    }
+
     /// Returns whether the body is complete. Its last part is still in `out`.
     async fn send(
         &mut self,
@@ -682,6 +794,8 @@ impl StreamSender<'_> {
         mut framing: Framing,
     ) -> io::Result<bool> {
         let mut is_right = framing.write(start, self.out);
+        // The answer has begun, so it is too late for the status 100.
+        self.parser.take_continue();
         while is_right {
             // The producer can compute for a long time before the next piece.
             self.flush().await?;
@@ -699,7 +813,7 @@ impl StreamSender<'_> {
                 Some(Some(Ok(piece))) => is_right = framing.write(&piece, self.out),
                 Some(None) if framing.finish(self.out) => return Ok(true),
                 Some(Some(Err(error))) => {
-                    body.log_error(&error);
+                    body.log_error(&error, self.log);
                     is_right = false;
                 }
                 // The body is too short, or the producer has panicked.
@@ -715,9 +829,13 @@ impl StreamSender<'_> {
         Ok(())
     }
 
-    /// Waits until the client closes the connection. It keeps the next requests. While too many of them wait, it
-    /// waits forever, so that they do not fill the memory.
+    /// Gives the producer the rest of the request body, and waits until the client closes the connection.
+    ///
+    /// It keeps the next requests. While too many of them wait, it waits forever, so that they do not fill the memory.
     async fn client_end(&mut self) {
+        if !self.feed().await {
+            return;
+        }
         while self.parser.unread() < WRITE_SIZE {
             match self.stream.read(self.buffer).await {
                 Ok(count @ 1..) => self.parser.push(&self.buffer[..count]),
@@ -1036,6 +1154,15 @@ mod tests {
         );
         assert_eq!(next(b"x", 8_000, 80), second * 100);
         assert_eq!(next(b"x", 500, 110), second * 111);
+        let now = start + second * 110;
+        deadlines.pause = Some(now - second * 5);
+        deadlines.go_on(now);
+        // It goes on only once.
+        deadlines.go_on(now + second);
+        assert_eq!(
+            deadlines.next(&parser, &options, 0, now),
+            start + second * 116
+        );
     }
 
     #[test]

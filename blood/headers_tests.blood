@@ -117,3 +117,16 @@ fn joined(values: Vec<[u8]>) -> str fails { std.Malformed } {
     }
     out.to_str()?
 }
+
+test "missing headers do not replace the others" {
+    let headers = Headers.new()
+    headers.append("a", "1")?
+    headers.append("b", "1")?
+    headers.append("set-cookie", "1")?
+    let others = Headers.new()
+    for name in ["a", "b", "c", "c", "set-cookie"] { others.append(name, "2")? }
+    headers.add_missing(others)
+    let names = ""
+    for i in 0..headers.len() { names = "$names${std.text.from_utf8_lossy(headers.name_at(i))}=${std.text.from_utf8_lossy(headers.value_at(i))} " }
+    assert names == "a=1 b=1 set-cookie=1 c=2 c=2 set-cookie=2 "
+}

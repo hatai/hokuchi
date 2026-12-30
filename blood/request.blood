@@ -7,8 +7,10 @@ pub struct Request {
     method: Method
     /// The headers.
     headers: Headers
-    /// The whole body.
+    /// The whole body. It is empty for a path of `App.stream_requests`.
     body: Vec<u8>
+    /// Whether the body comes after the request. `Context.read` reads it.
+    priv is_streamed: bool = false
     priv target: str
     priv path_len: u64
 }

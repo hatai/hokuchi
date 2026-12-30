@@ -1,0 +1,84 @@
+---
+title: Read a large request
+description: How to read a request body in pieces, and how to refuse it before the client sends it.
+---
+
+The server usually collects the whole body, and then calls the handler. That is simple, but the body has to fit in the memory, and the client has to send all of it before you can refuse it. `stream_requests` changes this for a path: the handler runs as soon as the server has the headers, and reads the body itself.
+
+## In Rust
+
+`c.read()` waits for the next piece:
+
+```rust
+use hokuchi::{App, BodyStream, Method, Request, Status};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.stream_requests("/lines");
+app.post("/lines", async |mut c| {
+    if c.request().headers.get("authorization").is_none() {
+        c.status(Status::UNAUTHORIZED);
+        return c.text("Sign in first");
+    }
+    let mut count = 0;
+    while let Some(piece) = c.read().await? {
+        count += piece.iter().filter(|byte| **byte == b'\n').count();
+    }
+    c.text(format!("{count} lines"))
+});
+
+let mut request = Request::new(Method::Post, "/lines")?;
+request.headers.append("authorization", "secret")?;
+request.stream = Some(BodyStream::new(async |mut out| {
+    out.write("one\ntw").await?;
+    out.write("o\n").await
+}));
+assert_eq!(block_on(app.request(request))?.body, b"2 lines");
+```
+
+A producer of [`c.stream`](./streaming.mdx) can also read the request while it writes the response. `c.take_stream()` gives it the body.
+
+## In Blood
+
+A handler in Blood cannot wait, so `c.read` takes two functions. The first one gets each piece, and the second one creates the response after the last piece. They cannot capture variables, so they keep their values in [`c.vars`](./state.mdx):
+
+```blood
+namespace lines
+
+fn count_lines(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
+    if c.request().headers.get("authorization").is_none() {
+        c.status(hokuchi.Status.UNAUTHORIZED)
+        return c.text("Sign in first")
+    }
+    c.read(
+        { c, move piece =>
+            for byte in piece { if byte == '\n' { c.vars += 1 } }
+            .Ok(())
+        },
+        { c => c.text("${c.vars} lines") },
+    )
+}
+
+test "a handler counts lines" {
+    let app: hokuchi.App<(), u64> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.stream_requests("/lines")?
+    app.post("/lines", count_lines)?
+
+    let request = hokuchi.Request.new(.Post, "/lines")?
+    request.headers.append("authorization", "secret")?
+    let response = app.request_in_pieces(move request, ["one\ntw", "o\n"])
+    assert std.text.from_utf8_lossy(response.body) == "2 lines"
+}
+```
+
+Middleware also cannot wait. It returns before the body is there, so it sees an empty response. The headers that it adds still reach the client, unless the response has a header with the same name. Cookies always do.
+
+## Rules
+
+- **Limits.** The body has no limit, and `limits.body` of the [settings](./server.mdx#settings) does not count. Count the bytes yourself, or use `c.collect(limit)`. It reads the rest of the body into `request.body`, where `json` finds it, and fails with the status 413 if the body is larger. In Blood, it takes the function for the response as its second argument.
+- **Slow handlers.** What the handler has not read stays with the client, so the body does not collect in the memory.
+- **Refused bodies.** When a handler answers without reading everything, the server closes the connection after the answer, unless the whole body has already arrived.
+- **`Expect: 100-continue`.** A client such as curl asks with this header before it sends a large body. The server only answers `100 Continue` when the handler starts to read.
+- **Errors.** If the client is too slow, closes the connection or sends an invalid body, the handler gets an error with the status 408 or 400. Return it with `?` in Rust. In Blood, it goes to [`on_error`](./middleware.mdx#errors) by itself.
+- **Other paths.** `c.read` also works without `stream_requests`. The whole body is then one piece.
+- **Middleware.** `request.body` is empty for all middleware of the path. So [`body_limit`](./built-in-middleware.mdx#limit-the-body) does not limit it, and `method_override` finds no form.
