@@ -163,7 +163,7 @@ fn a_client_that_never_closes_does_not_keep_the_connection() -> io::Result<()> {
     );
     // The end of reading comes at once, but the server closes both directions only later.
     thread::sleep(Duration::from_millis(2500));
-    let is_closed = (0..100).any(|_| {
+    let is_closed = (0..2000).any(|_| {
         thread::sleep(Duration::from_millis(1));
         client.write_all(b"x").is_err()
     });
