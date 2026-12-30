@@ -1,0 +1,54 @@
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "17 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # CI runs one round with the same seed each time, so that a pull request fails only for its own change.
+  fuzz:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.8.0
+        with:
+          install_args: blood node rust mr-boxington
+          cache_key_prefix: mise-test:fuzz
+      - run: mise run test:fuzz 20
+        env:
+          FUZZ_SEED: ${{ github.run_id }}
+          MISE_AUTO_INSTALL: "false"
+
+  report:
+    name: report a failure
+    needs: fuzz
+    if: ${{ !cancelled() && needs.fuzz.result != 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # This job does not check out the code, so nothing in the repository runs with this permission.
+    permissions:
+      issues: write
+    steps:
+      - run: |
+          body="The random tests failed on \`main\` at $GITHUB_SHA. If the editions differ, the log shows the input and the seed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$body" -f "assignees[]=$GITHUB_REPOSITORY_OWNER"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Random tests fail
