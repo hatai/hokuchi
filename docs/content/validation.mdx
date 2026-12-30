@@ -1,0 +1,160 @@
+---
+title: Validate input
+description: How to read the path, the query, the headers, forms and JSON as typed values, and refuse wrong input.
+---
+
+A handler gets the input of a request as text. `c.valid` turns it into values with types, and stops the handler if something is missing or wrong:
+
+```rust
+use hokuchi::{App, Input};
+
+struct Search {
+    category: String,
+    page: Option<u32>,
+}
+
+fn search(input: &mut Input<'_>) -> Option<Search> {
+    let category = input.param("category");
+    let page = input.query("page");
+    Some(Search { category: category?, page: page? })
+}
+
+let mut app = App::new();
+app.get("/shop/:category", async |c| {
+    let Search { category, page } = c.valid(search)?;
+    c.text(format!("{category}, page {}", page.unwrap_or(1)))
+});
+```
+
+```blood
+namespace shop
+
+struct Search {
+    category: str
+    page: Option<u32>
+}
+
+fn search(mut input: hokuchi.Input) -> Option<Search> {
+    let category = input.param<str>("category")
+    let page = input.query<Option<u32>>("page")
+    .Some(Search { category: category?, page: page? })
+}
+
+fn show(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let found = c.valid(search)?
+    c.text("${found.category}, page ${found.page ?? 1}")
+}
+
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/shop/:category", show)?
+    app
+}
+```
+
+`GET /shop/tea?page=2` answers `tea, page 2`. For `/shop/tea?page=two`, the client gets the status 400 with a [problem](./middleware.mdx#problem-details) that names every wrong value:
+
+```json
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Invalid input: query page: expected an integer from 0 to 4294967295",
+  "errors": [{ "in": "query", "name": "page", "expected": "an integer from 0 to 4294967295" }]
+}
+```
+
+Read all values first, and use `?` after that, as in `search`. With a `?` behind each read, the client would learn only about the first wrong value.
+
+## Where the values come from
+
+| Method | Reads |
+| --- | --- |
+| `input.param` | A parameter of the [path](./routing.mdx) or of the host name |
+| `input.query` | The first query parameter with this name |
+| `input.header` | The first header with this name |
+| `input.form` | The first field with this name of a URL-encoded form in the body |
+| `input.json` | A member of the JSON object in the body, whatever its `content-type` is |
+
+A missing value is wrong, unless its type is an `Option` or has a value for that in `FromText::missing`. An `Option` also accepts a `null` in JSON.
+
+If the body has no form or no JSON object at all, or a form has more than 1000 fields, the list of errors has one entry for the body, with an empty `name`.
+
+## JSON
+
+A JSON value must have the right JSON type: for a `u32`, `7` is right and `"7"` is wrong. A list or a struct needs [`json_as`](./json.mdx), which also takes the description for the client:
+
+```rust
+use hokuchi::{App, Input};
+
+struct Post {
+    title: String,
+    tags: Vec<String>,
+}
+
+fn post(input: &mut Input<'_>) -> Option<Post> {
+    let title = input.json("title");
+    let tags = input.json_as("tags", "a list of texts");
+    Some(Post { title: title?, tags: tags? })
+}
+
+let mut app = App::new();
+app.post("/posts", async |c| {
+    let Post { title, tags } = c.valid(post)?;
+    c.text(format!("{title} has {} tags", tags.len()))
+});
+```
+
+In Blood, write `input.json_as<Vec<str>>("tags", "a list of texts")`. `json_as` reads a missing member as `null`, so a type that accepts `null`, such as `Option`, can be missing. An error inside such a value names only the member, here `tags`. A member that is in the object twice is wrong.
+
+## Types
+
+| Type | Accepts |
+| --- | --- |
+| Integers, such as `u32` and `i64` | Only digits that fit the type, and a `-` before a negative number |
+| `f64` | A number as in JSON, such as `1.5` or `2e3` |
+| `bool` | `true` and `false` |
+| `String`, or `str` in Blood | Every text |
+| `Option` of one of these | Also a missing value. An empty value that the type refuses, as in `?page=`, is missing too, because forms send that for an empty input |
+
+These rules are for text, so they do not apply to JSON.
+
+For a type of your own, implement the trait `FromText`. Its method `expected` describes the right values to the client.
+
+## Rules of your own
+
+`input.refuse` refuses a value for a reason that its type does not know:
+
+```rust
+use hokuchi::{App, InputSource};
+
+let mut app = App::new();
+app.get("/posts", async |c| {
+    let limit = c.valid(|input| {
+        let limit = input.query::<u32>("limit")?;
+        if limit > 100 {
+            input.refuse(InputSource::Query, "limit", "at most 100");
+        }
+        Some(limit)
+    })?;
+    c.text(format!("{limit} posts"))
+});
+```
+
+In Blood, write `input.refuse(.Query, "limit", "at most 100")`.
+
+## Send another answer
+
+`c.valid_or` takes a function that creates the error. It gets the list of the wrong values:
+
+```rust
+use hokuchi::{App, Error, Status};
+
+let mut app = App::new();
+app.get("/posts/:id", async |c| {
+    let no_post = |_| Error::http(Status::NOT_FOUND, "No such post");
+    let id = c.valid_or(|input| input.param::<u32>("id"), no_post)?;
+    c.text(format!("Post {id}"))
+});
+```
+
+To change the answer of the whole app, call `valid_or` from a function of your own, and use that function in the handlers. [`on_error`](./middleware.mdx#answer-errors-yourself) also gets the error of `c.valid`, with the status 400 and a message that names the wrong values.

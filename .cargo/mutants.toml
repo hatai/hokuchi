@@ -6,5 +6,5 @@ exclude_re = [
     # Each flag has a bit of its own, so both operators give the same result.
     'poller/.*: replace \| with \^',
     # `Some(Default::default())` is the original value `Some(None)`.
-    'impl FromJson for Option<T>>::missing .* with Some\(Default::default\(\)\)',
+    'impl From(Json|Text) for Option<T>>::missing .* with Some\(Default::default\(\)\)',
 ]
