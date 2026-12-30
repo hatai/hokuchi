@@ -7,7 +7,10 @@ use common::{columns, escape, unescape};
 use hokuchi::{App, Context, Error, HttpDate, Server, serve};
 use std::{
     collections::HashMap,
-    io::{self, ErrorKind, Read, Write},
+    env,
+    fs::File,
+    io::{self, ErrorKind, Read, Seek, Write},
+    iter,
     net::{Shutdown, SocketAddr, TcpStream},
     process::Command,
     sync::{Mutex, mpsc},
@@ -244,5 +247,76 @@ fn a_used_address_is_an_error() -> io::Result<()> {
     let address = start()?;
     let error = serve(App::new(), address).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::AddrInUse);
+    Ok(())
+}
+
+/// Runs this test alone in a new process that can open few files, and returns whether this is that process.
+fn is_alone_with_few_files(test: &str) -> io::Result<bool> {
+    const ALONE: &str = "HOKUCHI_TEST_WITH_FEW_FILES";
+    if env::var_os(ALONE).is_some() {
+        return Ok(true);
+    }
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            r#"ulimit -n 512 && exec "$0" --exact "$1" --nocapture"#,
+        ])
+        .arg(env::current_exe()?)
+        .arg(test)
+        .env(ALONE, "1")
+        .output()?;
+    // Without a test of this name, the process would succeed too.
+    let has_run = String::from_utf8_lossy(&output.stdout).contains("1 passed");
+    assert!(output.status.success() && has_run, "{output:?}");
+    Ok(false)
+}
+
+/// Tells how much time of the processors this process has used. Only Linux tells it without a new file, so
+/// it is always 0 on macOS.
+struct ProcessorTime(Option<File>);
+
+impl ProcessorTime {
+    fn new() -> io::Result<Self> {
+        let file = cfg!(target_os = "linux").then(|| File::open("/proc/self/stat"));
+        file.transpose().map(Self)
+    }
+
+    /// Returns the time in ticks of 10 milliseconds.
+    fn read(&mut self) -> io::Result<u64> {
+        let Some(file) = &mut self.0 else {
+            return Ok(0);
+        };
+        file.rewind()?;
+        let stat = io::read_to_string(file)?;
+        // The name of the program is in parentheses, and can hold spaces.
+        let fields = stat.rsplit(')').next().unwrap_or("").split_whitespace();
+        Ok(fields.skip(11).take(2).flat_map(str::parse::<u64>).sum())
+    }
+}
+
+#[test]
+fn a_server_goes_on_after_a_time_without_free_file_descriptors() -> io::Result<()> {
+    if !is_alone_with_few_files("a_server_goes_on_after_a_time_without_free_file_descriptors")? {
+        return Ok(());
+    }
+    let address = start()?;
+    let request = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+    assert!(exchange(address, [&request[..]])?.ends_with(b"Hello"));
+    let mut processor_time = ProcessorTime::new()?;
+    let mut files: Vec<_> = iter::from_fn(|| File::open("/dev/null").ok()).collect();
+    // The client takes the only free descriptor, so the server gets none.
+    files.pop();
+    let mut client = TcpStream::connect(address)?;
+    client.write_all(request)?;
+    client.set_read_timeout(Some(Duration::from_millis(500)))?;
+    let before = processor_time.read()?;
+    assert!(client.read(&mut [0]).is_err());
+    let used = processor_time.read()? - before;
+    // A server that tries again without a pause needs all of the 50 ticks.
+    assert!(used < 25, "{used}");
+    drop(files);
+    client.set_read_timeout(Some(Duration::from_secs(5)))?;
+    client.shutdown(Shutdown::Write)?;
+    assert!(io::read_to_string(client)?.ends_with("Hello"));
     Ok(())
 }

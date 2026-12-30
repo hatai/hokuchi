@@ -12,6 +12,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - `Error::http` creates an error with a status and a message for the client. `with_cause` adds a reason for the log, and `with_response` another response.
 - `Problem` and `problem_details` answer errors as `application/problem+json` (RFC 9457).
 - The reason for an error that the client gets without details goes to stderr. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
+- The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
 
 ### Changed
 
