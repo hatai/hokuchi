@@ -43,17 +43,7 @@ fn shared_route_cases() {
 fn shared_route_list_cases() {
     for line in include_str!("../cases/route_lists.tsv").lines() {
         let [routes, request, expected] = columns(line);
-        let mut router = Router::new();
-        for (index, route) in routes.split(',').enumerate() {
-            let (method, pattern) = route.split_once(' ').expect("a method and a pattern");
-            router
-                .add(
-                    (method != "ANY").then(|| method.parse().expect("a method")),
-                    pattern,
-                    index,
-                )
-                .expect(line);
-        }
+        let router = read_routes(routes).expect(line);
         let (method, path) = request.split_once(' ').expect("a method and a path");
         let found = router.find_all(method.parse().expect("a method"), path);
         let found: Vec<_> = found
@@ -67,6 +57,23 @@ fn shared_route_list_cases() {
         };
         assert_eq!(found, expected, "{line}");
     }
+}
+
+/// Adds routes with a `,` between them, unless one of them is invalid.
+fn read_routes(routes: &str) -> Option<Router<usize>> {
+    let mut router = Router::new();
+    for (index, route) in routes.split(',').enumerate() {
+        let (method, pattern) = route.split_once(' ')?;
+        let method = match method {
+            "ANY" => None,
+            _ => Some(method.parse().ok()?),
+        };
+        router.add(method, pattern, index).ok()?;
+        if pattern.contains(' ') {
+            return None;
+        }
+    }
+    Some(router)
 }
 
 #[test]
@@ -271,7 +278,7 @@ fn answer_routes(input: &str) -> Option<String> {
 }
 
 #[test]
-#[ignore = "scripts/fuzz-editions.sh runs it"]
+#[ignore = "scripts/fuzz-editions.mjs runs it"]
 fn write_random_route_cases() {
     const PARTS: [&[u8]; 27] = [
         b"/",
@@ -307,37 +314,58 @@ fn write_random_route_cases() {
         .lines()
         .map(|line| unescape(columns::<2>(line)[0]))
         .collect();
-    let patterns = random_inputs(&inputs, &PARTS)
-        .into_iter()
-        .filter_map(|input| {
-            let result = Router::new().add(Method::Get, str::from_utf8(&input).ok()?, ());
-            let expected = result.map_or_else(|error| format!("{error:?}"), |()| "ok".to_owned());
-            Some([input, expected.into_bytes()])
-        });
+    let patterns = random_inputs(&inputs, &PARTS).filter_map(|input| {
+        let result = Router::new().add(Method::Get, str::from_utf8(&input).ok()?, ());
+        let expected = result.map_or_else(|error| format!("{error:?}"), |()| "ok".to_owned());
+        Some([input, expected.into_bytes()])
+    });
     write_cases("route_patterns.tsv", patterns);
 
     let inputs = case_inputs(include_str!("../cases/routes.tsv"), 2);
-    let inputs = random_inputs(&inputs, &PARTS).into_iter();
+    let inputs = random_inputs(&inputs, &PARTS);
     let routes = inputs.filter_map(|input| answer_routes(str::from_utf8(&input).ok()?));
     write_lines("routes.tsv", &routes.collect::<String>());
 
+    let inputs = case_inputs(include_str!("../cases/route_lists.tsv"), 2);
+    let lists = random_inputs(&inputs, &PARTS).filter_map(|input| {
+        let input = String::from_utf8(input).ok()?;
+        // The tests split the routes at each comma and space, and do not unescape them.
+        let (routes, request) = input.split_once('\t')?;
+        let (method, path) = request.split_once(' ')?;
+        let is_path = path.starts_with('/') && path.bytes().all(|byte| byte.is_ascii_graphic());
+        if !is_path || routes.contains(char::is_control) {
+            return None;
+        }
+        let router = read_routes(routes)?;
+        let found = router.find_all(method.parse().ok()?, path);
+        let found: Vec<_> = found
+            .iter()
+            .map(|found| found.handler.to_string())
+            .collect();
+        let found = if found.is_empty() {
+            "-".to_owned()
+        } else {
+            found.join(" ")
+        };
+        Some(format!("{input}\t{found}\n"))
+    });
+    write_lines("route_lists.tsv", &lists.collect::<String>());
+
     let inputs = case_inputs(include_str!("../cases/expressions.tsv"), 2);
-    let expressions = random_inputs(&inputs, &PARTS)
-        .into_iter()
-        .filter_map(|input| {
-            let input = String::from_utf8(input).ok()?;
-            let (expression, segment) = input.split_once('\t')?;
-            if segment.contains(char::is_control) {
-                return None;
-            }
-            let mut router = Router::new();
-            router.add(None, &format!("/:x{{{expression}}}"), ()).ok()?;
-            let is_match = router.find(Method::Get, &format!("/{segment}")).is_some();
-            Some(format!(
-                "{input}\t{}\n",
-                if is_match { "yes" } else { "no" }
-            ))
-        });
+    let expressions = random_inputs(&inputs, &PARTS).filter_map(|input| {
+        let input = String::from_utf8(input).ok()?;
+        let (expression, segment) = input.split_once('\t')?;
+        if segment.contains(char::is_control) {
+            return None;
+        }
+        let mut router = Router::new();
+        router.add(None, &format!("/:x{{{expression}}}"), ()).ok()?;
+        let is_match = router.find(Method::Get, &format!("/{segment}")).is_some();
+        Some(format!(
+            "{input}\t{}\n",
+            if is_match { "yes" } else { "no" }
+        ))
+    });
     write_lines("expressions.tsv", &expressions.collect::<String>());
 }
 

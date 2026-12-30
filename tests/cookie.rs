@@ -2,7 +2,10 @@
 
 mod common;
 
-use common::{columns, unescape};
+use common::{
+    RANDOM_CASES, Random, columns, escape, optional, random_inputs, show_on_panic, unescape,
+    write_lines,
+};
 use hokuchi::{Cookie, HttpDate, InvalidCookie, Method, Request, Response, SameSite, Status};
 
 /// Each line has the `Cookie` headers with a `|` between them, a name, and its value. `-` means none.
@@ -28,34 +31,31 @@ fn shared_cookie_cases() {
 fn shared_set_cookie_cases() {
     for line in include_str!("../cases/set_cookies.tsv").lines() {
         let [name, value, attributes, set, deleted] = columns(line);
-        let mut cookie = Cookie::new(text(name), text(value));
-        for attribute in attributes.split('|').filter(|attribute| *attribute != "-") {
-            set_attribute(&mut cookie, attribute);
-        }
-        check(set, line, |response| response.set_cookie(&cookie));
-        check(deleted, line, |response| response.delete_cookie(&cookie));
+        let cookie = read_cookie([name, value, attributes]);
+        let found = describe(|response| response.set_cookie(&cookie));
+        assert_eq!(found, set, "{line}");
+        let found = describe(|response| response.delete_cookie(&cookie));
+        assert_eq!(found, deleted, "{line}");
     }
 }
 
-fn check(expected: &str, line: &str, change: impl Fn(&mut Response) -> Result<(), InvalidCookie>) {
+fn read_cookie([name, value, attributes]: [&str; 3]) -> Cookie {
+    let mut cookie = Cookie::new(text(name), text(value));
+    for attribute in attributes.split('|').filter(|attribute| *attribute != "-") {
+        set_attribute(&mut cookie, attribute);
+    }
+    cookie
+}
+
+/// Returns the header that a change of a response adds, or the error.
+fn describe(change: impl Fn(&mut Response) -> Result<(), InvalidCookie>) -> String {
     let mut response = Response::new(Status::OK);
-    let result = change(&mut response);
-    let error = match expected {
-        "InvalidName" => InvalidCookie::Name,
-        "InvalidValue" => InvalidCookie::Value,
-        "InvalidPath" => InvalidCookie::Path,
-        "InvalidDomain" => InvalidCookie::Domain,
-        "InvalidExpires" => InvalidCookie::Expires,
-        "InvalidSecure" => InvalidCookie::Secure,
-        _ => {
-            assert_eq!(result, Ok(()), "{line}");
-            let header = response.headers.get("set-cookie").expect(line);
-            assert_eq!(String::from_utf8_lossy(header), expected, "{line}");
-            return;
-        }
-    };
-    assert_eq!(result, Err(error), "{line}");
-    assert!(response.headers.is_empty(), "{line}");
+    if let Err(error) = change(&mut response) {
+        assert!(response.headers.is_empty());
+        return format!("Invalid{error:?}");
+    }
+    let header = response.headers.get("set-cookie").expect("a header");
+    String::from_utf8(header.to_vec()).expect("UTF-8")
 }
 
 #[test]
@@ -108,4 +108,114 @@ fn set_attribute(cookie: &mut Cookie, attribute: &str) {
 
 fn text(escaped: &str) -> String {
     String::from_utf8(unescape(escaped)).expect("UTF-8")
+}
+
+/// `scripts/fuzz-editions.mjs` gives these cases to the Blood edition.
+#[test]
+#[ignore = "scripts/fuzz-editions.mjs runs it"]
+fn write_random_cookie_cases() {
+    const PARTS: [&[u8]; 20] = [
+        b";",
+        b"; ",
+        b"=",
+        b"\"",
+        b",",
+        b" ",
+        b"\t",
+        b"\x0c",
+        b"\r\n",
+        b"\\",
+        b"/",
+        b"|",
+        b"a",
+        b"a=1",
+        b"__Host-",
+        b"__secure-",
+        b"%41",
+        b"\x7f",
+        b"\xc3\xa9",
+        b"\xff",
+    ];
+    let mut random = Random::from_env();
+    let headers = include_str!("../cases/cookies.tsv").lines();
+    let headers: Vec<_> = headers
+        .map(|line| unescape(columns::<3>(line)[0]))
+        .collect();
+    let cookies = random_inputs(&headers, &PARTS).filter_map(|headers| {
+        let headers = headers.split(|byte| *byte == b'|');
+        let headers: Vec<_> = headers.filter(|header| *header != b"-").collect();
+        let mut request = Request::new(Method::Get, "/").expect("a valid target");
+        for header in &headers {
+            request.headers.append("cookie", header).ok()?;
+        }
+        let name = random.pick(&["a", "b", "", " a", "a=b", "__Host-id", "\"", "\u{e9}"]);
+        let value = optional(request.cookie(name).map(str::as_bytes));
+        let headers: Vec<_> = headers.iter().map(|header| escape(header)).collect();
+        let headers = if headers.is_empty() {
+            "-".to_owned()
+        } else {
+            headers.join("|")
+        };
+        Some(format!("{headers}\t{}\t{value}\n", escape(name.as_bytes())))
+    });
+    write_lines("cookies.tsv", &cookies.collect::<String>());
+
+    let [names, values, paths, domains] = [
+        &["a", "__Host-id", "__host-id", "__Secure-id", "__SECURE-"][..],
+        &["1", "", "a=b", "0123456789abcdef"],
+        &["/", "/admin", "/a%20b,c", "admin"],
+        &["example.com", ".example.com", ""],
+    ]
+    .map(|texts| {
+        texts
+            .iter()
+            .map(|text| text.as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    });
+    // Most changes make a text invalid, so half of the texts stay as they are.
+    let text = |random: &mut Random, inputs: &[Vec<u8>]| match random.below(2) {
+        0 => escape(&inputs[random.below(inputs.len())]),
+        _ => loop {
+            let text = random.change(inputs, &PARTS);
+            if str::from_utf8(&text).is_ok() && !text.contains(&b'|') {
+                break escape(&text);
+            }
+        },
+    };
+    let mut line = || {
+        let mut attributes = Vec::new();
+        for attribute in 0..9 {
+            if random.below(3) != 0 {
+                continue;
+            }
+            attributes.push(match attribute {
+                0 => "no-path".to_owned(),
+                1 => format!("path={}", text(&mut random, &paths)),
+                2 => format!("domain={}", text(&mut random, &domains)),
+                3 => format!("max-age={}", random.bits() >> random.below(64)),
+                4 => format!(
+                    "expires={}",
+                    random.below(20_000_000_000) as i64 - 12_000_000_000
+                ),
+                5 => "secure".to_owned(),
+                6 => "http-only".to_owned(),
+                7 => format!("same-site={}", random.pick(&["strict", "lax", "none"])),
+                _ => "partitioned".to_owned(),
+            });
+        }
+        let attributes = if attributes.is_empty() {
+            "-".to_owned()
+        } else {
+            attributes.join("|")
+        };
+        let name = text(&mut random, &names);
+        format!("{name}\t{}\t{attributes}", text(&mut random, &values))
+    };
+    let cookies = show_on_panic((0..RANDOM_CASES).map(|_| line())).map(|line| {
+        let cookie = read_cookie(columns(&line));
+        let set = describe(|response| response.set_cookie(&cookie));
+        let deleted = describe(|response| response.delete_cookie(&cookie));
+        format!("{line}\t{set}\t{deleted}\n")
+    });
+    write_lines("set_cookies.tsv", &cookies.collect::<String>());
 }

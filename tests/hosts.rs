@@ -113,7 +113,7 @@ fn host_error(host: &str) -> Result<&'static str, String> {
 }
 
 #[test]
-#[ignore = "scripts/fuzz-editions.sh runs it"]
+#[ignore = "scripts/fuzz-editions.mjs runs it"]
 fn write_random_host_cases() {
     const PARTS: [&[u8]; 21] = [
         b".",
@@ -151,10 +151,10 @@ fn write_random_host_cases() {
         ),
     ];
     let mut text = String::new();
-    for (index, host) in random_inputs(&hosts, &PARTS).iter().enumerate() {
+    for (index, host) in random_inputs(&hosts, &PARTS).enumerate() {
         let [name, _, path, ..] = lines[index % lines.len()];
         let (_, app) = apps.iter().find(|app| app.0 == name).expect("an app");
-        let host = escape(host);
+        let host = escape(&host);
         if let Some(answer) = answer(app, &host, path) {
             text += &format!("{name}\t{host}\t{path}\t{answer}\n");
         }
@@ -163,7 +163,7 @@ fn write_random_host_cases() {
 
     let patterns = include_str!("../cases/host_patterns.tsv").lines();
     let patterns: Vec<_> = patterns.map(|line| columns::<2>(line)[0].into()).collect();
-    let hosts = random_inputs(&patterns, &PARTS).into_iter();
+    let hosts = random_inputs(&patterns, &PARTS);
     let hosts = hosts.filter_map(|host| String::from_utf8(host).ok());
     // Most hosts are invalid, and the message of each panic would hide the others.
     std::panic::set_hook(Box::new(|_| {}));

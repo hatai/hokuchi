@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::{RANDOM_CASES, Random, block_on, columns, random_inputs, unescape, write_cases};
+use common::{
+    RANDOM_CASES, Random, block_on, columns, random_inputs, show_on_panic, unescape, write_cases,
+};
 use hokuchi::{
     App, FromJson, Json, Method, Request, Response, Status, ToJson, from_json, json_object,
     pretty_json, to_json,
@@ -249,7 +251,7 @@ fn errors_tell_what_is_missing_and_where() {
 }
 
 #[test]
-#[ignore = "scripts/fuzz-editions.sh runs it"]
+#[ignore = "scripts/fuzz-editions.mjs runs it"]
 fn write_random_json_cases() {
     const PARTS: [&[u8]; 28] = [
         b"{",
@@ -283,8 +285,8 @@ fn write_random_json_cases() {
     ];
     let cases = include_str!("../cases/json_values.tsv").lines();
     let inputs: Vec<_> = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
-    let texts = random_inputs(&inputs, &PARTS);
-    let values = texts.iter().map(|text| [text.clone(), describe(text)]);
+    let texts: Vec<_> = random_inputs(&inputs, &PARTS).collect();
+    let values = show_on_panic(texts.iter()).map(|text| [text.clone(), describe(text)]);
     write_cases("json_values.tsv", values);
 
     // The members of the objects are parts too, so that more of the texts have the right fields.
@@ -296,13 +298,13 @@ fn write_random_json_cases() {
         br#","tags":["b"]"#,
         br#","home":{"zip":"c"}"#,
     ]);
-    let users = random_inputs(&inputs, &members).into_iter().map(|text| {
+    let users = random_inputs(&inputs, &members).map(|text| {
         let user = describe_user(&text);
         [text, user]
     });
     write_cases("json_objects.tsv", users);
 
-    let encodings = texts.iter().filter_map(|text| {
+    let encodings = show_on_panic(texts.iter()).filter_map(|text| {
         let value = Json::parse(text).ok()?;
         let texts = [value.to_string(), format!("{value:#}")];
         let [compact, indented] = texts.map(String::into_bytes);
@@ -312,7 +314,7 @@ fn write_random_json_cases() {
 
     let app = json_app();
     let target = "/type?pretty&is=application/json";
-    let bodies = texts.iter().map(|text| {
+    let bodies = show_on_panic(texts.iter()).map(|text| {
         let body = post(&app, target, text.clone()).body;
         let [request, status, content_type] =
             [&format!("POST {target}"), "200", "application/json"]

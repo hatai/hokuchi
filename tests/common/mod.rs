@@ -48,7 +48,7 @@ pub fn headers(text: &str) -> hokuchi::Headers {
     headers
 }
 
-/// The random numbers for the cases that `scripts/fuzz-editions.sh` runs. `FUZZ_SEED` selects others.
+/// The random numbers for the cases that `scripts/fuzz-editions.mjs` runs. `FUZZ_SEED` selects others.
 pub struct Random(u64);
 
 impl Random {
@@ -68,34 +68,68 @@ impl Random {
     pub fn below(&mut self, limit: usize) -> usize {
         (self.bits() % limit as u64) as usize
     }
+
+    pub fn pick<'a, T: ?Sized>(&mut self, items: &[&'a T]) -> &'a T {
+        items[self.below(items.len())]
+    }
+
+    /// Takes one of the inputs, and changes it once or twice.
+    pub fn change(&mut self, inputs: &[Vec<u8>], parts: &[&[u8]]) -> Vec<u8> {
+        let mut input = inputs[self.below(inputs.len())].clone();
+        for _ in 0..=self.below(2) {
+            let start = self.below(input.len() + 1);
+            let end = start + self.below((input.len() - start).min(12) + 1);
+            let part = match self.below(4) {
+                0 => Vec::new(),
+                1 => input[start..end].repeat(2),
+                2 => inputs[self.below(inputs.len())].clone(),
+                _ => self.pick(parts).to_vec(),
+            };
+            input.splice(start..end, part);
+        }
+        input
+    }
 }
 
 /// The number of random cases for each file.
 pub const RANDOM_CASES: usize = 20_000;
 
 /// Changes inputs of a shared case file at random. `parts` holds the bytes to insert.
-pub fn random_inputs(inputs: &[Vec<u8>], parts: &[&[u8]]) -> Vec<Vec<u8>> {
+pub fn random_inputs(inputs: &[Vec<u8>], parts: &[&[u8]]) -> impl Iterator<Item = Vec<u8>> {
     let mut random = Random::from_env();
-    let mut random_input = |_| {
-        let mut input = inputs[random.below(inputs.len())].clone();
-        for _ in 0..=random.below(2) {
-            let start = random.below(input.len() + 1);
-            let end = start + random.below((input.len() - start).min(12) + 1);
-            let part = match random.below(4) {
-                0 => Vec::new(),
-                1 => input[start..end].repeat(2),
-                2 => inputs[random.below(inputs.len())].clone(),
-                _ => parts[random.below(parts.len())].to_vec(),
-            };
-            input.splice(start..end, part);
+    show_on_panic((0..RANDOM_CASES).map(move |_| random.change(inputs, parts)))
+}
+
+/// Prints the last input if the test panics while it uses it.
+pub fn show_on_panic<T: AsRef<[u8]>>(inputs: impl Iterator<Item = T>) -> impl Iterator<Item = T> {
+    struct Last(Vec<u8>);
+    impl Last {
+        fn set(&mut self, input: &[u8]) {
+            self.0 = input.to_vec();
         }
-        input
-    };
-    (0..RANDOM_CASES).map(&mut random_input).collect()
+    }
+    impl Drop for Last {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                println!("the test panicked with this input: {}", escape(&self.0));
+            }
+        }
+    }
+    let mut last = Last(Vec::new());
+    inputs.inspect(move |input| last.set(input.as_ref()))
+}
+
+/// Writes an optional column. `-` means none, so the text `-` is escaped.
+pub fn optional(value: Option<&[u8]>) -> String {
+    match value {
+        None => "-".to_owned(),
+        Some(b"-") => "\\x2d".to_owned(),
+        Some(value) => escape(value),
+    }
 }
 
 /// Writes a shared case file with the answers of the Rust edition to the folder `FUZZ_CASES`.
-/// `scripts/fuzz-editions.sh` then gives them to the Blood edition.
+/// `scripts/fuzz-editions.mjs` then gives them to the Blood edition.
 pub fn write_cases<const N: usize>(file: &str, cases: impl Iterator<Item = [Vec<u8>; N]>) {
     let lines = cases.map(|columns| columns.map(|column| escape(&column)).join("\t") + "\n");
     write_lines(file, &lines.collect::<String>());
