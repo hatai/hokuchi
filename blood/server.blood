@@ -108,8 +108,8 @@ pub fn Server.local_port(server: Server) -> u16 {
 /// come from the layer `std.tasks.PoolTasks`. A layer without real threads makes the server wait forever,
 /// and so do other tasks that compute without a pause on every thread of the pool.
 ///
-/// The connections are divided evenly between the threads. Each one stays on its thread, so a handler
-/// that computes for a long time delays the other connections of that thread.
+/// The connections are divided evenly between the threads that have started. Each one stays on its
+/// thread, so a handler that computes for a long time delays the other connections of that thread.
 pub fn Server.run(move server: Server, build: () -> Result<App, InvalidPattern>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, InvalidPattern } {
     let Server { listener, poller, handle, .. } = move server
     defer ServerHandle.release(move handle)
@@ -214,7 +214,7 @@ fn Acceptor.turn(mut acceptor: Acceptor, starts: std.sync.Channel<Option<Peer>>,
     let time_left = acceptor.time_left()
     let count = std.sys.Poll.wait(mut acceptor.poller, mut acceptor.events, time_left)?
     while move starts.try_recv() is .Ok(start) {
-        // A thread that could not start stops the server.
+        // After a thread that could not start, its task stops the server.
         if move start is .Some(peer) { peers.push_linear(move peer) }
     }
     for i in 0..count {
