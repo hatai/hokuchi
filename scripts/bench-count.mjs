@@ -15,7 +15,7 @@ const filter = process.argv[3] ?? "";
 const show = (value) => value?.toLocaleString("en-US", { maximumFractionDigits: 1 }) ?? "";
 
 function printCounts(counts) {
-  const cell = (values = []) => [...new Set([Math.min(...values), Math.max(...values)])].map(show).join(" to ");
+  const cell = (values) => values === undefined ? "missing" : [...new Set([Math.min(...values), Math.max(...values)])].map(show).join(" to ");
   console.log(`Instructions for one iteration, ${rounds} ${rounds === 1 ? "run" : "runs"}\n\n| Benchmark | Rust | Blood |\n| --- | --- | --- |`);
   for (const name of [...new Set([...counts.keys()].map((key) => key.split(" ")[1]))].sort()) {
     console.log(`| ${name} | ${Object.keys(editions).map((edition) => cell(counts.get(`${edition} ${name}`))).join(" | ")} |`);
@@ -31,7 +31,10 @@ async function compareWith(base, counts) {
   const first = (counts) => new Map([...counts].map(([key, [value]]) => [key, value]));
   // A new version of a compiler can refuse the old code.
   const hasNewTools = git("diff", "--name-only", start, "--", "mise.lock") !== "";
-  const rows = compare(first(await count(checkOutBase(start), { rounds, filter, canSkip: hasNewTools })), first(counts), accepted);
+  const before = first(await count(checkOutBase(start), { rounds, filter, canSkip: hasNewTools }));
+  const isSkipped = (edition) => hasNewTools && ![...before.keys()].some((key) => key.startsWith(`${edition} `));
+  const now = new Map([...first(counts)].filter(([key]) => !isSkipped(key.split(" ")[0])));
+  const rows = compare(before, now, accepted);
   console.log(`\nCompared with ${start.slice(0, 7)}\n\n| Benchmark | Base | Now | Change | Result |\n| --- | --- | --- | --- | --- |`);
   for (const { key, base, now, change, result } of rows) {
     console.log(`| ${key} | ${show(base)} | ${show(now)} | ${change === undefined ? "" : `${change.toFixed(1)}%`} | ${result} |`);
