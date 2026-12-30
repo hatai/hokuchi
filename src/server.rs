@@ -683,20 +683,16 @@ impl StreamSender<'_> {
     ) -> io::Result<bool> {
         let mut is_right = framing.write(start, self.out);
         while is_right {
-            if self.out.len() >= WRITE_SIZE {
-                self.flush().await?;
-            }
+            // The producer can compute for a long time before the next piece.
+            self.flush().await?;
             let piece = {
                 let mut next = pin!(without_panic(body.next()));
                 match poll_once(next.as_mut()).await {
                     Some(piece) => piece,
-                    None => {
-                        self.flush().await?;
-                        match before_end(self.client_end(), next).await {
-                            Some(piece) => piece,
-                            None => return Ok(false),
-                        }
-                    }
+                    None => match before_end(self.client_end(), next).await {
+                        Some(piece) => piece,
+                        None => return Ok(false),
+                    },
                 }
             };
             match piece {

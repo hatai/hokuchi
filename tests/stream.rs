@@ -13,8 +13,9 @@ use std::{
     future::{pending, poll_fn},
     io::{self, ErrorKind, Read, Write},
     net::{SocketAddr, TcpStream},
+    pin::pin,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
     },
@@ -137,6 +138,29 @@ fn an_error_comes_after_the_pieces() -> io::Result<()> {
 }
 
 #[test]
+fn a_piece_comes_before_the_end_also_if_the_producer_does_not_wait_for_it() -> io::Result<()> {
+    for reason in [None, Some("no reason")] {
+        let response = respond(move |c| {
+            let response = c.stream(async move |mut out| {
+                let mut write = pin!(out.write("one"));
+                poll_fn(|context| Poll::Ready(write.as_mut().poll(context).is_ready())).await;
+                reason.map_or(Ok(()), |reason| Err(Error::new(reason)))
+            });
+            async { response }
+        });
+        let mut stream = response.stream.expect("a stream");
+        block_on(async {
+            let piece = stream.next().await.expect("a piece").expect("no error");
+            assert_eq!(piece, b"one");
+            let end = stream.next().await.map(|end| end.expect_err("an error"));
+            assert_eq!(end.map(|error| error.to_string()).as_deref(), reason);
+            assert!(stream.next().await.is_none());
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
 fn collect_has_a_limit() -> io::Result<()> {
     let hello = || {
         respond(async |c| {
@@ -209,9 +233,9 @@ fn another_thread_can_write_until_nobody_reads() -> io::Result<()> {
         );
     }
     drop(stream);
-    // The fourth piece can already wait for its reader, but not a fifth one.
+    // The writer may not have noticed yet that the third piece is gone.
     let count = receiver.recv().expect("a number");
-    assert!((3..=4).contains(&count), "{count}");
+    assert!((2..=3).contains(&count), "{count}");
     Ok(())
 }
 
@@ -365,6 +389,33 @@ fn start_endless() -> io::Result<(SocketAddr, Receiver<()>)> {
         async { response }
     });
     Ok((start(app)?, receiver))
+}
+
+/// The producer never waits for anything but the server.
+#[test]
+fn a_piece_goes_out_before_the_producer_computes_the_next_one() -> io::Result<()> {
+    let (sender, receiver) = mpsc::channel::<()>();
+    let receiver = Arc::new(Mutex::new(receiver));
+    let mut app = App::new();
+    app.get("/", move |c| {
+        let receiver = Arc::clone(&receiver);
+        let response = c.stream(async move |mut out| {
+            for piece in ["one", "two", "three"] {
+                out.write(piece).await?;
+                let next = receiver.lock().expect("no panic");
+                next.recv_timeout(Duration::from_secs(5))?;
+            }
+            Ok(())
+        });
+        async { response }
+    });
+    let mut client = ask(start(app)?)?;
+    for piece in ["one", "two", "three"] {
+        read_until(&mut client, piece)?;
+        sender.send(()).expect("the producer");
+    }
+    read_until(&mut client, "0\r\n\r\n")?;
+    Ok(())
 }
 
 #[test]

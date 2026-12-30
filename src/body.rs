@@ -27,8 +27,7 @@ struct Reader {
 
 type Producer = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 
-/// The way from the writer to the reader. It has room for one piece, so a slow client slows the producer
-/// down.
+/// The way from the writer to the reader.
 #[derive(Default)]
 struct Slot {
     /// It is empty when there is no piece.
@@ -37,7 +36,7 @@ struct Slot {
     is_closed: bool,
     /// Waits for a piece. The writer can be on another thread than the producer.
     reader: Option<Waker>,
-    /// Waits for room.
+    /// Waits until the reader has taken the piece.
     writer: Option<Waker>,
 }
 
@@ -89,10 +88,8 @@ impl Reader {
         let Some(piece) = self.take(context) else {
             return Poll::Ready(end.err().map(Err));
         };
-        if end.is_err() {
-            // It comes with the next call.
-            *producer = Some(Box::pin(async { end }));
-        }
+        // The end comes with the next call.
+        *producer = Some(Box::pin(async { end }));
         Poll::Ready(Some(Ok(piece)))
     }
 
@@ -118,7 +115,8 @@ impl Drop for Reader {
 }
 
 impl BodyWriter {
-    /// Sends a piece. It waits while the client is slower than the producer.
+    /// Sends a piece, and waits until the server takes it. So the producer does not compute the next piece before
+    /// this one is on its way, and a slow client slows it down.
     ///
     /// When the client is gone, the server drops the producer at its next `await`, so the error only comes
     /// if the writer is in another task.
@@ -129,13 +127,15 @@ impl BodyWriter {
             if slot.is_closed {
                 return Poll::Ready(Err(Error::new("nobody reads the response body")));
             }
-            if !slot.piece.is_empty() {
-                slot.writer = Some(context.waker().clone());
-                return Poll::Pending;
+            if slot.piece.is_empty() {
+                if piece.is_empty() {
+                    return Poll::Ready(Ok(()));
+                }
+                slot.piece = mem::take(&mut piece);
             }
-            slot.piece = mem::take(&mut piece);
+            slot.writer = Some(context.waker().clone());
             wake(slot, |slot| &mut slot.reader);
-            Poll::Ready(Ok(()))
+            Poll::Pending
         })
         .await
     }
