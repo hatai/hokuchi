@@ -66,7 +66,7 @@ fn Context.leave<S, V>(mut context: Context<S, V>, move params: Vec<RouteParam>,
 /// Blood 0.0.26 takes such a result for a view of the context, although it owns all of its parts, and
 /// then refuses to pass the context on. It has no such doubt about a value that was swapped.
 fn own(mut result: Result<Response, Error>) -> Result<Response, Error> from {} {
-    let owned: Result<Response, Error> = .Err(Error.new(""))
+    let owned: Result<Response, Error> = .Ok(Response.new(Status.OK))
     std.mem.swap(mut owned, mut result)
     owned
 }

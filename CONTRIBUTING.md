@@ -85,7 +85,7 @@ If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. 
 
 When you make a new check required in the ruleset of `main`, update the branch of every open pull request with the **Update branch** button. A branch from before the check never runs it, so its pull request stays blocked although every check it shows is green. Do not set `rebaseWhen` to `behind-base-branch` in `renovate.json` to avoid this. A rebase sends a pull request that is in the merge queue [back to waiting for its checks](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems).
 
-To preview the documentation site, run `mise run docs:dev`.
+To preview the documentation site, run `mise run docs:dev`. A push to `main` publishes the site only if `CHANGELOG.md` has no version that is "not released yet", because the guides install the last release. The changes since then appear with the next release.
 
 ### Meet the coverage and mutation limits
 

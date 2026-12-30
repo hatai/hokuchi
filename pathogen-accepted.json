@@ -6,7 +6,7 @@
       "before": "let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {",
       "after": "let allowed: Vec<Method> = if found.is_none() {",
       "reason": "Without middleware nothing reads the list, so the check only saves the search.",
-      "key": "79b881ac0bfe0bf35be817cf0d3dda54"
+      "key": "63a905e6d546dc816acd1ce79af9a6ba"
     },
     {
       "file": "blood/cookie.blood",
@@ -194,6 +194,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "while connection.out.len() < WRITE_SIZE {",
+      "after": "while connection.out.len() <= WRITE_SIZE {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "55cb6d0380e541ab49a3a4fecb7df101"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "priv const READ_SIZE: u64 = 8_192",
       "after": "priv const READ_SIZE: u64 = 8193",
@@ -223,14 +231,6 @@
       "after": "priv const WRITE_SIZE: u64 = 65537",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f62ba1e2df8ce40186b42629a14c31b0"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "while connection.out.len() < WRITE_SIZE {",
-      "after": "while connection.out.len() <= WRITE_SIZE {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "f9ca9754100824008e401b3247da9b59"
     },
     {
       "file": "blood/server.blood",

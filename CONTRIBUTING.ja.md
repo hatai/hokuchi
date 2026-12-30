@@ -85,7 +85,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 `main` の ruleset で新しい検査を必須にしたら、開いているすべての Pull Request のブランチを **Update branch** ボタンで更新してください。その検査より古いブランチでは検査が一度も実行されないため、表示される検査がすべて成功していても、Pull Request はマージできないままになります。これを避けるために `renovate.json` の `rebaseWhen` を `behind-base-branch` にしないでください。マージキューに入っている Pull Request は、リベースされると[検査の完了待ちに戻ります](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems)。
 
-ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
+ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。`main` への push がサイトを公開するのは、`CHANGELOG.md` に「not released yet」のバージョンがないときだけです。手順のページは最後にリリースしたバージョンをインストールするためです。それ以降の変更は、次のリリースでサイトに反映されます。
 
 ### カバレッジと mutation test の条件を満たす
 

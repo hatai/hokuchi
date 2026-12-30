@@ -8,7 +8,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 
 ### Added
 
-- Handlers can share a state, and a middleware can pass values to the handler of the same request. Both have types of your own: `App<State, Vars>`, `App::with_state`, `Context::state` and `Context::vars`.
+- Handlers can share a state, and a middleware can pass values to the handler of the same request. Both have types of your own: `App<State, Vars>`, `App::with_state`, `Context::state` and `Context::vars`. `App::without_state` creates an app that you mount in one with a state. In Rust, all threads of the server share one state. In Blood, each thread has its own, because it also has its own app.
 
 ### Changed
 
