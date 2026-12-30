@@ -67,7 +67,7 @@ The server closes a connection whose client is too slow. The other clients do no
 | The client to take an answer | 60 seconds, and 1 second more for each 1000 bytes that the client takes, but never more than 10 minutes without a sign of progress | It closes the connection |
 | The client to close too, after the last answer | 2 seconds | It closes the connection |
 
-So a client that reads more than 1000 bytes per second all the time gets the whole answer, however large it is. The 10 minutes are for the buffers of the two systems: they can hide for minutes that a slow client reads. If they move more than 600 kB at once, a client that reads hardly more than 1000 bytes per second can still lose its connection. The server cannot tell a slow client from one that has stopped reading, so that one can also keep its connection for up to 10 minutes. You cannot change these times yet. A handler has no time limit.
+So a client that reads more than 1000 bytes per second all the time gets the whole answer, however large it is. The 10 minutes are for the buffers of the two systems: they can hide for minutes that a slow client reads. If they move more than 600 kB at once, a client that reads hardly more than 1000 bytes per second can still lose its connection. On macOS, they can move 1 MiB at once. A client there may need about 1800 bytes per second, which is 1 MiB in 10 minutes. The server cannot tell a slow client from one that has stopped reading, so that one can also keep its connection for up to 10 minutes. You cannot change these times yet. A handler has no time limit.
 
 ## Stop a server
 
