@@ -190,7 +190,7 @@
       "before": "write_deadline: 0,",
       "after": "write_deadline: 1,",
       "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
-      "key": "3dd9d809f49acbb00f5c218a90f96b55"
+      "key": "57c89b4a01ef1c5b6ad56df35aae8914"
     },
     {
       "file": "blood/server.blood",
@@ -210,6 +210,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "while connection.out.len() < WRITE_SIZE {",
+      "after": "while connection.out.len() <= WRITE_SIZE {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "aca4ca341617e19dc2bc331c55a2e093"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "priv const BACKLOG: u64 = 4_096",
       "after": "priv const BACKLOG: u64 = 4097",
@@ -223,14 +231,6 @@
       "after": "priv const WRITE_SIZE: u64 = 65537",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f62ba1e2df8ce40186b42629a14c31b0"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "while connection.out.len() < WRITE_SIZE {",
-      "after": "while connection.out.len() <= WRITE_SIZE {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "f9ca9754100824008e401b3247da9b59"
     },
     {
       "file": "blood/server.blood",

@@ -109,11 +109,14 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 
 After `stop`, the server does this:
 
-1. It accepts no more connections, and ends the ones without a request.
-2. It finishes each request that it receives or answers at that moment, and ends the connection after that answer. It does not answer requests that the client sent behind it.
-3. `run` returns when no connection is left. After 30 seconds, it closes the remaining connections.
+1. It accepts no more connections, and ends the ones that wait for their next request.
+2. A client that has sent no request yet gets 1 second for the first byte of one, because its request can already be on its way. After that, the server ends the connection.
+3. It finishes each request that it receives or answers at that moment, and ends the connection after that answer. It does not answer requests that the client sent behind it.
+4. `run` returns when no connection is left. After 30 seconds, it closes the remaining connections.
 
 A thread notices `stop` only when no handler computes there. So a handler that computes without an `await`, or any handler in Blood, delays all of this.
+
+A request that arrives on a connection that already had an answer can still get none, if the client sends it at the moment of the stop. The client then sees the end of the connection. Many clients send a `GET` again by themselves then, but not a `POST`.
 
 The server does not stop on signals such as SIGTERM yet.
 
