@@ -478,7 +478,8 @@ fn run_check(app: (move Request) -> Response, check: u64, probe: Probe) needs { 
             15 => check_write_time_of_next_answer(app, mut event_loop, inbox, peer, probe)?
             16 => check_many_arrivals(app, mut event_loop, inbox, peer)?
             17 => check_crowd(app, mut event_loop, inbox, peer)?
-            _ => check_stop_time(app, mut event_loop, inbox, peer)?
+            18 => check_stop_time(app, mut event_loop, inbox, peer)?
+            _ => check_first_request_time(app, mut event_loop, inbox, peer)?
         }
     }
 }
@@ -983,6 +984,8 @@ fn check_timers(app: (move Request) -> Response, mut event_loop: EventLoop, inbo
 fn check_stop(app: (move Request) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let idle = join(app, mut event_loop, inbox, peer)?
     defer std.sys.Net.close_quiet(move idle)
+    std.sys.Net.send(idle, HELLO)?
+    event_loop.turn(app, inbox)?
     let sending = join(app, mut event_loop, inbox, peer)?
     defer std.sys.Net.close_quiet(move sending)
     std.sys.Net.send(sending, "GET / HT")?
@@ -1006,7 +1009,8 @@ fn check_stop(app: (move Request) -> Response, mut event_loop: EventLoop, inbox:
     probe.send_blocks.store(false, .Release)
     event_loop.advance(3, app)
     assert event_loop.slots[3].phase == .Closing
-    assert receive_all(idle)? == ""
+    let answer = receive_all(idle)?
+    assert !answer.contains("connection: close") && answer.ends_with("\r\n\r\nHello")
     let answer = receive_all(waiting)?
     assert answer.contains("\r\nconnection: close\r\n") && answer.ends_with("\r\n\r\nHello")
     assert answer.split("HTTP/1.1 200 OK").len() == 2
@@ -1082,6 +1086,53 @@ fn check_stop_with_slow_handlers(app: (move Request) -> Response, mut event_loop
     assert event_loop.slots[0].phase == .Closing && event_loop.slots[1].phase == .Open && event_loop.is_over()
 }
 
+/// The first request of a new client can be on its way when the server stops.
+fn check_first_request_time(app: (move Request) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let started = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move started)
+    std.sys.Net.send(started, "GET / HT")?
+    event_loop.turn(app, inbox)?
+    std.sys.Clock.Test.advance(std.time.seconds(5))
+    let late = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move late)
+    let silent = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move silent)
+    let known = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move known)
+    std.sys.Net.send(known, HELLO)?
+    event_loop.turn(app, inbox)?
+    event_loop.stop(app)
+    assert event_loop.slots[1].phase == .Open && event_loop.slots[2].phase == .Open
+    // This client had an answer, so it is only idle.
+    assert event_loop.slots[3].phase == .Closing
+    assert event_loop.time_left() is .Some(1_000_000_000)
+
+    std.sys.Clock.Test.advance(std.time.millis(900))
+    std.sys.Net.send(late, HELLO[..8])?
+    // Empty lines can come before a request. They do not give more time.
+    std.sys.Net.send(silent, "\r\n")?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[1].phase == .Open && event_loop.slots[2].phase == .Open
+    assert event_loop.time_left() is .Some(100_000_000)
+    std.sys.Clock.Test.advance(std.time.millis(100))
+    event_loop.turn(app, inbox)?
+    // The client gets the end of the data, and has the usual time to close too.
+    assert event_loop.slots[2].phase == .Closing && seconds_left(mut event_loop, 2) == 2
+    assert receive_all(silent)? == ""
+    // Only the first byte of a request had to come in that time.
+    std.sys.Net.send(late, "${HELLO[8..]}$HELLO")?
+    event_loop.turn(app, inbox)?
+    let answer = receive_all(late)?
+    assert answer.contains("\r\nconnection: close\r\n") && answer.ends_with("\r\n\r\nHello")
+    assert answer.split("HTTP/1.1 200 OK").len() == 2
+
+    // The request of this client began before the stop, so the time for its headers counts.
+    std.sys.Clock.Test.advance(std.time.seconds(24))
+    event_loop.turn(app, inbox)?
+    assert !event_loop.is_over() && event_loop.free.len() == 3
+    check_refusal(mut event_loop, started)?
+}
+
 fn check_stop_time(app: (move Request) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, inbox, peer)?
     defer std.sys.Net.close_quiet(move client)
@@ -1093,8 +1144,8 @@ fn check_stop_time(app: (move Request) -> Response, mut event_loop: EventLoop, i
     std.sync.Channel.close(inbox)
     event_loop.turn(app, inbox)?
     assert event_loop.stop_deadline is .Some(50_000_000_000)
-    // The late client has sent nothing, so the server waits only for its end.
-    assert event_loop.time_left() is .Some(2_000_000_000)
+    // The late client has sent nothing, so the server waits for its first request, but not for long.
+    assert event_loop.time_left() is .Some(1_000_000_000)
     std.sys.Net.shutdown_write(late)?
     event_loop.turn(app, inbox)?
     // The timer of the late client is still there.
@@ -1274,6 +1325,6 @@ test "a server that cannot wait returns the error" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..19 { run_stepped(check, new_probe())? }
+        for check in 0..20 { run_stepped(check, new_probe())? }
     }
 }

@@ -25,6 +25,9 @@ priv const WRITE_TIME: u64 = 60_000_000_000
 priv const MAX_WRITE_TIME: u64 = 600_000_000_000
 /// How many nanoseconds a closing connection waits for the client to close too.
 priv const CLOSE_TIME: u64 = 2_000_000_000
+/// How many nanoseconds a server that stops waits for the first request of a new client. The request can
+/// be on its way at that moment, and many clients do not send it again.
+priv const FIRST_REQUEST_TIME: u64 = 1_000_000_000
 /// How many nanoseconds a server that stops waits for the requests that it still answers.
 priv const STOP_TIME: u64 = 30_000_000_000
 /// How many nanoseconds the server waits after it failed to accept a connection. The usual reason is
@@ -60,9 +63,9 @@ pub struct ServerHandle {
 /// Lets the server finish the requests that it receives or answers now, and then ends `Server.run`. It
 /// does not wait for that.
 ///
-/// The server takes no new connections, and ends the ones without a request at once. After 30 seconds,
-/// it closes the others too. A thread notices the stop only when no handler runs there, so a handler
-/// delays the end.
+/// The server takes no new connections. It ends the ones that wait for their next request at once, and the
+/// ones that have had no request yet after 1 second. After 30 seconds, it closes the others too. A thread
+/// notices the stop only when no handler runs there, so a handler delays the end.
 pub fn ServerHandle.stop(handle: ServerHandle) {
     handle.waker.wake()
 }
@@ -292,6 +295,8 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
         .Ok(app) => app
         .Err(error) => fail ServeError.Pattern(error)
     }
+    // An app without a state cannot answer any request, so the server does not start with it.
+    assert !app.state.is_empty()
     run_event_loop({ move request => app.request(move request) }, starts) catch { error => fail ServeError.Io(error) }
 }
 
@@ -371,7 +376,7 @@ fn EventLoop.is_over(event_loop: EventLoop) -> bool needs { std.sys.Clock } {
     }
 }
 
-/// Closes the connections without a request, and lets the others end after their next answer.
+/// Closes the connections that wait for their next request, and lets the others end after their next answer.
 fn EventLoop.stop(mut event_loop: EventLoop, app: (move Request) -> Response) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     event_loop.stop_deadline = .Some(std.sys.Clock.now() + STOP_TIME)
     for index in 0..event_loop.slots.len() {
@@ -379,6 +384,9 @@ fn EventLoop.stop(mut event_loop: EventLoop, app: (move Request) -> Response) ne
         if event_loop.is_over() { return }
         if event_loop.slots[index].phase != .Closed {
             event_loop.slots[index].is_last = true
+            if !event_loop.slots[index].had_request {
+                event_loop.slots[index].first_request = .Some(std.sys.Clock.now() + FIRST_REQUEST_TIME)
+            }
             event_loop.advance(event_loop.token(index), app)
         }
     }
@@ -509,7 +517,15 @@ fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, app: (move Reque
         let next = event_loop.slots[index].next_deadline(now)
         // Long headers need several reads, which do not move their deadline.
         let has_more = event_loop.buffer.len() != 0 && event_loop.slots[index].is_receiving()
-        if next == deadline && !has_more { return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app), app) }
+        if next == deadline && !has_more {
+            // Without a request, the connection now ends like the other idle ones. If one has begun, its
+            // own time counts, and the next timer ends it.
+            if event_loop.slots[index].first_request is .Some(_) {
+                event_loop.slots[index].first_request = .None
+                break
+            }
+            return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app), app)
+        }
         deadline = next
     }
     event_loop.go_on(index, true, app)
@@ -539,6 +555,9 @@ struct Connection {
     waits_to_write: bool
     /// Whether the server stops, so that the next answer is the last one.
     is_last: bool
+    had_request: bool
+    /// When a server that stops gives up on the first request of this client.
+    first_request: Option<u64>
     deadlines: Deadlines
     /// Whether the client has not taken all of `out` yet, although the server has begun to send it.
     is_sending: bool
@@ -584,6 +603,8 @@ fn new_connection(generation: u64) -> Connection {
         phase: .Closed,
         waits_to_write: false,
         is_last: false,
+        had_request: false,
+        first_request: .None,
         deadlines: no_deadlines(),
         is_sending: false,
         write_deadline: 0,
@@ -625,9 +646,10 @@ fn Connection.respond(mut connection: Connection, app: (move Request) -> Respons
     true
 }
 
-/// Returns whether the server stops and the client waits for nothing.
+/// Returns whether the server stops, the client waits for nothing, and its first request is not on its way.
 fn Connection.is_unneeded(connection: Connection) -> bool {
-    connection.is_last && connection.phase == .Open && connection.out.len() == 0 && connection.parser.is_idle()
+    let is_idle = connection.phase == .Open && connection.out.len() == 0 && connection.parser.is_idle()
+    connection.is_last && is_idle && connection.first_request is .None
 }
 
 /// Returns when the connection ends if nothing happens until then.
@@ -637,6 +659,7 @@ fn Connection.next_deadline(mut connection: Connection, now: u64) -> u64 {
     if connection.parser.is_idle() {
         // Empty lines can come before a request. They do not give more time.
         connection.deadlines.header = .None
+        if connection.first_request is .Some(time) { return time }
         return start_deadline(mut connection.deadlines.idle, now + IDLE_TIME)
     }
     if connection.parser.is_before_body() { return start_deadline(mut connection.deadlines.header, now + HEADER_TIME) }
@@ -693,6 +716,7 @@ fn Connection.answer(mut connection: Connection, app: (move Request) -> Response
             .Ok(.Some(message)) => {
                 let Message { request, keep_alive } = move message
                 connection.deadlines = no_deadlines()
+                connection.had_request = true
                 let method = request.method
                 let response = app(move request)
                 if !response.encode(method, keep_alive && !connection.is_last, http_now(), mut connection.out) {

@@ -96,7 +96,7 @@ pub fn App.with_state<S, V>(move state: S, move options: AppOptions) -> App<S, V
 /// Creates an app without routes, for `App.route` or `App.host` of an app that has a state of the type
 /// `S`. The handlers read the state of that app.
 ///
-/// Fails like `App.with_options`. If the app is not mounted, a handler that reads the state stops the
+/// Fails like `App.with_options`. If the app is not mounted, `App.request` and the server stop the
 /// program.
 pub fn App.without_state<S, V>(move options: AppOptions) -> App<S, V> fails { InvalidPattern } {
     let _ = join_pattern(options.base_path, "/")?
@@ -316,6 +316,8 @@ pub fn App.not_found<S, V>(mut app: App<S, V>, handler: fn(mut Context<S, V>) ->
 /// `content-length`, but no body. An error becomes a response with the status 500, without
 /// details, unless `on_error` sets a handler for it.
 pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response {
+    // An app from `App.without_state` must be mounted in one that has a state.
+    assert !app.state.is_empty()
     let method = request.method
     let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
     if !app.allows_host(request) {

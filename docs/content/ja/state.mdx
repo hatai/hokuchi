@@ -127,7 +127,7 @@ app.route("/users", users());
 
 Blood 版では `hokuchi.App.without_state(hokuchi.AppOptions {})?` と書きます。
 
-`without_state` で作ったアプリは、マウントしてから使ってください。マウントせずにリクエストを処理しようとすると、Rust 版は `request` の呼び出し時かサーバーの起動時に panic します。Blood 版は、ハンドラーが状態を読んだときにプログラムが停止します。
+`without_state` で作ったアプリは、マウントしてから使ってください。マウントせずに `request` を呼ぶかサーバーを起動すると、Rust 版では panic し、Blood 版ではプログラムが停止します。
 
 ## ハンドラーが失敗したとき
 

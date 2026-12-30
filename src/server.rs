@@ -38,6 +38,9 @@ const WRITE_TIME: Duration = Duration::from_secs(60);
 const MAX_WRITE_TIME: Duration = Duration::from_secs(600);
 /// How long a closing connection waits for the client to close too.
 const CLOSE_TIME: Duration = Duration::from_secs(2);
+/// How long a server that stops waits for the first request of a new client. The request can be on its
+/// way at that moment, and many clients do not send it again.
+const FIRST_REQUEST_TIME: Duration = Duration::from_secs(1);
 /// How long a server that stops waits for the requests that it still answers.
 const STOP_TIME: Duration = Duration::from_secs(30);
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
@@ -102,9 +105,10 @@ impl ServerHandle {
     /// Lets the server finish the requests that it receives or answers now, and then ends
     /// [`Server::run`]. It does not wait for that.
     ///
-    /// The server takes no new connections, and ends the ones without a request at once. After 30
-    /// seconds, it closes the others too. A thread notices the stop only when no handler computes there
-    /// without an `await`, so such a handler delays the end.
+    /// The server takes no new connections. It ends the ones that wait for their next request at once, and
+    /// the ones that have had no request yet after 1 second. After 30 seconds, it closes the others too. A
+    /// thread notices the stop only when no handler computes there without an `await`, so such a handler
+    /// delays the end.
     pub fn stop(&self) {
         self.stop.send(());
     }
@@ -118,6 +122,7 @@ struct TimeLimits {
     write: Duration,
     max_write: Duration,
     close: Duration,
+    first_request: Duration,
     stop: Duration,
 }
 
@@ -144,6 +149,7 @@ where
                 write: WRITE_TIME,
                 max_write: MAX_WRITE_TIME,
                 close: CLOSE_TIME,
+                first_request: FIRST_REQUEST_TIME,
                 stop: STOP_TIME,
             },
             stop: Arc::default(),
@@ -366,7 +372,7 @@ impl Connections {
         }
     }
 
-    /// Lets the connections without a request close, and waits for the others for a while.
+    /// Tells the connections that the server stops, and waits for their end for a while.
     async fn stop(&self, time: Duration) {
         self.is_stopping.set(true);
         for connection in self.open.borrow().values() {
@@ -405,6 +411,8 @@ struct Deadlines {
     idle: Option<Instant>,
     header: Option<Instant>,
     body: Option<Instant>,
+    /// Counts only for a client that has sent no request before the server stops.
+    first_request: Option<Instant>,
 }
 
 impl Deadlines {
@@ -471,11 +479,13 @@ where
     let mut buffer = [0; READ_SIZE];
     let mut count = 0;
     let mut deadlines = Deadlines::default();
+    let mut had_request = false;
     let mut write_deadline = Instant::now();
     let mut out = Vec::new();
     loop {
         while let Some(message) = parser.parse().transpose() {
             deadlines = Deadlines::default();
+            had_request = true;
             let stays_open = match message {
                 Ok(message) => {
                     let method = message.request.method;
@@ -517,13 +527,25 @@ where
         let result = if parser.is_idle() {
             match before_stop(is_stopping, waker, read).await {
                 Some(result) => result,
-                // A request that has already arrived still gets its answer.
-                None => match stream.try_read(&mut buffer) {
-                    Ok(count) => Ok(Ok(count)),
-                    Err(_) => {
-                        return finish(stream, b"", &mut buffer, limits, write_deadline).await;
+                None => {
+                    let result = if had_request {
+                        // A request that has already arrived still gets its answer.
+                        stream.try_read(&mut buffer).ok().map(Ok)
+                    } else {
+                        let now = Instant::now();
+                        let deadline = deadlines
+                            .first_request
+                            .get_or_insert(now + limits.first_request);
+                        let time = deadline.saturating_duration_since(now);
+                        timeout(time, stream.read(&mut buffer)).await.ok()
+                    };
+                    match result {
+                        Some(result) => Ok(result),
+                        None => {
+                            return finish(stream, b"", &mut buffer, limits, write_deadline).await;
+                        }
                     }
-                },
+                }
             }
         } else {
             read.await
@@ -620,6 +642,7 @@ mod tests {
         write: LONG,
         max_write: LONG,
         close: LONG,
+        first_request: LONG,
         stop: LONG,
     };
 
@@ -1086,6 +1109,68 @@ mod tests {
     }
 
     #[test]
+    fn a_new_client_has_time_for_its_first_request_after_the_stop() -> io::Result<()> {
+        let (address, handle, running) = start_with_handle(NO_LIMITS)?;
+        let mut client = connect(address)?;
+        // The server has to accept the client before it stops.
+        thread::sleep(Duration::from_millis(100));
+        handle.stop();
+        thread::sleep(Duration::from_millis(100));
+        // The second request gets no answer.
+        client.write_all(&REQUEST.repeat(2))?;
+        client.shutdown(Shutdown::Write)?;
+        let answer = io::read_to_string(client)?;
+        assert_eq!(answer.matches("HTTP/1.1 200 OK").count(), 1, "{answer}");
+        assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");
+        assert!(answer.ends_with("\r\n\r\nHello"), "{answer}");
+        running.join().expect("no panic")
+    }
+
+    #[test]
+    fn a_first_request_can_end_later_than_the_time_for_its_first_byte() -> io::Result<()> {
+        let first_request = Duration::from_millis(400);
+        let limits = TimeLimits {
+            first_request,
+            ..NO_LIMITS
+        };
+        let (address, handle, running) = start_with_handle(limits)?;
+        let mut client = connect(address)?;
+        thread::sleep(Duration::from_millis(100));
+        handle.stop();
+        client.write_all(&REQUEST[..8])?;
+        thread::sleep(first_request * 2);
+        client.write_all(&REQUEST[8..])?;
+        client.shutdown(Shutdown::Write)?;
+        assert!(io::read_to_string(client)?.ends_with("\r\n\r\nHello"));
+        running.join().expect("no panic")
+    }
+
+    #[test]
+    fn a_new_client_without_a_request_does_not_delay_the_stop_for_long() -> io::Result<()> {
+        let first_request = Duration::from_millis(600);
+        let limits = TimeLimits {
+            first_request,
+            ..NO_LIMITS
+        };
+        let (address, handle, running) = start_with_handle(limits)?;
+        let mut client = connect(address)?;
+        thread::sleep(Duration::from_millis(100));
+        let begin = Instant::now();
+        handle.stop();
+        // Empty lines can come before a request. They do not give more time.
+        thread::sleep(first_request / 2);
+        client.write_all(b"\r\n")?;
+        assert_eq!(client.read(&mut [0])?, 0);
+        let time = begin.elapsed();
+        assert!(
+            time >= first_request && time < first_request * 3,
+            "{time:?}"
+        );
+        drop(client);
+        running.join().expect("no panic")
+    }
+
+    #[test]
     fn a_server_that_stops_waits_for_the_end_of_idle_clients() -> io::Result<()> {
         let (address, handle, server) = start_with_handle(NO_LIMITS)?;
         let mut client = connect(address)?;
@@ -1114,7 +1199,20 @@ mod tests {
             let stream = listener.accept()?.0;
             let arrivals = stream.try_clone()?;
             connections.add(Arc::new(app), stream, NO_LIMITS);
-            sleep(Duration::from_millis(50)).await;
+            // The first answer makes the client an idle one.
+            client.write_all(REQUEST)?;
+            client.set_nonblocking(true)?;
+            let mut answer = Vec::new();
+            let start = Instant::now();
+            while !answer.ends_with(b"Hello") {
+                assert!(start.elapsed() < Duration::from_secs(5), "no answer");
+                sleep(Duration::from_millis(1)).await;
+                let mut part = [0; 1_000];
+                if let Ok(count) = client.read(&mut part) {
+                    answer.extend_from_slice(&part[..count]);
+                }
+            }
+            client.set_nonblocking(false)?;
             // The thread does not look for events between these lines.
             client.write_all(REQUEST)?;
             client.shutdown(Shutdown::Write)?;

@@ -127,7 +127,7 @@ app.route("/users", users());
 
 In Blood, write `hokuchi.App.without_state(hokuchi.AppOptions {})?`.
 
-An app from `without_state` must be mounted before it answers requests. Otherwise the Rust edition panics when `request` or the server starts, and the Blood edition stops the program when a handler reads the state.
+An app from `without_state` must be mounted before it answers requests. Otherwise `request` and the start of the server panic in Rust, and stop the program in Blood.
 
 ## When a handler fails
 
