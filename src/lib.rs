@@ -5,6 +5,7 @@ mod app;
 mod conditions;
 mod context;
 mod cookie;
+mod cors;
 mod error;
 mod etag;
 mod expression;
@@ -14,23 +15,31 @@ mod host;
 mod http1;
 mod http_date;
 mod json;
+mod limits;
+mod log;
+mod logger;
 mod method;
+mod method_override;
 mod middleware;
 mod percent;
 mod problem;
 mod request;
+mod request_id;
 mod response;
 mod router;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server_options;
+mod server_timing;
+mod trailing_slash;
 
 pub use accept::Accept;
 pub use app::{App, AppOptions, RouteInfo};
 pub use conditions::Conditions;
 pub use context::Context;
 pub use cookie::{Cookie, InvalidCookie, SameSite};
+pub use cors::{Cors, cors};
 pub use error::{Error, Result};
 pub use etag::etag;
 pub use fields::{FieldLimits, Fields, InvalidFields};
@@ -41,13 +50,21 @@ pub use json::{
     FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
     pretty_json, to_json, write_json_object,
 };
+pub use limits::body_limit;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use limits::timeout;
+pub use logger::logger;
 pub use method::{CustomMethod, InvalidMethod, Method};
+pub use method_override::MethodOverride;
 pub use middleware::{Next, method_not_allowed};
 pub use problem::{Problem, problem_details};
 pub use request::{InvalidTarget, Request};
+pub use request_id::request_id;
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use server::{Server, ServerHandle, serve};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use server_options::ServerOptions;
+pub use server_timing::server_timing;
+pub use trailing_slash::{append_trailing_slash, trim_trailing_slash};

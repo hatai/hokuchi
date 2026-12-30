@@ -1,8 +1,7 @@
-use crate::{Response, Status};
+use crate::{Response, Status, log::log};
 use std::{
     error::Error as StdError,
     fmt::{self, Write as _},
-    io::Write as _,
 };
 
 /// The message of an error without a status.
@@ -157,16 +156,13 @@ impl Error {
 
     /// Writes the reason for the error to stderr, unless the client gets all of the error.
     pub(crate) fn log(&self) {
-        if let Some(line) = self.log_line() {
-            // The program goes on when nobody reads its output.
-            let _ = std::io::stderr().write_all(line.as_bytes());
-        }
-    }
-
-    /// Returns a line with the reason for the error, unless the client gets all of it.
-    fn log_line(&self) -> Option<String> {
         let (status, message, cause) = match &self.0 {
-            Kind::Http(error) => (error.status, &*error.message, error.cause.as_deref()?),
+            Kind::Http(error) => {
+                let Some(cause) = error.cause.as_deref() else {
+                    return;
+                };
+                (error.status, &*error.message, cause)
+            }
             Kind::Other(error) => (Status::INTERNAL_SERVER_ERROR, INTERNAL, &**error),
         };
         let mut text = format!("{} {message}", status.code());
@@ -176,17 +172,7 @@ impl Error {
             let _ = write!(text, ": {error}");
             next = error.source();
         }
-        // A client can choose a part of the text, and must not write a second line with it.
-        let mut line = "hokuchi: ".to_owned();
-        for character in text.chars() {
-            if character.is_control() {
-                write!(line, "\\x{:02x}", u32::from(character)).expect("a string takes every text");
-            } else {
-                line.push(character);
-            }
-        }
-        line.push('\n');
-        Some(line)
+        log(&text);
     }
 }
 

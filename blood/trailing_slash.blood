@@ -1,0 +1,53 @@
+namespace hokuchi
+
+/// A middleware that redirects `/users/` to `/users`, if `/users/` gets the status 404.
+///
+/// It answers a request with the method `GET` or `HEAD` that gets the status 404, also from a
+/// handler. The redirect has the status 301 and keeps the query. It removes every `/` at the end.
+///
+/// The redirect never leads to another host. A browser takes a path that starts with `//` for a host, so
+/// such a path keeps its status 404.
+///
+/// Use this or `append_trailing_slash`, but not both. To answer both paths without a redirect, use the
+/// option `AppOptions.strict`.
+pub fn trim_trailing_slash<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
+    let response = next.run(mut context)
+    if !is_missing(context.request, response) { return .Ok(response) }
+    let path = context.request.path()
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    if end == path.len() || !is_on_this_host(path[0..end]) { return .Ok(response) }
+    redirect_to(path[0..end], context.request)
+}
+
+/// A middleware that redirects `/users` to `/users/`, if `/users` gets the status 404.
+///
+/// It is the opposite of `trim_trailing_slash`, and follows the same rules.
+pub fn append_trailing_slash<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
+    let response = next.run(mut context)
+    if !is_missing(context.request, response) { return .Ok(response) }
+    let path = context.request.path()
+    if path.ends_with("/") || !is_on_this_host(path) { return .Ok(response) }
+    redirect_to("$path/", context.request)
+}
+
+fn is_missing(request: Request, response: Response) -> bool {
+    response.status == Status.NOT_FOUND && (request.method == .Get || request.method == .Head)
+}
+
+/// Whether a browser takes the text for a path. It reads `\` as `/`, and `//` starts a host.
+fn is_on_this_host(path: str) -> bool {
+    path.starts_with("/") && !path.starts_with("//") && !path.starts_with("/\\")
+}
+
+fn redirect_to(path: str, request: Request) -> Result<Response, Error> {
+    let location = "$path"
+    if request.query_string() is .Some(query) {
+        location.push("?")
+        location.push(query)
+    }
+    let response = Response.new(Status.MOVED_PERMANENTLY)
+    // `Request.new` refuses each target with a character that a header cannot have.
+    response.headers.push_valid("location", location)
+    .Ok(response)
+}

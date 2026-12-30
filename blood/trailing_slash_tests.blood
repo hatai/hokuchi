@@ -1,0 +1,33 @@
+namespace hokuchi
+
+fn slash_app(name: str) -> App fails { InvalidPattern } {
+    let app = App.new()
+    if name == "trim" {
+        app.middleware("*", { c, move next => trim_trailing_slash(mut c, move next) })?
+    } else {
+        app.middleware("*", { c, move next => append_trailing_slash(mut c, move next) })?
+    }
+    for path in ["/a", "/b/", "/both", "/both/"] { app.get(path, { c => c.text("") })? }
+    app.get("/gone/", { _ => .Ok(Response.new(Status.NOT_FOUND)) })?
+    app
+}
+
+/// Runs `cases/trailing_slash.tsv`, which the Rust tests also run.
+/// Each line has the middleware, the method, the target, the status, and the location or `-`.
+test "shared trailing slash cases" {
+    let trim = slash_app("trim")?
+    let append = slash_app("append")?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/trailing_slash.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(Method.parse(columns[1])?, unescape_text(columns[2])?)?
+            let response = if columns[0] == "trim" { trim.request(move request) } else { append.request(move request) }
+            assert "${response.status.code()}" == columns[3]
+            let location = if response.headers.get("location") is .Some(value) { std.text.from_utf8_lossy(value) } else { "-" }
+            assert location == (if columns[4] == "-" { "-" } else { unescape_text(columns[4])? })
+            count += 1
+        }
+        assert count > 0
+    }
+}

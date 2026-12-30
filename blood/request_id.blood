@@ -1,0 +1,61 @@
+namespace hokuchi
+
+const MAX_ID_LEN: u64 = 255
+
+/// What makes the IDs of the requests differ.
+@derive(Copy, Default)
+struct IdSource {
+    /// The time when the server started, or 0 without a server.
+    start: u64
+    /// The number of the request in its app.
+    request: u64
+}
+
+/// A middleware that gives each request an ID, to find the same request in several logs.
+///
+/// The header `x-request-id` has the ID, both in the request that the handler gets and in the response.
+/// An ID from the client stays if it has at most 255 characters, and only ASCII letters, digits, `_`, `-`
+/// and `=`. Any other one gets replaced with a UUID.
+///
+/// An ID is not a secret, and a client can send the same one twice. The UUID comes from the time and a
+/// counter, because random numbers of the operating system would need one more capability.
+pub fn request_id<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
+    let id = if context.request.headers.get("x-request-id") is .Some(known) && is_valid_id(known) {
+        known.to_vec()
+    } else {
+        new_id(context.id_source, std.perf.now_ns())
+    }
+    context.request.headers.set_valid("x-request-id", id)
+    let response = next.run(mut context)
+    response.headers.set_valid("x-request-id", id)
+    .Ok(response)
+}
+
+fn is_valid_id(id: [u8]) -> bool {
+    if id.is_empty() || id.len() > MAX_ID_LEN { return false }
+    for byte in id {
+        if !std.text.is_ascii_alnum(byte) && byte != '_' && byte != '-' && byte != '=' { return false }
+    }
+    true
+}
+
+/// Returns a UUID of version 4. Two threads can start at the same time, so the time of the request is a
+/// part of it too.
+fn new_id(source: IdSource, now: u64) -> Vec<u8> {
+    let number = std.bytes.Bytes.new()
+    number.push_u64_le(source.request)
+    let high = std.crypto.siphash13(source.start, now, number.view_of())
+    number.push_byte(0)
+    let low = std.crypto.siphash13(source.start, now, number.view_of())
+    let id: Vec<u8> = []
+    id.push_hex(high >> 32, 8, .Lower)
+    id.push('-')
+    id.push_hex((high >> 16) & 0xffff, 4, .Lower)
+    id.push('-')
+    id.push_hex(0x4000 | (high & 0xfff), 4, .Lower)
+    id.push('-')
+    id.push_hex(0x8000 | ((low >> 48) & 0x3fff), 4, .Lower)
+    id.push('-')
+    id.push_hex(low & 0xffff_ffff_ffff, 12, .Lower)
+    id
+}
