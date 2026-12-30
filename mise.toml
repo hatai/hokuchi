@@ -38,7 +38,14 @@ run = "arbitre --strict-exit"
 
 [tasks."lint:actions-lock"]
 description = "Compare .github/workflows/actions.lock with the workflows and GitHub"
-run = "gh-actions-lock --verify"
+# A cloud container cannot make the lock file, so the log of CI shows the change that is missing.
+run = """
+gh-actions-lock --verify && exit
+if [ -n "${CI:-}" ]; then
+  gh-actions-lock && git diff -- .github/workflows/actions.lock
+fi
+exit 1
+"""
 
 [tasks."lint:skills"]
 description = "Check the layout of the agent skills"
