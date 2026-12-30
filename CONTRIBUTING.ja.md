@@ -56,7 +56,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:doc-examples` | ドキュメントのコード例がコンパイルでき、英語版と日本語版で同じであること |
 | `mise run lint:links` | Markdown ファイル間のリンク先のファイルと見出しが存在すること。サイトのリンクは `docs:build` が検査します |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
-| `mise run lint:release` | 両版のバージョンが同じであることと、日英の変更履歴にあるバージョンと日付が一致すること |
+| `mise run lint:release` | 両版のバージョンが同じであること、日英の変更履歴にあるバージョンと日付が一致すること。リリース用のスクリプトのテストも実行します |
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `hokuchi-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -134,12 +134,14 @@ CI は、どの pull request でも同じシードを使います。`.github/wor
 
 ## バージョンをリリースする
 
-タグを付けると、[GitHub Release](https://github.com/hatai/hokuchi/releases) が作られます。crates.io への公開は、手順 4 で手動で行います。
+タグを付けると、両方の版が公開されます。Blood は Git から直接インストールするので、Blood 版ではタグがそのまま公開版になります。crate と [GitHub Release](https://github.com/hatai/hokuchi/releases) は、`.github/workflows/release.yml` のワークフローが公開します。crates.io でも GitHub でも、公開したバージョンはあとから差し替えられません。
 
 1. リリースを準備する Pull Request を作成します。
    - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
    - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
    - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
+
+   この Pull Request では、ワークフローが公開の予行を行います。アーティファクト `release` に、タグを付けたときに公開されるファイルと本文が入ります。
 2. マージされたら、`main` のコミットにタグを付けて push します。
 
    ```sh
@@ -151,19 +153,41 @@ CI は、どの pull request でも同じシードを使います。`.github/wor
 
    push の前に、タグをチェックアウトしてください。`pre-push` フックがテストするのは、push するコミットではなく、手元のファイルです。
 
-3. `.github/workflows/release.yml` のワークフローが同じ検査をもう一度行い、タグが `main` にない場合も停止します。その後、[create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) が、日英の変更履歴を本文にしたリリースを公開します。`0.2.0-beta.1` のようなバージョンは、プレリリースになります。
+3. ワークフローが終わるのを待ちます。すべての mutation test を含めて CI の全検査を実行するため、1 時間ほどかかります。タグ、バージョン、変更履歴が一致しない場合と、タグが `main` にない場合は停止します。検査のあとは、次の順に進みます。
+   - リリースの各ファイルについて、元のコミットとワークフローの[証明](https://hatai.github.io/hokuchi/ja/verify-a-release)を作ります。
+   - `hokuchi-runtime` と `hokuchi` を crates.io に公開します。
+   - [create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) で GitHub Release を公開します。日英の変更履歴が本文になり、ファイルも付きます。`0.2.0-beta.1` のようなバージョンは、プレリリースになります。
 
-4. タグのコミットから、2 つの crate を crates.io に公開します。[crates.io](https://crates.io/settings/tokens) で、有効期限の短い API トークンを作成してください。スコープは `publish-update` で、新しい crate には `publish-new` も必要です。公開したバージョンは、あとから差し替えられません。
+4. 空のフォルダーで、公開したバージョンを使って導入ガイドのとおりに試します。その後、`docs/content/getting-started.mdx` と `docs/content/ja/getting-started.mdx` の `blood pkg add` コマンドのバージョンを変更する Pull Request を作成します。`cargo add` は変更不要です。プレリリースでは、この手順は要りません。
+
+macOS のマシンが見つからないなど、コード以外の理由でジョブが失敗した場合は、**Re-run failed jobs** で再実行してください。すでに crates.io にある crate は飛ばします。コードの修正が必要で、そのバージョンの crate がまだ crates.io にない場合は、GitHub のタグを `git push origin --delete v0.1.0` で、手元のタグを `git tag -d v0.1.0` で削除します。その後、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。crates.io に crate がすでにある場合は、次のバージョンを使ってください。
+
+### ワークフローから crates.io に公開できるようにする
+
+リポジトリには crates.io のトークンを置きません。[Trusted Publishing](https://crates.io/docs/trusted-publishing) を使うと、crates.io が `crates-io` ジョブに 30 分間だけ有効なトークンを渡します。crate の所有者が、crates.io にある `hokuchi` と `hokuchi-runtime` の設定で一度だけ準備します。GitHub の Trusted Publisher を、次の値で追加してください。
+
+| 項目 | 値 |
+| --- | --- |
+| Repository owner | `hatai` |
+| Repository name | `hokuchi` |
+| Workflow filename | `release.yml` |
+| Environment | `release` |
+
+GitHub リポジトリの設定では、環境 `release` を `v*` に一致するタグだけに制限してください。新しい crate は、最初のバージョンを人が公開するまで、Trusted Publisher を設定できません。
+
+### 問題のあるリリースを取り下げる
+
+公開したバージョンは、それを使っているプログラムがビルドできるように残ります。新しい利用者が使わないように、次の手順で取り下げます。
+
+1. Rust 版: バージョンを yank します。`Cargo.lock` にすでにあるプログラムを除き、Cargo はそのバージョンを選ばなくなります。[crates.io](https://crates.io/settings/tokens) で作った、スコープが `yank` の API トークンが必要です。
 
    ```sh
-   git checkout v0.1.0 &&
    cargo login &&
-   cargo publish --workspace --locked
+   cargo yank hokuchi@0.2.0
    cargo logout
    ```
 
-   `hokuchi-runtime` だけが公開された場合は、`cargo publish -p hokuchi --locked` で残りを公開します。
-
-5. 空のフォルダーで、公開したバージョンを使って導入ガイドのとおりに試します。その後、`docs/content/getting-started.mdx` と `docs/content/ja/getting-started.mdx` の `blood pkg add` コマンドのバージョンを変更する Pull Request を作成します。`cargo add` は変更不要です。プレリリースでは、この手順は要りません。
-
-リリースが作られる前にワークフローが失敗した場合は、GitHub のタグを `git push origin --delete v0.1.0` で、手元のタグを `git tag -d v0.1.0` で削除します。その後、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。
+   `hokuchi-runtime` に問題がある場合は、その crate も yank します。`cargo yank --undo` で取り消せます。
+2. Blood 版: yank はありません。Blood は利用者が指定したタグだけをインストールするので、そのタグを案内している場所を直します。導入ガイドの `blood pkg add` コマンドを最後の正常なバージョンに変え、日英の変更履歴で問題のあるバージョンの見出しに「取り下げ」を加える Pull Request を作成します。日本語版は `## 0.2.0（2027-01-31、取り下げ）` のように書きます。その後は、導入ガイドがそのバージョンをインストールすると `lint:release` が失敗します。タグとリリースは削除しないでください。削除すると、そのタグを使っているプログラムがインストールできなくなり、GitHub では同じ名前のタグを二度と使えません。
+3. GitHub Release の本文を編集します。何が壊れているかと、どのバージョンを使えばよいかを、先頭に英語と日本語で書きます。「Latest」の印が付いている場合は外します。
+4. 新しいバージョンで問題を修正し、その変更履歴に、問題のあったバージョンを書きます。脆弱性の場合は、[SECURITY.ja.md](SECURITY.ja.md) のとおりにアドバイザリも公開します。

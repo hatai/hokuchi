@@ -56,7 +56,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:doc-examples` | That the examples of the documentation compile, and are the same in English and Japanese |
 | `mise run lint:links` | That the links between the Markdown files lead to files and headings that exist. `docs:build` checks the links of the site |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
-| `mise run lint:release` | That both editions have the same version, and that both changelogs list the same versions and dates |
+| `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, and the tests of the scripts for a release |
 | `mise run lint:rust` | Clippy, that hokuchi has no dependencies, and that only `hokuchi-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -134,12 +134,14 @@ Three rules apply to every change:
 
 ## Release a version
 
-A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The workflow does not publish to crates.io, so step 4 does that by hand.
+A tag publishes both editions. The Blood edition is the tag itself, because Blood installs it from Git. The workflow in `.github/workflows/release.yml` publishes the crates and the [GitHub Release](https://github.com/hatai/hokuchi/releases). Nobody can replace a published version, on crates.io or on GitHub.
 
 1. Open a pull request that prepares the release:
    - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
    - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
+
+   The workflow does a dry run for this pull request. Its artifact `release` has the files and the text that a tag would publish.
 2. After the merge, tag the commit on `main` and push the tag:
 
    ```sh
@@ -151,19 +153,41 @@ A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The
 
    Check out the tag before the push. The `pre-push` hook tests the files in your clone, not the commit that you push.
 
-3. The workflow in `.github/workflows/release.yml` repeats the check, and stops if the tag is not on `main`. Then [create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) publishes the release, with the changelog in both languages. A version such as `0.2.0-beta.1` becomes a pre-release.
+3. Wait for the workflow. It takes about an hour, because it runs every check of CI with all mutation tests. It stops if the tag, the versions and the changelogs do not match, or if the tag is not on `main`. Then it does these steps:
+   - It makes an [attestation](https://hatai.github.io/hokuchi/verify-a-release) of the commit and the workflow for each file of the release.
+   - It publishes `hokuchi-runtime` and `hokuchi` to crates.io.
+   - It publishes the GitHub Release with [create-gh-release-action](https://github.com/taiki-e/create-gh-release-action). The release has the changelog in both languages, and the files. A version such as `0.2.0-beta.1` becomes a pre-release.
 
-4. Publish both crates to crates.io from the tag. You need an API token from [crates.io](https://crates.io/settings/tokens) that expires soon. It needs the scope `publish-update`, and `publish-new` for a new crate. Nobody can replace a published version.
+4. Follow the guide in an empty folder with the published version. Then open a pull request that sets the version in the `blood pkg add` command of `docs/content/getting-started.mdx` and `docs/content/ja/getting-started.mdx`. `cargo add` needs no change. Skip this step for a pre-release.
+
+If a job of the workflow fails for a reason outside the code, such as a missing macOS machine, choose **Re-run failed jobs**. A crate that is already on crates.io is skipped. If the code needs a fix and crates.io has no crate of this version yet, delete the tag on GitHub with `git push origin --delete v0.1.0` and in your clone with `git tag -d v0.1.0`. Then fix the problem in a pull request, and tag the new commit. If crates.io already has a crate, use the next version instead.
+
+### Let the workflow publish to crates.io
+
+The repository has no token for crates.io. With [trusted publishing](https://crates.io/docs/trusted-publishing), crates.io gives a token of 30 minutes to the job `crates-io`. An owner of the crates sets this up once, in the settings of `hokuchi` and of `hokuchi-runtime` on crates.io. Add a trusted publisher for GitHub with these values:
+
+| Field | Value |
+| --- | --- |
+| Repository owner | `hatai` |
+| Repository name | `hokuchi` |
+| Workflow filename | `release.yml` |
+| Environment | `release` |
+
+In the settings of the GitHub repository, limit the environment `release` to tags that match `v*`. A new crate needs a first version that a person publishes, before it can have a trusted publisher.
+
+### Withdraw a broken release
+
+A published version stays available, so that the programs that use it still build. Withdraw it to keep new users away from it:
+
+1. Rust: yank the version. Cargo then no longer chooses it for a program, unless its `Cargo.lock` already has it. You need an API token from [crates.io](https://crates.io/settings/tokens) with the scope `yank`.
 
    ```sh
-   git checkout v0.1.0 &&
    cargo login &&
-   cargo publish --workspace --locked
+   cargo yank hokuchi@0.2.0
    cargo logout
    ```
 
-   If only `hokuchi-runtime` gets published, run `cargo publish -p hokuchi --locked` to finish.
-
-5. Follow the guide in an empty folder with the published version. Then open a pull request that sets the version in the `blood pkg add` command of `docs/content/getting-started.mdx` and `docs/content/ja/getting-started.mdx`. `cargo add` needs no change. Skip this step for a pre-release.
-
-If the workflow fails before the release exists, delete the tag on GitHub with `git push origin --delete v0.1.0` and in your clone with `git tag -d v0.1.0`. Then fix the problem in a pull request, and tag the new commit.
+   If the problem is in `hokuchi-runtime`, yank that crate too. `cargo yank --undo` takes a yank back.
+2. Blood: there is no yank. Blood installs only the tag that a user names, so correct the places that name it. Open a pull request that sets the last good version in the `blood pkg add` command of the guides, and adds "withdrawn" to the heading of the broken version in both changelogs: `## 0.2.0 (2027-01-31, withdrawn)`. `lint:release` then refuses guides that install it. Do not delete the tag or the release. Programs that use the tag could no longer install it, and GitHub never allows the same tag again.
+3. Edit the text of the GitHub Release. Say at the top, in English and Japanese, what is broken and which version to use. Remove the mark "Latest" if it has one.
+4. Fix the problem in a new version, and name the broken version in its changelog. For a vulnerability, also publish an advisory, as [SECURITY.md](SECURITY.md) describes.
