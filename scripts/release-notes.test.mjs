@@ -11,6 +11,7 @@ const READY = {
   "crates/hokuchi-runtime/Cargo.toml": '[package]\nversion = "0.2.0"\n',
   "blood/package.blood": 'Package {\n    version: "0.2.0"\n}\n',
   "blood-signals/package.blood": 'Package {\n    version: "0.2.0"\n}\n',
+  "blood-unix/package.blood": 'Package {\n    version: "0.2.0"\n}\n',
   "CHANGELOG.md": "# Changelog\n\n## 0.2.0 (2027-01-31)\n\nNew.\n\n### Apps\n\n- One.\n\n## 0.1.0 (2027-01-01)\n\nOld.\n",
   "CHANGELOG.ja.md": "# 変更履歴\n\n## 0.2.0（2027-01-31）\n\n新版。\n\n### アプリ\n\n- 1 つ。\n\n## 0.1.0（2027-01-01）\n\n旧版。\n",
   "docs/content/getting-started.mdx": "blood pkg add hokuchi --tag=v0.2.0 --path=blood\n",
@@ -84,6 +85,7 @@ test("accepts the fix of a withdrawn version while the guides install the versio
     ["crates/hokuchi-runtime/Cargo.toml", "0.2.0", "0.2.1"],
     ["blood/package.blood", "0.2.0", "0.2.1"],
     ["blood-signals/package.blood", "0.2.0", "0.2.1"],
+    ["blood-unix/package.blood", "0.2.0", "0.2.1"],
   );
   assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
 });
