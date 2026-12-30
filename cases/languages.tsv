@@ -26,3 +26,6 @@ cookie:a,cookie:b	en|ja	/	b=ja	-	ja	cookie
 header	-	/	-	ja	-	accept-language
 query:lang,header	en|ja	/?lang=en	-	ja	en	-
 path:1	en|ja	//ja	-	-	ja	-
+path:0,query:lang	en|ja	/%6a%61/about?lang=en	-	-	ja	-
+path:1	en|ja	/a%2Fen/j%41	-	-	ja	-
+path:0	en|ja	/ja%2Fabout	-	-	en	-

@@ -51,7 +51,8 @@ pub fn detect_language<S: std.Storable, V: std.Storable>(
 fn find_language(source: LanguageSource, request: Request, languages: [str]) -> Option<u64> {
     match source {
         .Path(index) => {
-            let .Some(part) = path_part(request.path(), index) else { return .None }
+            let path = request.path()
+            let .Some(part) = param_at(path[1..path.len()], index) else { return .None }
             index_of_language(languages, part)
         }
         .Query(name) => {
@@ -75,17 +76,4 @@ fn index_of_language(languages: [str], name: [u8]) -> Option<u64> {
         if equals_ignoring_case(languages[i], name) { return .Some(i) }
     }
     .None
-}
-
-/// Returns the part of the path with the index.
-fn path_part(path: [u8], index: u64) -> Option<[u8]> from { path } {
-    let left = index
-    let start: u64 = 1
-    for at in 1..path.len() {
-        if path[at] != '/' { continue }
-        if left == 0 { return .Some(path[start..at]) }
-        left -= 1
-        start = at + 1
-    }
-    if left == 0 { .Some(path[start..path.len()]) } else { .None }
 }

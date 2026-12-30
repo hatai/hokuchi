@@ -1,4 +1,6 @@
-use crate::{Accept, Context, Next, Request, Result, accept::add_vary};
+use crate::{
+    Accept, Context, Next, Request, Result, accept::add_vary, percent::decode, router::segment_at,
+};
 
 /// Where [`detect_language`] looks for the language of a client.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,7 +77,10 @@ impl LanguageSource<'_> {
             languages.find(|language| language.eq_ignore_ascii_case(name))
         };
         match *self {
-            Self::Path(index) => request.path().split('/').skip(1).nth(index).and_then(named),
+            Self::Path(index) => {
+                let part = segment_at(&request.path()[1..], index)?;
+                named(&decode(part, false))
+            }
             Self::Query(name) => named(&request.query(name)?),
             Self::Cookie(name) => named(request.cookie(name)?),
             Self::Header => {
