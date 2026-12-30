@@ -122,12 +122,12 @@ run = [
 [tasks."macos:rust"]
 description = "Run the Rust tests on macOS, also with optimizations, and the mutation tests of the code for macOS"
 run = """
-for i in 1 2 3 4 5 6; do yes >/dev/null & done
+count() { for i in $(seq 15); do cargo nextest run --workspace --locked --no-fail-fast 2>&1 | grep -E '^ *FAIL|Summary' | sort -u | sed "s/^/$1 /"; done; }
 git checkout origin/main -- src/server.rs
-cargo nextest run --locked --no-fail-fast --stress-count 20 a_steady_client_gets_the_whole_answer || true
+count OLD
 git checkout HEAD -- src/server.rs
 touch src/server.rs
-cargo nextest run --locked --no-fail-fast --stress-count 20 a_steady_client_gets_the_whole_answer
+count NEW
 """
 
 [tasks."test:blood"]
