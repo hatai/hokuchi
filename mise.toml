@@ -73,8 +73,8 @@ description = "Refuse the markers of an unresolved merge conflict"
 run = "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'"
 
 [tasks."lint:release"]
-description = "Check that the versions of both editions, the changelogs and the install command match, and test that check"
-run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs"]
+description = "Check that the versions of both editions, the changelogs and the install command match, and test the scripts of a release"
+run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs scripts/release-publish.test.mjs"]
 
 [tasks."lint:rust"]
 description = "Run Clippy, compile the crates as crates.io gets them, refuse runtime dependencies, and keep unsafe code in hokuchi-runtime"
@@ -151,6 +151,14 @@ run = ["sh scripts/mutants.sh rust", "sh scripts/mutants.sh blood"]
 [tasks."release:notes"]
 description = "Check that a tag such as v0.1.0 is ready, and write the text of its GitHub Release to target/release-notes.md"
 run = "node scripts/release-notes.mjs"
+
+[tasks."release:pack"]
+description = "Write both crates and the source of the Blood package to target/release-files"
+run = "sh scripts/release-pack.sh"
+
+[tasks."release:publish"]
+description = "Publish the crates in target/release-files to crates.io, or only try it with --dry-run"
+run = "node scripts/release-publish.mjs"
 
 [tasks."plan:check"]
 description = "Check the milestones, labels, and dependencies of the issues on GitHub"
