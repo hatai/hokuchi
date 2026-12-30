@@ -63,6 +63,7 @@ jobs:
           {"task": "lint:doc-examples", "tools": "node rust mr-boxington blood"},
           {"task": "lint:links", "tools": "node"},
           {"task": "lint:conflicts", "tools": "node"},
+          {"task": "lint:words", "tools": "node"},
           {"task": "lint:release", "tools": "node"},
           {"task": "lint:rust", "tools": "rust mr-boxington"},
           {"task": "lint:blood", "tools": "blood"},

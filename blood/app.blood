@@ -215,7 +215,7 @@ pub fn App.middleware<S, V>(mut app: App<S, V>, pattern: str, middleware: fn(mut
 /// Without it, the server collects the whole body before it calls the app, and refuses a body that is larger
 /// than `Limits.body`. For this path, it calls the app as soon as it has the headers. The body has no limit
 /// then, and the server gives it to the app piece by piece. If the handler answers without it, the server
-/// closes the connection after the answer.
+/// closes the connection after the answer, unless the whole body is already there.
 ///
 /// This also concerns the middleware of the path: `Request.body` is empty.
 ///

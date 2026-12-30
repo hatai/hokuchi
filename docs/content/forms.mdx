@@ -1,0 +1,119 @@
+---
+title: Read a form with files
+description: How to read an HTML form with uploaded files, with limits, and without a whole file in the memory.
+---
+
+An HTML form with a file sends its fields as `multipart/form-data`. Such a form has parts: each field and each file is one. `c.multipart` reads them one after the other, and gives you the content of a file in pieces.
+
+```html
+<form method="post" action="/photos" enctype="multipart/form-data">
+  <input name="title">
+  <input name="photo" type="file">
+  <button>Send</button>
+</form>
+```
+
+Use it together with [`stream_requests`](./uploads.mdx). Otherwise, the server collects the whole form before it calls the handler, and refuses a form of more than 2 MiB.
+
+## In Rust
+
+`next_part` goes to the next part. `text` returns its whole content as a text, and `read` the next piece:
+
+```rust
+use hokuchi::{App, Method, MultipartLimits, Request};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.stream_requests("/photos");
+app.post("/photos", async |mut c| {
+    let mut form = c.multipart(MultipartLimits::default())?;
+    let mut answer = String::new();
+    while let Some(part) = form.next_part().await? {
+        if part.file_name.is_none() {
+            answer += &format!("{} = {}\n", part.name, form.text().await?);
+            continue;
+        }
+        let mut size = 0;
+        while let Some(piece) = form.read().await? {
+            // Write the piece to a file here.
+            size += piece.len();
+        }
+        answer += &format!("{}: {size} bytes\n", part.name);
+    }
+    c.text(answer)
+});
+
+let mut request = Request::new(Method::Post, "/photos")?;
+request.headers.append("content-type", "multipart/form-data; boundary=x")?;
+request.body = b"--x\r\n\
+    Content-Disposition: form-data; name=\"title\"\r\n\r\nFire\r\n--x\r\n\
+    Content-Disposition: form-data; name=\"photo\"; filename=\"a.jpg\"\r\n\r\n1234\r\n--x--\r\n".to_vec();
+assert_eq!(block_on(app.request(request))?.body, b"title = Fire\nphoto: 4 bytes\n");
+```
+
+## In Blood
+
+A handler in Blood cannot wait, so `c.multipart` takes two functions. The first one gets each event: a part starts, a piece of its content, or its end. The second one creates the response. Both keep their values in [`c.vars`](./state.mdx):
+
+```blood
+namespace photos
+
+@derive(Default)
+pub struct Upload {
+    answer: str
+    size: u64
+}
+
+fn read_part(mut c: hokuchi.Context<(), Upload>, move event: hokuchi.MultipartEvent) -> Result<(), hokuchi.Error> {
+    match move event {
+        .Part(part) => {
+            c.vars.answer = "${c.vars.answer}${part.name}: "
+            c.vars.size = 0
+        }
+        // Write the piece to a file here.
+        .Content(piece) => { c.vars.size += piece.len() }
+        .End => { c.vars.answer = "${c.vars.answer}${c.vars.size} bytes\n" }
+    }
+    .Ok(())
+}
+
+test "a handler reads a form" {
+    let app: hokuchi.App<(), Upload> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.stream_requests("/photos")?
+    app.post("/photos", { c =>
+        c.multipart(hokuchi.MultipartLimits.new(), { c, move event => read_part(mut c, move event) }, { c => c.text(c.vars.answer.clone()) })
+    })?
+
+    let request = hokuchi.Request.new(.Post, "/photos")?
+    request.headers.append("content-type", "multipart/form-data; boundary=x")?
+    let start = "--x\r\nContent-Disposition: form-data; name=photo; filename=a.jpg\r\n\r\n12"
+    let response = app.request_in_pieces(move request, [start, "34\r\n--x--\r\n"])
+    assert std.text.from_utf8_lossy(response.body) == "photo: 4 bytes\n"
+}
+```
+
+## File names
+
+**Never use `file_name` as a path.** The client chooses it, so it can be `../../etc/passwd`, an absolute path, or the name of a file that you already have. Choose a name yourself, such as a random one, and keep the name of the client only as a text. The `content-type` of a part also comes from the client, so it does not tell you what is in the file.
+
+If the user chooses no file, a browser still sends the part. Its `file_name` is then an empty text, and it has no content.
+
+## Limits
+
+| Field of `MultipartLimits` | Default | It limits |
+| --- | --- | --- |
+| `count` | 1000 | The number of parts |
+| `size` | 10 MiB | The content of one part |
+| `total` | 50 MiB | The whole form |
+
+The headers of each part can have 8 KiB.
+
+## Errors
+
+| Status | Reason |
+| --- | --- |
+| 400 | The form is not valid or not complete, or a name is not UTF-8 |
+| 413 | The form is larger than a limit |
+| 415 | The request has another `content-type` |
+
+An error can come after the first files, so delete what you have written when a form fails. In Rust, a handler that stops before the last part gets no error for the parts behind it.

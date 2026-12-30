@@ -1,0 +1,119 @@
+---
+title: ファイル付きのフォームを読む
+description: ファイルをアップロードする HTML フォームを、上限を決めて、ファイル全体をメモリに置かずに読む方法。
+---
+
+ファイルを含む HTML フォームは、`multipart/form-data` の形式で送られます。この形式では、入力欄とファイルがそれぞれ 1 つのパートになります。`c.multipart` はパートを順に読み、ファイルの内容を少しずつ渡します。
+
+```html
+<form method="post" action="/photos" enctype="multipart/form-data">
+  <input name="title">
+  <input name="photo" type="file">
+  <button>送信</button>
+</form>
+```
+
+[`stream_requests`](./uploads.mdx) と一緒に使ってください。使わない場合、サーバーはフォーム全体を受け取ってからハンドラーを呼び、2 MiB を超えるフォームを拒否します。
+
+## Rust 版
+
+`next_part` は次のパートに進みます。`text` は内容全体をテキストとして返し、`read` は内容の次の部分を返します。
+
+```rust
+use hokuchi::{App, Method, MultipartLimits, Request};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.stream_requests("/photos");
+app.post("/photos", async |mut c| {
+    let mut form = c.multipart(MultipartLimits::default())?;
+    let mut answer = String::new();
+    while let Some(part) = form.next_part().await? {
+        if part.file_name.is_none() {
+            answer += &format!("{} = {}\n", part.name, form.text().await?);
+            continue;
+        }
+        let mut size = 0;
+        while let Some(piece) = form.read().await? {
+            // Write the piece to a file here.
+            size += piece.len();
+        }
+        answer += &format!("{}: {size} bytes\n", part.name);
+    }
+    c.text(answer)
+});
+
+let mut request = Request::new(Method::Post, "/photos")?;
+request.headers.append("content-type", "multipart/form-data; boundary=x")?;
+request.body = b"--x\r\n\
+    Content-Disposition: form-data; name=\"title\"\r\n\r\nFire\r\n--x\r\n\
+    Content-Disposition: form-data; name=\"photo\"; filename=\"a.jpg\"\r\n\r\n1234\r\n--x--\r\n".to_vec();
+assert_eq!(block_on(app.request(request))?.body, b"title = Fire\nphoto: 4 bytes\n");
+```
+
+## Blood 版
+
+Blood のハンドラーは待つことができません。そのため、`c.multipart` には 2 つの関数を渡します。1 つ目は、パートの始まり、内容の一部、パートの終わりを順に受け取ります。2 つ目はレスポンスを作ります。値はどちらも [`c.vars`](./state.mdx) に保存します。
+
+```blood
+namespace photos
+
+@derive(Default)
+pub struct Upload {
+    answer: str
+    size: u64
+}
+
+fn read_part(mut c: hokuchi.Context<(), Upload>, move event: hokuchi.MultipartEvent) -> Result<(), hokuchi.Error> {
+    match move event {
+        .Part(part) => {
+            c.vars.answer = "${c.vars.answer}${part.name}: "
+            c.vars.size = 0
+        }
+        // Write the piece to a file here.
+        .Content(piece) => { c.vars.size += piece.len() }
+        .End => { c.vars.answer = "${c.vars.answer}${c.vars.size} bytes\n" }
+    }
+    .Ok(())
+}
+
+test "a handler reads a form" {
+    let app: hokuchi.App<(), Upload> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.stream_requests("/photos")?
+    app.post("/photos", { c =>
+        c.multipart(hokuchi.MultipartLimits.new(), { c, move event => read_part(mut c, move event) }, { c => c.text(c.vars.answer.clone()) })
+    })?
+
+    let request = hokuchi.Request.new(.Post, "/photos")?
+    request.headers.append("content-type", "multipart/form-data; boundary=x")?
+    let start = "--x\r\nContent-Disposition: form-data; name=photo; filename=a.jpg\r\n\r\n12"
+    let response = app.request_in_pieces(move request, [start, "34\r\n--x--\r\n"])
+    assert std.text.from_utf8_lossy(response.body) == "photo: 4 bytes\n"
+}
+```
+
+## ファイル名
+
+**`file_name` をパスとして使わないでください。** ファイル名はクライアントが決めるので、`../../etc/passwd`、絶対パス、既存のファイルと同じ名前なども送られてきます。保存するときの名前は、ランダムな値などで自分で決めてください。クライアントが送った名前は、表示用のテキストとしてだけ使えます。パートの `content-type` もクライアントが決めるため、ファイルの中身の判断には使えません。
+
+ファイルが選ばれていない場合も、ブラウザーはパートを送ります。このとき `file_name` は空のテキストで、内容もありません。
+
+## 上限
+
+| `MultipartLimits` のフィールド | 初期値 | 対象 |
+| --- | --- | --- |
+| `count` | 1000 | パートの数 |
+| `size` | 10 MiB | 1 つのパートの内容 |
+| `total` | 50 MiB | フォーム全体 |
+
+各パートのヘッダーは 8 KiB までです。
+
+## エラー
+
+| ステータス | 原因 |
+| --- | --- |
+| 400 | フォームの形式が正しくない、途中で終わっている、または名前が UTF-8 ではない |
+| 413 | フォームが上限を超えている |
+| 415 | リクエストの `content-type` が違う |
+
+エラーは、最初のファイルを読み終えた後に起きることもあります。フォームの読み込みに失敗したら、それまでに書いたファイルを削除してください。Rust 版では、ハンドラーが途中のパートで読むのをやめると、それより後のパートのエラーは分かりません。

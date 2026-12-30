@@ -38,6 +38,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | HTTP/1.1 サーバー | 動作する | 動作する |
 | ハンドラーが少しずつ送るレスポンスの本文 | 動作する | 動作する |
 | ハンドラーが少しずつ読むリクエストの本文と `Expect: 100-continue` | 動作する | 動作する |
+| ファイル付きのフォーム（`multipart/form-data`）を少しずつ読む機能 | 動作する | 動作する |
 | サーバーの設定（制限時間、大きさの上限、接続数の上限） | 動作する | 動作する |
 | Unix ソケットで待ち受けるサーバー | 動作する | `hokuchi_unix` |
 | SIGTERM と Ctrl+C を受けると、処理中のリクエストを終えてから停止 | 動作する | `hokuchi_signals` |

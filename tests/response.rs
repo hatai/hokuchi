@@ -75,6 +75,7 @@ fn shared_status_name_cases() {
             "CONFLICT" => Status::CONFLICT,
             "PRECONDITION_FAILED" => Status::PRECONDITION_FAILED,
             "CONTENT_TOO_LARGE" => Status::CONTENT_TOO_LARGE,
+            "UNSUPPORTED_MEDIA_TYPE" => Status::UNSUPPORTED_MEDIA_TYPE,
             "UNPROCESSABLE_CONTENT" => Status::UNPROCESSABLE_CONTENT,
             "TOO_MANY_REQUESTS" => Status::TOO_MANY_REQUESTS,
             "INTERNAL_SERVER_ERROR" => Status::INTERNAL_SERVER_ERROR,

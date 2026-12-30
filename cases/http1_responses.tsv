@@ -27,6 +27,7 @@ GET open	409	-	-	HTTP/1.1 409 Conflict\r\ncontent-length: 0\r\n\r\n	open
 GET open	412	-	-	HTTP/1.1 412 Precondition Failed\r\ncontent-length: 0\r\n\r\n	open
 GET open	413	-	-	HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\n\r\n	open
 GET open	414	-	-	HTTP/1.1 414 URI Too Long\r\ncontent-length: 0\r\n\r\n	open
+GET open	415	-	-	HTTP/1.1 415 Unsupported Media Type\r\ncontent-length: 0\r\n\r\n	open
 GET open	422	-	-	HTTP/1.1 422 Unprocessable Content\r\ncontent-length: 0\r\n\r\n	open
 GET open	429	-	-	HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\n\r\n	open
 GET open	431	-	-	HTTP/1.1 431 Request Header Fields Too Large\r\ncontent-length: 0\r\n\r\n	open

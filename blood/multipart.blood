@@ -1,0 +1,363 @@
+namespace hokuchi
+
+/// The most bytes that the headers of one part can have.
+priv const MAX_PART_HEADERS: u64 = 8 * 1024
+
+/// Reads a form with files, which has the type `multipart/form-data` (RFC 7578). It does no I/O.
+///
+/// For the body of a request, use `Context.multipart`.
+pub struct Multipart {
+    priv limits: MultipartLimits
+    /// The line break and the two hyphens before the boundary belong to it.
+    priv delimiter: Vec<u8>
+    priv buffer: std.bytes.Bytes
+    /// Where the unread part of the buffer starts.
+    priv start: u64
+    priv state: MultipartState
+    /// The headers of the part that begins.
+    priv headers: Headers
+    priv header_bytes: u64
+    priv count: u64
+    /// The size of the content of the current part so far.
+    priv size: u64
+    priv total: u64
+}
+
+@derive(Copy, Eq)
+enum MultipartState {
+    /// Before the first boundary. This text has no meaning.
+    Preamble,
+    /// Behind a boundary, where the line or the form ends.
+    Boundary,
+    Headers,
+    Content,
+    /// Behind the last boundary. This text has no meaning either.
+    Epilogue,
+    Failed(InvalidMultipart),
+}
+
+/// The most that a `Multipart` form can have.
+@derive(Copy, Eq)
+pub struct MultipartLimits {
+    /// The number of parts. The default is 1000.
+    count: u64
+    /// The bytes in the content of one part. The default is 10 MiB.
+    size: u64
+    /// The bytes of the whole form, with its headers and boundaries. The default is 50 MiB.
+    ///
+    /// Without `App.stream_requests`, the limit of the server for a body also applies.
+    total: u64
+}
+
+/// The start of a part of a `Multipart` form.
+@derive(Eq)
+pub struct Part {
+    /// The name of the field.
+    name: str
+    /// The name of the file, or `None` for a field without one. It is empty if the user has chosen no file.
+    ///
+    /// **Never use it as a path.** The client chooses it, so it can be `../../etc/passwd`, an absolute path, or
+    /// the name of a file that you already have. Choose a name yourself, and use this one only as a text.
+    file_name: Option<str>
+    /// All headers of the part. The client also chooses the `content-type`, so it proves nothing about the
+    /// content.
+    headers: Headers
+}
+
+/// What `Multipart.next_event` finds.
+pub enum MultipartEvent {
+    /// A part starts.
+    Part(Part),
+    /// The next piece of its content. It is never empty.
+    Content(Vec<u8>),
+    /// The part is complete.
+    End,
+}
+
+/// The error for a form that `Multipart` refuses.
+@derive(Copy, Eq)
+pub enum InvalidMultipart {
+    /// The `Content-Type` of the body is not `multipart/form-data`.
+    ContentType,
+    /// The form breaks a rule of RFC 7578, or has more than one meaning.
+    Syntax,
+    /// A name or a text is not UTF-8.
+    Encoding,
+    /// There are more parts than `MultipartLimits.count`.
+    Count,
+    /// The headers of a part have more than 8 KiB.
+    Headers,
+    /// A part is larger than `MultipartLimits.size`.
+    Size,
+    /// The form is larger than `MultipartLimits.total`.
+    Total,
+    /// The form ends before its last boundary.
+    Incomplete,
+}
+
+/// Returns the default limits.
+pub fn MultipartLimits.new() -> MultipartLimits {
+    MultipartLimits { count: 1000, size: 10 * 1024 * 1024, total: 50 * 1024 * 1024 }
+}
+
+/// Creates a reader for a form with this value of the header `content-type`.
+pub fn Multipart.new(content_type: [u8], limits: MultipartLimits) -> Multipart fails { InvalidMultipart } {
+    let end = find_or_end(content_type, ';')
+    if !is_type(content_type[..end], "multipart/form-data") { fail InvalidMultipart.ContentType }
+    let .Some(boundary) = one_param(read_params(content_type[end..])?, "boundary")? else { fail InvalidMultipart.Syntax }
+    if boundary.is_empty() || boundary.len() > 70 { fail InvalidMultipart.Syntax }
+    let delimiter = std.bytes.of_str("\r\n--")
+    delimiter.push_bytes(boundary)
+    let buffer = std.bytes.Bytes.new()
+    // The first boundary has no line break before it.
+    buffer.push_bytes("\r\n")
+    Multipart {
+        limits: limits,
+        delimiter: delimiter,
+        buffer: buffer,
+        start: 0,
+        state: .Preamble,
+        headers: Headers.new(),
+        header_bytes: 0,
+        count: 0,
+        size: 0,
+        total: 0,
+    }
+}
+
+/// Adds bytes of the form.
+pub fn Multipart.push(mut form: Multipart, bytes: [u8]) {
+    form.buffer.consume(form.start)
+    form.start = 0
+    form.buffer.push_bytes(bytes)
+}
+
+/// Returns the next event, or `None` if it needs more bytes.
+///
+/// Call it until it returns `None`. After an error, every call fails with the error again.
+pub fn Multipart.next_event(mut form: Multipart) -> Option<MultipartEvent> fails { InvalidMultipart } {
+    match move (try form.advance()) {
+        .Ok(event) => event
+        .Err(error) => {
+            form.state = .Failed(error)
+            fail error
+        }
+    }
+}
+
+/// Fails if the last boundary is missing. Call it after the last bytes.
+pub fn Multipart.finish(form: Multipart) fails { InvalidMultipart } {
+    match form.state {
+        .Epilogue => {}
+        .Failed(error) => { fail error }
+        _ => { fail InvalidMultipart.Incomplete }
+    }
+}
+
+fn Multipart.advance(mut form: Multipart) -> Option<MultipartEvent> fails { InvalidMultipart } {
+    while true {
+        match form.state {
+            .Preamble => {
+                if !form.skip_to_boundary()? { return .None }
+            }
+            .Content => {
+                let end = find_delimiter(form.buffer.view_of()[form.start..], form.delimiter)
+                if end > 0 {
+                    let piece = form.buffer.view_of()[form.start..form.start + end].to_vec()
+                    form.size += end
+                    if form.size > form.limits.size { fail InvalidMultipart.Size }
+                    form.skip(end)?
+                    return .Some(.Content(piece))
+                }
+                if !form.skip_to_boundary()? { return .None }
+                form.size = 0
+                return .Some(.End)
+            }
+            .Boundary => {
+                if has_prefix(form.buffer.view_of()[form.start..], "--") {
+                    form.state = .Epilogue
+                    continue
+                }
+                let .Some(line) = form.line()? else { return .None }
+                // Only blanks can follow the boundary in its line.
+                if !trim_blanks(line).is_empty() { fail InvalidMultipart.Syntax }
+                if form.count == form.limits.count { fail InvalidMultipart.Count }
+                form.count += 1
+                form.state = .Headers
+            }
+            .Headers => {
+                let .Some(line) = form.line()? else { return .None }
+                if line.is_empty() {
+                    let part = read_part(std.mem.replace(mut form.headers, Headers.new()))?
+                    form.header_bytes = 0
+                    form.state = .Content
+                    return .Some(.Part(part))
+                }
+                if (try append_field(mut form.headers, line)).is_err() { fail InvalidMultipart.Syntax }
+            }
+            .Epilogue => {
+                form.skip(form.buffer.len() - form.start)?
+                return .None
+            }
+            .Failed(error) => { fail error }
+        }
+    }
+    .None
+}
+
+/// Goes behind the next boundary. It returns `false` if the boundary is not here yet.
+fn Multipart.skip_to_boundary(mut form: Multipart) -> bool fails { InvalidMultipart } {
+    let end = find_delimiter(form.buffer.view_of()[form.start..], form.delimiter)
+    form.skip(end)?
+    if form.buffer.len() - form.start < form.delimiter.len() { return false }
+    form.skip(form.delimiter.len())?
+    form.state = .Boundary
+    true
+}
+
+/// Takes a line without its end, or returns `None` if the end is not here yet.
+fn Multipart.line(mut form: Multipart) -> Option<Vec<u8>> fails { InvalidMultipart } {
+    let rest = form.buffer.view_of()[form.start..]
+    let end = find_delimiter(rest, "\r\n")
+    if form.header_bytes + end > MAX_PART_HEADERS { fail InvalidMultipart.Headers }
+    if rest.len() < end + 2 { return .None }
+    let line = rest[..end].to_vec()
+    form.header_bytes += end
+    form.skip(end + 2)?
+    .Some(line)
+}
+
+fn Multipart.skip(mut form: Multipart, count: u64) fails { InvalidMultipart } {
+    form.start += count
+    form.total += count
+    // The parser itself has added the first line break.
+    if form.total > form.limits.total.saturating_add(2) { fail InvalidMultipart.Total }
+}
+
+/// Returns where the delimiter starts, or the length of the text. The end of the text can have only its start.
+fn find_delimiter(text: [u8], delimiter: [u8]) -> u64 {
+    let at = find_or_end(text, '\r')
+    // At the end of the text, the rest is empty, which also counts as the start of the delimiter.
+    while !has_prefix(delimiter, text[at..std.num.min(at + delimiter.len(), text.len())]) {
+        at += 1
+        at += find_or_end(text[at..], '\r')
+    }
+    at
+}
+
+fn read_part(move headers: Headers) -> Part fails { InvalidMultipart } {
+    let dispositions = headers.get_all("content-disposition")
+    if dispositions.len() != 1 { fail InvalidMultipart.Syntax }
+    let end = find_or_end(dispositions[0], ';')
+    if !is_type(dispositions[0][..end], "form-data") { fail InvalidMultipart.Syntax }
+    let params = read_params(dispositions[0][end..])?
+    let .Some(name) = one_param(params, "name")? else { fail InvalidMultipart.Syntax }
+    let file = one_param(params, "filename")?
+    let field = decode_name(name)?
+    let file_name: Option<str> = if file is .Some(found) { .Some(decode_name(found)?) } else { .None }
+    Part { name: field, file_name: file_name, headers: headers }
+}
+
+fn is_type(text: [u8], expected: str) -> bool {
+    let kind = trim_blanks(text)
+    std.bytes.eq_ignore_ascii_case(kind, 0, kind.len(), expected)
+}
+
+/// A parameter such as `; name="a"`.
+struct HeaderParam {
+    name: Vec<u8>
+    value: Vec<u8>
+}
+
+/// Reads parameters such as `; name="a"; filename=b`.
+fn read_params(text: [u8]) -> Vec<HeaderParam> fails { InvalidMultipart } {
+    let params: Vec<HeaderParam> = []
+    let rest = trim_blanks(text)
+    while has_prefix(rest, ";") {
+        rest = trim_blanks(rest[1..])
+        // Some clients end the list with a semicolon.
+        if rest.is_empty() { break }
+        let name_end = find_or_end(rest, '=')
+        if name_end == rest.len() || !is_header_name(rest[..name_end]) { fail InvalidMultipart.Syntax }
+        let value = rest[name_end + 1..]
+        if has_prefix(value, "\"") {
+            let (unquoted, end) = read_quoted(value)?
+            params.push(HeaderParam { name: rest[..name_end].to_vec(), value: unquoted })
+            rest = trim_blanks(value[end..])
+        } else {
+            let end = find_or_end(value, ';')
+            // The quote can only be there because the client has not escaped something.
+            if find_or_end(value[..end], '"') != end { fail InvalidMultipart.Syntax }
+            params.push(HeaderParam { name: rest[..name_end].to_vec(), value: trim_blanks(value[..end]).to_vec() })
+            rest = value[end..]
+        }
+    }
+    if !rest.is_empty() { fail InvalidMultipart.Syntax }
+    params
+}
+
+/// Reads a text that starts with a quote. It returns the text without its quotes, and where it ends.
+fn read_quoted(text: [u8]) -> (Vec<u8>, u64) fails { InvalidMultipart } {
+    let value: Vec<u8> = []
+    let at: u64 = 1
+    while at < text.len() {
+        if text[at] == '"' { return (value, at + 1) }
+        // Browsers do not escape a backslash, so it only counts before these two characters. The last quote
+        // always ends the value, because a file name of a browser can end with a backslash.
+        if text[at] == '\\' {
+            let next = text[at + 1..]
+            let is_quote = has_prefix(next, "\"") && std.bytes.rfind_byte(next[1..], '"').is_some()
+            if is_quote || has_prefix(next, "\\") { at += 1 }
+        }
+        value.push(text[at])
+        at += 1
+    }
+    fail InvalidMultipart.Syntax
+}
+
+/// Returns the parameter with this name. Two of them would have two meanings.
+fn one_param(params: [HeaderParam], name: [u8]) -> Option<Vec<u8>> fails { InvalidMultipart } {
+    let found: Option<Vec<u8>> = .None
+    for param in params {
+        if is_same_token(param.name, name) {
+            if found.is_some() { fail InvalidMultipart.Syntax }
+            found = .Some(param.value.clone())
+        }
+    }
+    found
+}
+
+/// Decodes the three characters that browsers encode in a name. They do not encode the percent sign, so
+/// nothing else can be decoded.
+fn decode_name(name: [u8]) -> str fails { InvalidMultipart } {
+    let text = std.text.from_utf8_slice(name) catch { _ => fail InvalidMultipart.Encoding }
+    text.replace("%0D", "\r").replace("%0A", "\n").replace("%22", "\"")
+}
+
+/// Returns the status of the response for the client.
+pub fn InvalidMultipart.status(error: InvalidMultipart) -> Status {
+    match error {
+        .ContentType => Status.UNSUPPORTED_MEDIA_TYPE
+        .Syntax => Status.BAD_REQUEST
+        .Encoding => Status.BAD_REQUEST
+        .Incomplete => Status.BAD_REQUEST
+        .Count => Status.CONTENT_TOO_LARGE
+        .Headers => Status.CONTENT_TOO_LARGE
+        .Size => Status.CONTENT_TOO_LARGE
+        .Total => Status.CONTENT_TOO_LARGE
+    }
+}
+
+/// Returns the text for the client.
+pub fn InvalidMultipart.message(error: InvalidMultipart) -> str {
+    match error {
+        .ContentType => "the content type is not multipart/form-data"
+        .Syntax => "invalid or ambiguous form"
+        .Encoding => "form text is not UTF-8"
+        .Incomplete => "the form is not complete"
+        .Count => "too many parts in the form"
+        .Headers => "the headers of a form part are too large"
+        .Size => "a form part is too large"
+        .Total => "the form is too large"
+    }
+}

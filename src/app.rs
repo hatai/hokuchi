@@ -385,7 +385,7 @@ where
     /// Without it, the server collects the whole body before it calls the app, and refuses a body that is larger
     /// than [`Limits::body`](crate::Limits::body). For this path, it calls the app as soon as it has the headers.
     /// The body has no limit then, and stays with the client until the handler reads it. If the handler answers
-    /// without it, the server closes the connection after the answer.
+    /// without it, the server closes the connection after the answer, unless the whole body is already there.
     ///
     /// This also concerns the middleware of the path: [`Request::body`] is empty.
     ///

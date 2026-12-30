@@ -28,6 +28,10 @@ local lint = new Mapping<String, Step> {
     }
     // Without a glob, because a link can lead to any file.
     ["links"] { check = "mise run lint:links" }
+    ["words"] {
+        glob = List("**/*.ja.md", "docs/content/ja/**")
+        check = "mise run lint:words"
+    }
     ["release"] {
         glob = List("CHANGELOG*.md", "**/Cargo.toml", "integrations/**/Cargo.lock", "blood/package.blood", "blood-*/package.blood", "scripts/release-*.mjs", "docs/content/**/getting-started.mdx")
         check = "mise run lint:release"
