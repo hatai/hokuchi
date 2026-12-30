@@ -316,8 +316,6 @@ pub fn App.not_found<S, V>(mut app: App<S, V>, handler: fn(mut Context<S, V>) ->
 /// `content-length`, but no body. An error becomes a response with the status 500, without
 /// details, unless `on_error` sets a handler for it.
 pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response {
-    // An app from `App.without_state` must be mounted in one that has a state.
-    assert !app.state.is_empty()
     let method = request.method
     let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
     if !app.allows_host(request) {
@@ -325,6 +323,8 @@ pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<
         if method == .Head { refused.remove_body() }
         return refused
     }
+    // An app from `App.without_state` must be mounted in one that has a state.
+    assert !app.state.is_empty()
     let next = app.find_steps(methods, request)
     let state = std.mem.take(mut app.state)
     let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK }

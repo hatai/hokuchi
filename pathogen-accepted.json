@@ -179,6 +179,14 @@
     {
       "file": "blood/server.blood",
       "mutator": "EqualityOperator",
+      "before": "while connection.out.len() < WRITE_SIZE {",
+      "after": "while connection.out.len() <= WRITE_SIZE {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "2ad6e8c6c51fd8a24e6a6bb4bd7d2411"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
       "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
       "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
@@ -191,14 +199,6 @@
       "after": "write_deadline: 1,",
       "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
       "key": "57c89b4a01ef1c5b6ad56df35aae8914"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "while connection.out.len() < WRITE_SIZE {",
-      "after": "while connection.out.len() <= WRITE_SIZE {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "55cb6d0380e541ab49a3a4fecb7df101"
     },
     {
       "file": "blood/server.blood",
@@ -215,14 +215,6 @@
       "after": "for _ in 1..BACKLOG {",
       "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
       "key": "a60f454885be20040606e9fe01ac5f38"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "while connection.out.len() < WRITE_SIZE {",
-      "after": "while connection.out.len() <= WRITE_SIZE {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "aca4ca341617e19dc2bc331c55a2e093"
     },
     {
       "file": "blood/server.blood",

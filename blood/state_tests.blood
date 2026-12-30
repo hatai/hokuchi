@@ -145,3 +145,8 @@ test "a handler can read the state of an app without a type for it" {
     let response = app.request(Request.new(.Get, "/")?)
     assert std.text.from_utf8_lossy(response.body) == "read"
 }
+
+test "an app without a state refuses a wrong host first" {
+    let app: App<ExampleState> = App.without_state(AppOptions { allowed_hosts: ["a.example"] })?
+    assert app.request(Request.new(.Get, "/")?).status == Status.BAD_REQUEST
+}
