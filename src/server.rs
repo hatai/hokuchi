@@ -26,12 +26,15 @@ const IDLE_TIME: Duration = Duration::from_secs(60);
 const HEADER_TIME: Duration = Duration::from_secs(30);
 /// How long the server waits for the next part of a body.
 const BODY_TIME: Duration = Duration::from_secs(30);
-/// How much of the time for a body each of its bytes gives back. So a client that sends less than
-/// 1000 bytes per second for a long time is too slow, although it never stops.
-const BODY_BYTE_TIME: Duration = Duration::from_millis(1);
-/// How long the server waits until the client takes the next part of an answer. A part can be large,
-/// because the system asks for more only when a third of its buffer is free.
+/// How much time each byte of a body or an answer gives a client. So a client that sends or takes less
+/// than 1000 bytes per second for a long time is too slow, although it never stops.
+const BYTE_TIME: Duration = Duration::from_millis(1);
+/// How long a client that takes nothing keeps an answer waiting.
 const WRITE_TIME: Duration = Duration::from_secs(60);
+/// The most time that a client can have left for an answer. The systems of both sides hold data back,
+/// so the server sees nothing for a while and then a large part at once, although the client reads all
+/// the time. This is enough for parts of 600 kB.
+const MAX_WRITE_TIME: Duration = Duration::from_secs(600);
 /// How long a closing connection waits for the client to close too.
 const CLOSE_TIME: Duration = Duration::from_secs(2);
 /// How long a server that stops waits for the requests that it still answers.
@@ -108,6 +111,7 @@ struct TimeLimits {
     header: Duration,
     body: Duration,
     write: Duration,
+    max_write: Duration,
     close: Duration,
     stop: Duration,
 }
@@ -124,6 +128,7 @@ impl Server {
                 header: HEADER_TIME,
                 body: BODY_TIME,
                 write: WRITE_TIME,
+                max_write: MAX_WRITE_TIME,
                 close: CLOSE_TIME,
                 stop: STOP_TIME,
             },
@@ -395,13 +400,18 @@ impl Deadlines {
             return *self.header.get_or_insert(now + limits.header);
         }
         let latest = now + limits.body;
-        let given = BODY_BYTE_TIME * u32::try_from(count).unwrap_or(u32::MAX);
         let deadline = self
             .body
-            // The deadline can have passed while a handler computed and nobody read the data.
-            .map_or(latest, |deadline| latest.min(deadline.max(now) + given));
+            .map_or(latest, |deadline| extend(deadline, count, now, latest));
         *self.body.insert(deadline)
     }
+}
+
+/// Gives a client more time for the bytes that it has sent or taken.
+fn extend(deadline: Instant, count: usize, now: Instant, latest: Instant) -> Instant {
+    let given = BYTE_TIME * u32::try_from(count).unwrap_or(u32::MAX);
+    // The deadline can have passed while a handler computed and nobody looked at the connection.
+    latest.min(deadline.max(now) + given)
 }
 
 /// Returns `None` when the server stops before the future is ready.
@@ -432,6 +442,7 @@ async fn serve_connection(
     let mut buffer = [0; READ_SIZE];
     let mut count = 0;
     let mut deadlines = Deadlines::default();
+    let mut write_deadline = Instant::now();
     let mut out = Vec::new();
     loop {
         while let Some(message) = parser.parse().transpose() {
@@ -454,17 +465,17 @@ async fn serve_connection(
                 }
             };
             if !stays_open {
-                return finish(stream, &out, &mut buffer, limits).await;
+                return finish(stream, &out, &mut buffer, limits, write_deadline).await;
             }
             if out.len() >= WRITE_SIZE {
-                send(stream, &out, limits.write).await?;
+                send(stream, &out, limits, &mut write_deadline).await?;
                 out.clear();
             }
         }
         if parser.take_continue() {
             out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
         }
-        send(stream, &out, limits.write).await?;
+        send(stream, &out, limits, &mut write_deadline).await?;
         out.clear();
         // The next answer uses the same memory, but a large one does not keep it.
         out.shrink_to(WRITE_SIZE);
@@ -480,7 +491,9 @@ async fn serve_connection(
                 // A request that has already arrived still gets its answer.
                 None => match stream.try_read(&mut buffer) {
                     Ok(count) => Ok(Ok(count)),
-                    Err(_) => return finish(stream, b"", &mut buffer, limits).await,
+                    Err(_) => {
+                        return finish(stream, b"", &mut buffer, limits, write_deadline).await;
+                    }
                 },
             }
         } else {
@@ -497,17 +510,33 @@ async fn serve_connection(
             Err(_) if parser.is_idle() => return Ok(()),
             Err(_) => {
                 plain(Status::REQUEST_TIMEOUT).encode(Method::Get, false, http_now(), &mut out);
-                return finish(stream, &out, &mut buffer, limits).await;
+                return finish(stream, &out, &mut buffer, limits, write_deadline).await;
             }
         }
     }
 }
 
-/// Sends all of `data`. Each part of it has the same time.
-async fn send(stream: &TcpStream, mut data: &[u8], time: Duration) -> io::Result<()> {
+/// Sends all of `data`, unless the client is too slow.
+///
+/// The deadline stays with the connection, because the systems can still hold a large part of the last
+/// answer when the next one begins.
+async fn send(
+    stream: &TcpStream,
+    mut data: &[u8],
+    limits: TimeLimits,
+    deadline: &mut Instant,
+) -> io::Result<()> {
+    let mut now = Instant::now();
+    *deadline = (*deadline).max(now + limits.write);
     while !data.is_empty() {
-        let count = timeout(time, stream.write(data)).await;
-        data = &data[count.map_err(|_| io::ErrorKind::TimedOut)??..];
+        let time = deadline.saturating_duration_since(now);
+        let result = timeout(time, stream.write(data)).await;
+        now = Instant::now();
+        // The system reports room only when a third of its buffer is free, which can be more than a
+        // megabyte. So the server looks for itself before it gives up.
+        let count = result.unwrap_or_else(|_| stream.try_write(data))?;
+        *deadline = extend(*deadline, count, now, now + limits.max_write);
+        data = &data[count..];
     }
     Ok(())
 }
@@ -532,8 +561,9 @@ async fn finish(
     out: &[u8],
     buffer: &mut [u8],
     limits: TimeLimits,
+    mut write_deadline: Instant,
 ) -> io::Result<()> {
-    send(stream, out, limits.write).await?;
+    send(stream, out, limits, &mut write_deadline).await?;
     stream.shutdown(Shutdown::Write)?;
     let read = async {
         while stream.read(buffer).await? != 0 {}
@@ -558,6 +588,7 @@ mod tests {
         header: LONG,
         body: LONG,
         write: LONG,
+        max_write: LONG,
         close: LONG,
         stop: LONG,
     };
@@ -706,7 +737,11 @@ mod tests {
     #[test]
     fn a_client_that_takes_no_answer_loses_its_connection() -> io::Result<()> {
         let write = Duration::from_millis(300);
-        let address = start(TimeLimits { write, ..NO_LIMITS })?;
+        let address = start(TimeLimits {
+            write,
+            max_write: write,
+            ..NO_LIMITS
+        })?;
         let mut client = connect(address)?;
         client.write_all(&b"GET /large HTTP/1.1\r\nHost: a\r\n\r\n".repeat(5))?;
         // The server does not read while it waits, so its system resets the connection.
@@ -716,6 +751,84 @@ mod tests {
         let result = client.read_to_end(&mut answers);
         assert!(answers.len() < 5 * 3_000_000, "{}", answers.len());
         assert!(result.map_or_else(|error| error.kind() != ErrorKind::WouldBlock, |_| true));
+        Ok(())
+    }
+
+    #[test]
+    fn the_time_for_an_answer_grows_with_its_bytes() {
+        let second = Duration::from_secs(1);
+        let start = Instant::now();
+        let next = |deadline, count, now| {
+            let latest = start + second * (now + 600);
+            extend(
+                start + second * deadline,
+                count,
+                start + second * now,
+                latest,
+            ) - start
+        };
+        assert_eq!(next(60, 0, 20), second * 60);
+        assert_eq!(next(60, 1, 20), second * 60 + Duration::from_millis(1));
+        assert_eq!(next(60, 5_000, 20), second * 65);
+        // Nobody looked at the connection when the deadline passed.
+        assert_eq!(next(60, 1_000, 70), second * 71);
+        assert_eq!(next(60, 1_000_000, 20), second * 620);
+    }
+
+    #[test]
+    fn a_steady_client_gets_the_whole_answer() -> io::Result<()> {
+        const SIZE: usize = 5_000_000;
+        let time = Duration::from_millis(600);
+        let limits = TimeLimits {
+            write: time,
+            max_write: time,
+            ..NO_LIMITS
+        };
+        let listener = net::TcpListener::bind("127.0.0.1:0")?;
+        let mut client = connect(listener.local_addr()?)?;
+        let stream = listener.accept()?.0;
+        let reader = thread::spawn(move || {
+            let mut buffer = vec![0; 50_000];
+            // The system of the server reports so little only after the time limit.
+            for _ in 0..30 {
+                client.read_exact(&mut buffer)?;
+                thread::sleep(Duration::from_millis(50));
+            }
+            io::Result::Ok(30 * buffer.len() + client.read_to_end(&mut Vec::new())?)
+        });
+        block_on(async {
+            let stream = TcpStream::from_std(stream)?;
+            let mut deadline = Instant::now();
+            send(&stream, &vec![b'x'; SIZE], limits, &mut deadline).await
+        })??;
+        assert_eq!(reader.join().expect("no panic")?, SIZE);
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_waits_for_the_ones_before_it() -> io::Result<()> {
+        // The time comes either from the start of the answer or from the answers before it.
+        for (write, left) in [(LONG, Duration::ZERO), (Duration::ZERO, LONG)] {
+            let limits = TimeLimits { write, ..NO_LIMITS };
+            let listener = net::TcpListener::bind("127.0.0.1:0")?;
+            let client = connect(listener.local_addr()?)?;
+            let stream = listener.accept()?.0;
+            let reader = block_on(async {
+                let stream = TcpStream::from_std(stream)?;
+                let mut size = 0;
+                while let Ok(count) = stream.try_write(&[b'x'; 100_000]) {
+                    size += count;
+                }
+                let reader = thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(100));
+                    io::read_to_string(client).map(|answers| answers.len() - size)
+                });
+                let mut deadline = Instant::now() + left;
+                send(&stream, b"next", limits, &mut deadline).await?;
+                io::Result::Ok(reader)
+            })??;
+            assert_eq!(reader.join().expect("no panic")?, 4);
+        }
         Ok(())
     }
 

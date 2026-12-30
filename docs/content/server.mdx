@@ -60,10 +60,10 @@ The server closes a connection whose client is too slow. The other clients do no
 | The first byte of the next request | 60 seconds | It closes the connection |
 | All headers of a request, from their first byte | 30 seconds | It answers with the status 408 and closes the connection |
 | The next part of a body | 30 seconds, and less for a client that sends under 1000 bytes per second | It answers with the status 408 and closes the connection |
-| The client to take the next part of an answer | 60 seconds | It closes the connection |
+| The client to take an answer | 60 seconds, and 1 second more for each 1000 bytes that the client takes, but never more than 10 minutes without a sign of progress | It closes the connection |
 | The client to close too, after the last answer | 2 seconds | It closes the connection |
 
-The time for an answer starts again with each part, so a client that reads slowly can still take long for a large answer. But the system reports progress only when a third of its buffer is free, so a client that reads only a few kilobytes per second can lose its connection. You cannot change these times yet. A handler has no time limit.
+So a client that reads more than 1000 bytes per second all the time gets the whole answer, however large it is. The 10 minutes are for the buffers of the two systems: they can hide for minutes that a slow client reads. If they move more than 600 kB at once, the client has to be faster. You cannot change these times yet. A handler has no time limit.
 
 ## Stop a server
 

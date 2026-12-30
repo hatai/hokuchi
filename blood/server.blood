@@ -13,12 +13,15 @@ priv const IDLE_TIME: u64 = 60_000_000_000
 priv const HEADER_TIME: u64 = 30_000_000_000
 /// How many nanoseconds the server waits for the next part of a body.
 priv const BODY_TIME: u64 = 30_000_000_000
-/// How much of the time for a body each of its bytes gives back. So a client that sends less than
-/// 1000 bytes per second for a long time is too slow, although it never stops.
-priv const BODY_BYTE_TIME: u64 = 1_000_000
-/// How many nanoseconds the server waits until the client takes the next part of an answer. A part
-/// can be large, because the system asks for more only when a third of its buffer is free.
+/// How many nanoseconds each byte of a body or an answer gives a client. So a client that sends or
+/// takes less than 1000 bytes per second for a long time is too slow, although it never stops.
+priv const BYTE_TIME: u64 = 1_000_000
+/// How many nanoseconds a client that takes nothing keeps an answer waiting.
 priv const WRITE_TIME: u64 = 60_000_000_000
+/// The most nanoseconds that a client can have left for an answer. The systems of both sides hold data
+/// back, so the server sees nothing for a while and then a large part at once, although the client
+/// reads all the time. This is enough for parts of 600 kB.
+priv const MAX_WRITE_TIME: u64 = 600_000_000_000
 /// How many nanoseconds a closing connection waits for the client to close too.
 priv const CLOSE_TIME: u64 = 2_000_000_000
 /// How many nanoseconds a server that stops waits for the requests that it still answers.
@@ -386,23 +389,27 @@ struct Connection {
     /// Whether the server stops, so that the next answer is the last one.
     is_last: bool
     deadlines: Deadlines
+    /// Whether the client has not taken all of `out` yet, although the server has begun to send it.
+    is_sending: bool
+    /// When the client must have taken `out`. It stays with the connection, because the systems can still
+    /// hold a large part of the last answer when the next one begins.
+    write_deadline: u64
     /// When the next timer of the slot ends. The next connection of the slot takes it over.
     timer: Option<u64>
 }
 
 /// The times when the server stops to wait. The ones for reading start when the request before them has
 /// its answer.
+@derive(Copy)
 struct Deadlines {
     idle: Option<u64>
     header: Option<u64>
     body: Option<u64>
-    /// It starts again with each part that the client takes.
-    write: Option<u64>
     close: Option<u64>
 }
 
 fn no_deadlines() -> Deadlines {
-    Deadlines { idle: .None, header: .None, body: .None, write: .None, close: .None }
+    Deadlines { idle: .None, header: .None, body: .None, close: .None }
 }
 
 @derive(Copy, Eq)
@@ -427,6 +434,8 @@ fn new_connection(generation: u64) -> Connection {
         waits_to_write: false,
         is_last: false,
         deadlines: no_deadlines(),
+        is_sending: false,
+        write_deadline: 0,
         timer: .None,
     }
 }
@@ -439,9 +448,7 @@ fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.byte
             .Ok(0) => return false
             .Ok(count) => {
                 if connection.deadlines.body is .Some(time) {
-                    // The deadline can have passed while a handler computed and nobody read the data.
-                    let start = std.num.max(time, std.sys.Clock.now())
-                    connection.deadlines.body = .Some(start + count * BODY_BYTE_TIME)
+                    connection.deadlines.body = .Some(extend(time, count, std.sys.Clock.now()))
                 }
             }
             .Err(error) => return error.kind == .WouldBlock
@@ -475,7 +482,7 @@ fn Connection.is_unneeded(connection: Connection) -> bool {
 /// Returns when the connection ends if nothing happens until then.
 fn Connection.next_deadline(mut connection: Connection, now: u64) -> u64 {
     if connection.phase == .Closing { return start_deadline(mut connection.deadlines.close, now + CLOSE_TIME) }
-    if connection.out.len() != 0 { return start_deadline(mut connection.deadlines.write, now + WRITE_TIME) }
+    if connection.out.len() != 0 { return connection.write_deadline }
     if connection.parser.is_idle() {
         // Empty lines can come before a request. They do not give more time.
         connection.deadlines.header = .None
@@ -486,6 +493,12 @@ fn Connection.next_deadline(mut connection: Connection, now: u64) -> u64 {
     let deadline = std.num.min(latest, connection.deadlines.body ?? latest)
     connection.deadlines.body = .Some(deadline)
     deadline
+}
+
+/// Gives a client more time for the bytes that it has sent or taken.
+fn extend(deadline: u64, count: u64, now: u64) -> u64 {
+    // The deadline can have passed while a handler computed and nobody looked at the connection.
+    std.num.max(deadline, now) + count * BYTE_TIME
 }
 
 /// Returns the deadline, and sets it first if it has not started.
@@ -556,13 +569,20 @@ fn Connection.receive(connection: Connection, mut buffer: std.bytes.Bytes) -> Re
 }
 
 /// Sends the rest of `out`. It fails with `WouldBlock` while the client is slower.
-fn Connection.send(mut connection: Connection) needs { std.sys.Net } fails { std.sys.IoError } {
+fn Connection.send(mut connection: Connection) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    if !connection.is_sending {
+        connection.is_sending = true
+        connection.write_deadline = std.num.max(connection.write_deadline, std.sys.Clock.now() + WRITE_TIME)
+    }
     let fd = std.os.from_raw(connection.fd)
     defer { let _ = std.os.into_raw(move fd) }
     while connection.sent < connection.out.len() {
-        connection.sent += std.sys.Net.send_vectored2(fd, connection.out[connection.sent..], [])?
-        connection.deadlines.write = .None
+        let count = std.sys.Net.send_vectored2(fd, connection.out[connection.sent..], [])?
+        connection.sent += count
+        let now = std.sys.Clock.now()
+        connection.write_deadline = std.num.min(extend(connection.write_deadline, count, now), now + MAX_WRITE_TIME)
     }
+    connection.is_sending = false
     connection.sent = 0
     connection.out.clear()
     // A large answer does not keep its memory.
