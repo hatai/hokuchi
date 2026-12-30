@@ -48,7 +48,7 @@ const isListening = async () => {
   }
 };
 
-/** Starts a server, and calls `use` while it runs. */
+/** Starts a server, and calls `use` with its process while it runs. */
 export const withServer = async (command, args, use) => {
   if (await isListening()) throw new Error(`another program uses port ${port}`);
   const server = spawn(command, args, { stdio: "inherit" });
@@ -58,16 +58,26 @@ export const withServer = async (command, args, use) => {
       if (tries === 100 || server.exitCode !== null) throw new Error(`${command} ${args.join(" ")} does not listen on port ${port}`);
       await sleep(50);
     }
-    return await use();
+    return await use(server);
   } finally {
+    // The first signal lets the server finish its requests. A second one can be lost before the server
+    // gets the first.
     server.kill();
+    const timer = setTimeout(() => server.kill("SIGKILL"), 5_000);
     await exit;
+    clearTimeout(timer);
   }
 };
 
 const unescape = (text) => text.replace(/\\([rnt])/g, (_, letter) => ({ r: "\r", n: "\n", t: "\t" })[letter]);
 const errors = [];
 let count = 0;
+
+/** Notes an error if a server did something else than expected. */
+export const compare = (what, expected, received) => {
+  if (received !== expected) errors.push(`${what}\n  expected ${JSON.stringify(expected)}\n  received ${JSON.stringify(received)}`);
+  count += 1;
+};
 
 /**
  * Compares the answers of a server with the cases.tsv in the folder of its app. Each line there has the
@@ -83,15 +93,12 @@ export const checkCases = async (folder, title, [command, args]) => {
       const { stdout } = spawnSync("curl", ["--silent", "--show-error", "--max-time", "5", ...args.replace("{url}", url).split(" ")], {
         encoding: "utf8",
       });
-      if (stdout !== unescape(expected)) {
-        errors.push(`${folder} in ${title}: curl ${args}\n  expected ${expected}\n  received ${JSON.stringify(stdout)}`);
-      }
-      count += 1;
+      compare(`${folder} in ${title}: curl ${args}`, unescape(expected), stdout);
     }
   });
 };
 
-/** Ends the program with an error if `checkCases` found a wrong answer, or no answer at all. */
+/** Ends the program with an error if `compare` found a difference, or was never called. */
 export const report = () => {
   if (count === 0) errors.push("found no app, so this check no longer works");
   if (errors.length > 0) {

@@ -255,7 +255,7 @@ test "a longer time for an answer raises the longest one" {
     provide { std.sys.Host } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { write_time: std.time.seconds(700) })
         assert server.options.max_write_time == std.time.seconds(700)
-        release_server(move server)
+        Server.close(move server)
     }
 }
 
@@ -535,14 +535,6 @@ layer ProbedPoll(probe: Probe): std.sys.Poll needs { std.sys.Poll } {
     ..
 }
 
-/// Gives back a server that did not run.
-fn release_server(move server: Server) needs { std.sys.Net, std.sys.Poll } {
-    let Server { listener, poller, handle, .. } = move server
-    std.sys.Net.close_quiet(move listener)
-    std.sys.Poll.close(mut poller) ?? ()
-    ServerHandle.release(move handle)
-}
-
 fn new_probe() -> Probe {
     Probe {
         accepts: std.sync.Atomic.new(0),
@@ -577,7 +569,7 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
 fn run_check(app: (move Request) -> Response, check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     provide { std.sys.Clock.Test, PromptNet(), ProbedNet(probe), ProbedPoll(probe) } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
-        defer release_server(move server)
+        defer Server.close(move server)
         let event_loop = EventLoop.new(std.sys.Poll.open()?, ServerOptions { max_connections: 200 }, server.handle())
         defer EventLoop.release(move event_loop)
         let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
@@ -1542,6 +1534,17 @@ fn run_with_broken_poller(probe: Probe) -> bool needs { std.tasks.Tasks, std.sys
 
 test "a server that cannot wait returns the error" {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } { assert run_with_broken_poller(new_probe())? }
+}
+
+fn check_close(probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    provide { ProbedPoll(probe) } {
+        Server.close(move Server.bind(std.sys.SocketAddr.localhost(0))?)
+        assert probe.closes.load(.Acquire) == 1
+    }
+}
+
+test "a server that does not run closes its poller" {
+    provide { std.sys.Host } { check_close(new_probe())? }
 }
 
 test "the event loop takes one step after another" {

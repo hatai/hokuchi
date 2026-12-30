@@ -8,3 +8,12 @@ path = "junit.xml"
 
 # The tests of the release build have their own profile, so their report does not replace the one above.
 [profile.release]
+
+# One failed test is enough to catch a mutant, so the tests that still run do not have to end.
+[profile.mutants]
+fail-fast = { max-fail = 1, terminate = "immediate" }
+
+# The slow tests start last, because a test that catches the mutant often makes them unnecessary.
+[[profile.mutants.overrides]]
+filter = "binary(server) | test(/^server::/)"
+priority = -100

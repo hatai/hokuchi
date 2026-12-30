@@ -69,6 +69,6 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
-        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+        hokuchi_signals.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }

@@ -29,7 +29,7 @@ local lint = new Mapping<String, Step> {
     // Without a glob, because a link can lead to any file.
     ["links"] { check = "mise run lint:links" }
     ["release"] {
-        glob = List("CHANGELOG*.md", "**/Cargo.toml", "integrations/**/Cargo.lock", "blood/package.blood", "scripts/release-*.mjs", "docs/content/**/getting-started.mdx")
+        glob = List("CHANGELOG*.md", "**/Cargo.toml", "integrations/**/Cargo.lock", "blood/package.blood", "blood-signals/package.blood", "scripts/release-*.mjs", "docs/content/**/getting-started.mdx")
         check = "mise run lint:release"
     }
     ["editions"] {
@@ -37,7 +37,7 @@ local lint = new Mapping<String, Step> {
         check = "mise run lint:editions"
     }
     ["doc-examples"] {
-        glob = List("docs/content/**", "src/**", "crates/**/*.rs", "integrations/**/*.rs", "blood/**/*.blood")
+        glob = List("docs/content/**", "src/**", "crates/**/*.rs", "integrations/**/*.rs", "blood/**/*.blood", "blood-signals/**/*.blood")
         check = "mise run lint:doc-examples"
     }
     ["rust"] {
@@ -46,7 +46,7 @@ local lint = new Mapping<String, Step> {
         check = "mise run lint:rust"
     }
     ["blood"] {
-        glob = List("blood/**/*.blood", "examples/**/*.blood")
+        glob = List("blood/**/*.blood", "blood-signals/**/*.blood", "examples/**/*.blood")
         depends = List("trailing-whitespace", "newlines")
         check = "mise run lint:blood"
     }

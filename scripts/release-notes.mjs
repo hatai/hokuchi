@@ -10,6 +10,7 @@ const VERSIONS = [
   ["Cargo.toml", /^hokuchi-runtime = .*\bversion = "([^"]+)"/m],
   ["crates/hokuchi-runtime/Cargo.toml", /^version = "(.+)"$/m],
   ["blood/package.blood", /^ *version: "(.+)"$/m],
+  ["blood-signals/package.blood", /^ *version: "(.+)"$/m],
   ["integrations/sqlx/Cargo.lock", /^name = "hokuchi"\nversion = "(.+)"$/m],
 ];
 const GUIDES = ["docs/content/getting-started.mdx", "docs/content/ja/getting-started.mdx"];
