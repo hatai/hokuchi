@@ -1,0 +1,85 @@
+// Tests scripts/release-notes.mjs with small files in a temporary folder.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+
+const READY = {
+  "Cargo.toml": '[package]\nversion = "0.2.0"\n\n[dependencies]\nraden-runtime = { path = "crates/raden-runtime", version = "0.2.0" }\n',
+  "crates/raden-runtime/Cargo.toml": '[package]\nversion = "0.2.0"\n',
+  "blood/package.blood": 'Package {\n    version: "0.2.0"\n}\n',
+  "CHANGELOG.md": "# Changelog\n\n## 0.2.0 (2027-01-31)\n\nNew.\n\n### Apps\n\n- One.\n\n## 0.1.0 (2027-01-01)\n\nOld.\n",
+  "CHANGELOG.ja.md": "# 変更履歴\n\n## 0.2.0（2027-01-31）\n\n新版。\n\n### アプリ\n\n- 1 つ。\n\n## 0.1.0（2027-01-01）\n\n旧版。\n",
+};
+
+/** Runs the script on the files of a release that is ready, after `edits` of the form [file, from, to]. */
+function run(tag, ...edits) {
+  const root = mkdtempSync(join(tmpdir(), "release-notes-"));
+  try {
+    const files = { ...READY };
+    for (const [file, from, to] of edits) {
+      assert.ok(files[file].includes(from), `${file} has no "${from}"`);
+      files[file] = files[file].replace(from, to);
+    }
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    }
+    mkdirSync(join(root, "scripts"));
+    const script = join(root, "scripts/release-notes.mjs");
+    copyFileSync(new URL("release-notes.mjs", import.meta.url), script);
+    const { status, stderr } = spawnSync(process.execPath, [script, ...(tag ? [tag] : [])], { encoding: "utf8" });
+    const notes = join(root, "target/release-notes.md");
+    return { status, stderr, notes: existsSync(notes) ? readFileSync(notes, "utf8") : undefined };
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+}
+
+const UNDATED = [
+  ["CHANGELOG.md", "0.2.0 (2027-01-31)", "0.2.0 (not released yet)"],
+  ["CHANGELOG.ja.md", "0.2.0（2027-01-31）", "0.2.0（未リリース）"],
+];
+
+test("writes the newest section in both languages", () => {
+  const { status, stderr, notes } = run("v0.2.0");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.equal(notes, "## 0.2.0\n\nNew.\n\n### Apps\n\n- One.\n\n### 日本語\n\n新版。\n\n#### アプリ\n\n- 1 つ。\n");
+});
+
+test("accepts an unfinished version only without a tag, and writes no notes", () => {
+  assert.deepEqual(run(undefined, ...UNDATED), { status: 0, stderr: "", notes: undefined });
+});
+
+for (const [name, message, tag, ...edits] of [
+  ["a tag of another version", /the tag is v0\.3\.0/, "v0.3.0"],
+  ["a tag without the v", /the tag is 0\.2\.0/, "0.2.0"],
+  ["a tag of an undated version", /has no date/, "v0.2.0", ...UNDATED],
+  ["a tag of a version without English text", /is empty/, "v0.2.0", ["CHANGELOG.md", "New.\n\n### Apps\n\n- One.\n", ""]],
+  ["a tag of a version without Japanese text", /is empty/, "v0.2.0", ["CHANGELOG.ja.md", "新版。\n\n### アプリ\n\n- 1 つ。\n", ""]],
+  ["a tag below a newer section", /not the first section/, "v0.2.0",
+    ["CHANGELOG.md", "## 0.2.0", "## 0.3.0 (not released yet)\n\n## 0.2.0"],
+    ["CHANGELOG.ja.md", "## 0.2.0", "## 0.3.0（未リリース）\n\n## 0.2.0"]],
+  ["a date in one language", /but CHANGELOG\.ja\.md lists/, undefined, UNDATED[0]],
+  ["a date on a version above that of the packages", /has a date for 0\.3\.0/, undefined,
+    ["CHANGELOG.md", "## 0.2.0", "## 0.3.0 (2027-02-01)\n\n## 0.2.0"],
+    ["CHANGELOG.ja.md", "## 0.2.0", "## 0.3.0（2027-02-01）\n\n## 0.2.0"]],
+  ["a heading of another form", /needs a version and a date/, undefined, ["CHANGELOG.md", "(2027-01-31)", "- 2027-01-31"]],
+  ["another version in Blood", /blood\/package\.blood has the version 0\.2\.1/, undefined, ["blood/package.blood", "0.2.0", "0.2.1"]],
+  ["another version in the runtime", /raden-runtime\/Cargo\.toml has the version 0\.2\.1/, undefined,
+    ["crates/raden-runtime/Cargo.toml", "0.2.0", "0.2.1"]],
+  ["another version in the dependency", /Cargo\.toml has the version 0\.2\.1/, undefined,
+    ["Cargo.toml", 'runtime", version = "0.2.0"', 'runtime", version = "0.2.1"']],
+  ["a version without a section", /no section for 0\.3\.0/, undefined,
+    ["Cargo.toml", '[package]\nversion = "0.2.0"', '[package]\nversion = "0.3.0"']],
+]) {
+  test(`refuses ${name}`, () => {
+    const { status, stderr, notes } = run(tag, ...edits);
+    assert.equal(status, 1);
+    assert.match(stderr, message);
+    assert.equal(notes, undefined);
+  });
+}

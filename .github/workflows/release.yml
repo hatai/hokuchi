@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  github-release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # The last step looks for the commit in the history of main.
+          fetch-depth: 0
+      - uses: jdx/mise-action@v5.8.0
+        with:
+          install_args: node
+          # A cache could hold a changed tool, which would then run in the release.
+          cache: false
+      - run: mise run release:notes "$GITHUB_REF_NAME"
+        env:
+          MISE_AUTO_INSTALL: "false"
+      # The merge queue runs every check before a commit reaches main, so a tag anywhere else is refused.
+      - uses: taiki-e/create-gh-release-action@v1.12.0
+        with:
+          changelog: target/release-notes.md
+          branch: main
