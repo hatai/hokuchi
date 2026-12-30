@@ -173,6 +173,9 @@ impl Default for LogLevels {
 /// The server calls it in a thread of its own, so it can wait without delaying a request. Without a
 /// server, [`App::request`](crate::App::request) calls it directly.
 ///
+/// An output that collects records can write the rest when it is dropped. The server does not wait for the
+/// values of a `thread_local!`, so keep the records in the output itself.
+///
 /// ```
 /// use hokuchi::{App, LogFormat, LogOutput, LogRecord};
 /// use std::{fs::File, io::Write};
