@@ -6,7 +6,8 @@
 
 use hokuchi::{
     Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, LogFormat,
-    LogLevel, LogRecord, Method, Request, RequestParser, Response, Router, SameSite, Status, etag,
+    LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
+    RequestParser, Response, Router, SameSite, Status, etag,
 };
 use std::{
     hint::black_box,
@@ -540,6 +541,25 @@ fn main() {
         total
     });
 
+    // Reads a form with a field and a file of 64 KiB, in the pieces that the server gets.
+    bench("multipart_parse", |iterations| {
+        let form = upload_form();
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut parser = Multipart::new(FORM_TYPE, MultipartLimits::default()).expect("a form");
+            for piece in black_box(&form).as_bytes().chunks(8192) {
+                parser.push(piece);
+                while let Ok(Some(event)) = parser.next_event() {
+                    if let MultipartEvent::Content(content) = event {
+                        total = total.wrapping_add(black_box(&content).len() as u64);
+                    }
+                }
+            }
+            assert_eq!(parser.finish(), Ok(()));
+        }
+        total
+    });
+
     // Creates a short text response.
     bench("response_text", |iterations| {
         let bodies = ["Hello, World!", "Not Found"];
@@ -550,6 +570,17 @@ fn main() {
         }
         total
     });
+}
+
+const FORM_TYPE: &str = "multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW";
+
+fn upload_form() -> String {
+    let boundary = "------WebKitFormBoundary7MA4YWxkTrZu0gW";
+    let name = "Content-Disposition: form-data; name";
+    let lines = "A line of a text file, which has a line break at its end.\r\n".repeat(1111);
+    format!(
+        "{boundary}\r\n{name}=\"title\"\r\n\r\nMother of pearl\r\n{boundary}\r\n{name}=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\n{lines}\r\n{boundary}--\r\n"
+    )
 }
 
 const TARGETS: [&str; 2] = [

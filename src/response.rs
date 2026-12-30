@@ -159,6 +159,7 @@ impl Status {
     pub const PRECONDITION_FAILED: Self = Self(412);
     pub const CONTENT_TOO_LARGE: Self = Self(413);
     pub const URI_TOO_LONG: Self = Self(414);
+    pub const UNSUPPORTED_MEDIA_TYPE: Self = Self(415);
     pub const UNPROCESSABLE_CONTENT: Self = Self(422);
     pub const TOO_MANY_REQUESTS: Self = Self(429);
     pub const REQUEST_HEADER_FIELDS_TOO_LARGE: Self = Self(431);
@@ -212,6 +213,7 @@ impl Status {
             Self::PRECONDITION_FAILED => "Precondition Failed",
             Self::CONTENT_TOO_LARGE => "Content Too Large",
             Self::URI_TOO_LONG => "URI Too Long",
+            Self::UNSUPPORTED_MEDIA_TYPE => "Unsupported Media Type",
             Self::UNPROCESSABLE_CONTENT => "Unprocessable Content",
             Self::TOO_MANY_REQUESTS => "Too Many Requests",
             Self::REQUEST_HEADER_FIELDS_TOO_LARGE => "Request Header Fields Too Large",
