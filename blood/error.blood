@@ -82,34 +82,22 @@ pub fn Error.into_response(move error: Error) -> Response {
     }
 }
 
-/// Returns a line with the reason for the error, unless the client gets all of it.
-fn Error.log_line(error: Error) -> Option<str> {
-    let text = if error.status is .Some(status) {
-        let cause = error.cause.clone()?
-        "${status.code()} ${error.message}: $cause"
-    } else {
-        "500 $INTERNAL: ${error.message}"
+/// Returns the reason for the error for the log, unless the client gets all of the error.
+fn Error.reason(error: Error) -> Option<LogReason> {
+    let .Some(status) = error.status else {
+        return .Some(LogReason { status: Status.INTERNAL_SERVER_ERROR, message: INTERNAL, cause: "${error.message}" })
     }
-    .Some(escape_controls(text))
+    .Some(LogReason { status: status, message: "${error.message}", cause: error.cause.clone()? })
 }
 
-/// Returns a line that tells why a streamed body has no end. The client gets nothing of it.
-fn Error.stream_line(error: Error) -> str {
+struct LogReason {
+    status: Status
+    message: str
+    cause: str
+}
+
+/// Returns why a streamed body has no end. The client gets nothing of it.
+fn Error.stream_cause(error: Error) -> str {
     let cause = if error.cause is .Some(cause) { ": $cause" } else { "" }
-    escape_controls("The response body ended early: ${error.message}$cause")
-}
-
-/// A client can choose a part of the text, and must not write a second line with it.
-fn escape_controls(text: str) -> str {
-    let line = ""
-    for character in text.chars() {
-        let number: u32 = character
-        if number < 32 || (number >= 127 && number < 160) {
-            line.push("\\x")
-            line.push(std.enc.hex_str([number.to_u8()]))
-        } else {
-            std.text.push_char(mut line, character)
-        }
-    }
-    line
+    "${error.message}$cause"
 }

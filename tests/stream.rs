@@ -1,15 +1,18 @@
 //! Tests response bodies that a handler produces over time.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+mod common;
+
+use common::KeptLog;
 use hokuchi::{
-    App, Context, Error, Method, Request, Response, Result, Server, Status, etag, pretty_json,
+    App, Conditions, Context, Error, LogLevel, Method, Request, Response, Result, Server, Status,
+    etag, pretty_json, request_id,
 };
 use hokuchi_runtime::block_on;
 use std::{
     future::{pending, poll_fn},
     io::{self, ErrorKind, Read, Write},
     net::{SocketAddr, TcpStream},
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -423,6 +426,51 @@ fn a_panic_of_the_producer_cuts_only_its_response() -> io::Result<()> {
 }
 
 #[test]
+fn the_log_gets_the_records_of_a_stream() -> io::Result<()> {
+    let log = KeptLog::default();
+    let mut app = App::new();
+    app.log_to(log.clone());
+    app.middleware("*", request_id);
+    app.get("/", async |c| {
+        let log = c.log_handle();
+        c.stream(async move |mut out| {
+            log.log(LogLevel::Info, "steps", "step", &[]);
+            out.write("one").await?;
+            Err(Error::http(Status::BAD_REQUEST, "Gone\n").with_cause(io::Error::other("secret")))
+        })
+    });
+    let server = Server::bind(app, "127.0.0.1:0")?;
+    let (address, handle) = (server.local_addr()?, server.handle());
+    let server = thread::spawn(|| server.run());
+    let mut client = TcpStream::connect(address)?;
+    client.write_all(b"GET / HTTP/1.1\r\nHost: a\r\nX-Request-ID: a-1\r\n\r\n")?;
+    let _ = io::read_to_string(client)?;
+    handle.stop();
+    server.join().expect("no panic")?;
+    let expected = [
+        "info steps step request_id=a-1",
+        "error hokuchi response body ended early cause=\"Gone\\n: secret\" request_id=a-1",
+    ];
+    assert_eq!(log.take(), expected);
+    Ok(())
+}
+
+#[test]
+fn a_response_that_the_client_has_already_has_no_stream() {
+    let mut request = Request::new(Method::Get, "/").expect("a valid target");
+    request.headers.set("if-none-match", "*").expect("valid");
+    let conditions = Conditions::of(&request);
+    let mut app = App::new();
+    app.get("/", async |c| {
+        c.stream(async |mut out| out.write("one").await)
+    });
+    let response = block_on(app.request(Request::new(Method::Get, "/").expect("valid")));
+    let response = conditions.apply(response.expect("a runtime"));
+    assert_eq!(response.status, Status::NOT_MODIFIED);
+    assert_eq!(response.stream, None);
+}
+
+#[test]
 fn a_failed_stream_has_no_last_chunk() -> io::Result<()> {
     let mut app = App::new();
     app.get("/", async |c| {
@@ -439,25 +487,5 @@ fn a_failed_stream_has_no_last_chunk() -> io::Result<()> {
     });
     let answer = io::read_to_string(ask(start(app)?)?)?;
     assert!(answer.ends_with("\r\n\r\n"), "{answer}");
-    Ok(())
-}
-
-/// Runs the test above in a process of its own, to read its stderr.
-#[test]
-fn the_reason_for_a_failed_stream_goes_to_stderr() -> io::Result<()> {
-    let output = Command::new(std::env::current_exe()?)
-        .args([
-            "--exact",
-            "a_failed_stream_has_no_last_chunk",
-            "--nocapture",
-        ])
-        .output()?;
-    let output = String::from_utf8_lossy(&output.stderr);
-    let lines = output.lines().filter(|line| line.starts_with("hokuchi: "));
-    let expected = [
-        "hokuchi: The response body ended early: Gone\\x0a: secret",
-        "hokuchi: The response body ended early: no luck",
-    ];
-    assert_eq!(lines.collect::<Vec<_>>(), expected);
     Ok(())
 }

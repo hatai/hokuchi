@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{Error, LogHandle, Result};
 use std::{
     fmt,
     future::poll_fn,
@@ -21,6 +21,8 @@ struct Reader {
     /// `None` after its end.
     producer: Mutex<Option<Producer>>,
     slot: Arc<Mutex<Slot>>,
+    /// Gets the reason when the server cannot send the rest.
+    log: LogHandle,
 }
 
 type Producer = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
@@ -45,7 +47,7 @@ struct Slot {
 pub struct BodyWriter(Arc<Mutex<Slot>>);
 
 impl BodyStream {
-    pub(crate) fn new<F>(producer: impl FnOnce(BodyWriter) -> F) -> Self
+    pub(crate) fn new<F>(log: LogHandle, producer: impl FnOnce(BodyWriter) -> F) -> Self
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
@@ -54,7 +56,13 @@ impl BodyStream {
         Self(Arc::new(Reader {
             producer: Mutex::new(Some(producer)),
             slot,
+            log,
         }))
+    }
+
+    /// Writes to the log why the body has no end.
+    pub(crate) fn log_error(&self, error: &Error) {
+        error.log_stream(&self.0.log);
     }
 
     /// Waits for the next piece. It returns `None` after the last one, and after an error.

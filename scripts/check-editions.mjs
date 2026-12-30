@@ -13,7 +13,7 @@ const rust = read("src", (file) => file.endsWith(".rs"));
 const blood = read("blood", (file) => file.endsWith(".blood") && !isTest(file));
 
 const comparisons = [
-  ["public type", find(rust, /^pub (?:struct|enum|trait) (\w+)/gm), find(blood, /^pub (?:struct|enum|trait) (\w+)/gm)],
+  ["public type", find(rust, /^pub (?:struct|enum|trait) (\w+)/gm), find(blood, /^pub (?:struct|enum|trait|layer) (\w+)/gm)],
   ["public constant", find(rust, /^\s*pub const ([A-Z]\w*):/gm), find(blood, /^pub const (?:\w+\.)?([A-Z]\w*):/gm)],
   ["use of cases/", find(read("tests", (file) => file.endsWith(".rs")), /cases\/(\w+\.tsv)"/g), find(read("blood", isTest), /cases\/(\w+\.tsv)"/g)],
 ];
@@ -26,11 +26,23 @@ const inBloodStd = {
   Json: "std.json.Value",
   JsonNumber: "std.json.Number",
   JsonReader: "std.json.Pull",
+  LogLevel: "std.log.Level",
+  LogOutput: "std.Log",
+  LogRecord: "std.Log",
+  LogValue: "std.log.Field",
   ToJson: "std.Json",
 };
 for (const [name, type] of Object.entries(inBloodStd)) {
   if (comparisons[0][2].has(name)) throw new Error(`Blood has ${name}, so remove ${type} from this script`);
   comparisons[0][2].add(name);
+}
+
+// Types that only Rust needs, and why.
+const onlyInRust = {
+  LogHandle: "a middleware gives its context away with `Next::run`, but keeps it in Blood",
+};
+for (const name of Object.keys(onlyInRust)) {
+  if (!comparisons[0][1].delete(name)) throw new Error(`Rust has no ${name}, so remove it from this script`);
 }
 
 const errors = [];

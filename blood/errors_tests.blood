@@ -14,6 +14,7 @@ fn failing_app() -> App fails { InvalidPattern } {
     app.get("/lines", { _ => .Err(Error.new("a\r\nb\u{1b}\u{7f}\u{85}\u{a0}é")) })?
     app.get("/http", { _ => .Err(Error.http(Status.NOT_FOUND, "no such user")) })?
     app.get("/cause", { _ => .Err(Error.http(Status.SERVICE_UNAVAILABLE, "Try again").with_cause("secret")) })?
+    app.get("/refused", { _ => .Err(Error.http(Status.BAD_REQUEST, "Not a number").with_cause("invalid digit")) })?
     app.get("/response", { _ => .Err(Error.http(Status.UNAUTHORIZED, "unused").with_response(sign_in())) })?
     app.get("/late-cause", { _ => .Err(Error.new("first").with_cause("second")) })?
     app.get("/late-response", { _ => .Err(Error.new("secret").with_response(sign_in())) })?
@@ -37,8 +38,8 @@ fn show_cause(move error: Error, c: Context) -> Result<Response, Error> {
 }
 
 /// Runs `cases/errors.tsv`, which the Rust tests also run.
-/// Each line has the app, a path, the status, the header `www-authenticate`, the body, and the line for the
-/// log. `-` means none.
+/// Each line has the app, a path, the status, the header `www-authenticate`, the body, and the line in the
+/// log without its time. `-` means none.
 test "shared error cases" {
     let plain = failing_app()?
     let problem = failing_app()?
@@ -69,20 +70,10 @@ test "shared error cases" {
             let is_problem = response.headers.get("content-type") == .Some(b"application/problem+json")
             assert is_problem == columns[4].starts_with("{")
             assert log.len() <= 1
-            assert (if log.is_empty() { "-" } else { log[0].text }) == columns[5]
+            assert (if log.is_empty() { "-" } else { show_line(log[0]) }) == columns[5]
             count += 1
         }
         assert count > 0
-    }
-}
-
-test "the reason for an error goes to stderr" {
-    let app = failing_app()?
-    provide { std.sys.Stdio.Capture, StderrLog } {
-        let response = app.request_with_log(Request.new(.Get, "/cause")?)
-        assert response.status == Status.SERVICE_UNAVAILABLE
-        std.Log.warn("a\nb")
-        assert std.sys.Stdio.Capture.stderr_text()? == "hokuchi: 503 Try again: secret\nhokuchi: a\\x0ab\n"
     }
 }
 

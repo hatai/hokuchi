@@ -113,6 +113,7 @@ impl Conditions {
             Some(Status::NOT_MODIFIED) => {
                 response.status = Status::NOT_MODIFIED;
                 response.body = Vec::new();
+                response.stream = None;
                 response.headers.retain(|name| {
                     !BODY_HEADERS.contains(&name) && !(name == b"last-modified" && has_etag)
                 });

@@ -1,19 +1,20 @@
-plain	/other	500	-	500 Internal Server Error	500 Internal Server Error: secret
-plain	/lines	500	-	500 Internal Server Error	500 Internal Server Error: a\x0d\x0ab\x1b\x7f\x85 é
-plain	/chain	500	-	500 Internal Server Error	500 Internal Server Error: no port: invalid digit found in string
+plain	/other	500	-	500 Internal Server Error	error hokuchi Internal Server Error status=500 cause=secret
+plain	/lines	500	-	500 Internal Server Error	error hokuchi Internal Server Error status=500 cause="a\r\nb\u001b\u007f\u0085 é"
+plain	/chain	500	-	500 Internal Server Error	error hokuchi Internal Server Error status=500 cause="no port: invalid digit found in string"
 plain	/http	404	-	no such user	-
-plain	/cause	503	-	Try again	503 Try again: secret
+plain	/cause	503	-	Try again	error hokuchi Try again status=503 cause=secret
+plain	/refused	400	-	Not a number	warn hokuchi Not a number status=400 cause="invalid digit"
 plain	/response	401	basic	<p>Sign in</p>	-
-plain	/late-cause	500	-	Internal Server Error	500 Internal Server Error: second
-plain	/late-response	500	basic	<p>Sign in</p>	500 Internal Server Error: secret
+plain	/late-cause	500	-	Internal Server Error	error hokuchi Internal Server Error status=500 cause=second
+plain	/late-response	500	basic	<p>Sign in</p>	error hokuchi Internal Server Error status=500 cause=secret
 plain	/problem	403	-	{"title":"Not \"enough\"","status":403,"detail":"It costs 50.","type":"/balance","balance":30}	-
 plain	/unknown	418	-	{"status":418,"detail":"tea"}	-
-problem	/other	500	-	{"title":"Internal Server Error","status":500}	500 Internal Server Error: secret
+problem	/other	500	-	{"title":"Internal Server Error","status":500}	error hokuchi Internal Server Error status=500 cause=secret
 problem	/http	404	-	{"title":"Not Found","status":404,"detail":"no such user"}	-
-problem	/cause	503	-	{"title":"Service Unavailable","status":503,"detail":"Try again"}	503 Try again: secret
+problem	/cause	503	-	{"title":"Service Unavailable","status":503,"detail":"Try again"}	error hokuchi Try again status=503 cause=secret
 problem	/response	401	basic	<p>Sign in</p>	-
 problem	/problem	403	-	{"title":"Not \"enough\"","status":403,"detail":"It costs 50.","type":"/balance","balance":30}	-
-mounted	/in/other	500	-	{"title":"Internal Server Error","status":500}	500 Internal Server Error: secret
+mounted	/in/other	500	-	{"title":"Internal Server Error","status":500}	error hokuchi Internal Server Error status=500 cause=secret
 mounted	/in/http	404	-	{"title":"Not Found","status":404,"detail":"no such user"}	-
 handled	/other	500	-	secret	-
 handled	/http	404	-	no such user	-

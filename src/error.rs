@@ -1,4 +1,4 @@
-use crate::{Response, Status, log::log};
+use crate::{LogHandle, LogLevel, LogValue, Response, Status, log::TARGET};
 use std::{
     error::Error as StdError,
     fmt::{self, Write as _},
@@ -60,8 +60,8 @@ impl Error {
         })))
     }
 
-    /// Adds the reason for the error. It never goes to the client. It goes to stderr, unless a handler of
-    /// [`App::on_error`](crate::App::on_error) answers.
+    /// Adds the reason for the error. It never goes to the client. It goes to the log, unless a handler
+    /// of [`App::on_error`](crate::App::on_error) answers.
     ///
     /// An error without a status is only a reason itself. It becomes an error with the status 500 and
     /// the new reason.
@@ -154,9 +154,9 @@ impl Error {
         matches!(&self.0, Kind::Http(error) if error.response.is_some())
     }
 
-    /// Writes the reason for the error to stderr, unless the client gets all of the error.
-    pub(crate) fn log(&self) {
-        let (status, message, cause) = match &self.0 {
+    /// Writes the reason for the error to the log, unless the client gets all of the error.
+    pub(crate) fn log(&self, log: &LogHandle) {
+        let (status, message, first) = match &self.0 {
             Kind::Http(error) => {
                 let Some(cause) = error.cause.as_deref() else {
                     return;
@@ -165,27 +165,44 @@ impl Error {
             }
             Kind::Other(error) => (Status::INTERNAL_SERVER_ERROR, INTERNAL, &**error),
         };
-        log_causes(format!("{} {message}", status.code()), Some(cause));
+        let level = if status.code() < 500 {
+            LogLevel::Warn
+        } else {
+            LogLevel::Error
+        };
+        let fields = [
+            ("status", status.code().into()),
+            ("cause", join_causes(first, first.source()).into()),
+        ];
+        log.log(level, TARGET, message, &fields);
     }
 
-    /// Writes to stderr why a streamed body has no end. The client gets nothing of the error.
-    pub(crate) fn log_stream(&self) {
+    /// Writes to the log why a streamed body has no end. The client gets nothing of the error.
+    pub(crate) fn log_stream(&self, log: &LogHandle) {
         let cause = match &self.0 {
             Kind::Http(error) => error.cause.as_deref().map(|cause| cause as &dyn StdError),
             Kind::Other(error) => error.source(),
         };
-        log_causes(format!("The response body ended early: {self}"), cause);
+        let fields = [("cause", join_causes(self, cause).into())];
+        log.log(
+            LogLevel::Error,
+            TARGET,
+            "response body ended early",
+            &fields,
+        );
     }
 }
 
-/// Writes the text, the cause, and the causes of the cause to stderr.
-fn log_causes(mut text: String, mut cause: Option<&dyn StdError>) {
+/// Returns the text of an error, the text of its cause, the text of the cause of that, and so on.
+fn join_causes(error: &dyn fmt::Display, mut cause: Option<&dyn StdError>) -> String {
+    let mut text = String::new();
+    // An error that cannot describe itself must not stop the answer.
+    let _ = write!(text, "{error}");
     while let Some(error) = cause {
-        // An error that cannot describe itself must not stop the answer.
         let _ = write!(text, ": {error}");
         cause = error.source();
     }
-    log(&text);
+    text
 }
 
 // `Error` cannot implement `std::error::Error`, because this would then convert it into itself.

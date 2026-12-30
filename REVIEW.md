@@ -12,6 +12,8 @@ Look for these problems first:
 - A test case is missing for new behavior. Shared cases are in `cases/*.tsv`.
 - A test expects a connection or data right after the other side sent it. It can arrive a moment later, on macOS and on a busy Linux machine, so the test has to wait or try again. This also holds for a test that stops the server right after a client sent its request.
 - A test expects the system to buffer a certain amount of data, or to report progress within a short time. Linux and macOS differ here: macOS can hold back 1 MiB before it reports progress. The test needs a wide margin on both.
+- A test compares a measured time with a fixed upper limit. A wrong calculation can stay below it on a machine that has just started, because some clocks count from that start. The test has to measure the time around the call too, and compare with that.
+- A queue drops entries when it is full, but reports the loss only at a moment that a steady load never reaches, such as when the queue is empty.
 - `unsafe` code in `crates/hokuchi-runtime` has no `SAFETY` comment, or its comment is wrong.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.
 - An English document changes and its Japanese version does not, or the reverse.

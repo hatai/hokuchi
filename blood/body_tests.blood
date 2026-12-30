@@ -130,20 +130,54 @@ test "pretty_json leaves a stream alone" {
     assert app.request(Request.new(.Get, "/?pretty")?).body == std.bytes.of_str("[1]")
 }
 
-test "the reason for a failed stream goes to stderr" {
-    let app = App.new()
+test "the log gets the records of a stream" {
+    let app: App<(), u64> = App.with_state((), AppOptions { log_levels: LogLevels.new(.Info).part("steps", .Debug) })?
+    app.middleware("*", { c, move next => request_id(mut c, move next) })?
     app.get("/cause", { c =>
-        c.stream({ _c, _out => .Err(Error.http(Status.BAD_REQUEST, "Gone\n").with_cause("secret")) })
+        c.stream({ c, out =>
+            c.vars += 1
+            c.log(.Debug, "steps", "step ${c.vars}", [])
+            if c.vars < 3 {
+                out.write("a")
+                return .Ok(())
+            }
+            .Err(Error.http(Status.BAD_REQUEST, "Gone\n").with_cause("secret"))
+        })
     })?
-    app.get("/other", { c => c.stream({ _c, _out => .Err(Error.new("no luck")) }) })?
-    provide { std.sys.Stdio.Capture, StderrLog } {
-        for path in ["/cause", "/other"] {
-            let response = app.work(.Request(Request.new(.Get, path.clone())?))
-            assert response.stream.is_some()
-            let end = app.work(.Piece(response.stream ?? BodyStream { id: 0 }))
-            assert end.status == Status.INTERNAL_SERVER_ERROR && end.stream.is_none()
-        }
-        let expected = "hokuchi: The response body ended early: Gone\\x0a: secret\nhokuchi: The response body ended early: no luck\n"
-        assert std.sys.Stdio.Capture.stderr_text()? == expected
+    app.get("/late", { c =>
+        c.log(.Info, "steps", "start", [])
+        c.stream({ _c, out =>
+            out.write("a")
+            .Err(Error.new("no luck"))
+        })
+    })?
+    app.get("/after", { c =>
+        c.log(.Debug, "steps", "still on", [])
+        c.log(.Debug, "others", "still off", [])
+        c.text("")
+    })?
+    let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(100)
+    defer std.sync.Channel.release(move waiting)
+    let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    for path in ["/cause", "/late", "/after"] {
+        let request = Request.new(.Get, path.clone())?
+        request.headers.set("x-request-id", "a-1")?
+        let response = app.work(.Request(request), waiting, lost)
+        while response.stream is .Some(stream) { response = app.work(.Piece(stream), waiting, lost) }
+        assert response.status == (if path == "/after" { Status.OK } else { Status.INTERNAL_SERVER_ERROR })
     }
+    let expected = [
+        "debug steps step 1 request_id=a-1",
+        "debug steps step 2 request_id=a-1",
+        "debug steps step 3 request_id=a-1",
+        "error hokuchi response body ended early cause=\"Gone\\n: secret\" request_id=a-1",
+        "info steps start request_id=a-1",
+        "error hokuchi response body ended early cause=\"no luck\" request_id=a-1",
+        "debug steps still on request_id=a-1",
+    ]
+    for line in expected {
+        let .Ok(found) = waiting.try_recv() else { fail std.NotFound {} }
+        assert show_line(found) == line
+    }
+    assert waiting.len() == 0 && lost.load(.Acquire) == 0
 }

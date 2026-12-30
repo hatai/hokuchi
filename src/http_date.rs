@@ -1,4 +1,4 @@
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, time::SystemTime};
 
 /// The first second of the year 0 and the last one of the year 9999.
 const FIRST: i64 = -62_167_219_200;
@@ -158,6 +158,32 @@ impl fmt::Display for HttpDate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(str::from_utf8(&self.to_bytes()).expect("the text is ASCII"))
     }
+}
+
+/// Writes a time as in RFC 3339, with milliseconds and in UTC, such as `1994-11-06T08:49:37.000Z`. A time
+/// before 1970 becomes the first one of that year, and a time after the year 9999 the last second.
+pub(crate) fn push_rfc3339(line: &mut String, time: SystemTime) {
+    let time = time.duration_since(SystemTime::UNIX_EPOCH);
+    let time = time.unwrap_or_default();
+    let seconds = i64::try_from(time.as_secs()).map_or(LAST, |seconds| seconds.min(LAST));
+    let (year, month, day) = HttpDate { seconds }.civil();
+    let millis = i64::from(time.subsec_millis());
+    for (number, end) in [
+        (year / 100, ""),
+        (year % 100, "-"),
+        (month as i64 + 1, "-"),
+        (day, "T"),
+        (seconds / 3600 % 24, ":"),
+        (seconds / 60 % 60, ":"),
+        (seconds % 60, "."),
+        (millis / 10, ""),
+    ] {
+        line.push(char::from(b'0' + (number / 10) as u8));
+        line.push(char::from(b'0' + (number % 10) as u8));
+        line.push_str(end);
+    }
+    line.push(char::from(b'0' + (millis % 10) as u8));
+    line.push('Z');
 }
 
 /// Reads the parts at these positions as if each one were valid.

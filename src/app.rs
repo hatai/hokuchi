@@ -1,8 +1,9 @@
 use crate::{
-    Context, Error, InvalidPattern, Method, MethodOverride, Next, Request, Response, Result,
-    Router, Status,
+    Context, Error, InvalidPattern, LogFormat, LogHandle, LogLevels, LogOutput, Method,
+    MethodOverride, Next, Request, Response, Result, Router, Status, StderrLog,
     context::Kept,
     host::HostPattern,
+    log::Log,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
     router::{Route, Segment, parse_pattern},
 };
@@ -54,6 +55,7 @@ pub struct App<S = (), V: Default = ()> {
     base_path: String,
     allowed_hosts: Vec<HostPattern>,
     method_override: Option<MethodOverride>,
+    pub(crate) log: Arc<Log>,
 }
 
 /// The settings of an [`App`].
@@ -86,6 +88,9 @@ pub struct AppOptions {
     /// see that method. The default is `None`. An app that is mounted in another one follows the other
     /// one.
     pub method_override: Option<MethodOverride>,
+    /// Which records the log of the app keeps. The default is [`LogLevel::Info`](crate::LogLevel::Info)
+    /// and the more important ones. An app that is mounted in another one follows the other one.
+    pub log_levels: LogLevels,
 }
 
 impl Default for AppOptions {
@@ -95,6 +100,7 @@ impl Default for AppOptions {
             base_path: String::new(),
             allowed_hosts: Vec::new(),
             method_override: None,
+            log_levels: LogLevels::default(),
         }
     }
 }
@@ -249,6 +255,10 @@ where
             base_path: options.base_path,
             allowed_hosts,
             method_override: options.method_override,
+            log: Arc::new(Log::new(
+                options.log_levels,
+                Box::new(StderrLog(LogFormat::Text)),
+            )),
         };
         app.router.strict = options.strict;
         app.middleware.strict = options.strict;
@@ -578,6 +588,20 @@ where
         response
     }
 
+    /// Sends the log to another output than stderr. An app that is mounted in another one uses the log of
+    /// the other one.
+    ///
+    /// ```
+    /// use hokuchi::{App, LogFormat, StderrLog};
+    ///
+    /// let mut app = App::new();
+    /// app.log_to(StderrLog(LogFormat::Json));
+    /// ```
+    pub fn log_to(&mut self, output: impl LogOutput + 'static) -> &mut Self {
+        self.log = Arc::new(Log::new(self.log.levels.clone(), Box::new(output)));
+        self
+    }
+
     /// Panics if the app gets its state only from the app that it is mounted in.
     pub(crate) fn state(&self) -> &Arc<S> {
         let state = self.state.as_ref();
@@ -641,6 +665,7 @@ where
         } else {
             Vec::new()
         };
+        let log = LogHandle::new(Arc::clone(&self.log), !middleware.is_empty());
         let next = Next {
             middleware,
             handler,
@@ -648,7 +673,10 @@ where
             allowed,
             kept: kept.clone(),
         };
-        (next, Context::new(request, Arc::clone(self.state()), kept))
+        (
+            next,
+            Context::new(request, Arc::clone(self.state()), kept, log),
+        )
     }
 
     fn error_handlers(&self, mounted: &Option<Arc<[ErrorFn<S, V>]>>) -> ErrorHandlers<S, V> {

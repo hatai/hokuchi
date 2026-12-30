@@ -27,6 +27,8 @@ const WRITE_SIZE: usize = 65_536;
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
 /// descriptor is free, and then the next attempt would fail at once too.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+/// How long the end of the server waits for an output of the log that is slow.
+const LOG_TIME: Duration = Duration::from_secs(2);
 /// How many clients that wait to be accepted still get their answers when the server stops. Without a
 /// limit, new clients could keep the server busy forever.
 const BACKLOG: usize = 4_096;
@@ -179,7 +181,8 @@ where
         let threads = thread::available_parallelism().map_or(1, NonZero::get);
         let places = Arc::new(Places::new(self.options.max_connections));
         let inboxes: Vec<_> = (0..threads).map(|_| Channel::default()).collect();
-        thread::scope(|scope| {
+        let writer = self.app.log.start_writer()?;
+        let result = thread::scope(|scope| {
             let _close = CloseOnDrop(&inboxes);
             let (sender, starts) = mpsc::channel();
             for inbox in &inboxes {
@@ -198,7 +201,9 @@ where
                 start?;
             }
             block_on(accept_all(self.listener, &places, &inboxes, &self.stop))?
-        })
+        });
+        self.app.log.close(&writer, LOG_TIME);
+        result
     }
 }
 
@@ -681,14 +686,16 @@ impl StreamSender<'_> {
             if self.out.len() >= WRITE_SIZE {
                 self.flush().await?;
             }
-            let mut next = pin!(without_panic(body.next()));
-            let piece = match poll_once(next.as_mut()).await {
-                Some(piece) => piece,
-                None => {
-                    self.flush().await?;
-                    match before_end(self.client_end(), next).await {
-                        Some(piece) => piece,
-                        None => return Ok(false),
+            let piece = {
+                let mut next = pin!(without_panic(body.next()));
+                match poll_once(next.as_mut()).await {
+                    Some(piece) => piece,
+                    None => {
+                        self.flush().await?;
+                        match before_end(self.client_end(), next).await {
+                            Some(piece) => piece,
+                            None => return Ok(false),
+                        }
                     }
                 }
             };
@@ -696,7 +703,7 @@ impl StreamSender<'_> {
                 Some(Some(Ok(piece))) => is_right = framing.write(&piece, self.out),
                 Some(None) if framing.finish(self.out) => return Ok(true),
                 Some(Some(Err(error))) => {
-                    error.log_stream();
+                    body.log_error(&error);
                     is_right = false;
                 }
                 // The body is too short, or the producer has panicked.

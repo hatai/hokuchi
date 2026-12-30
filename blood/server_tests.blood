@@ -356,6 +356,56 @@ test "new clients wait at the limit until a connection ends" {
     }
 }
 
+/// Holds the records back until a test opens it.
+struct LogGate {
+    is_open: std.sync.Atomic<bool>
+    records: std.sync.Atomic<u64>
+}
+
+layer SlowLog(gate: LogGate): std.Log needs { std.sys.Clock } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(_level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, _msg: str, _fields: [std.log.Field]) {
+        while !gate.is_open.load(.Acquire) { std.sys.Clock.sleep(std.time.millis(1)) }
+        let _ = gate.records.fetch_add(1, .AcqRel)
+    }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+/// Each answer comes although the log is stuck.
+fn check_stuck_log(port: u16, gate: LogGate) needs { std.sys.Net } fails { std.sys.IoError } {
+    for _ in 0..20 { assert exchange(port, "GET /fail HTTP/1.1\r\nHost: a\r\n\r\n", 100)?.starts_with("HTTP/1.1 500 ") }
+    assert gate.records.load(.Acquire) == 0
+}
+
+/// Runs a server with a stuck log, which opens only before the server stops.
+fn run_with_stuck_log(gate: LogGate) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    provide { SlowLog(gate) } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_stuck_log(port, gate)
+                gate.is_open.store(true, .Release)
+                handle.stop()
+                result is .Some(_)
+            }
+            let result = try_run(move server)
+            std.tasks.Task.join_ok(move checks) && result
+        }
+    }
+}
+
+test "a slow log does not delay a request, and the server writes all of it" {
+    let gate = LogGate { is_open: std.sync.Atomic.new(false), records: std.sync.Atomic.new(0) }
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert run_with_stuck_log(gate)? }
+    assert gate.records.load(.Acquire) == 20
+}
+
 test "a negative time is over at once" {
     assert after(5, std.time.seconds(-1)) == 5
     let options = ServerOptions { byte_time: std.time.seconds(-1) }
@@ -608,7 +658,10 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
         assert false
         return
     }
-    provide { std.Log.Null } { run_check({ move work => app.work(move work) }, check, probe)? }
+    let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(MAX_WAITING)
+    defer std.sync.Channel.release(move waiting)
+    let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    run_check({ move work => app.work(move work, waiting, lost) }, check, probe)?
     // The producers of all streams are gone with their clients.
     assert app.streams.len() == 0
 }
