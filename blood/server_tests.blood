@@ -394,6 +394,8 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
             13 => check_stop_while_writing(app, mut event_loop, inbox, peer, probe)?
             14 => check_stop_with_slow_handlers(app, mut event_loop, inbox, peer, probe)?
             15 => check_write_time_of_next_answer(app, mut event_loop, inbox, peer, probe)?
+            16 => check_many_arrivals(app, mut event_loop, inbox, peer)?
+            17 => check_crowd(app, mut event_loop, inbox, peer)?
             _ => check_stop_time(app, mut event_loop, inbox, peer)?
         }
     }
@@ -417,6 +419,52 @@ fn join(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>,
     errdefer std.sys.Net.close_quiet(move client)
     event_loop.turn(app, inbox)?
     client
+}
+
+/// Each time that a thread takes a connection, the next one of the crowd comes.
+layer CrowdedPoll(crowd: std.sync.Channel<std.os.Fd>, inbox: std.sync.Channel<std.os.Fd>): std.sys.Poll needs { std.sys.Poll, std.sys.Net } {
+    fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        if move crowd.try_recv() is .Ok(next) {
+            match move inbox.try_send(move next) {
+                .Ok(_) => {}
+                .Err(.Full { item }) => std.sys.Net.close_quiet(move item)
+                .Err(.Closed { item }) => std.sys.Net.close_quiet(move item)
+            }
+        }
+        std.sys.Poll.register(mut p, fd, token, interest)?
+    }
+    ..
+}
+
+/// New clients come as fast as the thread takes them. It leaves the rest for its next turn.
+fn check_crowd(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let crowd: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move crowd) { move fd => std.sys.Net.close_quiet(move fd) }
+    let entrance = Peer { inbox: crowd.sink(), waker: event_loop.poller.waker(arrival_token())? }
+    defer Peer.release(move entrance)
+    let clients: Vec<i32> = []
+    defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
+    for _ in 0..5 { clients.push(std.os.into_raw(connect_to(entrance)?)) }
+    clients.push(std.os.into_raw(connect_to(peer)?))
+    provide { CrowdedPoll(crowd, inbox) } {
+        event_loop.receive(app, inbox)
+        assert event_loop.slots.len() == 2 && inbox.len() == 1
+        event_loop.receive(app, inbox)
+        assert event_loop.slots.len() == 4 && inbox.len() == 1
+    }
+}
+
+/// Many clients come at once, and then the server stops. The time to stop begins in the same turn.
+fn check_many_arrivals(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let clients: Vec<i32> = []
+    defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
+    for _ in 0..130 { clients.push(std.os.into_raw(connect_to(peer)?)) }
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots.len() == 130 && event_loop.stop_deadline is .None
+    for _ in 0..130 { clients.push(std.os.into_raw(connect_to(peer)?)) }
+    std.sync.Channel.close(inbox)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots.len() == 260 && event_loop.stop_deadline is .Some(_)
 }
 
 /// Connects a client that sends a request, and leaves without reading the answer.
@@ -1129,6 +1177,6 @@ test "a server that cannot wait returns the error" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..17 { run_stepped(check, new_probe())? }
+        for check in 0..19 { run_stepped(check, new_probe())? }
     }
 }

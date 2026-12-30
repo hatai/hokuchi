@@ -411,14 +411,15 @@ fn EventLoop.turn(mut event_loop: EventLoop, app: App, inbox: std.sync.Channel<s
     }
 }
 
-/// Takes the new connections of this thread, and stops after the last one.
+/// Takes the connections that wait for this thread, and stops after the last one. More can come at the
+/// same time. They wait for the next turn, so that new clients cannot keep the thread from the others.
 fn EventLoop.receive(mut event_loop: EventLoop, app: App, inbox: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    if event_loop.stop_deadline is .Some(_) { return }
-    while true {
+    // Behind the last connection, the inbox tells whether it is closed.
+    for _ in 0..=inbox.len() {
         match move inbox.try_recv() {
             .Ok(fd) => event_loop.add(move fd)
-            .Err(.Empty) => return
-            .Err(.Closed) => return event_loop.stop(app)
+            .Err(.Empty) => {}
+            .Err(.Closed) => { if event_loop.stop_deadline is .None { event_loop.stop(app) } }
         }
     }
 }
