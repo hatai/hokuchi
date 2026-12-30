@@ -30,7 +30,7 @@ for (const file of globSync("blood/*_tests.blood")) {
 const lines = (file) => readFileSync(file, "utf8").split("\n").slice(0, -1);
 const runBlood = (names) => {
   const filters = names.flatMap((name) => ["-k", name]);
-  const args = ["--json", "test", "--engine", "native", "--timeout", "180", ...filters];
+  const args = ["--json", "test", "--engine", "native", "--timeout", "60", ...filters];
   const { stdout, stderr, error } = spawnSync("blood", args, { cwd: `${dir}/blood`, encoding: "utf8", maxBuffer: 1 << 28 });
   if (error) throw error;
   let report;
@@ -46,6 +46,8 @@ const runBlood = (names) => {
 
 // A test stops at its first failure, so the shortest list of cases that fails ends with that input.
 const findInput = (file, name) => {
+  // An input that never ends takes the whole time limit in most of the runs, so say what goes on.
+  console.error(`Looking for the input in cases/${file} that Blood fails for`);
   const shared = lines(`cases/${file}`);
   const random = lines(`${dir}/cases/${file}`);
   const fail = (count) => {

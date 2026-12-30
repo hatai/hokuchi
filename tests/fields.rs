@@ -118,12 +118,8 @@ fn write_random_field_cases() {
             .ok()
             .filter(|text| *text != "-")?;
         request.headers.append("content-type", text).ok()?;
-        let answer = describe(request.form(limits()));
-        let answer = if answer.is_empty() {
-            "ok".to_owned()
-        } else {
-            answer
-        };
+        request.body = b"a=1".to_vec();
+        let answer = describe(request.form(limits())).replace("<a=1>", "ok");
         Some([content_type, answer.into_bytes()])
     });
     write_cases("form_types.tsv", cases);

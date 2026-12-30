@@ -36,10 +36,10 @@ fn shared_condition_cases() {
 }
 
 /// Applies the conditions to a response with the body `body`.
-fn apply([method, request_headers, status, response_headers]: [&str; 4]) -> Response {
+fn apply([method, request_headers, status, before]: [&str; 4]) -> Response {
     let status = Status::new(status.parse().expect("a number")).expect("a status");
     let mut response = Response::new(status);
-    response.headers = headers(response_headers);
+    response.headers = headers(before);
     response.body = b"body".to_vec();
     Conditions::of(&request(method, request_headers)).apply(response)
 }
@@ -52,14 +52,14 @@ fn shared_conditional_response_cases() {
         let [
             method,
             request_headers,
-            before,
-            headers_before,
             status,
+            before,
+            expected_status,
             after,
             body,
         ] = columns(line);
-        let found = apply([method, request_headers, before, headers_before]);
-        assert_eq!(found.status.code().to_string(), status, "{line}");
+        let found = apply([method, request_headers, status, before]);
+        assert_eq!(found.status.code().to_string(), expected_status, "{line}");
         assert_eq!(found.headers, headers(after), "{line}");
         assert_eq!(escape(&found.body), body, "{line}");
     }
