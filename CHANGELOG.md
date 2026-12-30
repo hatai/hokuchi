@@ -4,6 +4,14 @@
 
 hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor version can change the API. Both editions have the same version.
 
+## 0.1.1 (2026-12-31)
+
+### Fixed
+
+- Blood: a program that installs hokuchi can be compiled. The package did not allow itself the capability `.Scheduler`, which the server needs for its threads, so Blood refused every program that installed 0.1.0. Add `--caps=Scheduler` to `blood pkg add`, or `.Scheduler` to the `caps` of the `Dep`.
+
+The Rust edition has no changes.
+
 ## 0.1.0 (2026-12-30)
 
 The first version. Everything below works in the Rust crate and in the Blood package, unless the text names one edition.

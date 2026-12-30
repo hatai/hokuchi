@@ -11,7 +11,7 @@ dbg_macro = "warn"
 
 [package]
 name = "hokuchi"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "A zero-dependency web framework for Rust and Blood"
 license = "MIT"
@@ -23,7 +23,7 @@ keywords = ["web", "framework", "http", "server", "router"]
 categories = ["web-programming::http-server", "asynchronous"]
 
 [dependencies]
-hokuchi-runtime = { path = "crates/hokuchi-runtime", version = "0.1.0" }
+hokuchi-runtime = { path = "crates/hokuchi-runtime", version = "0.1.1" }
 
 [[bench]]
 name = "load"

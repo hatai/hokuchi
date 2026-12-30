@@ -41,7 +41,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 }
 ```
 
-Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。`package.blood` では、hokuchi の `Dep` に `caps: [.Clock, .Net]` が必要です。
+Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。`package.blood` では、hokuchi の `Dep` に `caps: [.Clock, .Net, .Scheduler]` が必要です。
 
 [hello の例](https://github.com/hatai/hokuchi/tree/main/examples/hello)は、このようなアプリを両方の言語で書いたもので、そのまま動かせます。[books の例](https://github.com/hatai/hokuchi/tree/main/examples/books)は、パラメーター、マウントしたアプリ、ミドルウェア、エラー処理を使う小さな REST API です。
 

@@ -41,7 +41,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 }
 ```
 
-The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net]`.
+The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net, .Scheduler]`.
 
 The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/hokuchi/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
 
