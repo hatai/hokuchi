@@ -323,6 +323,7 @@ struct Ends {
 
 /// What a client sends can reach the server a moment later, also on one machine. The checks turn the event
 /// loop by hand and expect it at once, so here a client goes on only after the server's system has it.
+/// `connect_to` accepts each client before the next one connects, so the newest client is the right one.
 layer PromptNet(): std.sys.Net needs { std.sys.Net, std.sys.Poll } {
     let connections: std.sync.Mutex<Vec<Ends>> = std.sync.Mutex.new([])
     let newest_client: std.sync.Atomic<i32> = std.sync.Atomic.new(-1)
