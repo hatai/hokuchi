@@ -20,14 +20,17 @@ pub fn from_json<T: FromJson>(text: impl AsRef<[u8]>) -> Result<T, InvalidJson> 
     read_all(text.as_ref(), T::read_json)
 }
 
+/// The names of the members of a JSON object, and the text of each value.
+pub(crate) type Members<'a> = Vec<(Cow<'a, str>, &'a [u8])>;
+
 /// Returns the names of the members of an object, and the text of each value.
-pub(crate) fn json_members(text: &[u8]) -> Result<Vec<(String, &[u8])>, InvalidJson> {
+pub(crate) fn json_members(text: &[u8]) -> Result<Members<'_>, InvalidJson> {
     read_all(text, |reader| {
         let mut members = Vec::new();
-        reader.object(|reader, name| {
+        reader.members(|reader, name| {
             let start = reader.at;
             reader.skip()?;
-            members.push((name.to_owned(), &reader.text[start..reader.at]));
+            members.push((name, &reader.text[start..reader.at]));
             Ok(())
         })?;
         Ok(members)
@@ -147,12 +150,20 @@ impl<'a> JsonReader<'a> {
         &mut self,
         mut read: impl FnMut(&mut Self, &str) -> Result<(), InvalidJson>,
     ) -> Result<(), InvalidJson> {
+        self.members(|reader, name| read(reader, &name))
+    }
+
+    /// Does the same as [`object`](Self::object), and gives each name away, which mostly needs no copy.
+    fn members(
+        &mut self,
+        mut read: impl FnMut(&mut Self, Cow<'a, str>) -> Result<(), InvalidJson>,
+    ) -> Result<(), InvalidJson> {
         self.list(b'{', b'}', ["an object", "`,` or `}`"], |reader| {
             let name = reader.string("a name")?;
             if !reader.take(b':') {
                 return Err(reader.unexpected("`:`"));
             }
-            read(reader, &name)
+            read(reader, name)
         })
     }
 

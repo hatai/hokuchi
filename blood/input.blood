@@ -136,24 +136,29 @@ pub fn Input.form<T: FromText>(mut input: Input, name: str) -> Option<T> {
 ///
 /// For a type without `FromText`, such as a list or a struct, use `Input.json_as`.
 pub fn Input.json<T: FromText + std.Json>(mut input: Input, name: str) -> Option<T> {
-    input.member<T>(name, FromText.expected<T>(), FromText.missing<T>())
+    input.member<T>(name, { => FromText.expected<T>() }, { => FromText.missing<T>() })
 }
 
 /// Does the same as `Input.json`, and describes the right values to the client with `expected`.
 /// A missing member counts as `null`.
 pub fn Input.json_as<T: std.Json>(mut input: Input, name: str, expected: str) -> Option<T> {
-    input.member<T>(name, expected, try std.json.decode<T>("null"))
+    input.member<T>(name, { => "$expected" }, { => try std.json.decode<T>("null") })
 }
 
 /// Reads a member of the JSON object in the body, or returns `missing` if the object does not have it.
-fn Input.member<T: std.Json>(mut input: Input, name: str, expected: str, move missing: Option<T>) -> Option<T> {
+fn Input.member<T: std.Json>(
+    mut input: Input,
+    name: str,
+    expected: () -> str,
+    missing: () -> Option<T>,
+) -> Option<T> {
     if input.members.is_none() {
         let members = json_members(input.request.body) ?? .None
         if members.is_none() { input.refuse(.Json, "", "a JSON object") }
         input.members = .Some(members)
     }
     let .Some(.Some(members)) = input.members else { return .None }
-    let value = move missing
+    let value: Option<T> = .None
     let found = false
     for member in members {
         if member.name == name {
@@ -162,7 +167,8 @@ fn Input.member<T: std.Json>(mut input: Input, name: str, expected: str, move mi
             found = true
         }
     }
-    if value.is_none() { input.refuse(.Json, name, expected) }
+    if !found { value = missing() }
+    if value.is_none() { input.refuse(.Json, name, expected()) }
     value
 }
 

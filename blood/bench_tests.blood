@@ -284,6 +284,61 @@ pub fn bench_pretty_json(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Reads and checks a parameter of the path, two of the query and a header.
+pub fn bench_valid_text(mut b: std.perf.Bencher) -> u64 {
+    let app = App.new()
+    let routed = try app.get("/shops/:id", { c =>
+        let (id, page, sort, agent) = c.valid({ input =>
+            let id = input.param<u32>("id")
+            let page = input.query<Option<u32>>("page")
+            let sort = input.query<str>("sort")
+            let agent = input.header<Option<str>>("user-agent")
+            .Some((id?, page?, sort?, agent?))
+        })?
+        let number = id + (page ?? 1)
+        c.text(if agent.is_none() && number > 0 { sort } else { "" })
+    })
+    assert routed.is_ok()
+    let targets = ["/shops/42?page=2&sort=newest", "/shops/7?sort=oldest"]
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        if (try Request.new(.Get, targets[(i % 2u64).black_box()].clone())) is .Ok(request) {
+            total = total.wrapping_add(app.request(move request).body.len())
+        }
+        i = i.wrapping_add(1u64)
+    }
+    total
+}
+
+/// The members of the article that `bench_valid_json` reads, and two that it does not know.
+const ARTICLE: str = "{\"id\":\"a1b2c3\",\"title\":\"Hello from hokuchi\",\"likes\":42,\"published\":true,\"tags\":[\"rust\",\"blood\",\"web\"],\"author\":{\"name\":\"Mio\",\"id\":7}}"
+
+/// Reads and checks four members of a JSON object, and skips two more.
+pub fn bench_valid_json(mut b: std.perf.Bencher) -> u64 {
+    let app = App.new()
+    let routed = try app.post("/articles", { c =>
+        let (title, likes, published, tags) = c.valid({ input =>
+            let title = input.json<str>("title")
+            let likes = input.json<u32>("likes")
+            let published = input.json<bool>("published")
+            let tags = input.json_as<Vec<str>>("tags", "a list of texts")
+            .Some((title?, likes?, published?, tags?))
+        })?
+        let is_new = published && likes < 1000 && tags.len() == 3
+        c.text(if is_new { title } else { "" })
+    })
+    assert routed.is_ok()
+    let total: u64 = 0u64
+    while b.step() {
+        if (try Request.new(.Post, "/articles")) is .Ok(request) {
+            request.body = std.bytes.of_str(ARTICLE[0..ARTICLE.len().black_box()])
+            total = total.wrapping_add(app.request(move request).body.len())
+        }
+    }
+    total
+}
+
 /// Parses the request of a browser.
 pub fn bench_http1_parse(mut b: std.perf.Bencher) -> u64 {
     let parser = RequestParser.new(Limits.new())
