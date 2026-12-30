@@ -2,9 +2,9 @@
 // With BENCH_BASE=origin/main it compares each edition with that commit instead.
 // All build for this CPU with overflow checks. The runs alternate, so noise reaches all.
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
 import { cpus } from "node:os";
 import { fileURLToPath } from "node:url";
+import { checkOutBase } from "./bench-base.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const rounds = Number(process.argv[2] ?? 10);
@@ -42,15 +42,7 @@ const editions = {
 let pairs = [[["Rust", "rust", root], ["Blood", "blood", root]]];
 const base = process.env.BENCH_BASE;
 if (base) {
-  const folder = `${root}target/bench-base`;
-  const commit = run("git", ["rev-parse", "--verify", `${base}^{commit}`], root).trim();
-  if (existsSync(`${folder}/.git`)) {
-    run("git", ["checkout", "--detach", commit], folder);
-  } else {
-    // Without its own .git, a command in the folder would change this checkout.
-    rmSync(folder, { recursive: true, force: true });
-    run("git", ["worktree", "add", "--force", "--detach", folder, commit], root);
-  }
+  const folder = checkOutBase(base);
   pairs = ["rust", "blood"].map((edition) => [["Base", edition, folder], ["Now", edition, root]]);
 }
 
