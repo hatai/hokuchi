@@ -126,7 +126,7 @@ Coverage shows which code the tests run. A mutation test changes the code, such 
 
 A pull request runs the mutation tests only for the lines that it changes. Each push to `main` runs them for all the code, because a change can also leave a mutant uncaught in a line that it does not touch. If a check fails on `main`, CI opens the issue "CI fails on main", or comments on it if it is still open. Fix the failure in a new pull request, then close the issue.
 
-While you work, `mise run mutants:changed` runs only the mutation tests, for the lines that differ from `main`.
+While you work, `mise run mutants:changed` runs only the mutation tests, for the lines that differ from `main`. `mise run mutants:rust` and `mise run mutants:blood` test all the code, which can take more than an hour. CI therefore shares the work between machines with `MUTANTS_SHARD`.
 
 When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
 
