@@ -11,7 +11,7 @@ Look for these problems first:
 - Middleware replaces the body but keeps a header that describes the old one, such as `content-length` or `content-digest`. An `etag` is wrong only if one URL can have both bodies.
 - A test case is missing for new behavior. Shared cases are in `cases/*.tsv`.
 - A test expects a connection or data right after the other side sent it. It can arrive a moment later, as on macOS, so the test has to wait or try again.
-- A test expects the system to buffer a certain amount of data, or to report progress within a short time. The amounts differ between Linux and macOS, which can report progress only once for each 1 MiB, so the test needs a wide margin on both.
+- A test expects the system to buffer a certain amount of data, or to report progress within a short time. Linux and macOS differ here: macOS can hold back 1 MiB before it reports progress. The test needs a wide margin on both.
 - `unsafe` code in `crates/raden-runtime` has no `SAFETY` comment, or its comment is wrong.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.
 - An English document changes and its Japanese version does not, or the reverse.
