@@ -1,5 +1,6 @@
 //! A zero-dependency web framework, written in both Rust and Blood.
 
+mod accept;
 mod app;
 mod conditions;
 mod context;
@@ -22,6 +23,7 @@ mod router;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server;
 
+pub use accept::Accept;
 pub use app::{App, AppOptions, RouteInfo};
 pub use conditions::Conditions;
 pub use context::Context;

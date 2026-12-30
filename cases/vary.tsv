@@ -1,0 +1,13 @@
+accept	-	accept
+accept-language	-	accept-language
+accept-encoding	-	accept-encoding
+accept	origin	origin|accept
+accept	accept	accept
+accept	Accept	Accept
+accept	Origin, Accept	Origin, Accept
+accept	origin ,\x09accept , cookie	origin ,\x09accept , cookie
+accept	origin|accept	origin|accept
+accept	accept-language	accept-language|accept
+accept	*	*
+accept	origin, *	origin, *
+accept		|accept

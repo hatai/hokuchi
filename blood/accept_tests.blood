@@ -1,0 +1,60 @@
+namespace hokuchi
+
+/// Reads the header with the name. Its values have a `|` between them, and `-` means none.
+fn case_accept(name: str, values: str) -> Accept fails { InvalidTarget, InvalidHeader } {
+    let request = Request.new(.Get, "/")?
+    request.headers.append("x-accept", "text/html, ja, gzip")?
+    for value in values.split("|") {
+        if value != "-" { request.headers.append(name, unescape(value))? }
+    }
+    match name {
+        "accept" => Accept.types(request)
+        "accept-language" => Accept.languages(request)
+        _ => Accept.encodings(request)
+    }
+}
+
+/// Runs `cases/accept.tsv`, which the Rust tests also run.
+/// Each line has the name of a header, its values with a `|` between them, offers with a `|` between
+/// them, and the best offer. `-` means none.
+test "shared accept cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/accept.tsv")?.lines() {
+            let columns = line.split("\t")
+            let offers: Vec<str> = []
+            for offer in columns[2].split("|") {
+                if offer != "-" { offers.push(unescape_text(offer)?) }
+            }
+            let found = case_accept(columns[0], columns[1])?.best(offers)
+            if columns[3] == "-" { assert found.is_none() } else { assert found == .Some(unescape_text(columns[3])?) }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/vary.tsv`, which the Rust tests also run.
+/// Each line has the name of a header, the values of `Vary` with a `|` between them, and the values after
+/// the change. `-` means none.
+test "shared vary cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/vary.tsv")?.lines() {
+            let columns = line.split("\t")
+            let response = Response.new(Status.OK)
+            for value in columns[1].split("|") {
+                if value != "-" { response.headers.append("vary", unescape(value))? }
+            }
+            case_accept(columns[0], "-")?.vary(mut response)
+            let expected = columns[2].split("|")
+            assert response.headers.len() == expected.len()
+            for i in 0..expected.len() {
+                assert response.headers.name_at(i) == b"vary"
+                assert response.headers.value_at(i) == unescape(expected[i])
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
