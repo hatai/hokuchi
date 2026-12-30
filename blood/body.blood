@@ -235,6 +235,9 @@ fn App.keep_upload<S, V>(mut app: App<S, V>, mut response: Response, reader: u64
     // A response of another context has a number without a reader. The upload then fails.
     if (try context.readers.swap_remove(reader)) is .Ok(found) {
         context.readers = []
+        // The middleware around the handler has put its own values here.
+        context.params = std.mem.replace(mut found.params, [])
+        context.response_status = found.status
         app.uploads.insert(id, Upload { reader: found, context: context, headers: std.mem.replace(mut response.headers, Headers.new()) })
     }
 }
@@ -257,11 +260,9 @@ fn App.read_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: 
 fn App.finish_upload<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move failure: Option<Error>) -> (Response, Vec<LogLine>) {
     let .Some(upload) = app.uploads.remove(stream.id) else { return (Response.new(Status.INTERNAL_SERVER_ERROR), []) }
     let Upload { reader, context, headers } = move upload
-    let Reader { finish, params, status, on_error, .. } = move reader
+    let Reader { finish, on_error, .. } = move reader
     app.lend(mut context)
     context.request.is_streamed = false
-    context.params = params
-    context.response_status = status
     let result: Result<Response, Error> = match move failure {
         .Some(error) => .Err(error)
         .None => {

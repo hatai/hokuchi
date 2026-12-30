@@ -30,7 +30,7 @@
       "before": "app.next_stream += 1",
       "after": "app.next_stream += 2",
       "reason": "Any step gives each upload a number of its own.",
-      "key": "0db4cbbe2ee1e5ce92bc92030901e1c7"
+      "key": "7193a9bc99018e8200205c9d62bf6229"
     },
     {
       "file": "blood/body.blood",
@@ -38,7 +38,7 @@
       "before": "app.next_stream += 1",
       "after": "app.next_stream += 2",
       "reason": "Any step gives each stream a number of its own.",
-      "key": "9085e0d66a4718d278c4e77d71b8ac86"
+      "key": "87dac4967c2d5bd36ca30e8d90b7e5c5"
     },
     {
       "file": "blood/cookie.blood",

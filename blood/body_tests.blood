@@ -224,6 +224,15 @@ fn upload_app() -> App<std.cell.Cell<u64>, u64> fails { InvalidPattern } {
             .Ok(())
         })
     })?
+    app.post("/status/:name", { c =>
+        c.read(
+            { c, move piece =>
+                if c.param("name") == .Some(std.text.from_utf8_lossy(piece)) { c.status(Status.ACCEPTED) }
+                .Ok(())
+            },
+            { c => c.text("done") },
+        )
+    })?
     app.post("/again", { c =>
         c.read({ _c, move _piece => .Ok(()) }, { c => c.collect(5, { c => c.text("again") }) })
     })?
@@ -272,6 +281,12 @@ test "a handler reads a body in pieces" {
     // The length says how long the body would be.
     let head = app.request_in_pieces(Request.new(.Head, "/count/a")?, ["one"])
     assert head.body.is_empty() && head.headers.get("content-length") == .Some(b"3")
+}
+
+test "a reader has the parameters of its handler and can set the status" {
+    let app = upload_app()?
+    let (whole, pieces) = ask_twice(mut app, .Post, "/status/a", ["a"])?
+    assert whole == "202 done|202|1" && pieces == "202 done|200|1"
 }
 
 test "an error of a reader goes to the error handler of the app" {
