@@ -577,6 +577,7 @@ async fn finish(
 mod tests {
     use super::*;
     use std::{
+        collections::HashSet,
         io::{ErrorKind, Read, Write},
         iter,
     };
@@ -615,6 +616,37 @@ mod tests {
         client.set_nodelay(true)?;
         client.set_read_timeout(Some(Duration::from_secs(5)))?;
         Ok(client)
+    }
+
+    /// Waits until all data of `count` clients that ended their data has arrived at the server.
+    ///
+    /// A client can go on before its data arrives, also on one machine. Until the server accepts a
+    /// connection, only the system knows its data.
+    fn wait_for_requests(address: SocketAddr, count: usize) -> io::Result<()> {
+        if !cfg!(target_os = "linux") {
+            thread::sleep(Duration::from_millis(200));
+            return Ok(());
+        }
+        let port = format!(":{:04X}", address.port());
+        let start = Instant::now();
+        loop {
+            let table = std::fs::read_to_string("/proc/self/net/tcp")?;
+            // The table can list a connection twice, so count the addresses of the clients.
+            let arrived: HashSet<_> = table
+                .lines()
+                .filter_map(|line| {
+                    let mut fields = line.split_whitespace().skip(1);
+                    let (local, client, state) = (fields.next()?, fields.next()?, fields.next()?);
+                    // In the state 08, the end of the data has arrived.
+                    (local.ends_with(&port) && state == "08").then_some(client)
+                })
+                .collect();
+            if arrived.len() >= count {
+                return Ok(());
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "no requests");
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn is_timeout_answer(answer: &str) -> bool {
@@ -911,7 +943,7 @@ mod tests {
             let begin = Instant::now();
             poll_fn(|context| {
                 context.waker().wake_by_ref();
-                let is_done = begin.elapsed() >= Duration::from_millis(300);
+                let is_done = begin.elapsed() >= Duration::from_secs(1);
                 if is_done {
                     Poll::Ready(())
                 } else {
@@ -937,14 +969,18 @@ mod tests {
         computing.write_all(&b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n".repeat(2))?;
         let mut sending = connect(address)?;
         sending.write_all(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nx")?;
-        thread::sleep(Duration::from_millis(100));
+        // The first byte shows that the server has the request of the idle client. Nothing shows this for
+        // the other two, so they get a lot of time.
+        idle.peek(&mut [0])?;
+        thread::sleep(Duration::from_millis(300));
         let begin = Instant::now();
         handle.clone().stop();
 
         let answer = io::read_to_string(idle)?;
         assert!(answer.ends_with("\r\n\r\nHello"), "{answer}");
         assert!(!answer.contains("connection: close"), "{answer}");
-        assert!(begin.elapsed() < Duration::from_millis(150));
+        // The slow answer takes longer, so the idle client did not wait for it.
+        assert!(begin.elapsed() < Duration::from_millis(500));
         thread::sleep(Duration::from_millis(50));
         assert!(net::TcpStream::connect(address).is_err());
         sending.write_all(b"x")?;
@@ -963,7 +999,8 @@ mod tests {
         let (address, handle, running) = start_with_handle(TimeLimits { stop, ..NO_LIMITS })?;
         let mut client = connect(address)?;
         client.write_all(b"GET / HT")?;
-        thread::sleep(Duration::from_millis(100));
+        // Nothing shows that the server has the data, so it gets a lot of time.
+        thread::sleep(Duration::from_millis(300));
         let begin = Instant::now();
         handle.stop();
         assert_eq!(io::read_to_string(client)?, "");
@@ -987,6 +1024,7 @@ mod tests {
                 connections.add(Arc::clone(&app), listener.accept()?.0, NO_LIMITS);
                 clients.push(client);
             }
+            wait_for_requests(listener.local_addr()?, clients.len())?;
             connections.stop(LONG).await;
             io::Result::Ok(clients)
         })??;
@@ -1010,6 +1048,7 @@ mod tests {
             client.shutdown(Shutdown::Write)?;
             clients.push(client);
         }
+        wait_for_requests(server.local_addr()?, count)?;
         server.handle().stop();
         server.run()?;
         for client in clients {
