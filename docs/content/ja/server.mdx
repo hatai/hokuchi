@@ -47,6 +47,39 @@ Blood 版のサーバーには、アプリを作る関数を渡します。[ス�
 
 `Server` を使うと、同じことを 2 段階に分けられます。`Server::bind`（Blood では `Server.bind`）の後でポート番号を調べられるので、ポート 0 を指定してシステムに番号を選ばせるテストで役立ちます。その後、`run` でリクエストへの応答を始めます。Blood では、アプリを作る関数を `run` に渡します。
 
+## Unix ソケットで待ち受ける
+
+同じマシンのリバースプロキシは、ポートの代わりにファイルを通してサーバーに接続できます。Rust では `Server::bind_unix` を使います。
+
+```rust
+use hokuchi::{App, Server};
+
+let server = Server::bind_unix(App::new(), "/run/app/app.sock")?;
+server.run_until_signal()?;
+```
+
+Blood では、パッケージ `hokuchi_unix` の `bind` を使います。次の例は、[シグナルでも止まります](#シグナルで止める)。
+
+```blood
+namespace unix
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
+        let server = hokuchi_unix.bind("/run/app/app.sock")?
+        hokuchi_signals.run(move server, { => try app() })?
+    }
+}
+```
+
+古いソケットファイルを削除するので、このパッケージには権限 `.Fs` が必要です。インストールするには、[hokuchi のコマンド](./getting-started.mdx)を `--path=blood-unix --name=hokuchi_unix` に変え、`--caps=Fs` を加えてもう一度実行します。
+
+- ファイルは、サーバーが終了しても残ります。同じパスで次に起動したサーバーは、どのプログラムも待ち受けていないソケットの場合だけ、ファイルを置き換えます。それ以外のファイルがあると、サーバーは起動しません。
+- 同じパスで 2 つのサーバーを同時に起動しないでください。両方が古いファイルを未使用と判断し、片方にクライアントが届かなくなることがあります。
+- macOS の Blood 版は、混雑して新しい接続を受け付けられないサーバーも、終了したものとみなします。macOS では、古いサーバーを止めてから新しいサーバーを起動してください。
+- 接続できるユーザーは、プロセスの `umask` で決まります。プロキシとサーバーだけが入れるディレクトリにファイルを置いてください。
+
 ## 接続
 
 - 接続は、次のリクエストのために開いたままになります。クライアントかレスポンスに `Connection: close` ヘッダーがあると閉じます。HTTP/1.0 では、クライアントが `Connection: keep-alive` を送らない限り、レスポンスのたびに閉じます。
