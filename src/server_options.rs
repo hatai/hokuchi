@@ -25,6 +25,12 @@ const MAX_TIME: Duration = Duration::from_secs(3_000_000_000);
 pub struct ServerOptions {
     /// The size of the largest request.
     pub limits: Limits,
+    /// How many connections can be open at the same time, on all threads together. At this number, the
+    /// server accepts the next one only when another one ends, and new clients wait until then. 0 counts as
+    /// 1. The default is 10,000.
+    ///
+    /// Each connection needs a file descriptor. If the process may open fewer files, that limit counts.
+    pub max_connections: usize,
     /// How long the server waits for the first byte of the next request. The default is 60 seconds.
     pub idle_time: Duration,
     /// How long a client has for the headers of a request, from their first byte to their last one. The
@@ -60,6 +66,7 @@ impl Default for ServerOptions {
     fn default() -> Self {
         Self {
             limits: Limits::default(),
+            max_connections: 10_000,
             idle_time: Duration::from_secs(60),
             header_time: Duration::from_secs(30),
             body_time: Duration::from_secs(30),
@@ -85,6 +92,7 @@ impl ServerOptions {
         let shorten = |time: Duration| time.min(MAX_TIME);
         Self {
             limits: self.limits,
+            max_connections: self.max_connections.max(1),
             idle_time: shorten(self.idle_time),
             header_time: shorten(self.header_time),
             body_time: shorten(self.body_time),

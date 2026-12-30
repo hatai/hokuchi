@@ -1,0 +1,61 @@
+name: Benchmark history
+
+# Adds the instruction counts of each new commit of main to the branch bench-history. The page "Benchmarks"
+# of the documentation reads them there, also between two deployments of the site.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  # Fails if it cannot count the new commit, but keeps the counts of the others.
+  count:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@v5.8.0
+        with:
+          install_args: blood node rust mr-boxington
+          cache_key_prefix: mise-bench-history
+      - run: sudo apt-get update -q && sudo apt-get install -yq valgrind
+      # Shorter than the limit of the job, because a job that takes too long would not upload what it has.
+      - run: mise run bench:history
+        timeout-minutes: 10
+        env:
+          MISE_AUTO_INSTALL: "false"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: history
+          path: target/history.jsonl
+          if-no-files-found: error
+
+  # This job can write to the repository, so it builds nothing.
+  push:
+    needs: count
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: history
+          path: target
+      - run: node scripts/bench-history.mjs push
+        env:
+          GH_TOKEN: ${{ github.token }}

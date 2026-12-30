@@ -9,6 +9,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 ### Added
 
 - Handlers can share a state, and a middleware can pass values to the handler of the same request. Both have types of your own: `App<State, Vars>`, `App::with_state`, `Context::state` and `Context::vars`. `App::without_state` creates an app that you mount in one with a state. In Rust, all threads of the server share one state. In Blood, each thread has its own, because it also has its own app.
+- The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
 
 ### Changed
 

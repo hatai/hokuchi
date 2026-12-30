@@ -34,7 +34,16 @@ pub struct Server {
 /// Stops a `Server` from another thread. `Server.handle` returns it. Give it back with
 /// `release`.
 pub struct ServerHandle {
+    /// Wakes the acceptor.
     priv waker: std.sys.Waker
+    priv news: std.sync.Shared<News>
+}
+
+/// What the acceptor looks at when another thread wakes it.
+struct News {
+    is_stopping: std.sync.Atomic<bool>
+    /// How many connections are open, on all threads together.
+    open: std.sync.Atomic<u64>
 }
 
 /// Lets the server finish the requests that it receives or answers now, and then ends `Server.run`. It
@@ -44,18 +53,40 @@ pub struct ServerHandle {
 /// ones that have had no request yet after 1 second. After 30 seconds, it closes the others too. A thread
 /// notices the stop only when no handler runs there, so a handler delays the end.
 pub fn ServerHandle.stop(handle: ServerHandle) {
+    handle.news.with() { news => news.is_stopping.store(true, .Release) }
     handle.waker.wake()
+}
+
+fn ServerHandle.is_stopping(handle: ServerHandle) -> bool {
+    handle.news.with() { news => news.is_stopping.load(.Acquire) }
+}
+
+/// Returns how many connections are open, on all threads together.
+fn ServerHandle.count_open(handle: ServerHandle) -> u64 {
+    handle.news.with() { news => news.open.load(.Acquire) }
+}
+
+/// Counts a connection that a thread gets.
+fn ServerHandle.add_connection(handle: ServerHandle) {
+    let _ = handle.news.with() { news => news.open.fetch_add(1, .AcqRel) }
+}
+
+/// Counts the end of a connection. If this is the first free place, it wakes the acceptor.
+fn ServerHandle.remove_connection(handle: ServerHandle, max_connections: u64) {
+    let open = handle.news.with() { news => news.open.fetch_sub(1, .AcqRel) }
+    if open == max_connections { handle.waker.wake() }
 }
 
 /// Returns another handle of the same server.
 pub fn ServerHandle.share(handle: ServerHandle) -> ServerHandle {
-    ServerHandle { waker: handle.waker.share() }
+    ServerHandle { waker: handle.waker.share(), news: handle.news.share() }
 }
 
 /// Gives the handle back. The server goes on.
 pub fn ServerHandle.release(move handle: ServerHandle) {
-    let ServerHandle { waker } = move handle
+    let ServerHandle { waker, news } = move handle
     std.sys.Waker.release(move waker)
+    std.sync.Shared.release(move news)
 }
 
 /// Starts to listen. With port 0, the system chooses a free port. Clients can connect from now on,
@@ -67,7 +98,8 @@ pub fn Server.bind(address: std.sys.SocketAddr) -> Server needs { std.sys.Net, s
     let port = std.sys.Net.local_port(listener)?
     let poller = std.sys.Poll.open()?
     errdefer std.sys.Poll.close(mut poller) ?? ()
-    let handle = ServerHandle { waker: poller.waker(stop_token())? }
+    let news = News { is_stopping: std.sync.Atomic.new(false), open: std.sync.Atomic.new(0) }
+    let handle = ServerHandle { waker: poller.waker(news_token())?, news: std.sync.Shared.new(move news) }
     Server { listener: move listener, port: port, poller: move poller, handle: move handle, options: ServerOptions {} }
 }
 
@@ -76,6 +108,8 @@ pub fn Server.with_options(move server: Server, move options: ServerOptions) -> 
     let result = move server
     result.options = move options
     result.options.max_write_time.ns = std.num.max(result.options.max_write_time.ns, result.options.write_time.ns)
+    // Without a place for a connection, the server would never answer.
+    result.options.max_connections = std.num.max(result.options.max_connections, 1)
     result
 }
 
@@ -101,7 +135,7 @@ pub fn Server.local_port(server: Server) -> u16 {
 pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: Server, build: () -> Result<App<S, V>, InvalidPattern>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, InvalidPattern } {
     let Server { listener, poller, handle, options, .. } = move server
     defer ServerHandle.release(move handle)
-    let acceptor = Acceptor.new(move listener, move poller)
+    let acceptor = Acceptor.new(move listener, move poller, handle.share(), options.max_connections)
     let count = std.tasks.Tasks.width()
     let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
     let accepted: Result<(), std.sys.IoError> = .Ok(())
@@ -112,7 +146,7 @@ pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: S
             tasks.push_linear(fork {
                 // The others cannot go on without this thread.
                 defer handle.stop()
-                serve_inbox(build, options, starts)?
+                serve_inbox(build, options, handle, starts)?
             })
         }
         accepted = try Acceptor.accept_all(move acceptor, starts)
@@ -151,6 +185,10 @@ struct Acceptor {
     given: u64
     /// When it accepts connections again after a failure.
     paused_until: Option<u64>
+    handle: ServerHandle
+    max_connections: u64
+    /// Whether it waits for the end of a connection, because no more can be open.
+    is_full: bool
 }
 
 /// The way from the acceptor to a thread that answers requests.
@@ -159,7 +197,8 @@ linear struct Peer {
     waker: std.sys.Waker
 }
 
-/// Gives a connection to the thread. If the thread has ended, it closes the connection.
+/// Gives a connection to the thread. If the thread has ended, it closes the connection. The server then
+/// ends too, so nobody needs the place of the connection.
 fn Peer.give(peer: Peer, move fd: std.os.Fd) needs { std.sys.Net } {
     match move peer.inbox.try_send(move fd) {
         .Ok(_) => peer.waker.wake()
@@ -176,8 +215,17 @@ fn Peer.release(move peer: Peer) {
     std.sys.Waker.release(move waker)
 }
 
-fn Acceptor.new(move listener: std.os.Fd, move poller: std.sys.Poller) -> Acceptor {
-    Acceptor { poller: move poller, listener: std.os.into_raw(move listener), events: [], given: 0, paused_until: .None }
+fn Acceptor.new(move listener: std.os.Fd, move poller: std.sys.Poller, move handle: ServerHandle, max_connections: u64) -> Acceptor {
+    Acceptor {
+        poller: move poller,
+        listener: std.os.into_raw(move listener),
+        events: [],
+        given: 0,
+        paused_until: .None,
+        handle: move handle,
+        max_connections: max_connections,
+        is_full: false,
+    }
 }
 
 /// Accepts connections until the server stops. At the end, the threads get the connections that are
@@ -186,7 +234,7 @@ fn Acceptor.new(move listener: std.os.Fd, move poller: std.sys.Poller) -> Accept
 /// It starts with the first thread that is ready. The others get connections as soon as they are ready
 /// too, so a thread that finds no place in the pool does not keep the server from answering.
 fn Acceptor.accept_all(move acceptor: Acceptor, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    defer acceptor.close()
+    defer Acceptor.close(move acceptor)
     let peers: Vec<Peer> = Vec.new_linear()
     defer peers.drain_with { move peer => Peer.release(move peer) }
     // A thread that could not start reports its error itself.
@@ -205,9 +253,13 @@ fn Acceptor.turn(mut acceptor: Acceptor, starts: std.sync.Channel<Option<Peer>>,
         // After a thread that could not start, its task stops the server.
         if move start is .Some(peer) { peers.push_linear(move peer) }
     }
+    if acceptor.handle.is_stopping() { return false }
     for i in 0..count {
-        if acceptor.events[i].token == stop_token() { return false }
-        acceptor.accept(peers.view_linear())?
+        if acceptor.events[i].token == arrival_token() { acceptor.accept(peers.view_linear())? }
+    }
+    if acceptor.is_full && acceptor.has_place() {
+        acceptor.is_full = false
+        acceptor.watch_listener()?
     }
     if acceptor.paused_until is .Some(time) && time <= std.sys.Clock.now() {
         acceptor.paused_until = .None
@@ -224,7 +276,13 @@ fn Acceptor.time_left(acceptor: Acceptor) -> Option<u64> needs { std.sys.Clock }
     }
 }
 
+/// Returns whether one more connection can be open.
+fn Acceptor.has_place(acceptor: Acceptor) -> bool {
+    acceptor.handle.count_open() < acceptor.max_connections
+}
+
 fn Acceptor.give(mut acceptor: Acceptor, peers: [Peer], move fd: std.os.Fd) needs { std.sys.Net } {
+    acceptor.handle.add_connection()
     peers[acceptor.given % peers.len()].give(move fd)
     acceptor.given += 1
 }
@@ -240,6 +298,11 @@ fn Acceptor.accept(mut acceptor: Acceptor, peers: [Peer]) needs { std.sys.Net, s
     let listener = std.os.from_raw(acceptor.listener)
     defer { let _ = std.os.into_raw(move listener) }
     for _ in 0..ACCEPT_BUDGET {
+        if !acceptor.has_place() {
+            acceptor.is_full = true
+            std.sys.Poll.deregister_fd(mut acceptor.poller, listener.borrow())?
+            return
+        }
         match move (try std.sys.Net.accept_nonblocking(listener)) {
             .Ok(fd) => acceptor.give(peers, move fd)
             .Err(error) => {
@@ -253,12 +316,13 @@ fn Acceptor.accept(mut acceptor: Acceptor, peers: [Peer]) needs { std.sys.Net, s
     }
 }
 
-/// Takes all connections that wait at the listener. An error can concern only one of them. While the
-/// system has no descriptor left, the rest of them stay without an answer.
+/// Takes the connections that wait at the listener, as far as there are places. An error can concern only
+/// one of them. While the system has no descriptor left, the rest of them stay without an answer.
 fn Acceptor.accept_rest(mut acceptor: Acceptor, peers: [Peer]) needs { std.sys.Net } {
     let listener = std.os.from_raw(acceptor.listener)
     defer { let _ = std.os.into_raw(move listener) }
     for _ in 0..BACKLOG {
+        if !acceptor.has_place() { return }
         match move (try std.sys.Net.accept_nonblocking(listener)) {
             .Ok(fd) => acceptor.give(peers, move fd)
             .Err(error) => if error.kind == .WouldBlock { return }
@@ -267,13 +331,15 @@ fn Acceptor.accept_rest(mut acceptor: Acceptor, peers: [Peer]) needs { std.sys.N
 }
 
 /// Stops to listen.
-fn Acceptor.close(mut acceptor: Acceptor) needs { std.sys.Net, std.sys.Poll } {
-    std.sys.Net.close_quiet(std.os.from_raw(acceptor.listener))
-    std.sys.Poll.close(mut acceptor.poller) ?? ()
+fn Acceptor.close(move acceptor: Acceptor) needs { std.sys.Net, std.sys.Poll } {
+    let Acceptor { poller, listener, handle, .. } = move acceptor
+    std.sys.Net.close_quiet(std.os.from_raw(listener))
+    std.sys.Poll.close(mut poller) ?? ()
+    ServerHandle.release(move handle)
 }
 
 /// Answers the requests of the connections that the acceptor gives to this thread.
-fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, options: ServerOptions, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ServeError } {
+fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, options: ServerOptions, handle: ServerHandle, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ServeError } {
     // The acceptor waits for each thread, also for one that cannot start.
     defer send_start(starts, .None)
     let app = match move build() {
@@ -282,12 +348,12 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     }
     // An app without a state cannot answer any request, so the server does not start with it.
     assert !app.state.is_empty()
-    run_event_loop({ move request => app.request(move request) }, options, starts) catch { error => fail ServeError.Io(error) }
+    run_event_loop({ move request => app.request(move request) }, options, handle, starts) catch { error => fail ServeError.Io(error) }
 }
 
-fn run_event_loop(app: (move Request) -> Response, options: ServerOptions, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let event_loop = EventLoop.new(std.sys.Poll.open()?, options.clone())
-    defer event_loop.close()
+fn run_event_loop(app: (move Request) -> Response, options: ServerOptions, handle: ServerHandle, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let event_loop = EventLoop.new(std.sys.Poll.open()?, options.clone(), handle.share())
+    defer EventLoop.release(move event_loop)
     let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
     defer std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) }
     let waker = event_loop.poller.waker(arrival_token())?
@@ -310,6 +376,8 @@ fn release_start(move start: Option<Peer>) {
 /// The connections of a thread. It serves all of them, and never waits for a single one.
 struct EventLoop {
     options: ServerOptions
+    /// Tells the acceptor about the connections that end.
+    handle: ServerHandle
     poller: std.sys.Poller
     events: Vec<std.sys.PollEvent>
     buffer: std.bytes.Bytes
@@ -331,9 +399,10 @@ struct Timer {
     index: u64
 }
 
-fn EventLoop.new(move poller: std.sys.Poller, move options: ServerOptions) -> EventLoop {
+fn EventLoop.new(move poller: std.sys.Poller, move options: ServerOptions, move handle: ServerHandle) -> EventLoop {
     EventLoop {
         options: move options,
+        handle: move handle,
         poller: move poller,
         events: [],
         buffer: std.bytes.Bytes.with_capacity(READ_SIZE),
@@ -350,8 +419,8 @@ fn arrival_token() -> std.sys.Token {
     std.sys.Token { raw: std.u64.MAX }
 }
 
-/// The token of the event that stops the server.
-fn stop_token() -> std.sys.Token {
+/// The token of the event that wakes the acceptor.
+fn news_token() -> std.sys.Token {
     std.sys.Token { raw: std.u64.MAX - 1 }
 }
 
@@ -385,6 +454,14 @@ fn EventLoop.close(mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll 
         if event_loop.slots[index].phase != .Closed { event_loop.close_connection(index) }
     }
     std.sys.Poll.close(mut event_loop.poller) ?? ()
+}
+
+/// Closes everything, and gives the handle back.
+fn EventLoop.release(move event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll } {
+    let last = move event_loop
+    last.close()
+    let EventLoop { handle, .. } = move last
+    ServerHandle.release(move handle)
 }
 
 /// Waits until there is something to do, and does it.
@@ -440,6 +517,7 @@ fn EventLoop.add(mut event_loop: EventLoop, move fd: std.os.Fd) needs { std.sys.
     if is_added is .Err(_) {
         event_loop.free.push(index)
         std.sys.Net.close_quiet(move fd)
+        event_loop.handle.remove_connection(event_loop.options.max_connections)
         return
     }
     event_loop.slots[index].fd = std.os.into_raw(move fd)
@@ -522,6 +600,7 @@ fn EventLoop.close_connection(mut event_loop: EventLoop, index: u64) needs { std
     let fd = std.os.from_raw(event_loop.slots[index].fd)
     std.sys.Poll.deregister_fd(mut event_loop.poller, fd.borrow()) ?? ()
     std.sys.Net.close_quiet(move fd)
+    event_loop.handle.remove_connection(event_loop.options.max_connections)
     let timer = event_loop.slots[index].timer
     event_loop.slots[index] = new_connection((event_loop.slots[index].generation + 1) & 0x7fff_ffff, event_loop.options)
     event_loop.slots[index].timer = timer
