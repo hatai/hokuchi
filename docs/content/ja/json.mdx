@@ -3,14 +3,14 @@ title: JSON
 description: JSON を値または自分の型として読み書きする方法。
 ---
 
-raden は両方の版で JSON を読み書きできます。Blood 版は `std.json` を使います。Rust の標準ライブラリには JSON がないため、Rust 版は独自のコードを持ちます。受け付けるテキストと拒否するテキストは、両方の版で同じです。
+hokuchi は両方の版で JSON を読み書きできます。Blood 版は `std.json` を使います。Rust の標準ライブラリには JSON がないため、Rust 版は独自のコードを持ちます。受け付けるテキストと拒否するテキストは、両方の版で同じです。
 
 ## 自分の型
 
 Rust では、構造体のフィールドを `json_object!` に並べます。Blood では `std.Json` を derive します。
 
 ```rust
-use raden::{from_json, json_object, to_json};
+use hokuchi::{from_json, json_object, to_json};
 
 struct User {
     id: u32,
@@ -55,7 +55,7 @@ Rust の enum では、`ToJson` と `FromJson` を自分で実装します。例
 リクエストの `json` は本文を型として読み込み、コンテキストの `json` は値を送ります。
 
 ```rust
-use raden::{App, Status, json_object, pretty_json};
+use hokuchi::{App, Status, json_object, pretty_json};
 
 struct User {
     name: String,
@@ -85,22 +85,22 @@ struct User {
     name: str
 }
 
-fn create_user(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+fn create_user(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
     match (try c.request().json<User>()) {
         .Ok(user) => {
-            c.status(raden.Status.CREATED)
+            c.status(hokuchi.Status.CREATED)
             c.json(user)
         }
         .Err(error) => {
-            c.status(raden.Status.BAD_REQUEST)
+            c.status(hokuchi.Status.BAD_REQUEST)
             c.text("Wrong JSON at byte ${error.offset()}")
         }
     }
 }
 
-pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
-    app.middleware("*", raden.pretty_json)?
+pub fn users_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", hokuchi.pretty_json)?
     app.post("/users", create_user)?
     app
 }
@@ -117,7 +117,7 @@ pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
 Rust の `Json` は、どの JSON の値でも持てます。Blood でこれに当たる型は `std.json.Value` です。
 
 ```rust
-use raden::Json;
+use hokuchi::Json;
 
 let order = Json::parse(r#"{"id": 7, "items": ["pearl"]}"#)?;
 assert_eq!(order.get("id").and_then(Json::as_u64), Some(7));
@@ -141,8 +141,8 @@ println!("{order:#}"); // with line breaks and indentation
 
 ## Rust 版に derive がない理由
 
-Rust の derive マクロには、`proc-macro = true` を指定した専用のクレートが必要です。raden の利用者全員がそのクレートもコンパイルすることになります。また、raden は依存を持たないため、一般に使われる `syn` と `quote` なしで Rust のコードを解析しなければなりません。
+Rust の derive マクロには、`proc-macro = true` を指定した専用のクレートが必要です。hokuchi の利用者全員がそのクレートもコンパイルすることになります。また、hokuchi は依存を持たないため、一般に使われる `syn` と `quote` なしで Rust のコードを解析しなければなりません。
 
-`json_object!` は raden に含まれる通常のマクロなので、どちらも不要です。フィールド名を 2 回書くことになりますが、並べ忘れたフィールドはコンパイラーが報告します。Blood では `std` に derive があるため、Blood 版はそれを使います。
+`json_object!` は hokuchi に含まれる通常のマクロなので、どちらも不要です。フィールド名を 2 回書くことになりますが、並べ忘れたフィールドはコンパイラーが報告します。Blood では `std` に derive があるため、Blood 版はそれを使います。
 
-先に `Json` の値を作るトレイトにすれば、手での実装は簡単になります。それでも raden は、メモリ確保が少なく済むように、テキストを構造体へ直接読み込みます。
+先に `Json` の値を作るトレイトにすれば、手での実装は簡単になります。それでも hokuchi は、メモリ確保が少なく済むように、テキストを構造体へ直接読み込みます。

@@ -3,7 +3,7 @@
 //! The syntax is a part of the regular expressions of JavaScript. The page "Routing" of the
 //! documentation lists it.
 
-/// The error for an expression that raden does not support, or that is too large.
+/// The error for an expression that hokuchi does not support, or that is too large.
 #[derive(Debug)]
 pub(crate) struct InvalidExpression;
 

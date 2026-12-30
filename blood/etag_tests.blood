@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/etags.tsv`, which the Rust tests also run.
 /// Each line has a body and its tag.

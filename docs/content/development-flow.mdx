@@ -3,7 +3,7 @@ title: Development flow
 description: Why each feature is written in Rust, then in Blood, then in Rust again.
 ---
 
-Each raden feature is written three times. The second version, in Blood, exists to make the feature fast.
+Each hokuchi feature is written three times. The second version, in Blood, exists to make the feature fast.
 
 ## 1. Write it in Rust
 
@@ -21,4 +21,4 @@ The Rust version takes over the improvements that also work in Rust, such as a b
 
 ## Both editions stay
 
-The Blood code is not a draft that we delete after step 3. It is the Blood edition of raden, and you can use it without the Rust one. The cost is that every change to behavior needs an update in two places. The shared test cases in `cases/` keep the two editions from drifting apart.
+The Blood code is not a draft that we delete after step 3. It is the Blood edition of hokuchi, and you can use it without the Rust one. The cost is that every change to behavior needs an update in two places. The shared test cases in `cases/` keep the two editions from drifting apart.

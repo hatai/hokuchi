@@ -6,7 +6,7 @@ description: How to run code around handlers, stop a request early, and answer e
 A middleware runs around the handlers whose path matches its pattern. It gets the context and `next`, which stands for the rest: the middleware that you added later, and the handler.
 
 ```rust
-use raden::App;
+use hokuchi::App;
 
 let mut app = App::new();
 app.middleware("*", async |c, next| {
@@ -26,16 +26,16 @@ In Blood, a handler or a middleware is a closure that cannot capture variables. 
 ```blood
 namespace headers
 
-fn no_sniffing(move c: raden.Context, move next: raden.Next) -> Result<raden.Response, raden.Error> {
+fn no_sniffing(move c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
     let response = next.run(move c)
     match (try response.headers.set("x-content-type-options", "nosniff")) {
         .Ok(_) => .Ok(response)
-        .Err(_) => .Err(raden.Error.new("invalid header"))
+        .Err(_) => .Err(hokuchi.Error.new("invalid header"))
     }
 }
 
-pub fn create_app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
     app.get("/", { move c => c.text("Hello") })?
     app
@@ -53,7 +53,7 @@ A middleware does not run for routes that you added before it. It does run for m
 A middleware that does not call `next.run` answers the request itself. The handler then does not run:
 
 ```rust
-use raden::{App, Status};
+use hokuchi::{App, Status};
 
 let mut app = App::new();
 app.get("/status", async |c| c.text("ok"));
@@ -71,12 +71,12 @@ app.get("/admin/users", async |c| c.text("All users"));
 
 ## Errors
 
-A handler or a middleware can return an error. In Rust, `?` turns any error type into a `raden::Error`. In Blood, you create one from a message, such as `.Err(raden.Error.new("no such user"))`.
+A handler or a middleware can return an error. In Rust, `?` turns any error type into a `hokuchi::Error`. In Blood, you create one from a message, such as `.Err(hokuchi.Error.new("no such user"))`.
 
 The client gets the status 500 without details, because the message can contain secrets. To choose another answer, use `on_error`:
 
 ```rust
-use raden::{App, Status};
+use hokuchi::{App, Status};
 
 let mut app = App::new();
 app.get("/double/:number", async |c| {
@@ -102,17 +102,17 @@ app.not_found(async |c| c.text("No such page"));
 
 `not_found` sets the answer for requests without a route. Its status is 404, unless you set another one.
 
-## Middleware in raden
+## Middleware in hokuchi
 
-`raden::etag` adds an `ETag` header to responses, and answers 304 when the client already has the content:
+`hokuchi::etag` adds an `ETag` header to responses, and answers 304 when the client already has the content:
 
 ```rust
-use raden::{App, etag};
+use hokuchi::{App, etag};
 
 let mut app = App::new();
 app.middleware("*", etag);
 ```
 
-In Blood, write `app.middleware("*", raden.etag)?`. Add it before a middleware that changes the body.
+In Blood, write `app.middleware("*", hokuchi.etag)?`. Add it before a middleware that changes the body.
 
-`raden::method_not_allowed` answers 405 when a path has routes, but none for the method, and 204 to `OPTIONS`. In Blood, it is `raden.method_not_allowed`. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.
+`hokuchi::method_not_allowed` answers 405 when a path has routes, but none for the method, and 204 to `OPTIONS`. In Blood, it is `hokuchi.method_not_allowed`. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.

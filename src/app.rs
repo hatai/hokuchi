@@ -12,7 +12,7 @@ use std::{fmt, sync::Arc};
 /// patterns and for the route that wins when several match.
 ///
 /// ```
-/// use raden::{App, Method, Request};
+/// use hokuchi::{App, Method, Request};
 /// use std::sync::{Arc, Mutex};
 ///
 /// let mut app = App::new();
@@ -35,7 +35,7 @@ use std::{fmt, sync::Arc};
 /// # let run = std::pin::pin!(async {
 /// let response = app.request(Request::new(Method::Get, "/users/42")?).await;
 /// assert_eq!(response.body, b"User 42");
-/// # Ok::<(), raden::InvalidTarget>(()) });
+/// # Ok::<(), hokuchi::InvalidTarget>(()) });
 /// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
 /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
 /// ```
@@ -51,7 +51,7 @@ pub struct App {
 /// The settings of an [`App`].
 ///
 /// ```
-/// use raden::{App, AppOptions};
+/// use hokuchi::{App, AppOptions};
 ///
 /// let mut app = App::with_options(AppOptions {
 ///     strict: false,
@@ -157,12 +157,12 @@ impl App {
     /// Adds a handler for several methods and patterns.
     ///
     /// ```
-    /// use raden::{App, Method};
+    /// use hokuchi::{App, Method};
     ///
     /// let mut app = App::new();
     /// app.on([Method::Put, Method::Patch], ["/users/:id"], async |c| c.text("Changed"));
     /// app.on(["PURGE".parse()?], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
-    /// # Ok::<(), raden::InvalidMethod>(())
+    /// # Ok::<(), hokuchi::InvalidMethod>(())
     /// ```
     ///
     /// # Panics
@@ -206,12 +206,12 @@ impl App {
     /// the routes that are added after it, and for requests without a route.
     ///
     /// ```
-    /// use raden::{App, Status};
+    /// use hokuchi::{App, Status};
     ///
     /// let mut app = App::new();
     /// app.middleware("*", async |c, next| {
     ///     let mut response = next.run(c).await;
-    ///     response.headers.set("x-powered-by", "raden")?;
+    ///     response.headers.set("x-powered-by", "hokuchi")?;
     ///     Ok(response)
     /// });
     /// app.middleware("/admin/*", async |mut c, next| {
@@ -227,10 +227,10 @@ impl App {
     /// Middleware with settings clones them for each request:
     ///
     /// ```
-    /// use raden::App;
+    /// use hokuchi::App;
     /// use std::sync::Arc;
     ///
-    /// let server: Arc<str> = "raden".into();
+    /// let server: Arc<str> = "hokuchi".into();
     /// let mut app = App::new();
     /// app.middleware("*", move |c, next| {
     ///     let server = Arc::clone(&server);
@@ -277,7 +277,7 @@ impl App {
     /// error of this handler gets the default response.
     ///
     /// ```
-    /// use raden::{App, Status};
+    /// use hokuchi::{App, Status};
     ///
     /// let mut app = App::new();
     /// app.on_error(async |error, mut c| {
@@ -308,7 +308,7 @@ impl App {
     /// requests without a route is not used.
     ///
     /// ```
-    /// use raden::App;
+    /// use hokuchi::App;
     ///
     /// let mut users = App::new();
     /// users.get("/", async |c| c.text("All users"));
@@ -337,7 +337,7 @@ impl App {
     /// names that you serve in [`AppOptions::allowed_hosts`].
     ///
     /// ```
-    /// use raden::App;
+    /// use hokuchi::App;
     ///
     /// let mut tenant = App::new();
     /// tenant.get("/", async |c| {
@@ -398,7 +398,7 @@ impl App {
     /// The first route that matches wins. A middleware runs for the routes after it.
     ///
     /// ```
-    /// use raden::{App, Method};
+    /// use hokuchi::{App, Method};
     ///
     /// let mut app = App::new();
     /// app.middleware("*", async |c, next| Ok(next.run(c).await));

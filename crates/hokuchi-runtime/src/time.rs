@@ -16,7 +16,7 @@ use std::{
 /// It can take about a millisecond longer, because the system does not wake a thread more precisely.
 ///
 /// ```
-/// use raden_runtime::{block_on, sleep};
+/// use hokuchi_runtime::{block_on, sleep};
 /// use std::time::{Duration, Instant};
 ///
 /// let start = Instant::now();
@@ -41,7 +41,7 @@ pub fn sleep(duration: Duration) -> Sleep {
 /// waits.
 ///
 /// ```
-/// use raden_runtime::{TimedOut, block_on, timeout};
+/// use hokuchi_runtime::{TimedOut, block_on, timeout};
 /// use std::{future::pending, time::Duration};
 ///
 /// let result = block_on(timeout(Duration::from_millis(5), pending::<()>()))?;

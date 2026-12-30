@@ -16,7 +16,7 @@ use std::{
 /// the same time.
 ///
 /// ```
-/// use raden_runtime::{TcpListener, block_on, spawn};
+/// use hokuchi_runtime::{TcpListener, block_on, spawn};
 /// use std::{io, net};
 ///
 /// block_on(async {

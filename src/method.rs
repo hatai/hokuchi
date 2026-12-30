@@ -4,14 +4,14 @@ use std::{error::Error, fmt, str::FromStr};
 /// An HTTP request method.
 ///
 /// ```
-/// use raden::Method;
+/// use hokuchi::Method;
 ///
 /// assert_eq!("GET".parse(), Ok(Method::Get));
 /// assert_eq!(Method::Get.as_str(), "GET");
 ///
 /// let purge: Method = "PURGE".parse()?;
 /// assert_eq!(purge.as_str(), "PURGE");
-/// # Ok::<(), raden::InvalidMethod>(())
+/// # Ok::<(), hokuchi::InvalidMethod>(())
 /// ```
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[allow(missing_docs)]

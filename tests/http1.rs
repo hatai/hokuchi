@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, escape, random_inputs, unescape, write_cases};
-use raden::{HttpDate, InvalidMessage, Limits, Message, RequestParser, Response, Status};
+use hokuchi::{HttpDate, InvalidMessage, Limits, Message, RequestParser, Response, Status};
 
 fn new_parser() -> RequestParser {
     let mut limits = Limits::default();

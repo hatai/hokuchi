@@ -1,7 +1,7 @@
 //! Tests `sleep` and `timeout`.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use raden_runtime::{Sleep, TimedOut, block_on, sleep, spawn, timeout};
+use hokuchi_runtime::{Sleep, TimedOut, block_on, sleep, spawn, timeout};
 use std::{
     cell::{Cell, RefCell},
     future::{pending, poll_fn},

@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Puts the name of a middleware around the body.
 fn wrap(name: str, move response: Response) -> Result<Response, Error> {

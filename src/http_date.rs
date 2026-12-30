@@ -23,12 +23,12 @@ const MONTHS: [&[u8]; 12] = [
 /// A time in whole seconds, as headers such as `Last-Modified` have it.
 ///
 /// ```
-/// use raden::HttpDate;
+/// use hokuchi::HttpDate;
 ///
 /// let date = HttpDate::parse("Sun, 06 Nov 1994 08:49:37 GMT")?;
 /// assert_eq!(date.unix_seconds(), 784_111_777);
 /// assert_eq!(date.to_string(), "Sun, 06 Nov 1994 08:49:37 GMT");
-/// # Ok::<(), raden::InvalidDate>(())
+/// # Ok::<(), hokuchi::InvalidDate>(())
 /// ```
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct HttpDate {

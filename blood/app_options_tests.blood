@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 fn options_app(strict: bool, base_path: str) -> App fails { InvalidPattern } {
     let admin = App.new()

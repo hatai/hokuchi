@@ -10,7 +10,7 @@ const YEAR_1601: i64 = -11_644_473_600;
 /// A cookie for [`Response::set_cookie`].
 ///
 /// ```
-/// use raden::{Cookie, Response, SameSite};
+/// use hokuchi::{Cookie, Response, SameSite};
 ///
 /// let mut cookie = Cookie::new("session", "0123456789abcdef");
 /// cookie.max_age = Some(3600);
@@ -24,7 +24,7 @@ const YEAR_1601: i64 = -11_644_473_600;
 ///     response.headers.get("set-cookie"),
 ///     Some(&b"session=0123456789abcdef; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax"[..]),
 /// );
-/// # Ok::<(), raden::InvalidCookie>(())
+/// # Ok::<(), hokuchi::InvalidCookie>(())
 /// ```
 ///
 /// Browsers ignore a cookie without the attributes that it needs, so these cookies are errors:

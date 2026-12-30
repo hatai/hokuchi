@@ -1,11 +1,11 @@
-# raden
+# hokuchi
 
-[日本語](README.ja.md) | [Documentation](https://hatai.github.io/raden/)
+[日本語](README.ja.md) | [Documentation](https://hatai.github.io/hokuchi/)
 
-raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies, written in both Rust and [Blood](https://github.com/anomalyco/blood). Its API takes after [Hono](https://hono.dev).
+hokuchi (火口, "tinder") is a web framework with no dependencies, written in both Rust and [Blood](https://github.com/anomalyco/blood). Its API takes after [Hono](https://hono.dev).
 
 > [!WARNING]
-> raden is at the start of its development. Its server has no TLS and no limit on the number of connections yet, so do not open it to the internet.
+> hokuchi is at the start of its development. Its server has no TLS and no limit on the number of connections yet, so do not open it to the internet.
 
 ## Status
 
@@ -30,7 +30,7 @@ raden (螺鈿, "mother-of-pearl inlay") is a web framework with no dependencies,
 | JSON values, and JSON as your own types | Works | `std.json` |
 | JSON requests and responses, also with indentation | Works | Works |
 
-The [milestones](https://github.com/hatai/raden/milestones) hold the plan up to v1.0.
+The [milestones](https://github.com/hatai/hokuchi/milestones) hold the plan up to v1.0.
 
 ## Design
 
@@ -38,7 +38,7 @@ The [milestones](https://github.com/hatai/raden/milestones) hold the plan up to 
 - **Its own async runtime.** [Tokio](https://tokio.rs) is a reference for the design of the runtime, not a dependency.
 - **Two editions.** The Rust crate and the Blood package offer the same features. You can use either one.
 
-## How raden is written
+## How hokuchi is written
 
 Each feature goes through three steps:
 
@@ -46,19 +46,19 @@ Each feature goes through three steps:
 2. Rewrite it in Blood, and optimize it for speed.
 3. Bring what the Blood version taught us back to Rust.
 
-The Blood code stays in the repository as the Blood edition. [Development flow](https://hatai.github.io/raden/development-flow) explains the steps.
+The Blood code stays in the repository as the Blood edition. [Development flow](https://hatai.github.io/hokuchi/development-flow) explains the steps.
 
 ## Repository layout
 
 | Path | Content |
 | --- | --- |
 | `src/` | The Rust crate |
-| `crates/raden-runtime/` | The async runtime for Rust. It is the only crate with `unsafe`. |
+| `crates/hokuchi-runtime/` | The async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
 | `examples/` | Apps that work, each in Rust and in Blood |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
 
-## Work on raden
+## Work on hokuchi
 
 Install [mise](https://mise.jdx.dev), then run the commands below. Blood also needs Clang 16 or newer, which `mise bootstrap` installs only on Linux.
 

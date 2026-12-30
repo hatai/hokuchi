@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Allows 4 fields of 12 bytes.
 fn small_field_limits() -> FieldLimits {

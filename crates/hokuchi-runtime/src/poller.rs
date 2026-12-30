@@ -22,7 +22,7 @@ const NOTIFY: usize = usize::MAX;
 /// or write until the source returns [`WouldBlock`](io::ErrorKind::WouldBlock) before you wait again.
 ///
 /// ```
-/// use raden_runtime::{Events, Poller};
+/// use hokuchi_runtime::{Events, Poller};
 /// use std::net::{TcpListener, TcpStream};
 ///
 /// let listener = TcpListener::bind("127.0.0.1:0")?;

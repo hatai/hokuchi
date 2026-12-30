@@ -10,14 +10,14 @@ description: How to test an app without a server.
 `request` is async, so a test runs it with `block_on` of the runtime. Add the runtime for tests:
 
 ```sh
-cargo add --dev raden-runtime --git https://github.com/hatai/raden
+cargo add --dev hokuchi-runtime --git https://github.com/hatai/hokuchi
 ```
 
 Create the app in a function of its own, so that `main` and the tests can both use it. The last part of this example belongs in a function with `#[test]`:
 
 ```rust
-use raden::{App, Method, Request, Status};
-use raden_runtime::block_on;
+use hokuchi::{App, Method, Request, Status};
+use hokuchi_runtime::block_on;
 
 fn create_app() -> App {
     let mut app = App::new();
@@ -42,25 +42,25 @@ assert_eq!(response.body, b"Hello");
 ```blood
 namespace echo
 
-fn echo(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+fn echo(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
     let body = std.text.from_utf8_lossy(c.take_body())
     c.text(body)
 }
 
-fn create_app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.post("/echo", { move c => echo(move c) })?
     app
 }
 
 test "echo returns the body" {
     let app = create_app()?
-    let request = raden.Request.new(.Post, "/echo")?
+    let request = hokuchi.Request.new(.Post, "/echo")?
     request.headers.set("content-type", "text/plain")?
     request.body = std.bytes.of_str("Hello")
 
     let response = app.request(move request)
-    assert response.status == raden.Status.OK
+    assert response.status == hokuchi.Status.OK
     assert std.text.from_utf8_lossy(response.body) == "Hello"
 }
 ```

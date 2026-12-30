@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 fn allow_app(name: str) -> App fails { InvalidPattern, InvalidMethod } {
     let items = App.new()

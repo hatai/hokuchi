@@ -1,7 +1,7 @@
 //! Tests `TcpListener` and `TcpStream`.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn, timeout};
+use hokuchi_runtime::{TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{
     cell::Cell,
     future::{pending, poll_fn},

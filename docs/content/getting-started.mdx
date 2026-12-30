@@ -3,22 +3,22 @@ title: Getting started
 description: From an empty folder to the first response, in Rust and in Blood.
 ---
 
-Choose one of the two editions. Both work on Linux and macOS. raden has no release yet, so these steps install the current state of its repository, which can change at any time.
+Choose one of the two editions. Both work on Linux and macOS. hokuchi has no release yet, so these steps install the current state of its repository, which can change at any time.
 
 ## Rust
 
-You need [Rust](https://www.rust-lang.org/tools/install). raden is tested with Rust 1.101. Create a program, and add raden to it:
+You need [Rust](https://www.rust-lang.org/tools/install). hokuchi is tested with Rust 1.101. Create a program, and add hokuchi to it:
 
 ```sh
 cargo new hello
 cd hello
-cargo add raden --git https://github.com/hatai/raden
+cargo add hokuchi --git https://github.com/hatai/hokuchi
 ```
 
 Replace the content of `src/main.rs`:
 
 ```rust
-use raden::{App, serve};
+use hokuchi::{App, serve};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new();
@@ -35,29 +35,29 @@ Start the server with `cargo run`.
 
 ## Blood
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Clang 16 or newer. Create a program, and add raden to it:
+You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Clang 16 or newer. Create a program, and add hokuchi to it:
 
 ```sh
 blood new hello
 cd hello
-blood pkg add https://github.com/hatai/raden --branch=main --path=blood --name=raden --caps=Clock --caps=Net
+blood pkg add https://github.com/hatai/hokuchi --branch=main --path=blood --name=hokuchi --caps=Clock --caps=Net
 ```
 
-The two `caps` allow raden to use the clock and the network, and nothing else. Replace the content of `main.blood`:
+The two `caps` allow hokuchi to use the clock and the network, and nothing else. Replace the content of `main.blood`:
 
 ```blood
 namespace hello
 
-fn app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.get("/", { move c => c.text("Hello, world!") })?
     app.get("/hello/:name", { move c => c.text("Hello, ${c.param("name") ?? ""}!") })?
     app
 }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
@@ -71,10 +71,10 @@ Start the server with `blood run`.
 While the server runs, send a request from another terminal:
 
 ```sh
-curl http://localhost:3000/hello/raden
+curl http://localhost:3000/hello/hokuchi
 ```
 
-The answer is `Hello, raden!`. You can also open `http://localhost:3000/` in a browser. Press Ctrl+C to stop the server.
+The answer is `Hello, hokuchi!`. You can also open `http://localhost:3000/` in a browser. Press Ctrl+C to stop the server.
 
 ## Next steps
 

@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// An expression of a path parameter, such as `[0-9]+` in `/posts/:id{[0-9]+}`, as a table. A text
 /// takes one step in it for each character, so the time for a match is linear in the length of the text.
@@ -14,7 +14,7 @@ struct Expression {
     ends: Vec<bool>
 }
 
-/// The error for an expression that raden does not support, or that is too large.
+/// The error for an expression that hokuchi does not support, or that is too large.
 @derive(Copy)
 struct InvalidExpression {}
 

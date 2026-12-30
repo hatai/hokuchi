@@ -1,5 +1,5 @@
 /// Helpers for the tests that read `cases/*.tsv`.
-namespace raden
+namespace hokuchi
 
 fn unescape_text(text: str) -> str fails { std.Malformed } {
     std.text.from_utf8(unescape(text))?

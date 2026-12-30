@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// The request that a handler answers, and helpers for the response.
 pub struct Context {
