@@ -5,7 +5,9 @@ use crate::{Context, Error, Next, Status, middleware::BoxFuture};
 ///
 /// It counts the bytes of the body, so it also works for a client that does not tell the length. The
 /// server has read the whole body at this point, up to the limit of its own. So this middleware can make
-/// the limit smaller for some paths, but not larger.
+/// the limit smaller for some paths, but not larger. It has no effect on the bodies of
+/// [`App::stream_requests`](crate::App::stream_requests), which take their limit from
+/// [`Context::collect`].
 ///
 /// The refusal is an [`Error::http`], so a handler of [`App::on_error`](crate::App::on_error) can answer
 /// it.

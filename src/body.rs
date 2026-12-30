@@ -1,4 +1,4 @@
-use crate::{Error, LogHandle, Result};
+use crate::{Error, LogHandle, Result, log::Log};
 use std::{
     fmt,
     future::poll_fn,
@@ -8,12 +8,14 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-/// The part of a response body that a handler produces over time. See [`Context::stream`].
+/// The part of a body that comes over time. See [`Context::stream`] for a response, and [`Context::read`] for a
+/// request.
 ///
 /// A clone reads from the same stream, so each piece goes to only one of them. Only one task can wait for a piece
 /// at a time.
 ///
 /// [`Context::stream`]: crate::Context::stream
+/// [`Context::read`]: crate::Context::read
 #[derive(Clone)]
 pub struct BodyStream(Arc<Reader>);
 
@@ -22,7 +24,7 @@ struct Reader {
     producer: Mutex<Option<Producer>>,
     slot: Arc<Mutex<Slot>>,
     /// Gets the reason when the server cannot send the rest.
-    log: LogHandle,
+    log: Option<LogHandle>,
 }
 
 type Producer = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
@@ -36,8 +38,21 @@ struct Slot {
     is_closed: bool,
     /// Waits for a piece. The writer can be on another thread than the producer.
     reader: Option<Waker>,
-    /// Waits until the reader has taken the piece.
+    /// Waits until the reader has taken the piece, or needs one.
     writer: Option<Waker>,
+}
+
+/// Gives a [`BodyStream`] the pieces that the server gets from a client. Without the end, the reader gets an
+/// error.
+pub(crate) struct BodyInput {
+    slot: Arc<Mutex<Slot>>,
+    end: Arc<Mutex<End>>,
+}
+
+#[derive(Default)]
+struct End {
+    result: Option<Result<()>>,
+    reader: Option<Waker>,
 }
 
 /// Sends the pieces of a response body. The producer of [`Context::stream`] gets it.
@@ -46,7 +61,19 @@ struct Slot {
 pub struct BodyWriter(Arc<Mutex<Slot>>);
 
 impl BodyStream {
-    pub(crate) fn new<F>(log: LogHandle, producer: impl FnOnce(BodyWriter) -> F) -> Self
+    /// Creates a stream from an async function that writes its pieces, for example for
+    /// [`Request::stream`](crate::Request::stream) in a test.
+    pub fn new<F>(producer: impl FnOnce(BodyWriter) -> F) -> Self
+    where
+        F: Future<Output = Result<()>> + Send + 'static,
+    {
+        Self::with_log(None, producer)
+    }
+
+    pub(crate) fn with_log<F>(
+        log: Option<LogHandle>,
+        producer: impl FnOnce(BodyWriter) -> F,
+    ) -> Self
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
@@ -59,9 +86,26 @@ impl BodyStream {
         }))
     }
 
-    /// Writes to the log why the body has no end.
-    pub(crate) fn log_error(&self, error: &Error) {
-        error.log_stream(&self.0.log);
+    /// Writes to the log why the body has no end. A stream without a log of its own uses the one of the app.
+    pub(crate) fn log_error(&self, error: &Error, app: &Arc<Log>) {
+        match &self.0.log {
+            Some(log) => error.log_stream(log),
+            None => error.log_stream(&LogHandle::new(Arc::clone(app), false)),
+        }
+    }
+
+    /// Creates a stream whose pieces come from the server.
+    pub(crate) fn pipe() -> (BodyInput, Self) {
+        let end = Arc::<Mutex<End>>::default();
+        let end_too = Arc::clone(&end);
+        let wait = poll_fn(move |context| {
+            let mut end = lock(&end_too);
+            end.reader = Some(context.waker().clone());
+            end.result.take().map_or(Poll::Pending, Poll::Ready)
+        });
+        let stream = Self::new(|_| wait);
+        let slot = Arc::clone(&stream.0.slot);
+        (BodyInput { slot, end }, stream)
     }
 
     /// Waits for the next piece. It returns `None` after the last one, and after an error.
@@ -98,6 +142,7 @@ impl Reader {
         let mut slot = lock(&self.slot);
         if slot.piece.is_empty() {
             slot.reader = Some(context.waker().clone());
+            wake(slot, |slot| &mut slot.writer);
             return None;
         }
         let piece = mem::take(&mut slot.piece);
@@ -141,14 +186,56 @@ impl BodyWriter {
     }
 }
 
+impl BodyInput {
+    /// Waits until the reader needs a piece. It returns `false` if nobody reads any more.
+    pub(crate) async fn is_wanted(&self) -> bool {
+        poll_fn(|context| {
+            let mut slot = lock(&self.slot);
+            if slot.is_closed || slot.piece.is_empty() && slot.reader.is_some() {
+                return Poll::Ready(!slot.is_closed);
+            }
+            slot.writer = Some(context.waker().clone());
+            Poll::Pending
+        })
+        .await
+    }
+
+    /// Returns whether nobody reads any more.
+    pub(crate) fn is_closed(&self) -> bool {
+        lock(&self.slot).is_closed
+    }
+
+    /// Gives the reader a piece. Call it only after [`is_wanted`](Self::is_wanted).
+    pub(crate) fn write(&self, piece: Vec<u8>) {
+        let mut slot = lock(&self.slot);
+        slot.piece = piece;
+        wake(slot, |slot| &mut slot.reader);
+    }
+
+    /// Ends the body. Only the first call counts.
+    pub(crate) fn end(&self, result: Result<()>) {
+        let mut end = lock(&self.end);
+        end.result.get_or_insert(result);
+        wake(end, |end| &mut end.reader);
+    }
+}
+
+impl Drop for BodyInput {
+    fn drop(&mut self) {
+        self.end(Err(Error::new(
+            "the server has stopped to read the request body",
+        )));
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Unlocks the slot before it wakes a side, because a waker can run any code.
-fn wake(mut slot: MutexGuard<'_, Slot>, side: impl FnOnce(&mut Slot) -> &mut Option<Waker>) {
-    let waker = side(&mut slot).take();
-    drop(slot);
+/// Unlocks the value before it wakes a side, because a waker can run any code.
+fn wake<T>(mut value: MutexGuard<'_, T>, side: impl FnOnce(&mut T) -> &mut Option<Waker>) {
+    let waker = side(&mut value).take();
+    drop(value);
     if let Some(waker) = waker {
         waker.wake();
     }

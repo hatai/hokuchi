@@ -134,7 +134,7 @@ While you work, `mise run mutants:changed` runs only the mutation tests, for the
 When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
 
 - In Rust, add a pattern to `exclude_re` in `.cargo/mutants.toml`, with the reason in a comment.
-- In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`.
+- In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`. An accepted mutant counts again when the function around it changes. `node scripts/check-accepted.mjs` lists such mutants in less than a second.
 
 A condition that only skips work often survives, because the result stays the same. In Blood, a test function with `@budget(max_heap_allocs: N)` catches it if the extra work allocates memory. Use strings of more than 30 characters, because shorter ones need no allocation.
 

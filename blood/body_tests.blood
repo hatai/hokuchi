@@ -187,3 +187,214 @@ test "the log gets the records of a stream" {
     }
     assert waiting.len() == 0 && lost.load(.Acquire) == 0
 }
+
+/// Reads a body in different ways. The state counts the pieces.
+fn upload_app() -> App<std.cell.Cell<u64>, u64> fails { InvalidPattern } {
+    let app: App<std.cell.Cell<u64>, u64> = App.with_state(std.cell.Cell.new(0), AppOptions {})?
+    app.middleware("*", { c, move next =>
+        let response = next.run(mut c)
+        response.headers.set("x-status", "${response.status.code()}") ?? ()
+        response.headers.append("set-cookie", "outer=1") ?? ()
+        .Ok(response)
+    })?
+    app.on_error({ move error, c => c.text("${c.param("name") ?? "-"}: ${error.message()}") })
+    app.all("/count/:name", { c =>
+        c.status(Status.CREATED)
+        c.read(
+            { c, move piece =>
+                if piece == b"bad" { return .Err(Error.http(Status.CONFLICT, "bad piece")) }
+                c.state().set(c.state().get() + 1)
+                c.vars += piece.len()
+                .Ok(())
+            },
+            { c =>
+                let response = c.text("${c.param("name") ?? "-"} ${c.vars}")?
+                response.headers.set("x-status", "inner") ?? ()
+                response.headers.append("set-cookie", "inner=1") ?? ()
+                .Ok(response)
+            },
+        )
+    })?
+    app.post("/collect/:name", { c => c.collect(5, { c => c.text(std.text.from_utf8_lossy(c.request().body)) }) })?
+    app.post("/refuse", { c => c.text("no") })?
+    app.post("/early", { c =>
+        c.stream({ c, out =>
+            if c.vars == 0 { out.write("early") }
+            c.vars = 1
+            .Ok(())
+        })
+    })?
+    app.post("/status/:name", { c =>
+        c.read(
+            { c, move piece =>
+                if c.param("name") == .Some(std.text.from_utf8_lossy(piece)) { c.status(Status.ACCEPTED) }
+                .Ok(())
+            },
+            { c => c.text("done") },
+        )
+    })?
+    app.post("/again", { c =>
+        c.read({ _c, move _piece => .Ok(()) }, { c => c.collect(5, { c => c.text("again") }) })
+    })?
+    app.middleware("/checked", { c, move _next => c.read({ _c, move _piece => .Err(Error.new("bad check")) }, { c => c.text("checked") }) })?
+    let inner: App<std.cell.Cell<u64>, u64> = App.without_state(AppOptions {})?
+    inner.on_error({ move error, c => c.text("inner ${error.message()}") })
+    inner.stream_requests("/read")?
+    inner.post("/read", { c => c.read({ _c, move _piece => .Err(Error.new("error")) }, { c => c.text("read") }) })?
+    app.route("/inner", inner)?
+    app.post("/produce/:name", { c =>
+        c.read({ _c, move _piece => .Ok(()) }, { c =>
+            c.stream({ c, out =>
+                if c.vars == 0 { out.write(c.param("name") ?? "-") }
+                c.vars = 1
+                .Ok(())
+            })
+        })
+    })?
+    app
+}
+
+/// Asks once with the whole body, and once in pieces. Returns the status, the body, and the header `x-status`.
+fn ask_twice(mut app: App<std.cell.Cell<u64>, u64>, method: Method, path: str, pieces: [str]) -> (str, str) fails { InvalidTarget } {
+    let whole = Request.new(method, path.clone())?
+    for piece in pieces { whole.body.push_bytes(piece) }
+    let first = app.request(move whole)
+    let second = app.request_in_pieces(Request.new(method, path.clone())?, pieces)
+    assert app.uploads.len() == 0
+    (describe_response(first), describe_response(second))
+}
+
+fn describe_response(response: Response) -> str {
+    "${response.status.code()} ${std.text.from_utf8_lossy(response.body)}|${std.text.from_utf8_lossy(response.headers.get("x-status") ?? [])}|${response.headers.get_all("set-cookie").len()}"
+}
+
+test "a handler reads a body in pieces" {
+    let app = upload_app()?
+    let (whole, pieces) = ask_twice(mut app, .Post, "/count/a", ["one", "", "three"])?
+    assert whole == "201 a 8|201|2" && pieces == "201 a 8|inner|2"
+    assert app.state[0].get() == 3
+    let (none, nothing) = ask_twice(mut app, .Post, "/count/b", [])?
+    assert none == "201 b 0|201|2" && nothing == "201 b 0|inner|2"
+    assert app.state[0].get() == 3
+    let (refused, unread) = ask_twice(mut app, .Post, "/refuse", ["one"])?
+    assert refused == "200 no|200|1" && unread == "200 no|200|1"
+    // The length says how long the body would be.
+    let head = app.request_in_pieces(Request.new(.Head, "/count/a")?, ["one"])
+    assert head.body.is_empty() && head.headers.get("content-length") == .Some(b"3")
+}
+
+test "a reader has the parameters of its handler and can set the status" {
+    let app = upload_app()?
+    let (whole, pieces) = ask_twice(mut app, .Post, "/status/a", ["a"])?
+    assert whole == "202 done|202|1" && pieces == "202 done|200|1"
+}
+
+test "an error of a reader goes to the error handler of the app" {
+    let app = upload_app()?
+    let (whole, pieces) = ask_twice(mut app, .Post, "/count/a", ["bad"])?
+    assert whole == "409 a: bad piece|409|1" && pieces == "409 a: bad piece|201|1"
+    // The pieces after an error have no reader.
+    let last = app.request_in_pieces(Request.new(.Post, "/count/a")?, ["one", "bad", "two"])
+    assert last.status == Status.CONFLICT && app.state[0].get() == 1
+    // The other requests still have the state.
+    assert describe_response(app.request(Request.new(.Post, "/count/a")?)) == "201 a 0|201|2"
+}
+
+test "a handler collects a body up to a limit" {
+    let app = upload_app()?
+    let (whole, pieces) = ask_twice(mut app, .Post, "/collect/a", ["thr", "ee"])?
+    assert whole == "200 three|200|1" && pieces == "200 three|200|1"
+    let (large, larger) = ask_twice(mut app, .Post, "/collect/a", ["thr", "ee", "!"])?
+    assert large == "413 a: 413 Content Too Large|413|1" && larger == "413 a: 413 Content Too Large|200|1"
+}
+
+test "a handler can answer without the body, or ask for it again" {
+    let app = upload_app()?
+    let response = app.request_in_pieces(Request.new(.Post, "/early")?, ["one"])
+    assert text_of(app.collect(move response, 10)) == "early"
+    let (whole, pieces) = ask_twice(mut app, .Post, "/again", ["one"])?
+    assert whole == "200 again|200|1" && pieces == whole
+}
+
+test "the error handler next to a reader gets its error" {
+    let app = upload_app()?
+    let (whole, pieces) = ask_twice(mut app, .Post, "/inner/read", ["one"])?
+    assert whole == "500 inner error|500|1" && pieces == "500 inner error|200|1"
+    let (checked, in_pieces) = ask_twice(mut app, .Post, "/checked", ["one"])?
+    assert checked == "500 -: bad check|500|1" && in_pieces == "500 -: bad check|200|1"
+    assert app.streamed.routes.len() == 1 && app.streamed.routes[0].pattern == "/inner/read"
+}
+
+test "an app that cannot be mounted changes no streamed path" {
+    let other = App.new()
+    other.stream_requests("/files")?
+    other.stream_requests("/:id")?
+    let app = App.new()
+    assert (try app.route("/users/:id", move other)).is_err()
+    assert app.streamed.routes.len() == 0
+}
+
+test "the log gets the records of a reader" {
+    let app = App.new()
+    app.middleware("*", { c, move next => request_id(mut c, move next) })?
+    app.post("/", { c =>
+        c.log(.Info, "test", "start", [])
+        c.read(
+            { c, move piece =>
+                c.log(.Info, "test", std.text.from_utf8_lossy(piece), [])
+                if piece.len() == 3 { .Ok(()) } else { .Err(Error.new("no luck")) }
+            },
+            { c =>
+                c.log(.Info, "test", "end", [])
+                c.text("")
+            },
+        )
+    })?
+    let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(100)
+    defer std.sync.Channel.release(move waiting)
+    let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    for piece in ["two", "last"] {
+        let request = Request.new(.Post, "/")?
+        request.is_streamed = true
+        request.headers.set("x-request-id", "a-1")?
+        let response = app.work(.Request(move request), waiting, lost)
+        for part in ["one", "$piece"] {
+            response = app.work(.Read(response.stream ?? BodyStream { id: 9 }, std.bytes.of_str(part)), waiting, lost)
+        }
+        if response.stream is .Some(stream) { response = app.work(.Finish(stream, .None), waiting, lost) }
+        assert response.stream.is_none()
+    }
+    let expected = [
+        "info test start request_id=a-1",
+        "info test one request_id=a-1",
+        "info test two request_id=a-1",
+        "info test end request_id=a-1",
+        "info test start request_id=a-1",
+        "info test one request_id=a-1",
+        "info test last request_id=a-1",
+        "error hokuchi Internal Server Error status=500 cause=\"no luck\" request_id=a-1",
+    ]
+    for line in expected {
+        let .Ok(found) = waiting.try_recv() else { fail std.NotFound {} }
+        assert show_line(found) == line
+    }
+    assert waiting.len() == 0
+}
+
+test "a producer keeps the parameters of its handler" {
+    let app = upload_app()?
+    let response = app.request_in_pieces(Request.new(.Post, "/produce/name")?, ["one"])
+    assert text_of(app.collect(move response, 10)) == "name"
+}
+
+test "an app does not know the request of another one" {
+    let app = upload_app()?
+    app.post("/foreign", { _c =>
+        let response = Response.new(Status.OK)
+        response.stream = .Some(BodyStream { id: 0, is_request: true })
+        .Ok(response)
+    })?
+    let none: [str] = []
+    assert app.request_in_pieces(Request.new(.Post, "/foreign")?, none).status == Status.INTERNAL_SERVER_ERROR
+    assert app.request_in_pieces(Request.new(.Post, "/foreign")?, ["one"]).status == Status.INTERNAL_SERVER_ERROR
+}

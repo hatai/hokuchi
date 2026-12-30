@@ -19,7 +19,9 @@ pub struct Context<S = (), V = ()> {
     /// The value of the header `server-timing`, or `None` without the middleware for it.
     priv timings: Option<str>
     /// The producers of the responses from `stream`.
-    priv producers: Vec<fn(mut Context<S, V>, mut BodyWriter) -> Result<(), Error>> = []
+    priv producers: Vec<Producer<S, V>> = []
+    /// The readers from `read` and `collect`.
+    priv readers: Vec<Reader<S, V>> = []
 }
 
 /// Returns the request.

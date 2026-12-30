@@ -50,6 +50,8 @@ pub struct App<S = (), V: Default = ()> {
     state: Option<Arc<S>>,
     router: Router<Handler<S, V>>,
     middleware: Router<Middleware<S, V>>,
+    /// The paths whose handlers read the body themselves.
+    streamed: Router<()>,
     not_found: HandlerFn<S, V>,
     on_error: Option<ErrorFn<S, V>>,
     base_path: String,
@@ -250,6 +252,7 @@ where
             state: None,
             router: Router::new(),
             middleware: Router::new(),
+            streamed: Router::new(),
             not_found: boxed(async |c| c.text("404 Not Found")),
             on_error: None,
             base_path: options.base_path,
@@ -262,6 +265,7 @@ where
         };
         app.router.strict = options.strict;
         app.middleware.strict = options.strict;
+        app.streamed.strict = options.strict;
         app
     }
 
@@ -374,6 +378,47 @@ where
         let pattern = self.full_pattern("", pattern, None);
         check(&pattern, self.middleware.add(None, &pattern, middleware));
         self
+    }
+
+    /// Lets the handlers of a path read the request body in pieces, with [`Context::read`].
+    ///
+    /// Without it, the server collects the whole body before it calls the app, and refuses a body that is larger
+    /// than [`Limits::body`](crate::Limits::body). For this path, it calls the app as soon as it has the headers.
+    /// The body has no limit then, and stays with the client until the handler reads it. If the handler answers
+    /// without it, the server closes the connection after the answer.
+    ///
+    /// This also concerns the middleware of the path: [`Request::body`] is empty.
+    ///
+    /// ```
+    /// use hokuchi::App;
+    ///
+    /// let mut app = App::new();
+    /// app.stream_requests("/files/*");
+    /// app.put("/files/:name", async |mut c| {
+    ///     let mut size = 0;
+    ///     while let Some(piece) = c.read().await? {
+    ///         size += piece.len();
+    ///     }
+    ///     c.text(format!("{size} bytes"))
+    /// });
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pattern is invalid.
+    pub fn stream_requests(&mut self, pattern: &str) -> &mut Self {
+        let pattern = self.full_pattern("", pattern, None);
+        check(&pattern, self.streamed.add(None, &pattern, ()));
+        self
+    }
+
+    /// Returns whether the handlers of the path read the body themselves.
+    pub(crate) fn streams(&self, request: &Request) -> bool {
+        let methods = [request.method; 2];
+        let found = self
+            .streamed
+            .find_route(methods, request.path(), Some(&request.headers));
+        found.is_some()
     }
 
     /// Replaces the handler for requests without a route. Its status is 404 unless it sets another.
@@ -494,6 +539,14 @@ where
             route.handler.routes_before += self.router.len();
         }
 
+        for route in app.streamed.into_routes() {
+            let host = route.host.or_else(|| host.clone());
+            let pattern = self.full_pattern(prefix, &route.pattern, host.as_ref());
+            check(
+                &pattern,
+                self.streamed.add_for_host(None, &pattern, host, ()),
+            );
+        }
         for route in routes {
             let Route { method, host, .. } = route;
             let added = self

@@ -60,6 +60,11 @@ impl Error {
         })))
     }
 
+    /// Creates an error with the usual text of the status, such as `404 Not Found`.
+    pub(crate) fn from_status(status: Status) -> Self {
+        Self::http(status, format!("{} {}", status.code(), status.reason()))
+    }
+
     /// Adds the reason for the error. It never goes to the client. It goes to the log, unless a handler
     /// of [`App::on_error`](crate::App::on_error) answers.
     ///
