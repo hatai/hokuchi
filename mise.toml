@@ -122,7 +122,7 @@ run = [
 [tasks."macos:rust"]
 description = "Run the Rust tests on macOS, also with optimizations, and the mutation tests of the code for macOS"
 run = """
-count() { for i in $(seq 15); do cargo nextest run --workspace --locked --no-fail-fast 2>&1 | grep -E '^ *FAIL|Summary' | sort -u | sed "s/^/$1 /"; done; }
+count() { cargo nextest run --workspace --locked --no-run || exit 1; for i in $(seq 15); do cargo nextest run --workspace --locked --no-fail-fast 2>&1 | grep -E '^ *(FAIL|TIMEOUT|SIG)|Summary' | sort -u | sed "s/^/$1 /"; done; }
 git checkout origin/main -- src/server.rs
 count OLD
 git checkout HEAD -- src/server.rs
