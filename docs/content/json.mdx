@@ -85,7 +85,7 @@ struct User {
     name: str
 }
 
-fn create_user(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+fn create_user(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
     match (try c.request().json<User>()) {
         .Ok(user) => {
             c.status(hokuchi.Status.CREATED)

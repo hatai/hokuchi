@@ -1,0 +1,134 @@
+---
+title: Shared state and values of a request
+description: How handlers share data without global variables, and how a middleware passes values to a handler.
+---
+
+An app can hold two kinds of data for its handlers. Both have types of your own, so a wrong name or type fails when you compile.
+
+| | State | Values of a request |
+| --- | --- | --- |
+| For | Data that all requests share, such as settings or a cache | Data about one request, such as the user |
+| Lives as long as | The app | The request |
+| Starts with | What you pass to `with_state` | The defaults of its type |
+| Handlers use | `c.state()` | `c.vars` |
+
+The types are the parameters of `App<State, Vars>`. Without them, both are `()`.
+
+## In Rust
+
+This example uses both, and tests them [without a server](./testing.mdx):
+
+```rust
+use hokuchi::{App, AppOptions, Method, Request};
+use hokuchi_runtime::block_on;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+struct State {
+    greeting: String,
+    visits: AtomicU32,
+}
+
+#[derive(Default)]
+struct Vars {
+    user: String,
+}
+
+fn create_app(state: State) -> App<State, Vars> {
+    let mut app: App<State, Vars> = App::with_state(state, AppOptions::default());
+    app.middleware("/users/:name", async |mut c, next| {
+        c.vars.user = c.param("name").unwrap_or_default().into_owned();
+        Ok(next.run(c).await)
+    });
+    app.get("/users/:name", async |c| {
+        let visits = c.state().visits.fetch_add(1, Ordering::Relaxed) + 1;
+        c.text(format!("{} {}, visit {visits}", c.state().greeting, c.vars.user))
+    });
+    app
+}
+
+let state = State { greeting: "Hello".into(), visits: AtomicU32::new(0) };
+let app = create_app(state);
+let response = block_on(app.request(Request::new(Method::Get, "/users/mio")?))?;
+assert_eq!(response.body, b"Hello mio, visit 1");
+```
+
+The threads of the server share one state, so a part of it that changes needs a `Mutex` or an atomic type.
+
+## In Blood
+
+```blood
+namespace greeter
+
+struct State {
+    greeting: str
+    visits: std.cell.Cell<u64>
+}
+
+@derive(Default)
+struct Vars {
+    user: str
+}
+
+fn set_user(mut c: hokuchi.Context<State, Vars>, move next: hokuchi.Next<State, Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.vars.user = c.param("name") ?? ""
+    .Ok(next.run(mut c))
+}
+
+fn count_visit(state: State) -> u64 {
+    let visits = state.visits.get() + 1
+    state.visits.set(visits)
+    visits
+}
+
+fn greet(mut c: hokuchi.Context<State, Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    let visits = count_visit(c.state())
+    c.text("${c.state().greeting} ${c.vars.user}, visit $visits")
+}
+
+fn create_app(move state: State) -> hokuchi.App<State, Vars> fails { hokuchi.InvalidPattern } {
+    let app: hokuchi.App<State, Vars> = hokuchi.App.with_state(state, hokuchi.AppOptions {})?
+    app.middleware("/users/:name", { c, move next => set_user(mut c, move next) })?
+    app.get("/users/:name", { c => greet(mut c) })?
+    app
+}
+
+test "the greeting counts the visits" {
+    let app = create_app(State { greeting: "Hello", visits: std.cell.Cell.new(0) })?
+    let response = app.request(hokuchi.Request.new(.Get, "/users/mio")?)
+    assert std.text.from_utf8_lossy(response.body) == "Hello mio, visit 1"
+}
+```
+
+A part of the state that changes needs a type such as `std.cell.Cell`. [Each thread of the server builds its own app](./server.mdx#threads), so each thread also has a state of its own. The numbers in this example then count the visits of one thread, not of the whole server.
+
+A handler in Blood has no I/O, so it cannot use a database connection from the state.
+
+## Mounted apps
+
+An app that you [mount](./routing.mdx#mount-an-app) must have the same two types, and its handlers use the state of the outer app. Create it with `without_state`, which needs no state:
+
+```rust
+use hokuchi::{App, AppOptions};
+
+struct State {
+    greeting: String,
+}
+
+fn users() -> App<State> {
+    let mut users: App<State> = App::without_state(AppOptions::default());
+    users.get("/", async |c| c.text(format!("{}, users", c.state().greeting)));
+    users
+}
+
+let state = State { greeting: "Hello".into() };
+let mut app: App<State> = App::with_state(state, AppOptions::default());
+app.route("/users", users());
+```
+
+In Blood, write `hokuchi.App.without_state(hokuchi.AppOptions {})?`.
+
+An app from `without_state` must be mounted before it answers requests. Otherwise `request` and the start of the server panic in Rust, and stop the program in Blood.
+
+## When a handler fails
+
+The handler of [`on_error`](./middleware.mdx#errors) can read the state, and the values that the middleware and the handler set before the error. In Rust, there is one exception: if the handler that fails has given its context to a task that still runs, `on_error` gets the defaults.

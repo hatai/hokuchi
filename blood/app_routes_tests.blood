@@ -3,20 +3,20 @@ namespace hokuchi
 /// `cases/app_routes.tsv` has the routes of the app in matching order. The Rust tests also read it.
 test "shared app route cases" {
     let users = App.new()
-    users.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
-    users.get("/", { move c => c.text("") })?
-    users.middleware("/:id/*", { move c, move next => .Ok(next.run(move c)) })?
-    users.post("/:id", { move c => c.text("") })?
+    users.middleware("*", { c, move next => .Ok(next.run(mut c)) })?
+    users.get("/", { c => c.text("") })?
+    users.middleware("/:id/*", { c, move next => .Ok(next.run(mut c)) })?
+    users.post("/:id", { c => c.text("") })?
 
     let app = App.with_options(AppOptions { base_path: "/v1" })?
-    app.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
-    app.get("/", { move c => c.text("") })?
+    app.middleware("*", { c, move next => .Ok(next.run(mut c)) })?
+    app.get("/", { c => c.text("") })?
     app.route("/users", users)?
-    app.all("/last/", { move c => c.text("") })?
-    app.middleware("/after", { move c, move next => .Ok(next.run(move c)) })?
-    app.middleware("/after/:id?", { move c, move next => .Ok(next.run(move c)) })?
-    app.get("/one", { move c => c.text("") })?
-    app.get("/two", { move c => c.text("") })?
+    app.all("/last/", { c => c.text("") })?
+    app.middleware("/after", { c, move next => .Ok(next.run(mut c)) })?
+    app.middleware("/after/:id?", { c, move next => .Ok(next.run(mut c)) })?
+    app.get("/one", { c => c.text("") })?
+    app.get("/two", { c => c.text("") })?
 
     let lines = ""
     for route in app.routes() {

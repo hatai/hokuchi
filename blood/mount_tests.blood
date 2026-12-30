@@ -2,41 +2,41 @@ namespace hokuchi
 
 fn admin_app() -> App fails { InvalidPattern } {
     let admin = App.new()
-    admin.get("/first", { move c => c.text("first") })?
-    admin.middleware("*", { move c, move next => wrap("n", next.run(move c)) })?
-    admin.get("/", { move c => c.text("admin") })?
-    admin.get("/fail", { move _ => .Err(Error.new("admin")) })?
+    admin.get("/first", { c => c.text("first") })?
+    admin.middleware("*", { c, move next => wrap("n", next.run(mut c)) })?
+    admin.get("/", { c => c.text("admin") })?
+    admin.get("/fail", { _ => .Err(Error.new("admin")) })?
     admin
 }
 
 /// Its error handler fails too.
 fn picky_app() -> App fails { InvalidPattern } {
     let picky = App.new()
-    picky.get("/", { move _ => .Err(Error.new("first")) })?
-    picky.on_error({ move error, move _ => .Err(Error.new("${error.message()} second")) })
+    picky.get("/", { _ => .Err(Error.new("first")) })?
+    picky.on_error({ move error, _ => .Err(Error.new("${error.message()} second")) })
     picky
 }
 
 /// Has an error handler, but no middleware.
 fn bare_app() -> App fails { InvalidPattern } {
     let bare = App.new()
-    bare.get("/", { move _ => .Err(Error.new("bare")) })?
-    bare.on_error({ move error, move c => c.text("${error.message()} error") })
+    bare.get("/", { _ => .Err(Error.new("bare")) })?
+    bare.on_error({ move error, c => c.text("${error.message()} error") })
     bare
 }
 
 fn api_app() -> App fails { InvalidPattern } {
     let api = App.new()
-    api.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
-    api.get("/", { move c => c.text("index") })?
-    api.get("/users/:id", { move c => c.text("user ${c.param("id") ?? ""}") })?
-    api.get("/fail/:id", { move _ => .Err(Error.new("fail")) })?
-    api.middleware("/broken/:id", { move _, move _ => .Err(Error.new("broken")) })?
+    api.middleware("*", { c, move next => wrap("m", next.run(mut c)) })?
+    api.get("/", { c => c.text("index") })?
+    api.get("/users/:id", { c => c.text("user ${c.param("id") ?? ""}") })?
+    api.get("/fail/:id", { _ => .Err(Error.new("fail")) })?
+    api.middleware("/broken/:id", { _, move _ => .Err(Error.new("broken")) })?
     api.route("/admin/", admin_app()?)?
     api.route("/picky", picky_app()?)?
-    api.get("/pass", { move _ => .Err(Error.new("pass")) })?
-    api.not_found({ move c => c.text("unused") })
-    api.on_error({ move error, move c =>
+    api.get("/pass", { _ => .Err(Error.new("pass")) })?
+    api.not_found({ c => c.text("unused") })
+    api.on_error({ move error, c =>
         if error.message() == "pass" { return .Err(error) }
         c.text("api error ${error.message()} ${c.request().path()} ${c.param("id") ?? "-"}")
     })
@@ -45,25 +45,25 @@ fn api_app() -> App fails { InvalidPattern } {
 
 fn mounted_app() -> App fails { InvalidPattern } {
     let posts = App.new()
-    posts.get("/posts/fail", { move _ => .Err(Error.new("post")) })?
-    posts.get("/posts/:id", { move c => c.text("${c.param("person") ?? ""} ${c.param("id") ?? ""}") })?
+    posts.get("/posts/fail", { _ => .Err(Error.new("post")) })?
+    posts.get("/posts/:id", { c => c.text("${c.param("person") ?? ""} ${c.param("id") ?? ""}") })?
     let teams = App.new()
-    teams.get("/members/:id{[0-9]+}", { move c => c.text("${c.param("team") ?? ""} ${c.param("id") ?? ""}") })?
+    teams.get("/members/:id{[0-9]+}", { c => c.text("${c.param("team") ?? ""} ${c.param("id") ?? ""}") })?
     let root = App.new()
-    root.get("/", { move c => c.text("home") })?
-    root.get("/root", { move c => c.text("root") })?
+    root.get("/", { c => c.text("home") })?
+    root.get("/root", { c => c.text("root") })?
 
     let app = App.new()
-    app.middleware("*", { move c, move next => wrap("a", next.run(move c)) })?
-    app.get("/api/early", { move c => c.text("early") })?
+    app.middleware("*", { c, move next => wrap("a", next.run(mut c)) })?
+    app.get("/api/early", { c => c.text("early") })?
     app.route("/api", api_app()?)?
-    app.get("/api/late", { move c => c.text("late") })?
-    app.get("/apiary", { move c => c.text("apiary") })?
+    app.get("/api/late", { c => c.text("late") })?
+    app.get("/apiary", { c => c.text("apiary") })?
     app.route("/people/:person", posts)?
     app.route("/teams/:team{[a-z]+}", teams)?
     app.route("/", root)?
     app.route("/bare", bare_app()?)?
-    app.get("/fail", { move _ => .Err(Error.new("app")) })?
+    app.get("/fail", { _ => .Err(Error.new("app")) })?
     app
 }
 
@@ -72,7 +72,7 @@ fn mounted_app() -> App fails { InvalidPattern } {
 test "shared mount cases" {
     let plain = mounted_app()?
     let handled = mounted_app()?
-    handled.on_error({ move _, move c => c.text("app error") })
+    handled.on_error({ move _, c => c.text("app error") })
     provide { std.sys.Host } {
         let count: u64 = 0
         for line in std.sys.Fs.read_text("../cases/mounts.tsv")?.lines() {
@@ -96,13 +96,13 @@ test "a failed mount changes nothing" {
     assert (try app.route("/:id{[}", App.new())) == .Err(InvalidPattern.Expression)
 
     let posts = App.new()
-    posts.get("/ok", { move c => c.text("ok") })?
-    posts.get("/x/:id", { move c => c.text("x") })?
+    posts.get("/ok", { c => c.text("ok") })?
+    posts.get("/x/:id", { c => c.text("x") })?
     assert (try app.route("/:id", posts)) == .Err(InvalidPattern.DuplicateParam)
 
     let guarded = App.new()
-    guarded.get("/ok", { move c => c.text("ok") })?
-    guarded.middleware("/:id/*", { move c, move next => .Ok(next.run(move c)) })?
+    guarded.get("/ok", { c => c.text("ok") })?
+    guarded.middleware("/:id/*", { c, move next => .Ok(next.run(mut c)) })?
     assert (try app.route("/:id", guarded)) == .Err(InvalidPattern.DuplicateParam)
     assert app.request(Request.new(.Get, "/1/ok")?).status == Status.NOT_FOUND
 }

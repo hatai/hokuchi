@@ -17,7 +17,11 @@ const MAX_BYTES: usize = 67_108_864;
 /// app.middleware("*", pretty_json)
 ///     .get("/scores", async |c| c.json(&vec![3, 5])); // `/scores?pretty` has line breaks
 /// ```
-pub async fn pretty_json(context: Context, next: Next) -> Result {
+pub async fn pretty_json<S, V>(context: Context<S, V>, next: Next<S, V>) -> Result
+where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
     let is_asked = context.request().query("pretty").is_some();
     let mut response = next.run(context).await;
     if is_asked

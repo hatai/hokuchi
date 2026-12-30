@@ -26,7 +26,7 @@ In Blood:
 ```blood
 namespace hello
 
-fn hello(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> { c.text("Hello") }
+fn hello(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> { c.text("Hello") }
 
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
     let app = hokuchi.App.new()
