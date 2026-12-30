@@ -808,6 +808,55 @@ mod tests {
     }
 
     #[test]
+    fn diagnose() -> io::Result<()> {
+        use std::io::Read;
+        let listener = net::TcpListener::bind("127.0.0.1:0")?;
+        let mut client = connect(listener.local_addr()?)?;
+        let stream = listener.accept()?.0;
+        let log = block_on(async {
+            let stream = TcpStream::from_std(stream)?;
+            let data = vec![b'x'; 10_000_000];
+            let mut log = Vec::new();
+            for _ in 0..20 {
+                let mut size = 0;
+                while let Ok(count) = stream.try_write(&data) {
+                    size += count;
+                }
+                log.push(format!("fill {size}"));
+                thread::sleep(Duration::from_millis(10));
+            }
+            let start = Instant::now();
+            let mut buffer = vec![0; 50_000];
+            for step in 1..=100 {
+                client.read_exact(&mut buffer)?;
+                thread::sleep(Duration::from_millis(10));
+                let mut size = 0;
+                while let Ok(count) = stream.try_write(&data) {
+                    size += count;
+                }
+                if size > 0 {
+                    log.push(format!(
+                        "{}ms read {} wrote {size}",
+                        start.elapsed().as_millis(),
+                        step * 50_000
+                    ));
+                }
+            }
+            io::Result::Ok(log)
+        })??;
+        let mut results = Vec::new();
+        for _ in 0..10 {
+            let start = Instant::now();
+            let result = a_steady_client_gets_the_whole_answer();
+            results.push(format!(
+                "steady {result:?} {}ms",
+                start.elapsed().as_millis()
+            ));
+        }
+        panic!("{}\n{}", log.join("\n"), results.join("\n"));
+    }
+
+    #[test]
     fn an_answer_waits_for_the_ones_before_it() -> io::Result<()> {
         // The time comes either from the start of the answer or from the answers before it.
         for (write, left) in [(LONG, Duration::ZERO), (Duration::ZERO, LONG)] {
