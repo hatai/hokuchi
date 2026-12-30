@@ -217,9 +217,9 @@ fn the_threads_share_the_connections() -> io::Result<()> {
     let mut counts = HashMap::new();
     for _ in 0..threads * 2 {
         let request = b"GET /thread HTTP/1.1\r\nHost: a\r\n\r\n";
-        *counts
-            .entry(exchange(address, [&request[..]])?)
-            .or_insert(0) += 1;
+        // The second can change between two answers of one thread.
+        let answer = hide_dates(&exchange(address, [&request[..]])?);
+        *counts.entry(answer).or_insert(0) += 1;
     }
     assert_eq!(counts.into_values().collect::<Vec<_>>(), vec![2; threads]);
     Ok(())
