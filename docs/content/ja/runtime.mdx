@@ -56,7 +56,7 @@ assert_eq!(result, Err(TimedOut));
 
 ## ソケット
 
-`TcpListener` と `TcpStream` は、スレッドを止めずに待ちます。次のプログラムは、受け取ったデータをすべてそのまま送り返します。`accept` が失敗したときは、少し待ってからやり直します。空いているファイルディスクリプターがない場合などは、すぐに呼び出しても再び失敗するためです。
+`TcpListener` と `TcpStream` は、スレッドを止めずに待ちます。標準ライブラリの `UnixListener` など、ほかの種類のソケットには `Socket` を使います。次のプログラムは、受け取ったデータをすべてそのまま送り返します。`accept` が失敗したときは、少し待ってからやり直します。空いているファイルディスクリプターがない場合などは、すぐに呼び出しても再び失敗するためです。
 
 ```rust
 use hokuchi_runtime::{TcpListener, TcpStream, block_on, sleep, spawn};

@@ -56,7 +56,7 @@ Both start to count when you call them, not at the first `await`. A timer never 
 
 ## Sockets
 
-`TcpListener` and `TcpStream` wait without blocking the thread. This program sends back everything that it receives. When `accept` fails, it waits before it tries again, because the next call can fail at once too, for example when the process has no free file descriptor:
+`TcpListener` and `TcpStream` wait without blocking the thread. `Socket` does the same for any other kind of socket, such as a `UnixListener` of the standard library. This program sends back everything that it receives. When `accept` fails, it waits before it tries again, because the next call can fail at once too, for example when the process has no free file descriptor:
 
 ```rust
 use hokuchi_runtime::{TcpListener, TcpStream, block_on, sleep, spawn};

@@ -35,7 +35,7 @@ const errors = [];
 // A Git hook sets variables such as GIT_DIR, which would make Git work on this repository instead of the one below.
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
-  // hokuchi_signals installs hokuchi too, which Blood otherwise refuses for a repository on this machine.
+  // The other packages install hokuchi too, which Blood otherwise refuses for a repository on this machine.
   BLOOD_PKG_ALLOW_LOCAL: "1",
 };
 
@@ -51,11 +51,11 @@ function run(what, cwd, command, ...args) {
 const packages = "target/doc-examples-blood";
 rmSync(packages, { recursive: true, force: true });
 const repository = `${process.cwd()}/${packages}/hokuchi`;
-const members = ["blood", "blood-signals"];
+const members = ["blood", "blood-signals", "blood-unix"];
 for (const member of members) {
   cpSync(member, `${repository}/${member}`, { recursive: true, filter: (path) => !path.endsWith("_tests.blood") });
 }
-// The second package finds the first one through the workspace.
+// The other packages find the first one through the workspace.
 writeFileSync(`${repository}/workspace.blood`, `Workspace {\n    members: ${JSON.stringify(members)}\n}\n`);
 const git = (...args) => run("cannot make a Git repository of the Blood package", repository, "git", ...args).trim();
 git("init", "--quiet");
@@ -68,11 +68,12 @@ const install = add
   .replace(/https:\S+/, `file://${repository}`)
   .replace(/--(branch|tag)=\S+/, `--rev=${revision}`)
   .split(" ");
-// server.mdx describes this change of the command.
-const installSignals = [
-  ...install.map((part) => (part.startsWith("--path=") ? "--path=blood-signals" : part.replace(/^--name=hokuchi$/, "--name=hokuchi_signals"))),
-  "--caps=Process",
+// server.mdx describes these changes of the command.
+const installOther = (name, capability) => [
+  ...install.map((part) => (part.startsWith("--path=") ? `--path=blood-${name}` : part.replace(/^--name=hokuchi$/, `--name=hokuchi_${name}`))),
+  `--caps=${capability}`,
 ];
+const others = { signals: installOther("signals", "Process"), unix: installOther("unix", "Fs") };
 
 // An example that needs another crate has the language `rs`. It must be a part of a program in integrations/,
 // because `test:integrations` compiles those.
@@ -110,7 +111,9 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
     writeFileSync(`${directory}/package.blood`, `Package {\n    name: "example"\n}\n`);
     writeFileSync(`${directory}/example.blood`, code);
     run(`${page}: cannot install hokuchi`, directory, "blood", ...install);
-    if (code.includes("hokuchi_signals.")) run(`${page}: cannot install hokuchi_signals`, directory, "blood", ...installSignals);
+    for (const [other, command] of Object.entries(others)) {
+      if (code.includes(`hokuchi_${other}.`)) run(`${page}: cannot install hokuchi_${other}`, directory, "blood", ...command);
+    }
     run(`${page}: a Blood example does not compile`, directory, "blood", "check");
     const [namespaceLine = ""] = code.match(/^namespace [\w.]+/m) ?? [];
     const apps = [...code.matchAll(/^(?:pub )?fn (\w+)\(\) -> hokuchi\.App\b.*$/gm)];
