@@ -13,6 +13,10 @@ const reportFile = `${root}/target/nextest/default/junit.xml`;
 // A report from an earlier run must not be uploaded as the result of this one.
 rmSync(reportFile, { force: true });
 
+// Test binaries of code that has since changed or been renamed stay here, and their code counts as not
+// covered. "cargo llvm-cov clean --workspace" keeps those of a renamed crate.
+rmSync(`${root}/target/llvm-cov-target`, { recursive: true, force: true });
+
 const coverage = ["--fail-under-lines", "95", "--fail-under-regions", "95"];
 const { status, error } = spawnSync("cargo", ["llvm-cov", "nextest", "--workspace", "--locked", ...coverage], {
   cwd: root,
