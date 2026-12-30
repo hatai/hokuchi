@@ -78,7 +78,8 @@ const others = { signals: installOther("signals", "Process"), unix: installOther
 const counts = { rust: 0, blood: 0 };
 // An invalid pattern compiles, but fails when the app is built.
 const programs = [];
-const serves = (code) => /\bserve\(|\bserver\.run\(/i.test(code);
+// A server runs until someone stops it. The name of the middleware `server_timing` is another word.
+const serves = (code) => /\b(serve|Server|bind)\b/.test(code);
 for (const page of readdirSync("docs/content", { recursive: true })) {
   if (!page.endsWith(".mdx") || page.startsWith("ja/")) continue;
   for (const language of Object.keys(counts)) {
