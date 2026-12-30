@@ -211,8 +211,13 @@ mod tests {
     #[test]
     fn an_idle_thread_takes_the_next_job() {
         static PATIENT: Pool = Pool::new(2, Duration::from_secs(60));
-        for _ in 0..2 {
-            PATIENT.run(Box::new(|| ()));
+        let (sender, receiver) = mpsc::channel();
+        for number in 0..2 {
+            let sender = sender.clone();
+            PATIENT.run(Box::new(move || {
+                sender.send(number).expect("the test waits");
+            }));
+            assert_eq!(receiver.recv(), Ok(number));
             wait_until(|| lock(&PATIENT.state).idle == 1);
             assert_eq!(threads(&PATIENT), 1);
         }

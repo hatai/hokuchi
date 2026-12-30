@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, unescape};
-use hokuchi::{App, FileOptions, Method, Request, Response, Status};
+use hokuchi::{App, FileOptions, Method, Request, Response, Status, pretty_json};
 use hokuchi_runtime::block_on;
 use std::{
     fs::{self, File},
@@ -55,6 +55,28 @@ fn ask(app: &App, method: Method, path: &str, headers: &[(&str, &str)]) -> Respo
 fn header(response: &Response, name: &str) -> String {
     let value = response.headers.get(name).unwrap_or_default();
     String::from_utf8(value.to_vec()).expect("UTF-8")
+}
+
+#[test]
+fn head_has_the_length_that_middleware_gives_a_file() -> io::Result<()> {
+    let folder = folder("pretty")?;
+    fs::write(folder.join("a.json"), "{\"a\":1}")?;
+    let mut app = App::new();
+    app.middleware("*", pretty_json);
+    app.get("/", move |c| {
+        let path = folder.join("a.json");
+        async move { c.file(path).await }
+    });
+    let expected = "{\n  \"a\": 1\n}";
+    let response = ask(&app, Method::Get, "/?pretty", &[]);
+    assert_eq!(response.body, expected.as_bytes());
+    let response = ask(&app, Method::Head, "/?pretty", &[]);
+    assert!(response.body.is_empty());
+    assert_eq!(
+        header(&response, "content-length"),
+        expected.len().to_string()
+    );
+    Ok(())
 }
 
 #[test]

@@ -190,12 +190,13 @@ fn respond(query: &Query, name: &str, found: Found) -> io::Result<(Response, Opt
         }
     }
     let mut response = query.conditions.apply(response);
-    if response.status != query.status || !query.has_body {
+    if response.status != query.status {
         return Ok((response, None));
     }
     if size > PIECE_SIZE {
-        return Ok((response, Some((file, size))));
+        return Ok((response, query.has_body.then_some((file, size))));
     }
+    // Middleware such as `pretty_json` can change the length, so it needs the body for `HEAD` too.
     response.body = read_piece(&mut file, size)?;
     Ok((response, None))
 }
