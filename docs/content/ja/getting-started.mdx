@@ -3,22 +3,22 @@ title: はじめに
 description: 空のフォルダーから最初の応答まで。Rust 版と Blood 版のそれぞれの手順。
 ---
 
-2 つの版のどちらかを選んでください。どちらも Linux と macOS で動作します。raden にはまだリリースがないため、この手順ではリポジトリの現在の状態をインストールします。内容は予告なく変わることがあります。
+2 つの版のどちらかを選んでください。どちらも Linux と macOS で動作します。hokuchi にはまだリリースがないため、この手順ではリポジトリの現在の状態をインストールします。内容は予告なく変わることがあります。
 
 ## Rust
 
-[Rust](https://www.rust-lang.org/tools/install) が必要です。raden は Rust 1.101 でテストしています。プログラムを作り、raden を追加します。
+[Rust](https://www.rust-lang.org/tools/install) が必要です。hokuchi は Rust 1.101 でテストしています。プログラムを作り、hokuchi を追加します。
 
 ```sh
 cargo new hello
 cd hello
-cargo add raden --git https://github.com/hatai/raden
+cargo add hokuchi --git https://github.com/hatai/hokuchi
 ```
 
 `src/main.rs` の内容を次のコードに置き換えます。
 
 ```rust
-use raden::{App, serve};
+use hokuchi::{App, serve};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new();
@@ -35,29 +35,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Blood
 
-[Blood](https://github.com/anomalyco/blood) 0.0.26 と、Clang 16 以降が必要です。プログラムを作り、raden を追加します。
+[Blood](https://github.com/anomalyco/blood) 0.0.26 と、Clang 16 以降が必要です。プログラムを作り、hokuchi を追加します。
 
 ```sh
 blood new hello
 cd hello
-blood pkg add https://github.com/hatai/raden --branch=main --path=blood --name=raden --caps=Clock --caps=Net
+blood pkg add https://github.com/hatai/hokuchi --branch=main --path=blood --name=hokuchi --caps=Clock --caps=Net
 ```
 
-2 つの `caps` は、raden に時計とネットワークの使用だけを許可します。`main.blood` の内容を次のコードに置き換えます。
+2 つの `caps` は、hokuchi に時計とネットワークの使用だけを許可します。`main.blood` の内容を次のコードに置き換えます。
 
 ```blood
 namespace hello
 
-fn app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.get("/", { move c => c.text("Hello, world!") })?
     app.get("/hello/:name", { move c => c.text("Hello, ${c.param("name") ?? ""}!") })?
     app
 }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
@@ -71,10 +71,10 @@ pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
 サーバーの実行中に、別のターミナルからリクエストを送ります。
 
 ```sh
-curl http://localhost:3000/hello/raden
+curl http://localhost:3000/hello/hokuchi
 ```
 
-`Hello, raden!` と返ります。ブラウザーで `http://localhost:3000/` を開くこともできます。サーバーを止めるには Ctrl+C を押します。
+`Hello, hokuchi!` と返ります。ブラウザーで `http://localhost:3000/` を開くこともできます。サーバーを止めるには Ctrl+C を押します。
 
 ## 次に読むもの
 

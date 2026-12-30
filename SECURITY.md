@@ -4,13 +4,13 @@
 
 ## Supported versions
 
-raden has no release yet. Security fixes go to the `main` branch only.
+hokuchi has no release yet. Security fixes go to the `main` branch only.
 
-Do not use raden in production. The Blood language is also pre-alpha.
+Do not use hokuchi in production. The Blood language is also pre-alpha.
 
 ## Report a vulnerability
 
-Do not open a public issue for a vulnerability. [Report it privately on GitHub](https://github.com/hatai/raden/security/advisories/new) instead.
+Do not open a public issue for a vulnerability. [Report it privately on GitHub](https://github.com/hatai/hokuchi/security/advisories/new) instead.
 
 Include this information in the report:
 
@@ -27,18 +27,18 @@ Use these guidelines to review a change for security. [REVIEW.md](REVIEW.md) hol
 
 ### What to trust
 
-- **Do not trust** any byte from a connection: the method, the target, the headers, the body, and every value that raden decodes from them.
-- **Trust** the code of the application that uses raden, such as its route patterns and its limits. The values that this code passes on can still come from a client, so raden must refuse a header value with a line break.
+- **Do not trust** any byte from a connection: the method, the target, the headers, the body, and every value that hokuchi decodes from them.
+- **Trust** the code of the application that uses hokuchi, such as its route patterns and its limits. The values that this code passes on can still come from a client, so hokuchi must refuse a header value with a line break.
 
 ### What to check
 
-- **Message boundaries.** A proxy and raden must agree on where a request ends, or an attacker can smuggle a request past the proxy. Refuse a message with more than one meaning, such as one with both `Content-Length` and `Transfer-Encoding`. Do not repair it.
+- **Message boundaries.** A proxy and hokuchi must agree on where a request ends, or an attacker can smuggle a request past the proxy. Refuse a message with more than one meaning, such as one with both `Content-Length` and `Transfer-Encoding`. Do not repair it.
 - **Response splitting.** No value can add a line break to the headers of a response. Code that writes to `Headers` without its checks must show why the bytes are safe.
-- **Resource use.** A client cannot make raden use memory, time, or stack without a limit. Look for a buffer that grows before its limit is checked, recursion without a maximum depth, and work that grows with the square of the input.
+- **Resource use.** A client cannot make hokuchi use memory, time, or stack without a limit. Look for a buffer that grows before its limit is checked, recursion without a maximum depth, and work that grows with the square of the input.
 - **Panics.** No input from a client causes a panic, an index out of bounds, or an integer overflow. Check `unwrap`, `expect`, slices, and arithmetic on lengths.
-- **Paths and decoding.** raden splits a path before it decodes the segments, and decodes each value once. A change to this order, or a second decoding, can let a request pass a check in middleware and reach another route.
+- **Paths and decoding.** hokuchi splits a path before it decodes the segments, and decodes each value once. A change to this order, or a second decoding, can let a request pass a check in middleware and reach another route.
 - **Error messages.** The client does not see the message of an error unless the application sends it.
-- **`unsafe` code.** It is only in `crates/raden-runtime`. Check that each `SAFETY` comment is true, that buffers and file descriptors live long enough, that nothing closes a descriptor twice, and that the result of each system call is checked.
+- **`unsafe` code.** It is only in `crates/hokuchi-runtime`. Check that each `SAFETY` comment is true, that buffers and file descriptors live long enough, that nothing closes a descriptor twice, and that the result of each system call is checked.
 - **Capabilities and dependencies.** `blood/package.blood` gains a capability only for code that does I/O. Neither edition gains a dependency.
 - **CI.** A workflow gives each job only the permissions that it needs, and does not give secrets to code from a fork. Text from a pull request, such as its title, does not go directly into a shell command.
 

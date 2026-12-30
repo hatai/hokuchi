@@ -11,12 +11,12 @@ use std::{error::Error, fmt};
 /// A JSON value.
 ///
 /// ```
-/// use raden::Json;
+/// use hokuchi::Json;
 ///
 /// let user = Json::parse(r#"{"name": "Mio", "age": 7}"#)?;
 /// assert_eq!(user.get("name").and_then(Json::as_str), Some("Mio"));
 /// assert_eq!(user.get("age").and_then(Json::as_u64), Some(7));
-/// # Ok::<(), raden::InvalidJson>(())
+/// # Ok::<(), hokuchi::InvalidJson>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Json {
@@ -37,11 +37,11 @@ pub enum Json {
 /// A JSON number, which keeps the digits that the text has.
 ///
 /// ```
-/// use raden::Json;
+/// use hokuchi::Json;
 ///
 /// let Json::Number(price) = Json::parse("12345678901234567890.10")? else { panic!() };
 /// assert_eq!(price.to_string(), "12345678901234567890.10");
-/// # Ok::<(), raden::InvalidJson>(())
+/// # Ok::<(), hokuchi::InvalidJson>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct JsonNumber(Digits);

@@ -1,5 +1,5 @@
 use crate::{App, HttpDate, Limits, Method, RequestParser, Response, Status};
-use raden_runtime::{Task, TcpListener, TcpStream, block_on, sleep, spawn, timeout};
+use hokuchi_runtime::{Task, TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -52,7 +52,7 @@ const BACKLOG: usize = 4_096;
 /// It is a short form of [`Server::bind`] and [`Server::run`].
 ///
 /// ```no_run
-/// use raden::{App, serve};
+/// use hokuchi::{App, serve};
 ///
 /// let mut app = App::new();
 /// app.get("/", async |c| c.text("Hello"));
@@ -71,7 +71,7 @@ pub fn serve(app: App, address: impl ToSocketAddrs) -> io::Result<()> {
 /// A [`ServerHandle`] stops it:
 ///
 /// ```
-/// use raden::{App, Server};
+/// use hokuchi::{App, Server};
 /// use std::thread;
 ///
 /// let server = Server::bind(App::new(), "127.0.0.1:0")?;

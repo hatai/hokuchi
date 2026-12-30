@@ -39,8 +39,8 @@ pub fn escape(bytes: &[u8]) -> String {
 }
 
 /// Reads headers with a `|` between them. `-` means none.
-pub fn headers(text: &str) -> raden::Headers {
-    let mut headers = raden::Headers::new();
+pub fn headers(text: &str) -> hokuchi::Headers {
+    let mut headers = hokuchi::Headers::new();
     for header in text.split('|').filter(|header| *header != "-") {
         let (name, value) = header.split_once(": ").expect("a name and a value");
         headers.append(name, unescape(value)).expect("valid");
@@ -132,7 +132,7 @@ pub fn yield_now() -> impl Future<Output = ()> {
 }
 
 /// Puts the name of a middleware around the body.
-pub fn wrap(name: &str, mut response: raden::Response) -> raden::Response {
+pub fn wrap(name: &str, mut response: hokuchi::Response) -> hokuchi::Response {
     let body = String::from_utf8(response.body).expect("UTF-8");
     response.body = format!("{name}({body})").into_bytes();
     response

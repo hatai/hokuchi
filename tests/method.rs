@@ -1,6 +1,6 @@
 //! Runs `cases/method.tsv`, which the Blood tests also run.
 
-use raden::{InvalidMethod, Method};
+use hokuchi::{InvalidMethod, Method};
 
 /// Each line has a name, and `ok`, `custom` or the error.
 #[test]

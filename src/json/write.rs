@@ -7,7 +7,7 @@ const FIRST_BYTES: usize = 512;
 /// Writes a value as JSON without spaces.
 ///
 /// ```
-/// assert_eq!(raden::to_json(&["a", "b"][..]), r#"["a","b"]"#);
+/// assert_eq!(hokuchi::to_json(&["a", "b"][..]), r#"["a","b"]"#);
 /// ```
 pub fn to_json(value: &(impl ToJson + ?Sized)) -> String {
     let mut out = String::with_capacity(FIRST_BYTES);
@@ -21,7 +21,7 @@ pub fn to_json(value: &(impl ToJson + ?Sized)) -> String {
 /// that has it already:
 ///
 /// ```
-/// use raden::ToJson;
+/// use hokuchi::ToJson;
 ///
 /// enum Color {
 ///     Red,
@@ -38,7 +38,7 @@ pub fn to_json(value: &(impl ToJson + ?Sized)) -> String {
 ///     }
 /// }
 ///
-/// assert_eq!(raden::to_json(&vec![Color::Red, Color::Blue]), r#"["red","blue"]"#);
+/// assert_eq!(hokuchi::to_json(&vec![Color::Red, Color::Blue]), r#"["red","blue"]"#);
 /// ```
 pub trait ToJson {
     /// Adds the value to the end of `out`.
@@ -51,7 +51,7 @@ pub trait ToJson {
 /// object is read, an `Option` can be missing, other fields cannot, and unknown names are skipped.
 ///
 /// ```
-/// use raden::json_object;
+/// use hokuchi::json_object;
 ///
 /// struct User {
 ///     id: u32,
@@ -61,12 +61,12 @@ pub trait ToJson {
 ///
 /// json_object!(User { id, full_name => "fullName", email });
 ///
-/// let user: User = raden::from_json(r#"{"id": 7, "fullName": "Mio"}"#)?;
-/// assert_eq!(raden::to_json(&user), r#"{"id":7,"fullName":"Mio","email":null}"#);
+/// let user: User = hokuchi::from_json(r#"{"id": 7, "fullName": "Mio"}"#)?;
+/// assert_eq!(hokuchi::to_json(&user), r#"{"id":7,"fullName":"Mio","email":null}"#);
 ///
-/// let error = raden::from_json::<User>(r#"{"id": "7"}"#).err().expect("an error");
+/// let error = hokuchi::from_json::<User>(r#"{"id": "7"}"#).err().expect("an error");
 /// assert_eq!(error.field(), Some("id"));
-/// # Ok::<(), raden::InvalidJson>(())
+/// # Ok::<(), hokuchi::InvalidJson>(())
 /// ```
 ///
 /// To implement only one of the traits, for example because a field borrows its value, name it:
@@ -76,8 +76,8 @@ pub trait ToJson {
 ///     title: &'a str,
 /// }
 ///
-/// raden::json_object!(ToJson for Page<'_> { title });
-/// assert_eq!(raden::to_json(&Page { title: "Home" }), r#"{"title":"Home"}"#);
+/// hokuchi::json_object!(ToJson for Page<'_> { title });
+/// assert_eq!(hokuchi::to_json(&Page { title: "Home" }), r#"{"title":"Home"}"#);
 /// ```
 #[macro_export]
 macro_rules! json_object {
@@ -178,7 +178,7 @@ from_integers!(i32 i64 u32 u64 usize);
 /// Writes the value without spaces, or with line breaks and indentation for `{:#}`.
 ///
 /// ```
-/// use raden::Json;
+/// use hokuchi::Json;
 ///
 /// let value = Json::Array(vec![1.into(), "a\n".into()]);
 /// assert_eq!(value.to_string(), r#"[1,"a\n"]"#);

@@ -1,11 +1,11 @@
 import { defineConfig } from "blume";
 
 export default defineConfig({
-  title: "raden",
+  title: "hokuchi",
   description: "A zero-dependency web framework for Rust and Blood",
   content: { root: "content" },
-  github: { owner: "hatai", repo: "raden", dir: "docs" },
-  deployment: { site: "https://hatai.github.io", base: "/raden" },
+  github: { owner: "hatai", repo: "hokuchi", dir: "docs" },
+  deployment: { site: "https://hatai.github.io", base: "/hokuchi" },
   i18n: {
     defaultLocale: "en",
     locales: [

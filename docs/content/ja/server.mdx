@@ -14,7 +14,7 @@ description: アプリを HTTP/1.1 で公開する方法と、サーバーがま
 Rust の場合:
 
 ```rust
-use raden::{App, serve};
+use hokuchi::{App, serve};
 
 let mut app = App::new();
 app.get("/", async |c| c.text("Hello"));
@@ -26,24 +26,24 @@ Blood の場合:
 ```blood
 namespace hello
 
-fn hello(move c: raden.Context) -> Result<raden.Response, raden.Error> { c.text("Hello") }
+fn hello(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> { c.text("Hello") }
 
-fn app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.get("/", hello)?
     app
 }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。`package.blood` では、raden の `Dep` に `caps: [.Clock, .Net]` が必要です。
+Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。`package.blood` では、hokuchi の `Dep` に `caps: [.Clock, .Net]` が必要です。
 
-[hello の例](https://github.com/hatai/raden/tree/main/examples/hello)は、このようなアプリを両方の言語で書いたもので、そのまま動かせます。[books の例](https://github.com/hatai/raden/tree/main/examples/books)は、パラメーター、マウントしたアプリ、ミドルウェア、エラー処理を使う小さな REST API です。
+[hello の例](https://github.com/hatai/hokuchi/tree/main/examples/hello)は、このようなアプリを両方の言語で書いたもので、そのまま動かせます。[books の例](https://github.com/hatai/hokuchi/tree/main/examples/books)は、パラメーター、マウントしたアプリ、ミドルウェア、エラー処理を使う小さな REST API です。
 
 `Server` を使うと、同じことを 2 段階に分けられます。`Server::bind`（Blood では `Server.bind`）の後でポート番号を調べられるので、ポート 0 を指定してシステムに番号を選ばせるテストで役立ちます。その後、`run` でリクエストへの応答を始めます。Blood では、アプリを作る関数を `run` に渡します。
 
@@ -76,7 +76,7 @@ Blood 版のサーバーには、アプリを作る関数を渡します。[ス�
 Rust の場合:
 
 ```rust
-use raden::{App, Server};
+use hokuchi::{App, Server};
 use std::thread;
 
 let server = Server::bind(App::new(), "127.0.0.1:0")?;
@@ -91,17 +91,17 @@ Blood では、`Server.run` を元のタスクで動かし、別のタスクか�
 ```blood
 namespace stop
 
-fn app() -> raden.App fails { raden.InvalidPattern } { raden.App.new() }
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let server = raden.Server.bind(std.sys.SocketAddr.localhost(0))?
+        let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
-        defer raden.ServerHandle.release(move handle)
+        defer hokuchi.ServerHandle.release(move handle)
         scope {
             let stopping = fork { handle.stop() }
             defer std.tasks.Task.join_ok(move stopping)
-            raden.Server.run(move server, { => try app() })?
+            hokuchi.Server.run(move server, { => try app() })?
         }
     }
 }

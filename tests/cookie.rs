@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, unescape};
-use raden::{Cookie, HttpDate, InvalidCookie, Method, Request, Response, SameSite, Status};
+use hokuchi::{Cookie, HttpDate, InvalidCookie, Method, Request, Response, SameSite, Status};
 
 /// Each line has the `Cookie` headers with a `|` between them, a name, and its value. `-` means none.
 #[test]

@@ -11,7 +11,7 @@ const MAX_BYTES: usize = 67_108_864;
 /// would become much longer. The limit is 32 times its length plus 64 KiB, and at most 64 MiB.
 ///
 /// ```
-/// use raden::{App, pretty_json};
+/// use hokuchi::{App, pretty_json};
 ///
 /// let mut app = App::new();
 /// app.middleware("*", pretty_json)
@@ -26,7 +26,7 @@ pub async fn pretty_json(context: Context, next: Next) -> Result {
         && let Some(body) = indent_body(&response.body)
     {
         response.body = body.into_bytes();
-        // They describe the old body. raden computes the length again when it sends the response. An
+        // They describe the old body. hokuchi computes the length again when it sends the response. An
         // `etag` can stay, because the same URL and body always give the same text.
         for name in ["content-length", "content-digest", "repr-digest"] {
             response.headers.remove(name);

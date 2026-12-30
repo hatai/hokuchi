@@ -20,7 +20,7 @@ use std::{borrow::Cow, error::Error, fmt, sync::Arc};
 /// expressions of JavaScript, and the time for a match is linear in the length of the segment.
 ///
 /// ```
-/// use raden::{Method, Router};
+/// use hokuchi::{Method, Router};
 ///
 /// let mut router = Router::new();
 /// router.add(Method::Get, "/users/:id", "user")?;
@@ -29,7 +29,7 @@ use std::{borrow::Cow, error::Error, fmt, sync::Arc};
 /// let found = router.find(Method::Get, "/users/42").expect("a route");
 /// assert_eq!(*found.handler, "user");
 /// assert_eq!(found.param("id").as_deref(), Some("42"));
-/// # Ok::<(), raden::InvalidPattern>(())
+/// # Ok::<(), hokuchi::InvalidPattern>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct Router<T> {
@@ -541,7 +541,7 @@ pub enum InvalidPattern {
     DuplicateParam,
     /// An optional parameter comes before a segment that is not optional.
     Optional,
-    /// raden does not support the expression of a parameter, or it is too large.
+    /// hokuchi does not support the expression of a parameter, or it is too large.
     Expression,
     /// A segment has a `*` beside other text, or a `?` or a `#`.
     Character,
@@ -561,7 +561,7 @@ impl fmt::Display for InvalidPattern {
             Self::DuplicateParam => "a route pattern has two parameters with the same name",
             Self::Optional => "only optional parameters can follow an optional parameter",
             Self::Expression => {
-                "the expression of a parameter is too large, or has syntax that raden does not support"
+                "the expression of a parameter is too large, or has syntax that hokuchi does not support"
             }
             Self::Character => "a segment has a `*` beside other text, or a `?` or a `#`",
             Self::Prefix => "the path for a mounted app must not end with a `*`",

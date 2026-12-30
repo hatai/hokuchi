@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// The conditions that a client sends, so that it gets or changes a resource only in some versions.
 ///

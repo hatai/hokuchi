@@ -4,7 +4,7 @@ use std::{borrow::Cow, error::Error, fmt};
 /// The names and values that a query string or a form sends, in its order. A name can occur twice.
 ///
 /// ```
-/// use raden::{FieldLimits, Method, Request};
+/// use hokuchi::{FieldLimits, Method, Request};
 ///
 /// let request = Request::new(Method::Get, "/search?tag=shell&tag=mother+of%20pearl&page=2")?;
 /// let fields = request.query_fields(FieldLimits::default())?;
@@ -109,7 +109,7 @@ impl Request {
     /// UTF-8 page, unless the form has another `accept-charset`.
     ///
     /// ```
-    /// use raden::{FieldLimits, Method, Request};
+    /// use hokuchi::{FieldLimits, Method, Request};
     ///
     /// let mut request = Request::new(Method::Post, "/contact")?;
     /// request.headers.append("content-type", "application/x-www-form-urlencoded")?;

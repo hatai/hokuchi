@@ -6,7 +6,7 @@ description: ハンドラーの前後で処理を実行し、途中で応答し�
 ミドルウェアは、パスがパターンに一致するハンドラーの前後で実行されます。引数はコンテキストと `next` です。`next` は残りの処理、つまり後から追加したミドルウェアとハンドラーを表します。
 
 ```rust
-use raden::App;
+use hokuchi::App;
 
 let mut app = App::new();
 app.middleware("*", async |c, next| {
@@ -26,16 +26,16 @@ Blood 版のハンドラーとミドルウェアは、変数をキャプチャ�
 ```blood
 namespace headers
 
-fn no_sniffing(move c: raden.Context, move next: raden.Next) -> Result<raden.Response, raden.Error> {
+fn no_sniffing(move c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
     let response = next.run(move c)
     match (try response.headers.set("x-content-type-options", "nosniff")) {
         .Ok(_) => .Ok(response)
-        .Err(_) => .Err(raden.Error.new("invalid header"))
+        .Err(_) => .Err(hokuchi.Error.new("invalid header"))
     }
 }
 
-pub fn create_app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
     app.get("/", { move c => c.text("Hello") })?
     app
@@ -53,7 +53,7 @@ pub fn create_app() -> raden.App fails { raden.InvalidPattern } {
 `next.run` を呼ばないミドルウェアは、自分でリクエストに応答します。このとき、ハンドラーは実行されません。
 
 ```rust
-use raden::{App, Status};
+use hokuchi::{App, Status};
 
 let mut app = App::new();
 app.get("/status", async |c| c.text("ok"));
@@ -71,12 +71,12 @@ app.get("/admin/users", async |c| c.text("All users"));
 
 ## エラー
 
-ハンドラーとミドルウェアは、エラーを返せます。Rust 版では、`?` がどのエラー型も `raden::Error` に変換します。Blood 版では、`.Err(raden.Error.new("no such user"))` のように、メッセージからエラーを作ります。
+ハンドラーとミドルウェアは、エラーを返せます。Rust 版では、`?` がどのエラー型も `hokuchi::Error` に変換します。Blood 版では、`.Err(hokuchi.Error.new("no such user"))` のように、メッセージからエラーを作ります。
 
 メッセージには秘密の情報が含まれることがあるため、クライアントには詳細のない 500 を返します。別の応答を返すには `on_error` を使います。
 
 ```rust
-use raden::{App, Status};
+use hokuchi::{App, Status};
 
 let mut app = App::new();
 app.get("/double/:number", async |c| {
@@ -102,17 +102,17 @@ app.not_found(async |c| c.text("No such page"));
 
 `not_found` は、ルートのないリクエストへの応答を決めます。ステータスは、別の値を設定しない限り 404 です。
 
-## raden に含まれるミドルウェア
+## hokuchi に含まれるミドルウェア
 
-`raden::etag` は、レスポンスに `ETag` ヘッダーを付けます。クライアントがすでに同じ内容を持っていれば、304 を返します。
+`hokuchi::etag` は、レスポンスに `ETag` ヘッダーを付けます。クライアントがすでに同じ内容を持っていれば、304 を返します。
 
 ```rust
-use raden::{App, etag};
+use hokuchi::{App, etag};
 
 let mut app = App::new();
 app.middleware("*", etag);
 ```
 
-Blood 版では `app.middleware("*", raden.etag)?` と書きます。本文を変更するミドルウェアより前に追加してください。
+Blood 版では `app.middleware("*", hokuchi.etag)?` と書きます。本文を変更するミドルウェアより前に追加してください。
 
-`raden::method_not_allowed` は、パスにルートがあってもメソッドが一致しないときに 405 を返し、`OPTIONS` には 204 を返します。Blood 版では `raden.method_not_allowed` です。詳しくは[ルーティング](./routing.mdx#パスが対応するメソッドをクライアントに伝える)を参照してください。
+`hokuchi::method_not_allowed` は、パスにルートがあってもメソッドが一致しないときに 405 を返し、`OPTIONS` には 204 を返します。Blood 版では `hokuchi.method_not_allowed` です。詳しくは[ルーティング](./routing.mdx#パスが対応するメソッドをクライアントに伝える)を参照してください。

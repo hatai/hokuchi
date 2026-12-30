@@ -5,7 +5,7 @@ about: A step of the roadmap, for maintainers / ロードマップの作業（�
 
 ## Goal
 
-<!-- One sentence. What a user of raden can do after this. / raden の利用者ができるようになること -->
+<!-- One sentence. What a user of hokuchi can do after this. / hokuchi の利用者ができるようになること -->
 
 ## Done when
 

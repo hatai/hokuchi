@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, escape, random_inputs, unescape, write_cases};
-use raden::{FieldLimits, Fields, InvalidFields, Method, Request};
+use hokuchi::{FieldLimits, Fields, InvalidFields, Method, Request};
 
 /// Allows 4 fields of 12 bytes.
 fn limits() -> FieldLimits {

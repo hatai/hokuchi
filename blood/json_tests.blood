@@ -1,6 +1,6 @@
-/// raden adds no JSON types to Blood, because `std.json` has them. These tests check that it behaves
+/// hokuchi adds no JSON types to Blood, because `std.json` has them. These tests check that it behaves
 /// like the parser of the Rust edition.
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/json_values.tsv`, which the Rust tests also run.
 /// Each line has a text, and its value or the offset of the error.

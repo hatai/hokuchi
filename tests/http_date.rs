@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, unescape};
-use raden::{HttpDate, InvalidDate};
+use hokuchi::{HttpDate, InvalidDate};
 
 /// Each line has a text, and its seconds since 1970 or the error.
 #[test]

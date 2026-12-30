@@ -1,7 +1,7 @@
 //! Tests `block_on` and `spawn`.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use raden_runtime::{Task, block_on, spawn};
+use hokuchi_runtime::{Task, block_on, spawn};
 use std::{
     cell::{Cell, RefCell},
     future::{pending, poll_fn},

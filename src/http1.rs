@@ -14,7 +14,7 @@ const MAX_EMPTY_LINES: usize = 16;
 /// in front could read such a message differently (request smuggling).
 ///
 /// ```
-/// use raden::{Limits, RequestParser};
+/// use hokuchi::{Limits, RequestParser};
 ///
 /// let mut parser = RequestParser::new(Limits::default());
 /// parser.push(b"GET / HTTP/1.1\r\nHost: exam");
@@ -24,7 +24,7 @@ const MAX_EMPTY_LINES: usize = 16;
 /// let message = parser.parse()?.expect("a whole request");
 /// assert_eq!(message.request.path(), "/");
 /// assert!(message.keep_alive);
-/// # Ok::<(), raden::InvalidMessage>(())
+/// # Ok::<(), hokuchi::InvalidMessage>(())
 /// ```
 #[derive(Debug)]
 pub struct RequestParser {
@@ -520,7 +520,7 @@ pub enum InvalidMessage {
     Syntax,
     /// The version is not HTTP/1.
     Version,
-    /// The method has more than 23 characters, or it is `CONNECT`, which raden does not support.
+    /// The method has more than 23 characters, or it is `CONNECT`, which hokuchi does not support.
     Method,
     /// The body has a transfer coding other than `chunked`.
     Coding,

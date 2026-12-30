@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, escape, random_inputs, unescape, write_cases, write_lines};
-use raden::{InvalidPattern, Method, Router};
+use hokuchi::{InvalidPattern, Method, Router};
 use std::cell::Cell;
 
 /// Each line has routes, a request, the index of the route that wins, and its parameters.

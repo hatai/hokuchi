@@ -36,7 +36,7 @@ pub fn current() -> Option<Rc<Executor>> {
 /// The error comes from the operating system, for example when no file descriptor is free.
 ///
 /// ```
-/// use raden_runtime::{block_on, spawn};
+/// use hokuchi_runtime::{block_on, spawn};
 ///
 /// let sum = block_on(async {
 ///     let first = spawn(async { 1 });
@@ -63,8 +63,8 @@ pub fn block_on<F: Future>(future: F) -> io::Result<F::Output> {
 /// [`Task`]:
 ///
 /// ```compile_fail,E0277
-/// raden_runtime::block_on(async {
-///     let task = raden_runtime::spawn(async {});
+/// hokuchi_runtime::block_on(async {
+///     let task = hokuchi_runtime::spawn(async {});
 ///     std::thread::spawn(move || drop(task));
 /// });
 /// ```

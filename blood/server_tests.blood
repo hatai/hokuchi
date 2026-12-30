@@ -1,5 +1,5 @@
 /// Tests the server through real connections.
-namespace raden
+namespace hokuchi
 
 fn hello_handler(move c: Context) -> Result<Response, Error> { c.text("Hello") }
 fn echo_handler(move c: Context) -> Result<Response, Error> {

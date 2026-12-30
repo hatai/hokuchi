@@ -1,4 +1,4 @@
-# raden
+# hokuchi
 
 A zero-dependency, Hono-like web framework with two editions: a Rust crate (`src/`) and a Blood package (`blood/`). The README status table lists what exists.
 
@@ -12,12 +12,12 @@ Never delete the Blood code after step 3. It is a product of its own.
 
 After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it. The Skill tool refuses `retro` because only a person can invoke it. Turn the findings into a lint, a test, or a skill, so that the same mistake cannot happen again.
 
-The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milestones). To add a task, follow `.github/ISSUE_TEMPLATE/task.md`, give the issue a milestone and one label (`core`, `runtime`, `client`, or `release`), and set its dependencies as "blocked by" through the API too. Its sub-issues are its steps, in order, and each one fits one pull request. Close the parent when its own "Done when" holds. Run `mise run plan:check` after you change issues.
+The plan up to v1.0 is in the [milestones](https://github.com/hatai/hokuchi/milestones). To add a task, follow `.github/ISSUE_TEMPLATE/task.md`, give the issue a milestone and one label (`core`, `runtime`, `client`, or `release`), and set its dependencies as "blocked by" through the API too. Its sub-issues are its steps, in order, and each one fits one pull request. Close the parent when its own "Done when" holds. Run `mise run plan:check` after you change issues.
 
 ## Invariants
 
 - **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
-- **`unsafe` only in `crates/raden-runtime`.** Every other crate forbids it. `scripts/check-unsafe.sh` enforces this. The runtime needs no Blood port, because the `std` of Blood has one.
+- **`unsafe` only in `crates/hokuchi-runtime`.** Every other crate forbids it. `scripts/check-unsafe.sh` enforces this. The runtime needs no Blood port, because the `std` of Blood has one.
 - **Same behavior in both editions.** Give both the same type names and behavior. Put test cases in `cases/*.tsv`, which the tests of both editions read. If a client can choose the input, also add random cases to `scripts/fuzz-editions.sh`. `scripts/check-editions.mjs` compares the names of types and constants, and the use of the cases. Idioms may differ, such as `Result` in Rust and `fails` in Blood. If `std` of Blood has the type already, use it and list it in that script.
 - **Few Blood capabilities.** `blood/package.blood` lists them, and only `server.blood` may use them. Keep parsing and routing pure.
 - **Honest claims.** Do not document a feature before it works. Do not claim a speedup without a benchmark.
@@ -31,7 +31,7 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/raden/milest
 - `mise run check` runs everything. Run it before you finish.
 - If a cloud container has no `mise`, run `sh scripts/setup-cloud.sh` first. It takes about a minute. `lint:actions-lock` fails there with a 403, because the container can read only this repository through the GitHub API. That failure cancels the other tasks, so run `MUTANTS_SINCE=origin/main mise run --continue-on-error check` there. It mutates only the lines that differ from `main`. Accept only that one failure.
 - `mise run test:rust` and `mise run test:blood` run the tests of one edition.
-- `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/raden.rs` and `blood/bench_tests.blood`. After you change code that runs for each request, run `BENCH_BASE=origin/main mise run bench` to compare it with `main`.
+- `mise run bench` compares the speed of both editions. Give a benchmark the same name in `benches/hokuchi.rs` and `blood/bench_tests.blood`. After you change code that runs for each request, run `BENCH_BASE=origin/main mise run bench` to compare it with `main`.
 - Pushing a `v*` tag publishes a GitHub Release. Do it only when a person asks for that release, as "Release a version" in `CONTRIBUTING.md` describes.
 - `mise run lint:blood` also prints advice without failing. Fix the advice too.
 - `test:rust` and `test:blood` also run mutation tests, and `test:rust` needs 95% coverage. Add a test for each surviving mutant. If no test can catch it, accept it as CONTRIBUTING.md describes.

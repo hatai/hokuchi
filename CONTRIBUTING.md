@@ -1,4 +1,4 @@
-# Contributing to raden
+# Contributing to hokuchi
 
 [日本語](CONTRIBUTING.ja.md)
 
@@ -57,7 +57,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:links` | That the links between the Markdown files lead to files and headings that exist. `docs:build` checks the links of the site |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
 | `mise run lint:release` | That both editions have the same version, and that both changelogs list the same versions and dates |
-| `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
+| `mise run lint:rust` | Clippy, that hokuchi has no dependencies, and that only `hokuchi-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | Trailing whitespace and final newlines in the Blood files and the test cases, because Blood has no formatter yet |
@@ -108,7 +108,7 @@ A condition that only skips work often survives, because the result stays the sa
 ## Change the code
 
 1. Open an issue first if you want to add a feature or change the API.
-2. Write the change in Rust in `src/`, or in `crates/raden-runtime/` if it calls the operating system. Put its test cases in `cases/`, and read them from a test in `tests/`.
+2. Write the change in Rust in `src/`, or in `crates/hokuchi-runtime/` if it calls the operating system. Put its test cases in `cases/`, and read them from a test in `tests/`.
 3. Port the change to Blood in `blood/`, and read the same test cases.
 4. If the Blood version leads to a better design, bring it back to Rust.
 5. Update the status table in the README if the change adds a part.
@@ -123,10 +123,10 @@ Three rules apply to every change:
 
 ## Release a version
 
-A tag makes the [GitHub Release](https://github.com/hatai/raden/releases). The workflow does not publish to a package registry yet.
+A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The workflow does not publish to a package registry yet.
 
 1. Open a pull request that prepares the release:
-   - Set the version in `Cargo.toml`, `crates/raden-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `raden-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
+   - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
    - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
 2. After the merge, tag the commit on `main` and push the tag:

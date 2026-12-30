@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-raden は[セマンティックバージョニング](https://semver.org/lang/ja/)に従います。v1.0 より前は、マイナーバージョンで API が変わることがあります。両版のバージョンは同じです。
+hokuchi は[セマンティックバージョニング](https://semver.org/lang/ja/)に従います。v1.0 より前は、マイナーバージョンで API が変わることがあります。両版のバージョンは同じです。
 
 ## 0.1.0（未リリース）
 
@@ -27,10 +27,10 @@ raden は[セマンティックバージョニング](https://semver.org/lang/ja
 
 - HTTP/1.1 サーバー。keep-alive、パイプライン、chunked のリクエスト本文、時間の制限、本文の大きさの制限、`Date` ヘッダー、処理中のリクエストを終えてからの停止に対応しています。
 - サーバーは、どちらの版でもすべてのコアを使います。
-- Rust 版は、タスク、タイマー、TCP を備えた独自の非同期ランタイム `raden-runtime` で動きます。Linux では epoll、macOS では kqueue を使います。
+- Rust 版は、タスク、タイマー、TCP を備えた独自の非同期ランタイム `hokuchi-runtime` で動きます。Linux では epoll、macOS では kqueue を使います。
 
 ### 既知の制限
 
 - サーバーは TLS と HTTP/2 に対応しておらず、接続数の制限もありません。インターネットに公開しないでください。
 - Windows ではまだ動作しません。
-- Rust 版のハンドラーの中では、`raden-runtime` のタイマーとソケットをまだ await できません。
+- Rust 版のハンドラーの中では、`hokuchi-runtime` のタイマーとソケットをまだ await できません。

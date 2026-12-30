@@ -12,9 +12,9 @@ const MAX_DEPTH: usize = 128;
 /// escaped surrogate without its other half becomes U+FFFD.
 ///
 /// ```
-/// let scores: Vec<u32> = raden::from_json("[3, 5]")?;
+/// let scores: Vec<u32> = hokuchi::from_json("[3, 5]")?;
 /// assert_eq!(scores, [3, 5]);
-/// # Ok::<(), raden::InvalidJson>(())
+/// # Ok::<(), hokuchi::InvalidJson>(())
 /// ```
 pub fn from_json<T: FromJson>(text: impl AsRef<[u8]>) -> Result<T, InvalidJson> {
     let text = text.as_ref();
@@ -41,7 +41,7 @@ pub fn from_json<T: FromJson>(text: impl AsRef<[u8]>) -> Result<T, InvalidJson> 
 /// has it already:
 ///
 /// ```
-/// use raden::{FromJson, InvalidJson, JsonReader};
+/// use hokuchi::{FromJson, InvalidJson, JsonReader};
 ///
 /// #[derive(Debug, PartialEq)]
 /// enum Color {
@@ -59,7 +59,7 @@ pub fn from_json<T: FromJson>(text: impl AsRef<[u8]>) -> Result<T, InvalidJson> 
 ///     }
 /// }
 ///
-/// assert_eq!(raden::from_json(r#""red""#), Ok(Color::Red));
+/// assert_eq!(hokuchi::from_json(r#""red""#), Ok(Color::Red));
 /// ```
 pub trait FromJson: Sized {
     /// Reads the next value.
@@ -98,7 +98,7 @@ impl<'a> JsonReader<'a> {
     /// Reads an object. `read` gets the name of a member, and must read its value.
     ///
     /// ```
-    /// use raden::{FromJson, InvalidJson, JsonReader};
+    /// use hokuchi::{FromJson, InvalidJson, JsonReader};
     ///
     /// struct Size {
     ///     width: u32,
@@ -118,9 +118,9 @@ impl<'a> JsonReader<'a> {
     ///     }
     /// }
     ///
-    /// let size: Size = raden::from_json(r#"{"width": 7}"#)?;
+    /// let size: Size = hokuchi::from_json(r#"{"width": 7}"#)?;
     /// assert_eq!(size.width, 7);
-    /// # Ok::<(), raden::InvalidJson>(())
+    /// # Ok::<(), hokuchi::InvalidJson>(())
     /// ```
     pub fn object(
         &mut self,

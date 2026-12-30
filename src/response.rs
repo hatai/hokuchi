@@ -4,7 +4,7 @@ use std::{error::Error, fmt};
 /// An HTTP response.
 ///
 /// ```
-/// use raden::{Response, Status};
+/// use hokuchi::{Response, Status};
 ///
 /// let response = Response::text("Not here").with_status(Status::NOT_FOUND);
 /// assert_eq!(response.status.code(), 404);

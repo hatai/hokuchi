@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Finds the handler for a method and a path.
 ///
@@ -102,7 +102,7 @@ pub enum InvalidPattern {
     DuplicateParam,
     /// An optional parameter comes before a segment that is not optional.
     Optional,
-    /// raden does not support the expression of a parameter, or it is too large.
+    /// hokuchi does not support the expression of a parameter, or it is too large.
     Expression,
     /// A segment has a `*` beside other text, or a `?` or a `#`.
     Character,
