@@ -12,6 +12,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - `Error::http` creates an error with a status and a message for the client. `with_cause` adds a reason for the log, and `with_response` another response.
 - `Problem` and `problem_details` answer errors as `application/problem+json` (RFC 9457).
 - `Accept` reads `Accept`, `Accept-Language` and `Accept-Encoding`. Its method `best` chooses the format, the language or the compression that the client prefers, and `vary` adds the header to `Vary`.
+- `detect_language` is a middleware that finds the language of the client in the path, the query, a cookie or `Accept-Language`, in your order.
 - `Context::log` adds a record with a level and fields to the log. `AppOptions::log_levels` chooses the levels, also for single parts of a program. The log goes to stderr as text or JSON, and requests do not wait for it. In Rust, `App::log_to` and the trait `LogOutput` send it elsewhere. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
 - The reason for an error that the client gets without details goes to the log.
 - Middleware: `logger` logs each request, `request_id` gives each request an ID, `server_timing` tells the client how long the steps of a request took, and `cors` lets pages of other origins use the app. `body_limit` refuses large bodies, and `trim_trailing_slash` and `append_trailing_slash` redirect to the path that exists.

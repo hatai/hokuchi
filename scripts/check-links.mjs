@@ -1,5 +1,5 @@
 // Fails when a Markdown file links to a file or a heading of this repository that does not exist.
-// It does not open links to other sites. `mise run docs:build` checks the links of the site.
+// It does not open links to other sites. The pages of the site count too, because `mise run docs:build` only warns about a missing heading.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
@@ -67,11 +67,11 @@ function problem(file, link) {
   const joined = path.startsWith("/") ? `.${path}` : posix.join(posix.dirname(file), path);
   const target = path ? posix.normalize(joined).replace(/(.)\/$/, "$1") : file;
   if (!paths.has(target)) return `no file "${target}"`;
-  if (anchor && target.endsWith(".md") && !anchorsOf(target).has(anchor)) return `no heading "#${anchor}" in ${target}`;
+  if (anchor && /\.mdx?$/.test(target) && !anchorsOf(target).has(anchor)) return `no heading "#${anchor}" in ${target}`;
 }
 
 const errors = files
-  .filter((file) => file.endsWith(".md") && !/^\.(agents|claude)\//.test(file))
+  .filter((file) => /\.mdx?$/.test(file) && !/^\.(agents|claude)\//.test(file))
   .flatMap((file) =>
     proseLines(file).flatMap((line, index) => {
       const text = line.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "");

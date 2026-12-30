@@ -1,0 +1,79 @@
+namespace hokuchi
+
+/// Where `detect_language` looks for the language of a client.
+@derive(Eq)
+pub enum LanguageSource {
+    /// The part of the path with this index, such as 0 for `ja` in `/ja/about`.
+    Path(u64),
+    /// The query parameter with this name, such as `lang` in `/about?lang=ja`.
+    Query(str),
+    /// The cookie with this name.
+    Cookie(str),
+    /// The header `Accept-Language`, which `Accept.languages` describes.
+    Header,
+}
+
+/// A middleware that finds the language of a client, and passes it to `set`, which stores it for the
+/// handler.
+///
+/// It takes the first source that has one of the `languages`. If none has, it takes the first language.
+/// The path, the query and the cookie must have the whole name, such as `en-US`, in any case.
+///
+/// It adds `Cookie` or `Accept-Language` to `Vary` if it had to look there. A cache then keeps one response
+/// for each language. The path and the query are part of the URL, so they need no `Vary`.
+pub fn detect_language<S: std.Storable, V: std.Storable>(
+    mut context: Context<S, V>,
+    move next: Next<S, V>,
+    sources: [LanguageSource],
+    languages: [str],
+    set: fn(mut V, str),
+) -> Result<Response, Error> {
+    let language: Option<u64> = .None
+    let tried: u64 = 0
+    while language.is_none() && tried < sources.len() {
+        language = find_language(sources[tried], context.request(), languages)
+        tried += 1
+    }
+    let index = language ?? 0
+    if index < languages.len() { set(mut context.vars, languages[index]) }
+    let response = next.run(mut context)
+    for i in 0..tried {
+        match sources[i] {
+            .Path(_) | .Query(_) => {}
+            .Cookie(_) => add_vary(mut response, "cookie")
+            .Header => add_vary(mut response, "accept-language")
+        }
+    }
+    .Ok(response)
+}
+
+/// Returns the index of the language that the source has.
+fn find_language(source: LanguageSource, request: Request, languages: [str]) -> Option<u64> {
+    match source {
+        .Path(index) => {
+            let path = request.path()
+            let .Some(part) = param_at(path[1..path.len()], index) else { return .None }
+            index_of_language(languages, part)
+        }
+        .Query(name) => {
+            let .Some(value) = request.query(name) else { return .None }
+            index_of_language(languages, value)
+        }
+        .Cookie(name) => {
+            let .Some(value) = request.cookie(name) else { return .None }
+            index_of_language(languages, value)
+        }
+        .Header => {
+            let accept = Accept.languages(request)
+            // Without the header, the client accepts every language, but a later source can know more.
+            if accept.is_empty() { .None } else { accept.best_index(languages) }
+        }
+    }
+}
+
+fn index_of_language(languages: [str], name: [u8]) -> Option<u64> {
+    for i in 0..languages.len() {
+        if equals_ignoring_case(languages[i], name) { return .Some(i) }
+    }
+    .None
+}

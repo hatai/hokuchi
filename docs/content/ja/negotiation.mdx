@@ -38,6 +38,68 @@ pub fn greet(request: hokuchi.Request) -> hokuchi.Response {
 }
 ```
 
+## 利用者が言語を選べるようにする
+
+`Accept-Language` は、ブラウザーの設定で決まります。`/ja/about` のような URL や Cookie で、利用者が言語を選べるサイトも多くあります。`detect_language` は、決めた順に複数の場所を調べ、見つけた言語を [`c.vars`](./state.mdx) でハンドラーに渡すミドルウェアです。
+
+```rust
+use hokuchi::{App, AppOptions, LanguageSource, Method, detect_language};
+
+#[derive(Default)]
+struct Vars {
+    language: &'static str,
+}
+
+let mut app = App::<(), Vars>::with_state((), AppOptions::default());
+app.middleware("*", async |c, next| {
+    let sources = [
+        LanguageSource::Path(0),
+        LanguageSource::Query("lang"),
+        LanguageSource::Cookie("lang"),
+        LanguageSource::Header,
+    ];
+    detect_language(c, next, &sources, &["en", "ja"], |vars, language| {
+        vars.language = language;
+    })
+    .await
+});
+let paths = ["/about", "/:language/about"];
+app.on([Method::Get], paths, async |c| match c.vars.language {
+    "ja" => c.text("このサイトについて"),
+    _ => c.text("About this site"),
+});
+```
+
+```blood
+namespace site
+
+@derive(Default)
+pub struct Vars {
+    language: str
+}
+
+pub fn create_app() -> hokuchi.App<(), Vars> fails { hokuchi.InvalidPattern } {
+    let app: hokuchi.App<(), Vars> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.middleware("*", { c, move next =>
+        hokuchi.detect_language(
+            mut c,
+            move next,
+            [.Path(0), .Query("lang"), .Cookie("lang"), .Header],
+            ["en", "ja"],
+            { vars, language => vars.language = "$language" },
+        )
+    })?
+    app.on([.Get], ["/about", "/:language/about"], { c => c.text(if c.vars.language == "ja" { "このサイトについて" } else { "About this site" }) })?
+    app
+}
+```
+
+- 用意した言語のどれかが最初に見つかった場所に従います。それ以外の値は無視するため、クライアントがこの方法で任意の文字列をハンドラーに渡すことはできません。
+- どの場所にもなければ、リストの先頭の言語を選びます。
+- `Path(0)` は、`/ja/about` の `ja` のような、パスの最初の部分です。`/shop/ja/about` のように前に別の部分がある場合は、`Path(1)` を使います。
+- パス、クエリ、Cookie には、言語の名前全体が必要です。そこでは、`ja-JP` を `ja` とはみなしません。代わりの候補を選ぶのは、ヘッダーのときだけです。
+- Cookie やヘッダーを調べたときは、`Vary` に `Cookie` や `Accept-Language` を加えます。URL で言語が決まる場合は `Vary` が不要なので、キャッシュをすべてのクライアントで共有できます。
+
 ## ヘッダー
 
 | 関数 | ヘッダー | 候補の例 |
