@@ -62,7 +62,7 @@ description = "Compare the public names and the shared test cases of the two edi
 run = "node scripts/check-editions.mjs"
 
 [tasks."lint:doc-examples"]
-description = "Compile the examples of the documentation, and compare them between the languages"
+description = "Compile the examples of the documentation, run those that start no server, and compare them between the languages"
 run = "node scripts/check-doc-examples.mjs"
 
 [tasks."lint:links"]

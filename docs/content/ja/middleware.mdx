@@ -155,4 +155,6 @@ app.middleware("*", etag);
 
 Blood 版では `app.middleware("*", hokuchi.etag)?` と書きます。本文を変更するミドルウェアより前に追加してください。
 
+`hokuchi::detect_language` は、クライアントの言語を判定します。詳しくは[形式と言語](./negotiation.mdx#利用者が言語を選べるようにする)を参照してください。
+
 `hokuchi::method_not_allowed` は、パスにルートがあってもメソッドが一致しないときに 405 を返し、`OPTIONS` には 204 を返します。Blood 版では `hokuchi.method_not_allowed` です。詳しくは[ルーティング](./routing.mdx#パスが対応するメソッドをクライアントに伝える)を参照してください。

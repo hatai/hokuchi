@@ -155,4 +155,6 @@ app.middleware("*", etag);
 
 In Blood, write `app.middleware("*", hokuchi.etag)?`. Add it before a middleware that changes the body.
 
+`hokuchi::detect_language` finds the language of the client. [Format and language](./negotiation.mdx#let-the-user-choose-the-language) explains it.
+
 `hokuchi::method_not_allowed` answers 405 when a path has routes, but none for the method, and 204 to `OPTIONS`. In Blood, it is `hokuchi.method_not_allowed`. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.

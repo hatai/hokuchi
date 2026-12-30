@@ -18,6 +18,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | HTTP dates | Works | Works |
 | `ETag` and conditional requests | Works | Works |
 | Choosing the format, language and compression that the client prefers | Works | Works |
+| Detecting the language from the path, the query, a cookie or the header | Works | Works |
 | Cookies | Works | Works |
 | Router | Works | Works |
 | App and handlers, without a server | Works | Works |

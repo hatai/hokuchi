@@ -1,5 +1,5 @@
-// Fails when a Rust or Blood example in docs/content/ does not compile, or when the examples of a page
-// differ between English and Japanese.
+// Fails when a Rust or Blood example in docs/content/ does not compile, when one that starts no server fails,
+// or when the examples of a page differ between English and Japanese.
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 
@@ -37,7 +37,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !n
 
 /** Runs a command in `cwd`, records its output if it fails, and returns its standard output. */
 function run(what, cwd, command, ...args) {
-  const { status, stdout, stderr, error } = spawnSync(command, args, { cwd, env, encoding: "utf8" });
+  const { status, stdout, stderr, error } = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 60_000 });
   if (status !== 0) errors.push(`${what}\n${error ?? ""}${stdout ?? ""}${stderr ?? ""}`);
   return stdout ?? "";
 }
@@ -61,6 +61,8 @@ const install = add
   .split(" ");
 
 const counts = { rust: 0, blood: 0 };
+// An invalid pattern compiles, but fails when the app is built.
+const programs = [];
 for (const page of readdirSync("docs/content", { recursive: true })) {
   if (!page.endsWith(".mdx") || page.startsWith("ja/")) continue;
   for (const language of Object.keys(counts)) {
@@ -71,8 +73,10 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
   const name = page.replace(/\.mdx$/, "").replaceAll("/", "-");
   for (const code of examples(page, "rust")) {
     counts.rust += 1;
+    const program = `${name}-${counts.rust}`;
+    if (!/\b(serve|Server|listen)/.test(code)) programs.push({ page, program });
     writeFileSync(
-      `${crate}/src/bin/${name}-${counts.rust}.rs`,
+      `${crate}/src/bin/${program}.rs`,
       // An example with a `main` is a whole program.
       code.includes("fn main()") ? code : `fn main() -> Result<(), Box<dyn std::error::Error>> {\n${code}\nOk(())\n}\n`,
     );
@@ -85,20 +89,28 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
     writeFileSync(`${directory}/example.blood`, code);
     run(`${page}: cannot install hokuchi`, directory, "blood", ...install);
     run(`${page}: a Blood example does not compile`, directory, "blood", "check");
+    const [, namespace] = code.match(/^namespace (\w+)/m);
+    const apps = [...code.matchAll(/^(?:pub )?fn (\w+)\(\) -> hokuchi\.App\b.*$/gm)];
+    const tests = apps.map(([line, app]) => `test "build ${app}" { let _app = ${app}()${line.includes(" fails ") ? "?" : ""} }\n`);
+    if (tests.length > 0) writeFileSync(`${directory}/apps_tests.blood`, `namespace ${namespace}\n\n${tests.join("\n")}`);
+    if (tests.length > 0 || /^test "/m.test(code)) run(`${page}: a Blood example fails`, directory, "blood", "test");
   }
 }
 for (const [language, count] of Object.entries(counts)) {
   if (count === 0) errors.push(`found no ${language} example, so this check no longer works`);
 }
 
+// The end of an example can use a variable that the reader would use.
+const errorsBefore = errors.length;
+env.RUSTFLAGS = "-D warnings -A unused-variables";
+run("a Rust example does not compile", ".", "cargo", "build", "--quiet", "--offline", "--manifest-path", `${crate}/Cargo.toml`, "--target-dir", `${crate}/target`);
+if (errors.length === errorsBefore) {
+  for (const { page, program } of programs) run(`${page}: the Rust example ${program} fails`, ".", `${crate}/target/debug/${program}`);
+}
+if (programs.length === 0) errors.push("found no Rust example to run, so this check no longer works");
+
 if (errors.length > 0) {
   console.error(errors.join("\n"));
   process.exit(1);
 }
-const { status } = spawnSync("cargo", ["check", "--quiet", "--offline", "--manifest-path", `${crate}/Cargo.toml`], {
-  // The end of an example can use a variable that the reader would use.
-  env: { ...process.env, RUSTFLAGS: "-D warnings -A unused-variables" },
-  stdio: "inherit",
-});
-if (status !== 0) process.exit(1);
-console.log(`${counts.rust} Rust and ${counts.blood} Blood examples compile`);
+console.log(`${counts.rust} Rust and ${counts.blood} Blood examples compile, and ${programs.length} Rust examples run`);

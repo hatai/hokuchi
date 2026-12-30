@@ -14,6 +14,7 @@ mod host;
 mod http1;
 mod http_date;
 mod json;
+mod language;
 mod method;
 mod middleware;
 mod percent;
@@ -41,6 +42,7 @@ pub use json::{
     FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
     pretty_json, to_json, write_json_object,
 };
+pub use language::{LanguageSource, detect_language};
 pub use method::{CustomMethod, InvalidMethod, Method};
 pub use middleware::{Next, method_not_allowed};
 pub use problem::{Problem, problem_details};
