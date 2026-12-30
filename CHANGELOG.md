@@ -4,6 +4,12 @@
 
 hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor version can change the API. Both editions have the same version.
 
+## 0.2.0 (not released yet)
+
+### Added
+
+- `Accept` chooses the format, the language or the compression that the client prefers, from `Accept`, `Accept-Language` and `Accept-Encoding`, and adds the header to `Vary`.
+
 ## 0.1.1 (2026-12-31)
 
 ### Fixed
