@@ -169,6 +169,14 @@
       "key": "398569e89de2c1807f1f1c757e48a8cc"
     },
     {
+      "file": "blood/log.blood",
+      "mutator": "ConditionalExpression",
+      "before": "if !has_special(text) {",
+      "after": "if false {",
+      "reason": "A text without special characters stays the same. The check only saves time: bench_log_line needs 5,717 instructions with it, and 8,206 without it.",
+      "key": "0d08eb978b71de2b785f1dc2c98803ca"
+    },
+    {
       "file": "blood/method.blood",
       "mutator": "IntegerLiteral",
       "before": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 0, 23, 0)])",

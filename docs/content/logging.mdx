@@ -1,0 +1,143 @@
+---
+title: Logs
+description: How to write records with a level and fields, as text or JSON, and where they go.
+---
+
+A handler or a middleware adds a record to the log with `c.log`. A record has a level, the part of the program that it comes from (the target), a message, and fields:
+
+```rust
+use hokuchi::{App, LogLevel, logger, request_id};
+
+let mut app = App::new();
+app.middleware("*", logger);
+app.middleware("*", request_id);
+app.post("/orders", async |c| {
+    let fields = [("id", 7.into()), ("user", "Mio K".into())];
+    c.log(LogLevel::Info, "orders", "order created", &fields);
+    c.text("Thank you")
+});
+```
+
+In Blood, the levels and the fields come from `std.log`:
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", hokuchi.logger)?
+    app.middleware("*", hokuchi.request_id)?
+    app.post("/orders", { c =>
+        c.log(.Info, "orders", "order created", [.Uint("id", 7), .Str("user", "Mio K")])
+        c.text("Thank you")
+    })?
+    app
+}
+```
+
+A request to this app writes two lines to stderr:
+
+```text
+2026-01-02T03:04:05.678Z info orders order created id=7 user="Mio K" request_id=5b0c2f6e-8f0e-4c57-9a55-0d5f3a1c9b7e
+2026-01-02T03:04:05.678Z info hokuchi request method=POST path=/orders status=200 duration_ms=0.042 request_id=5b0c2f6e-8f0e-4c57-9a55-0d5f3a1c9b7e
+```
+
+The second one comes from the middleware [`logger`](./built-in-middleware.mdx#log-each-request). Once the middleware `request_id` has run, the records of a request get the field `request_id`, so you can find the ones that belong together. A record from before that does not have it. The record of `logger` has it, because `logger` adds it at the end.
+
+hokuchi logs the [reasons for errors](./middleware.mdx#errors) in the same way.
+
+## Levels
+
+The levels are `trace`, `debug`, `info`, `warn` and `error`. An app keeps `info` and the levels above it. The option `log_levels` changes that, also for single targets:
+
+```rust
+use hokuchi::{App, AppOptions, LogLevel, LogLevels};
+
+let app = App::with_options(AppOptions {
+    log_levels: LogLevels::new(LogLevel::Warn).part("orders", LogLevel::Debug),
+    ..AppOptions::default()
+});
+```
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    hokuchi.App.with_options(hokuchi.AppOptions {
+        log_levels: hokuchi.LogLevels.new(.Warn).part("orders", .Debug),
+    })?
+}
+```
+
+hokuchi drops a record of a lower level before it copies the message or the fields. That takes about 65 instructions of the processor in both editions, measured with the benchmark `app_log_disabled`, so such a call can stay in your code. Values that you compute for the fields cost extra. The records of hokuchi itself have the target `hokuchi`.
+
+An app that is [mounted](./routing.mdx) in another one follows the levels and the output of the other one.
+
+## Text or JSON
+
+Text is for people, and JSON is for tools that collect logs. In Rust, `log_to` changes the format:
+
+```rust
+use hokuchi::{App, LogFormat, StderrLog};
+
+let mut app = App::new();
+app.log_to(StderrLog(LogFormat::Json));
+```
+
+In Blood, the layer that you give to the server decides: `hokuchi.StderrLog(.Text)` or `hokuchi.StderrLog(.Json)`. The [server page](./server.mdx) has a complete example. A record in JSON looks like this:
+
+```json
+{"time":"2026-01-02T03:04:05.678Z","level":"info","target":"orders","message":"order created","fields":{"id":7,"user":"Mio K"}}
+```
+
+In both formats, a record stays on one line. Line breaks and control codes in a value become escapes such as `\n` and `\u001b`, so a client cannot fake a second record. Put what a client sends into a field, not into the message, so that tools can find it. In the text format, a message with `=` or `"` gets quotes, because it would look like fields without them.
+
+hokuchi does not hide secrets. Do not put passwords or tokens into messages or fields.
+
+## Other outputs
+
+In Rust, implement `LogOutput` to send the records to a file, or to the logging library that you use:
+
+```rust
+use hokuchi::{App, LogFormat, LogOutput, LogRecord};
+use std::{fs::File, io::Write};
+
+struct FileLog(File);
+
+impl LogOutput for FileLog {
+    fn write(&self, record: &LogRecord) {
+        let _ = (&self.0).write_all(LogFormat::Json.line(record).as_bytes());
+    }
+}
+
+let mut app = App::new();
+app.log_to(FileLog(File::create("app.log")?));
+```
+
+In Blood, hokuchi gives the records to `std.Log`. Any layer for it works, also one from a package. `std.Log.Null` drops all records.
+
+## Slow outputs
+
+A request does not wait for the output. In Rust, the server has a thread that writes the records, and in Blood a task. Up to 10,000 records can wait for it. If the output is too slow and more arrive, hokuchi drops them, and then logs how many: `warn hokuchi log records lost count=12`.
+
+- When the Rust server stops, it writes the records that still wait, but for at most 2 seconds.
+- The Blood server ends only after it has written all of them.
+- In Blood, the records of a request arrive together when its response is ready. A request that adds more than 10,000 can lose some, also with a fast output.
+- In Blood, the time of a record is the one when the layer writes it. In Rust, it is the one when the record was created.
+- `App::request` has no server. In Rust, it writes each record at once. In Blood, `App.request` drops them.
+
+## After the handler
+
+In Rust, a middleware gives its context away with `next.run(c)`. Take a `log_handle` first to log something afterwards. It also works in tasks that you start:
+
+```rust
+use hokuchi::{App, LogLevel, Status};
+
+let mut app = App::new();
+app.middleware("*", async |c, next| {
+    let log = c.log_handle();
+    let response = next.run(c).await;
+    if response.status == Status::NOT_FOUND {
+        log.log(LogLevel::Debug, "routes", "nothing found", &[]);
+    }
+    Ok(response)
+});
+```
+
+In Blood, the context stays with the middleware, so `c.log` works after `next.run(mut c)` too.

@@ -1,4 +1,4 @@
-use crate::{Context, Next, Result, headers::is_name, log::milliseconds};
+use crate::{Context, Next, Result, headers::is_name};
 use std::{
     fmt::Write as _,
     sync::{Arc, Mutex, PoisonError},
@@ -24,8 +24,9 @@ impl Timings {
         let name = if name.is_empty() { "_" } else { &name };
         let mut value = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let separator = if value.is_empty() { "" } else { ", " };
-        let time = milliseconds(time);
-        write!(value, "{separator}{name};dur={time}").expect("a string takes every text");
+        let (millis, micros) = (time.as_millis(), time.subsec_micros() % 1000);
+        write!(value, "{separator}{name};dur={millis}.{micros:03}")
+            .expect("a string takes every text");
     }
 }
 

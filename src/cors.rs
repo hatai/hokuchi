@@ -128,7 +128,7 @@ where
     V: Default + Send + 'static,
 {
     if let Some(name) = &values.invalid_name {
-        return Err(Error::new(format!("invalid header name {name:?}")));
+        return Err(Error::new(format!("invalid header name \"{name}\"")));
     }
     let options = &values.options;
     let request = context.request();

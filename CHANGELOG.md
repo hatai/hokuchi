@@ -14,8 +14,9 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - `Context::valid` reads the path, the query, the headers, a URL-encoded form or a JSON object into typed values. For wrong input, the client gets the status 400 and a list of all wrong values. `Context::valid_or` sends an error of your own.
 - `Accept` reads `Accept`, `Accept-Language` and `Accept-Encoding`. Its method `best` chooses the format, the language or the compression that the client prefers, and `vary` adds the header to `Vary`.
 - `detect_language` is a middleware that finds the language of the client in the path, the query, a cookie or `Accept-Language`, in your order.
-- The reason for an error that the client gets without details goes to stderr. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
-- Middleware: `logger` writes a line for each request, `request_id` gives each request an ID, `server_timing` tells the client how long the steps of a request took, and `cors` lets pages of other origins use the app. `body_limit` refuses large bodies, and `trim_trailing_slash` and `append_trailing_slash` redirect to the path that exists.
+- `Context::log` adds a record with a level and fields to the log. `AppOptions::log_levels` chooses the levels, also for single parts of a program. The log goes to stderr as text or JSON, and requests do not wait for it. In Rust, `App::log_to` and the trait `LogOutput` send it elsewhere. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
+- The reason for an error that the client gets without details goes to the log.
+- Middleware: `logger` logs each request, `request_id` gives each request an ID, `server_timing` tells the client how long the steps of a request took, and `cors` lets pages of other origins use the app. `body_limit` refuses large bodies, and `trim_trailing_slash` and `append_trailing_slash` redirect to the path that exists.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.
 - The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
@@ -27,7 +28,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - Rust: `serve` stops on SIGTERM and SIGINT after it finishes its open requests, and then returns. A second signal ends the process at once. `Server::run` still leaves signals alone.
 - Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
 - Blood: `App.request` needs a `mut` app.
-- Blood: a server needs a layer for `std.Log`, such as `hokuchi.StderrLog` or `std.Log.Null`, and hokuchi needs the capability `.Stdio`.
+- Blood: a server needs a layer for `std.Log`, such as `hokuchi.StderrLog(.Text)` or `std.Log.Null`, and hokuchi needs the capability `.Stdio`.
 - `on_error` starts with the status of the error, if it has one.
 
 ## 0.1.1 (2026-12-31)

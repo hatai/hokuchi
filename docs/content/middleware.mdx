@@ -94,7 +94,7 @@ app.get("/account", async |_| {
 - `with_response` sends another response than the message. It gets the status of the error.
 - Any other error gives the status 500 without details, because its text can contain secrets. In Rust, `?` turns any error type into a `hokuchi::Error`. In Blood, `hokuchi.Error.new("no such user")` creates one from a text.
 
-The reason for an error, which the client does not get, goes to stderr as one line, such as `hokuchi: 400 Not a number: invalid digit found in string`. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes that line. `App.request` of Blood does not log.
+The reason for an error, which the client does not get, goes to the [log](./logging.mdx), such as `warn hokuchi Not a number status=400 cause="invalid digit found in string"`. The level is `error` from the status 500 on, and `warn` below it.
 
 ### Problem details
 
@@ -135,7 +135,7 @@ app.not_found(async |c| c.text("No such page"));
 
 - The status of an answer from `on_error` is the one of the error, or 500 for an error without one, unless you set another.
 - In Rust, `error.downcast_ref` finds the original error, also behind `with_cause`. In Blood, an error has only texts: `error.message()` and `error.cause()`.
-- If `on_error` returns the error, the client gets the same answer as without `on_error`, and the reason goes to stderr. If `on_error` answers, only your own code can log the reason. `problem_details` logs it as above.
+- If `on_error` returns the error, the client gets the same answer as without `on_error`, and the reason goes to the log. If `on_error` answers, only your own code can log the reason. `problem_details` logs it as above.
 - The request in `on_error` has no body, because the handler that failed already owns it.
 - `next.run` never returns an error. An error of a later handler is a response at that point, so a middleware can change it like any other.
 - An error of a [mounted app](./routing.mdx#mount-an-app) goes to the `on_error` of that app first. If that one returns an error too, the outer app answers.

@@ -1,0 +1,4 @@
+other	info warn error
+loud	trace debug info warn error
+quiet	error
+loude	info warn error
