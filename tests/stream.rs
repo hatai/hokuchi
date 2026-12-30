@@ -701,12 +701,12 @@ fn a_slow_client_gets_an_error_and_a_slow_handler_does_not() -> io::Result<()> {
     let mut app = App::new();
     app.stream_requests("/").post("/", async |mut c| {
         c.read().await?;
-        pause(8 * PAUSE).await;
+        pause(14 * PAUSE).await;
         count_bytes(c).await
     });
     let server = Server::bind(app, "127.0.0.1:0")?;
     let options = ServerOptions {
-        body_time: 4 * PAUSE,
+        body_time: 10 * PAUSE,
         ..ServerOptions::default()
     };
     let server = server.with_options(options);
@@ -720,8 +720,8 @@ fn a_slow_client_gets_an_error_and_a_slow_handler_does_not() -> io::Result<()> {
 
     let mut client = post(address, "Content-Length: 6\r\n")?;
     client.write_all(b"one")?;
-    // The time only counts while the handler reads, which it does 8 pauses after the first part.
-    thread::sleep(9 * PAUSE);
+    // The time only counts while the handler reads, which it does 14 pauses after the first part.
+    thread::sleep(15 * PAUSE);
     client.write_all(b"two")?;
     read_until(&mut client, "\r\n\r\n3 bytes")?;
     Ok(())

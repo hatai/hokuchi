@@ -129,7 +129,7 @@ jobs:
           - task: mutants:rust
             tools: rust mr-boxington cargo-nextest cargo:cargo-mutants
           - task: mutants:blood
-            tools: blood
+            tools: blood node
     steps:
       - uses: actions/checkout@v7.0.1
         with:

@@ -134,7 +134,7 @@ Slower: rust http1_encode: each response now has a Date header
 変異が見逃されたら、それを検出するテストを追加します。変異後の動作が元のコードと完全に同じ場合は、どのテストでも検出できません。その場合は、理由を付けて除外します。
 
 - Rust では、`.cargo/mutants.toml` の `exclude_re` にパターンを追加し、理由をコメントに書きます。
-- Blood では、`sh scripts/pathogen.sh FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。
+- Blood では、`sh scripts/pathogen.sh FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。受け入れた変異は、それを含む関数が変わると無効になります。無効になったものは、`node scripts/check-accepted.mjs` で 1 秒以内にわかります。
 
 処理を省くだけの条件は、結果が変わらないため見逃されがちです。Blood では、余分な処理がメモリを確保する場合に限り、`@budget(max_heap_allocs: N)` を付けたテスト用の関数で検出できます。短い文字列はメモリを確保しないので、30 文字を超える文字列を使ってください。
 
