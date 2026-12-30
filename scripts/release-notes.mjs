@@ -11,6 +11,7 @@ const VERSIONS = [
   ["crates/hokuchi-runtime/Cargo.toml", /^version = "(.+)"$/m],
   ["blood/package.blood", /^ *version: "(.+)"$/m],
   ["blood-signals/package.blood", /^ *version: "(.+)"$/m],
+  ["blood-unix/package.blood", /^ *version: "(.+)"$/m],
 ];
 const GUIDES = ["docs/content/getting-started.mdx", "docs/content/ja/getting-started.mdx"];
 const UNRELEASED = ["not released yet", "未リリース"];

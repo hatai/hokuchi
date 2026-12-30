@@ -18,6 +18,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。
 - サーバーの設定 `ServerOptions` で、制限時間、リクエストの大きさの上限、同時に開ける接続の数を変更できるようにしました。接続の数には、これまで上限がありませんでした。今後は、すべてのスレッドを合わせて 10,000 までです。それ以上のクライアントは、接続が 1 つ終わるまで待ちます。
 - SIGTERM と SIGINT（Ctrl+C）を受けたサーバーが、処理中のリクエストを終えてから止まるようにできます。Rust 版では `Server::run_until_signal` を使います。シグナルを扱うコードには権限 `.Process` が必要なので、Blood 版では新しいパッケージ `hokuchi_signals` を使います。
+- Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
 
 ### 変更
 
