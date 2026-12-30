@@ -28,6 +28,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Routes by host name, and a list of allowed hosts | Works | Works |
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
 | HTTP/1.1 server | Works | Works |
+| Server settings: time limits and size limits | Works | Works |
 | JSON values, and JSON as your own types | Works | `std.json` |
 | JSON requests and responses, also with indentation | Works | Works |
 
