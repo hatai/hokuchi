@@ -40,10 +40,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```sh
 blood new hello
 cd hello
-blood pkg add https://github.com/hatai/hokuchi --tag=v0.1.1 --path=blood --name=hokuchi --caps=Clock --caps=Net --caps=Scheduler
+blood pkg add https://github.com/hatai/hokuchi --tag=v0.1.1 --path=blood --name=hokuchi --caps=Clock --caps=Net --caps=Scheduler --caps=Stdio
 ```
 
-3 つの `caps` は、hokuchi に時計、ネットワーク、複数のスレッドの使用だけを許可します。`main.blood` の内容を次のコードに置き換えます。
+4 つの `caps` は、hokuchi に時計、ネットワーク、複数のスレッド、標準エラー出力の使用だけを許可します。`main.blood` の内容を次のコードに置き換えます。
 
 ```blood
 namespace hello
@@ -56,7 +56,7 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }

@@ -71,34 +71,74 @@ app.get("/admin/users", async |c| c.text("All users"));
 
 ## Errors
 
-A handler or a middleware can return an error. In Rust, `?` turns any error type into a `hokuchi::Error`. In Blood, you create one from a message, such as `.Err(hokuchi.Error.new("no such user"))`.
-
-The client gets the status 500 without details, because the message can contain secrets. To choose another answer, use `on_error`:
+A handler or a middleware can return an error. Choose what the client gets:
 
 ```rust
-use hokuchi::{App, Status};
+use hokuchi::{App, Error, Response, Status};
 
 let mut app = App::new();
 app.get("/double/:number", async |c| {
-    let number: u32 = c.param("number").unwrap_or_default().parse()?;
+    let number = c.param("number").unwrap_or_default().parse::<u32>();
+    let number = number.map_err(|error| Error::http(Status::BAD_REQUEST, "Not a number").with_cause(error))?;
     c.text((u64::from(number) * 2).to_string())
 });
-app.on_error(async |error, mut c| {
-    if error.downcast_ref::<std::num::ParseIntError>().is_some() {
-        c.status(Status::BAD_REQUEST);
-        return c.text("Not a number");
+app.get("/account", async |_| {
+    let mut response = Response::text("Sign in first");
+    response.headers.set("www-authenticate", "Basic")?;
+    Err(Error::http(Status::UNAUTHORIZED, "Sign in first").with_response(response))
+});
+```
+
+- `Error::http` takes the status and the message that the client gets. In Blood, write `hokuchi.Error.http(hokuchi.Status.BAD_REQUEST, "Not a number")`.
+- `with_cause` adds the reason for the error. The client never gets it.
+- `with_response` sends another response than the message. It gets the status of the error.
+- Any other error gives the status 500 without details, because its text can contain secrets. In Rust, `?` turns any error type into a `hokuchi::Error`. In Blood, `hokuchi.Error.new("no such user")` creates one from a text.
+
+The reason for an error, which the client does not get, goes to stderr as one line, such as `hokuchi: 400 Not a number: invalid digit found in string`. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes that line. `App.request` of Blood does not log.
+
+### Problem details
+
+APIs often answer errors as JSON in the format of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html), `application/problem+json`. The handler `problem_details` does this for all errors, and `Problem` adds fields of your own:
+
+```rust
+use hokuchi::{App, Problem, Status, problem_details};
+
+let mut app = App::new();
+app.post("/orders", async |_| {
+    let problem = Problem::new(Status::FORBIDDEN, "Your balance is 30, but this costs 50.")
+        .with("type", "https://example.com/problems/balance")
+        .with("balance", &30);
+    Err(problem.into_error())
+});
+app.on_error(problem_details);
+```
+
+In Blood, write `app.on_error({ move error, c => hokuchi.problem_details(move error, mut c) })`.
+
+### Answer errors yourself
+
+To choose every answer, use `on_error`:
+
+```rust
+use hokuchi::App;
+
+let mut app = App::new();
+app.on_error(async |error, c| {
+    if error.status().is_some() {
+        return c.html("<p>Please check your request.</p>");
     }
     eprintln!("{}: {error}", c.request().path());
-    c.text("Something went wrong")
+    c.html("<p>Something went wrong.</p>")
 });
 app.not_found(async |c| c.text("No such page"));
 ```
 
-- The status of an answer from `on_error` is 500, unless you set another one.
+- The status of an answer from `on_error` is the one of the error, or 500 for an error without one, unless you set another.
+- In Rust, `error.downcast_ref` finds the original error, also behind `with_cause`. In Blood, an error has only texts: `error.message()` and `error.cause()`.
+- If `on_error` returns the error, the client gets the same answer as without `on_error`, and the reason goes to stderr. If `on_error` answers, only your own code can log the reason. `problem_details` logs it as above.
 - The request in `on_error` has no body, because the handler that failed already owns it.
 - `next.run` never returns an error. An error of a later handler is a response at that point, so a middleware can change it like any other.
 - An error of a [mounted app](./routing.mdx#mount-an-app) goes to the `on_error` of that app first. If that one returns an error too, the outer app answers.
-- In Blood, `on_error` can read the text with `error.message()`, because an error has no other type there.
 
 `not_found` sets the answer for requests without a route. Its status is 404, unless you set another one.
 

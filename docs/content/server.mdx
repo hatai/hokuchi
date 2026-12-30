@@ -35,13 +35,13 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net, .Scheduler]`.
+The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. The layer `hokuchi.StderrLog` writes the [reasons for errors](./middleware.mdx#errors) to stderr, and all other messages that your code gives to `std.Log`. To drop them, use `std.Log.Null`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net, .Scheduler, .Stdio]`.
 
 The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/hokuchi/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
 
@@ -94,7 +94,7 @@ namespace stop
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
         defer hokuchi.ServerHandle.release(move handle)

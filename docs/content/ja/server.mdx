@@ -35,13 +35,13 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。`package.blood` では、hokuchi の `Dep` に `caps: [.Clock, .Net, .Scheduler]` が必要です。
+Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。レイヤー `hokuchi.StderrLog` は、[エラーの原因](./middleware.mdx#エラー)と、アプリが `std.Log` に渡すほかのメッセージを標準エラー出力に書き出します。書き出さない場合は `std.Log.Null` を使います。`package.blood` では、hokuchi の `Dep` に `caps: [.Clock, .Net, .Scheduler, .Stdio]` が必要です。
 
 [hello の例](https://github.com/hatai/hokuchi/tree/main/examples/hello)は、このようなアプリを両方の言語で書いたもので、そのまま動かせます。[books の例](https://github.com/hatai/hokuchi/tree/main/examples/books)は、パラメーター、マウントしたアプリ、ミドルウェア、エラー処理を使う小さな REST API です。
 
@@ -94,7 +94,7 @@ namespace stop
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
         defer hokuchi.ServerHandle.release(move handle)

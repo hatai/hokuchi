@@ -9,11 +9,16 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 ### Added
 
 - Handlers can share a state, and a middleware can pass values to the handler of the same request. Both have types of your own: `App<State, Vars>`, `App::with_state`, `Context::state` and `Context::vars`. `App::without_state` creates an app that you mount in one with a state. In Rust, all threads of the server share one state. In Blood, each thread has its own, because it also has its own app.
+- `Error::http` creates an error with a status and a message for the client. `with_cause` adds a reason for the log, and `with_response` another response.
+- `Problem` and `problem_details` answer errors as `application/problem+json` (RFC 9457).
+- The reason for an error that the client gets without details goes to stderr. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
 
 ### Changed
 
 - Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
 - Blood: `App.request` needs a `mut` app.
+- Blood: a server needs a layer for `std.Log`, such as `hokuchi.StderrLog` or `std.Log.Null`, and hokuchi needs the capability `.Stdio`.
+- `on_error` starts with the status of the error, if it has one.
 
 ## 0.1.1 (2026-12-31)
 
