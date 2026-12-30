@@ -179,18 +179,26 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "std.sys.Token { raw: std.u64.MAX - 1 }",
-      "after": "std.sys.Token { raw: std.u64.MAX - 2 }",
-      "reason": "Every number that no connection can have works as the token.",
-      "key": "06c21652b8e3ff52e64f2dda71535b45"
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 1..BACKLOG {",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
+      "key": "0633dd1373a0f74421491497e47529e5"
     },
     {
       "file": "blood/server.blood",
-      "mutator": "FallbackOperator",
-      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
-      "after": "errdefer ()",
-      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
-      "key": "28c2753ab3b4570bb913f04e1c110120"
+      "mutator": "RangeBound",
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 0..=BACKLOG {",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
+      "key": "0f6c0104d3f83bd33a30367a178f5b46"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "write_deadline: 0,",
+      "after": "write_deadline: 1,",
+      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
+      "key": "1ebc3a41b55d39dfc7ebca668eafee8b"
     },
     {
       "file": "blood/server.blood",
@@ -202,22 +210,6 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
-      "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "2face94c7e3bc3f6cd2305b98f6fef42"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "write_deadline: 0,",
-      "after": "write_deadline: 1,",
-      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
-      "key": "57c89b4a01ef1c5b6ad56df35aae8914"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "priv const READ_SIZE: u64 = 8_192",
       "after": "priv const READ_SIZE: u64 = 8193",
@@ -226,11 +218,27 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "FallbackOperator",
+      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
+      "after": "errdefer ()",
+      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
+      "key": "7f6fcffc20887caf5c3573801f60b86b"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "for _ in 0..BACKLOG {",
-      "after": "for _ in 1..BACKLOG {",
-      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
-      "key": "a60f454885be20040606e9fe01ac5f38"
+      "before": "std.sys.Token { raw: std.u64.MAX - 1 }",
+      "after": "std.sys.Token { raw: std.u64.MAX - 2 }",
+      "reason": "Every number that no connection can have works as the token.",
+      "key": "a034c46da3ec4ddbd0f75c17b2091471"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
+      "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "b235dc846869b8fffbb722294ad60f49"
     },
     {
       "file": "blood/server.blood",
@@ -247,14 +255,6 @@
       "after": "priv const WRITE_SIZE: u64 = 65537",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f62ba1e2df8ce40186b42629a14c31b0"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "RangeBound",
-      "before": "for _ in 0..BACKLOG {",
-      "after": "for _ in 0..=BACKLOG {",
-      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
-      "key": "fc0f4406f7218790bc6ffdcf89fc1a90"
     }
   ]
 }

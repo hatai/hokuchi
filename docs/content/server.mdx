@@ -6,7 +6,7 @@ description: How to serve an app over HTTP/1.1, and what the server does not do 
 `serve` answers requests with an `App`. It works on Linux and macOS.
 
 :::warning
-Do not open the server to the internet yet. It has no TLS, and it accepts any number of connections.
+Do not open the server to the internet yet. It has no TLS.
 :::
 
 ## Start a server
@@ -53,7 +53,7 @@ The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) i
 - A client can send several requests without waiting for the answers. They come back in the same order.
 - The server refuses a request that it cannot read, for example with the status 400 or 413, and then closes the connection.
 - The server adds the header `Date` with the current time to a response that has none.
-- A handler gets the whole body at once. The server accepts bodies of up to 2 MiB.
+- A handler gets the whole body at once. The server accepts bodies of up to 2 MiB, unless you [change the limit](#settings).
 
 ## Time limits
 
@@ -67,7 +67,67 @@ The server closes a connection whose client is too slow. The other clients do no
 | The client to take an answer | 60 seconds, and 1 second more for each 1000 bytes that the client takes, but never more than 10 minutes without a sign of progress | It closes the connection |
 | The client to close too, after the last answer | 2 seconds | It closes the connection |
 
-So a client that reads more than 1000 bytes per second all the time gets the whole answer, however large it is. The 10 minutes are for the buffers of the two systems: they can hide for minutes that a slow client reads. If they move more than 600 kB at once, a client that reads hardly more than 1000 bytes per second can still lose its connection. On macOS, they can move 1 MiB at once. A client there may need about 1800 bytes per second, which is 1 MiB in 10 minutes. The server cannot tell a slow client from one that has stopped reading, so that one can also keep its connection for up to 10 minutes. You cannot change these times yet. A handler has no time limit.
+So a client that reads more than 1000 bytes per second all the time gets the whole answer, however large it is. The 10 minutes are for the buffers of the two systems: they can hide for minutes that a slow client reads. If they move more than 600 kB at once, a client that reads hardly more than 1000 bytes per second can still lose its connection. On macOS, they can move 1 MiB at once. A client there may need about 1800 bytes per second, which is 1 MiB in 10 minutes. The server cannot tell a slow client from one that has stopped reading, so that one can also keep its connection for up to 10 minutes. You can [change these times](#settings). A handler has no time limit.
+
+## Settings
+
+`ServerOptions` holds every limit of the server.
+
+In Rust:
+
+```rust
+use hokuchi::{App, Limits, Server, ServerOptions};
+use std::time::Duration;
+
+let mut limits = Limits::default();
+limits.body = 50 * 1024 * 1024;
+let server = Server::bind(App::new(), "127.0.0.1:0")?.with_options(ServerOptions {
+    limits,
+    idle_time: Duration::from_secs(10),
+    ..ServerOptions::default()
+});
+```
+
+In Blood:
+
+```blood
+namespace options
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    let options = hokuchi.ServerOptions {
+        limits: hokuchi.Limits { body: 50 * 1024 * 1024, ..hokuchi.Limits.new() },
+        idle_time: std.time.seconds(10),
+    }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
+        hokuchi.Server.run(move server, { => try app() })?
+    }
+}
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `limits.request_line` | 8 KiB | The longest first line of a request |
+| `limits.headers` | 32 KiB | The size of all header lines together |
+| `limits.body` | 2 MiB | The largest body |
+| `max_connections` | 10,000 | How many connections can be open at the same time, on all threads together |
+| `idle_time` | 60 seconds | The wait for the first byte of the next request |
+| `header_time` | 30 seconds | The time for all headers of a request |
+| `body_time` | 30 seconds | The wait for the next part of a body |
+| `write_time` | 60 seconds | The time for an answer, before the bytes that the client takes give it more |
+| `max_write_time` | 10 minutes | The longest time without a sign that the client takes the answer, but at least `write_time` |
+| `byte_time` | 1 millisecond | The time that each byte of a body or an answer gives the client |
+| `close_time` | 2 seconds | The wait for the client to close too |
+| `first_request_time` | 1 second | The wait for the first request of a new client when the server [stops](#stop-a-server) |
+| `stop_time` | 30 seconds | The time for the open requests when the server stops |
+
+A handler gets the whole body in memory, so a larger `limits.body` lets each client use more memory.
+
+At `max_connections`, the server accepts the next connection only when another one ends. New clients wait until then, and a client that waits when the server stops gets no answer. An idle connection also counts, so a shorter `idle_time` makes places free sooner. Each connection needs a file descriptor. If the process may open fewer files than that (`ulimit -n`), this lower limit counts, and the server goes on in the same way when files are free again.
+
+To turn a time limit off, use `Duration::MAX` in Rust and `std.time.nanos(std.u64.MAX)` in Blood.
 
 ## Stop a server
 

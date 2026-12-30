@@ -105,7 +105,7 @@ A new parser needs such a test, and so does any other code that reads input from
 
 `test:speed` counts the instructions of each benchmark for your branch and for the newest commit of `main` that the branch has. In CI, that is the current `main`. The merge queue does not compare, because the changes of all pull requests in it would add up. It fails if a benchmark needs over 5% more instructions in Rust, or over 10% more in Blood.
 
-The limits come from measurements. The same commit gave the same counts on three CI machines with CPUs from Intel and AMD, while the time differed by up to 52% between two runs on one machine. A count can still move without a change to the code that it measures, because the compiler then arranges the program in another way. Over 12 commits, that moved a count by up to 3% in Rust and 7% in Blood, except for one benchmark in Blood that moved by 19%.
+The limits come from measurements. The same commit gave the same counts on three CI machines with CPUs from Intel and AMD, while the time differed by up to 52% between two runs on one machine. A count can still move without a change to the code that it measures, because the compiler then arranges the program in another way. Over 12 commits, that moved a count by up to 3% in Rust and 7% in Blood, except for `request_query` in Blood, which moved by 19%.
 
 If a benchmark is above the limit, make the code faster. If the slower result has a good reason, or the code that it measures did not change, add a line with that reason to the message of a commit in your pull request:
 
@@ -117,6 +117,8 @@ Each line accepts one benchmark of one edition, `rust` or `blood`. After the mer
 
 The counts of two computers can differ, so compare only counts from the same run. To compare the time as well, run `BENCH_BASE=origin/main mise run bench`.
 
+After each merge, the workflow `bench-history.yml` counts the new commit and adds the result to the branch `bench-history`. The page [Benchmarks](https://hatai.github.io/hokuchi/benchmarks) shows these results over time.
+
 ### Meet the coverage and mutation limits
 
 Coverage shows which code the tests run. A mutation test changes the code, such as the value that a function returns, and expects a test to fail.
@@ -126,7 +128,7 @@ Coverage shows which code the tests run. A mutation test changes the code, such 
 
 A pull request runs the mutation tests only for the lines that it changes. Each push to `main` runs them for all the code, because a change can also leave a mutant uncaught in a line that it does not touch. If a check fails on `main`, CI opens the issue "CI fails on main", or comments on it if it is still open. Fix the failure in a new pull request, then close the issue.
 
-While you work, `mise run mutants:changed` runs only the mutation tests, for the lines that differ from `main`.
+While you work, `mise run mutants:changed` runs only the mutation tests, for the lines that differ from `main`. `mise run mutants:rust` and `mise run mutants:blood` test all the code, which can take more than an hour. CI therefore shares the work between machines with `MUTANTS_SHARD`.
 
 When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
 

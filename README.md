@@ -5,7 +5,7 @@
 hokuchi (火口, "tinder") is a web framework with no dependencies, written in both Rust and [Blood](https://github.com/anomalyco/blood). Its API takes after [Hono](https://hono.dev).
 
 > [!WARNING]
-> hokuchi is at the start of its development. Its server has no TLS and no limit on the number of connections yet, so do not open it to the internet.
+> hokuchi is at the start of its development. Its server has no TLS yet, so do not open it to the internet.
 
 ## Status
 
@@ -29,6 +29,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Routes by host name, and a list of allowed hosts | Works | Works |
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
 | HTTP/1.1 server | Works | Works |
+| Server settings: time limits, size limits, and a limit on connections | Works | Works |
 | JSON values, and JSON as your own types | Works | `std.json` |
 | JSON requests and responses, also with indentation | Works | Works |
 
