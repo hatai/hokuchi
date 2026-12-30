@@ -33,6 +33,7 @@ GET open	431	-	-	HTTP/1.1 431 Request Header Fields Too Large\r\ncontent-length:
 GET open	500	-	-	HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n	open
 GET open	501	-	-	HTTP/1.1 501 Not Implemented\r\ncontent-length: 0\r\n\r\n	open
 GET open	503	-	-	HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n	open
+GET open	504	-	-	HTTP/1.1 504 Gateway Timeout\r\ncontent-length: 0\r\n\r\n	open
 GET open	505	-	-	HTTP/1.1 505 HTTP Version Not Supported\r\ncontent-length: 0\r\n\r\n	open
 GET open	100	connection: upgrade;upgrade: x	-	HTTP/1.1 100 \r\nupgrade: x\r\nconnection: close\r\n\r\n	close
 HEAD open	200	content-length: 9;content-length: 10	-	HTTP/1.1 200 OK\r\n\r\n	open

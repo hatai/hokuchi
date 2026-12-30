@@ -48,7 +48,7 @@ const isListening = async () => {
   }
 };
 
-/** Starts a server, and calls `use` while it runs. */
+/** Starts a server, and calls `use` with its process while it runs. */
 export const withServer = async (command, args, use) => {
   if (await isListening()) throw new Error(`another program uses port ${port}`);
   const server = spawn(command, args, { stdio: "inherit" });
@@ -58,9 +58,13 @@ export const withServer = async (command, args, use) => {
       if (tries === 100 || server.exitCode !== null) throw new Error(`${command} ${args.join(" ")} does not listen on port ${port}`);
       await sleep(50);
     }
-    return await use();
+    return await use(server);
   } finally {
+    // The first signal lets the server finish its requests. A second one can be lost before the server
+    // gets the first.
     server.kill();
+    const timer = setTimeout(() => server.kill("SIGKILL"), 5_000);
     await exit;
+    clearTimeout(timer);
   }
 };

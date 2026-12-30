@@ -1,0 +1,9 @@
+/// Stops a server of hokuchi on SIGTERM and SIGINT. It is a package of its own, because Blood code that
+/// handles signals needs the capability `.Process`, and an app that does not use it should not have to allow
+/// that.
+Package {
+    name: "hokuchi_signals"
+    version: "0.1.1"
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }]
+    caps: [.Clock, .Net, .Process, .Scheduler, .Stdio]
+}

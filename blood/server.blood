@@ -14,7 +14,8 @@ priv const BACKLOG: u64 = 4_096
 
 /// Serves an app over HTTP/1.1 at an address. It returns only when it cannot start.
 ///
-/// It is a short form of `Server.bind` and `Server.run`.
+/// It is a short form of `Server.bind` and `Server.run`. To stop on signals, use `serve` of the package
+/// `hokuchi_signals`, which needs one more capability.
 pub fn serve<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, address: std.sys.SocketAddr) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { std.sys.IoError, InvalidPattern } {
     let server = Server.bind(address)?
     Server.run(move server, build)?
@@ -111,6 +112,14 @@ pub fn Server.with_options(move server: Server, move options: ServerOptions) -> 
     // Without a place for a connection, the server would never answer.
     result.options.max_connections = std.num.max(result.options.max_connections, 1)
     result
+}
+
+/// Closes a server that does not run.
+pub fn Server.close(move server: Server) needs { std.sys.Net, std.sys.Poll } {
+    let Server { listener, poller, handle, .. } = move server
+    std.sys.Net.close_quiet(move listener)
+    std.sys.Poll.close(mut poller) ?? ()
+    ServerHandle.release(move handle)
 }
 
 /// Returns a handle that stops the server. It also works before `run`.
@@ -350,6 +359,7 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     }
     // An app without a state cannot answer any request, so the server does not start with it.
     assert !app.state.is_empty()
+    app.id_source.start = std.time.wall_ns().to_u64()
     run_event_loop({ move request => app.request_with_log(move request) }, options, handle, starts) catch { error => fail ServeError.Io(error) }
 }
 

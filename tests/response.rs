@@ -80,6 +80,7 @@ fn shared_status_name_cases() {
             "INTERNAL_SERVER_ERROR" => Status::INTERNAL_SERVER_ERROR,
             "NOT_IMPLEMENTED" => Status::NOT_IMPLEMENTED,
             "SERVICE_UNAVAILABLE" => Status::SERVICE_UNAVAILABLE,
+            "GATEWAY_TIMEOUT" => Status::GATEWAY_TIMEOUT,
             _ => panic!("unknown status {name:?}"),
         };
         assert_eq!(status.code().to_string(), code, "{line}");

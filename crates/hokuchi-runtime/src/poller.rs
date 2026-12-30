@@ -135,7 +135,7 @@ impl fmt::Debug for Events {
 }
 
 /// Turns the result of a system call into an error if it is -1.
-fn check(result: i32) -> io::Result<i32> {
+pub fn check(result: i32) -> io::Result<i32> {
     if result == -1 {
         return Err(io::Error::last_os_error());
     }
