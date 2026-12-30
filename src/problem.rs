@@ -81,7 +81,7 @@ impl Problem {
 ///
 /// The client gets the status and the message of [`Error::http`], and only the status 500 for any other
 /// error. An error that has a response of its own gives that one. The reason for an error goes to
-/// stderr, as without this handler.
+/// the log, as without this handler.
 ///
 /// ```
 /// use hokuchi::{App, problem_details};
@@ -89,8 +89,8 @@ impl Problem {
 /// let mut app = App::new();
 /// app.on_error(problem_details);
 /// ```
-pub async fn problem_details<S, V: Default>(error: Error, _c: Context<S, V>) -> Result {
-    error.log();
+pub async fn problem_details<S, V: Default>(error: Error, c: Context<S, V>) -> Result {
+    error.log(c.log_handle_ref());
     if error.has_response() {
         return Ok(error.into_response());
     }

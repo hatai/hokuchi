@@ -2,9 +2,9 @@
 
 mod common;
 
-use common::{block_on, columns};
+use common::{KeptLog, block_on, columns};
 use hokuchi::{App, Error, Method, Problem, Request, Response, Status, problem_details};
-use std::{fmt, num::ParseIntError, process::Command};
+use std::{fmt, num::ParseIntError};
 
 fn sign_in() -> Response {
     let mut response = Response::html("<p>Sign in</p>");
@@ -44,6 +44,9 @@ fn failing_app() -> App {
         .get("/cause", async |_| {
             Err(Error::http(Status::SERVICE_UNAVAILABLE, "Try again").with_cause("secret"))
         })
+        .get("/refused", async |_| {
+            Err(Error::http(Status::BAD_REQUEST, "Not a number").with_cause("invalid digit"))
+        })
         .get("/response", async |_| {
             Err(Error::http(Status::UNAUTHORIZED, "unused").with_response(sign_in()))
         })
@@ -66,13 +69,13 @@ fn failing_app() -> App {
     app
 }
 
-/// Each line has the app, a path, the status, the header `www-authenticate`, the body, and the line on
-/// stderr. `-` means none.
+/// Each line has the app, a path, the status, the header `www-authenticate`, the body, and the line in
+/// the log without its time. `-` means none.
 const CASES: &str = include_str!("../cases/errors.tsv");
 
 #[test]
 fn shared_error_cases() {
-    let plain = failing_app();
+    let mut plain = failing_app();
     let mut problem = failing_app();
     problem.on_error(problem_details);
     let mut handled = failing_app();
@@ -86,8 +89,12 @@ fn shared_error_cases() {
     let mut mounted = App::new();
     mounted.route("/in", inner);
     mounted.on_error(async |_, c| c.text("outer"));
+    let log = KeptLog::default();
+    for app in [&mut plain, &mut problem, &mut mounted, &mut handled] {
+        app.log_to(log.clone());
+    }
     for line in CASES.lines() {
-        let [app, path, status, sign_in, body, _] = columns(line);
+        let [app, path, status, sign_in, body, logged] = columns(line);
         let app = match app {
             "plain" => &plain,
             "problem" => &problem,
@@ -103,24 +110,10 @@ fn shared_error_cases() {
         assert_eq!(str::from_utf8(&response.body), Ok(body), "{line}");
         let is_problem = response.headers.get("content-type") == Some(b"application/problem+json");
         assert_eq!(is_problem, body.starts_with('{'), "{line}");
+        let lines = log.take();
+        let expected = (logged != "-").then_some(logged);
+        assert_eq!(lines, Vec::from_iter(expected), "{line}");
     }
-}
-
-/// Runs the test above in a process of its own, to read its stderr.
-#[test]
-fn the_reason_for_an_error_goes_to_stderr() {
-    let program = std::env::current_exe().expect("the path of this program");
-    let output = Command::new(program)
-        .args(["--exact", "shared_error_cases", "--nocapture"])
-        .output()
-        .expect("the tests run");
-    let output = String::from_utf8(output.stderr).expect("UTF-8");
-    let lines = output
-        .lines()
-        .filter_map(|line| line.strip_prefix("hokuchi: "));
-    let expected = CASES.lines().map(|line| columns::<6>(line)[5]);
-    let expected = expected.filter(|line| *line != "-");
-    assert_eq!(lines.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
 }
 
 #[test]

@@ -1,0 +1,16 @@
+text	0	info	app	hello	-	1970-01-01T00:00:00.000Z info app hello
+text	784111777000	error	orders	order created	uint:id=7|str:user=Mio K|bool:ok=true|int:left=-3|float:ms=0.042	1994-11-06T08:49:37.000Z error orders order created id=7 user="Mio K" ok=true left=-3 ms=0.042
+json	784111777089	warn	orders	order created	uint:id=7|str:user=Mio K|bool:ok=false|int:left=-9223372036854775808|float:ms=1	{"time":"1994-11-06T08:49:37.089Z","level":"warn","target":"orders","message":"order created","fields":{"id":7,"user":"Mio K","ok":false,"left":-9223372036854775808,"ms":1.0}}
+json	0	debug	app	hello	-	{"time":"1970-01-01T00:00:00.000Z","level":"debug","target":"app","message":"hello","fields":{}}
+text	951782399999	trace	app	""	str:empty=|str:a=b=c|str:q="|str:b=\x5c|str:w=a/b?c:d,é	2000-02-28T23:59:59.999Z trace app  empty="" a="b=c" q="\x5c"" b="\x5c\x5c" w=a/b?c:d,\xc3\xa9
+text	951782400000	info	a\nb	a\r\nb\x1b[0m\x7f "x"	str:a\nb=c\nd|str:t=a\x09b	2000-02-29T00:00:00.000Z info a\x5cu000ab "a\x5cr\x5cnb\x5cu001b[0m\x5cu007f \x5c"x\x5c"" a\x5cu000ab="c\x5cnd" t="a\x5ctb"
+json	951868800000	info	a\nb	a\r\nb\x1b[0m\x7f "x"	str:a\nb=c\nd|str:t=a\x09b	{"time":"2000-03-01T00:00:00.000Z","level":"info","target":"a\x5cnb","message":"a\x5cr\x5cnb\x5cu001b[0m\x5cu007f \x5c"x\x5c"","fields":{"a\x5cnb":"c\x5cnd","t":"a\x5ctb"}}
+text	1	info	app	\xc2\x85\xe2\x80\xa8\xe2\x80\xa9\xc2\xa0é	str:a=\xe2\x80\xa8	1970-01-01T00:00:00.001Z info app \x5cu0085\x5cu2028\x5cu2029\xc2\xa0\xc3\xa9 a="\x5cu2028"
+json	1	info	app	\xc2\x85\xe2\x80\xa8\xe2\x80\xa9\xc2\xa0é	str:a=\xe2\x80\xa8	{"time":"1970-01-01T00:00:00.001Z","level":"info","target":"app","message":"\x5cu0085\x5cu2028\x5cu2029\xc2\xa0\xc3\xa9","fields":{"a":"\x5cu2028"}}
+json	253402300799999	info	app	late	float:a=NaN|float:b=inf|float:c=1e300|uint:d=18446744073709551615	{"time":"9999-12-31T23:59:59.999Z","level":"info","target":"app","message":"late","fields":{"a":null,"b":null,"c":1e+300,"d":18446744073709551615}}
+text	253402300800000	info	app	too late	float:a=NaN|float:b=0.1	9999-12-31T23:59:59.000Z info app too late a=null b=0.1
+text	3600000	info	app	one o'clock	-	1970-01-01T01:00:00.000Z info app one o'clock
+text	-1	info	app	early	-	1970-01-01T00:00:00.000Z info app early
+text	-86400000	info	app	no user a status=200	uint:status=404	1970-01-01T00:00:00.000Z info app "no user a status=200" status=404
+text	0	info	app	say "hi"	-	1970-01-01T00:00:00.000Z info app "say \x5c"hi\x5c""
+text	0	info	app	a \x5c b	-	1970-01-01T00:00:00.000Z info app a \x5c b

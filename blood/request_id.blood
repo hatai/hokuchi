@@ -26,6 +26,8 @@ pub fn request_id<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, 
         new_id(context.id_source, std.perf.now_ns())
     }
     context.request.headers.set_valid("x-request-id", id)
+    // If the middleware runs twice, it finds the same ID again.
+    context.records.request_id = .Some(std.text.from_utf8_lossy(id))
     let response = next.run(mut context)
     response.headers.set_valid("x-request-id", id)
     .Ok(response)

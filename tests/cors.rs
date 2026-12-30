@@ -134,7 +134,7 @@ fn an_invalid_header_name_is_an_error() {
         } else {
             &mut options.headers
         };
-        *names = vec!["x-a".into(), "x a".into()];
+        *names = vec!["x-a".into(), "x\"a".into()];
         let mut app: App = App::new();
         app.middleware("*", cors(options));
         app.get("/", async |c| c.text("not reached"));
@@ -142,6 +142,6 @@ fn an_invalid_header_name_is_an_error() {
         assert_eq!(block_on(app.request(get())).status.code(), 500);
         app.on_error(async |error, c| c.text(error.to_string()));
         let body = block_on(app.request(get())).body;
-        assert_eq!(str::from_utf8(&body), Ok("invalid header name \"x a\""));
+        assert_eq!(str::from_utf8(&body), Ok("invalid header name \"x\"a\""));
     }
 }

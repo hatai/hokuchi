@@ -171,3 +171,22 @@ pub fn wrap(name: &str, mut response: hokuchi::Response) -> hokuchi::Response {
     response.body = format!("{name}({body})").into_bytes();
     response
 }
+
+/// Keeps the lines of a log, without their times.
+#[derive(Clone, Default)]
+pub struct KeptLog(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl KeptLog {
+    /// Returns the lines since the last call.
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().expect("no panic"))
+    }
+}
+
+impl hokuchi::LogOutput for KeptLog {
+    fn write(&self, record: &hokuchi::LogRecord) {
+        let line = hokuchi::LogFormat::Text.line(record);
+        let (_, line) = line.trim_end().split_once(' ').expect("a time");
+        self.0.lock().expect("no panic").push(line.into());
+    }
+}
