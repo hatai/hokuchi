@@ -14,6 +14,8 @@ case ${1:-} in
 rust)
 	# With a shared target directory, a later build can take the code of a mutant for the real one.
 	unset CARGO_TARGET_DIR
+	# This profile in .config/nextest.toml stops at the first test that fails.
+	export NEXTEST_PROFILE=mutants
 	# cargo-mutants skips a file that it cannot find, for example because of #[cfg_attr(path)], and
 	# only prints a warning.
 	cargo mutants --workspace --list-files | sort >target/mutants-files
