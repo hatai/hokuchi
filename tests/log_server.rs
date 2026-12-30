@@ -1,5 +1,5 @@
 //! Tests the thread of the server that writes the log.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 mod common;
 

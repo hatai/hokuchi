@@ -1,11 +1,13 @@
-use crate::executor::{Executor, current};
+use crate::{
+    executor::{Executor, current},
+    poller::AsSource,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     future::poll_fn,
     io::{self, Read, Write},
     net::{self, Shutdown, SocketAddr},
-    os::fd::AsFd,
     rc::{Rc, Weak},
     task::{Context, Poll, Waker},
 };
@@ -186,36 +188,37 @@ impl TcpStream {
     }
 }
 
-/// Any socket that has no type of its own here, such as a [`UnixListener`]. The caller says how to use it.
+/// Any socket that has no type of its own here, such as a [`UdpSocket`]. The caller says how to use it.
 ///
 /// It works only in the [`block_on`](crate::block_on) in which it was made. Dropping it closes the socket.
 ///
 /// ```
 /// use hokuchi_runtime::{Socket, block_on};
-/// use std::{io::{self, Read, Write}, os::unix::net::UnixStream};
+/// use std::{io, net::UdpSocket};
 ///
-/// let (mut client, server) = UnixStream::pair()?;
+/// let server = UdpSocket::bind("127.0.0.1:0")?;
+/// let address = server.local_addr()?;
 /// server.set_nonblocking(true)?;
 /// block_on(async {
 ///     let server = Socket::new(server)?;
-///     client.write_all(b"hello")?;
+///     UdpSocket::bind("127.0.0.1:0")?.send_to(b"hello", address)?;
 ///     let mut buffer = [0; 8];
-///     let count = server.read_with(|mut stream| stream.read(&mut buffer)).await?;
+///     let count = server.read_with(|socket| socket.recv(&mut buffer)).await?;
 ///     assert_eq!(&buffer[..count], b"hello");
 ///     io::Result::Ok(())
 /// })??;
 /// # Ok::<(), std::io::Error>(())
 /// ```
 ///
-/// [`UnixListener`]: std::os::unix::net::UnixListener
+/// [`UdpSocket`]: std::net::UdpSocket
 #[derive(Debug)]
-pub struct Socket<S: AsFd> {
+pub struct Socket<S: AsSource> {
     inner: S,
     source: Rc<Source>,
     executor: Weak<Executor>,
 }
 
-impl<S: AsFd> Socket<S> {
+impl<S: AsSource> Socket<S> {
     /// Takes a socket that does not block. If it blocks, it stops the whole thread.
     ///
     /// # Panics
@@ -288,7 +291,7 @@ impl<S: AsFd> Socket<S> {
     }
 }
 
-impl<S: AsFd> Drop for Socket<S> {
+impl<S: AsSource> Drop for Socket<S> {
     fn drop(&mut self) {
         if let Some(executor) = self.executor.upgrade() {
             let source = executor.sources.borrow_mut().map.remove(&self.source.id);

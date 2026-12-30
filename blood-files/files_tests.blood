@@ -27,21 +27,28 @@ fn header(response: hokuchi.Response, name: str) -> str {
 
 /// Runs `cases/files.tsv`, which the Rust tests also run. Each line has a method, a path, the status, the content
 /// type and the body.
+fn check_files(root: str) needs { hokuchi.FileSystem, std.sys.Net, std.sys.Fs } fails { std.Malformed, std.sys.IoError, hokuchi.InvalidPattern, hokuchi.InvalidTarget, hokuchi.InvalidHeader } {
+    let app = files_app(root)?
+    for line in std.sys.Fs.read_text("../cases/files.tsv")?.lines() {
+        let columns = line.split("\t")
+        let response = ask(mut app, if columns[0] == "HEAD" { .Head } else { .Get }, columns[1], "", "")?
+        assert "${response.status.code()}" == columns[2]
+        if response.status == hokuchi.Status.NOT_FOUND {
+            assert std.text.from_utf8_lossy(response.body) == "404 Not Found"
+            continue
+        }
+        assert header(response, "content-type") == columns[3]
+        let expected = if columns[4] == "-" { "" } else { columns[4].replace("\\n", "\n") }
+        assert std.text.from_utf8_lossy(response.body) == expected
+    }
+}
+
 test "shared file cases" {
     provide { std.sys.Host, Live } {
-        let app = files_app("../tests/files")?
-        for line in std.sys.Fs.read_text("../cases/files.tsv")?.lines() {
-            let columns = line.split("\t")
-            let response = ask(mut app, if columns[0] == "HEAD" { .Head } else { .Get }, columns[1], "", "")?
-            assert "${response.status.code()}" == columns[2]
-            if response.status == hokuchi.Status.NOT_FOUND {
-                assert std.text.from_utf8_lossy(response.body) == "404 Not Found"
-                continue
-            }
-            assert header(response, "content-type") == columns[3]
-            let expected = if columns[4] == "-" { "" } else { columns[4].replace("\\n", "\n") }
-            assert std.text.from_utf8_lossy(response.body) == expected
-        }
+        check_files("../tests/files")?
+        let folder = std.sys.Fs.resolve("../tests/files")?
+        // Windows does not change such a path, so each part needs a `\`.
+        if std.path.host_flavor() == .Windows { check_files(if folder.starts_with("\\\\?\\") { folder } else { "\\\\?\\$folder" })? }
     }
 }
 
@@ -131,6 +138,17 @@ test "a link cannot leave the folder" {
             // The app itself can send any file.
             assert std.text.from_utf8_lossy(ask(mut app, .Get, "/any", "", "")?.body) == "env"
         }
+    }
+}
+
+test "the folder can be the root of a disk" {
+    provide { std.sys.Host } {
+        let folder = std.sys.temp_dir()
+        std.sys.Fs.write("$folder/a.txt", std.bytes.of_str("one"))?
+        let real = std.sys.Fs.resolve("$folder/a.txt")?
+        // The root is `/`, or one such as `C:\` on Windows.
+        let start = if std.path.host_flavor() == .Windows { real.find(":")? + 2 } else { 1 }
+        assert resolve(real[..start].clone(), real[start..].clone())? == real
     }
 }
 

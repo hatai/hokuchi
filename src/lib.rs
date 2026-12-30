@@ -24,7 +24,7 @@ mod input;
 mod json;
 mod language;
 mod limits;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod listener;
 mod log;
 mod logger;
@@ -39,9 +39,9 @@ mod request_id;
 mod response;
 mod router;
 mod safe_path;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod server;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod server_options;
 mod server_timing;
 mod trailing_slash;
@@ -69,7 +69,7 @@ pub use json::{
 };
 pub use language::{LanguageSource, detect_language};
 pub use limits::body_limit;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use limits::timeout;
 pub use log::{
     LogFormat, LogHandle, LogLevel, LogLevels, LogOutput, LogRecord, LogValue, StderrLog,
@@ -85,9 +85,9 @@ pub use request_id::request_id;
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
 pub use safe_path::safe_path;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use server::{Server, ServerHandle, serve};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use server_options::ServerOptions;
 pub use server_timing::server_timing;
 pub use trailing_slash::{append_trailing_slash, trim_trailing_slash};

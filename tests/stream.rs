@@ -1,5 +1,5 @@
 //! Tests bodies that a handler reads or produces over time.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 mod common;
 

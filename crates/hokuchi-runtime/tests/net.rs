@@ -1,5 +1,5 @@
 //! Tests `TcpListener` and `TcpStream`.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi_runtime::{TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{

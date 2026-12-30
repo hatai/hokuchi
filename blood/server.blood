@@ -21,7 +21,8 @@ pub fn serve<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result
     Server.run(move server, build)?
 }
 
-/// An HTTP/1.1 server for an `App`. It works on Linux and macOS.
+/// An HTTP/1.1 server for an `App`. It works on Linux and macOS, and on Windows as far as
+/// Blood supports it.
 ///
 /// It closes a connection whose client is too slow, or sends no request for a minute.
 pub struct Server {
@@ -833,8 +834,8 @@ fn new_connection(generation: u64, options: ServerOptions) -> Connection {
 
 /// Reads, answers and writes. It returns `false` when the connection is over.
 fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>, options: ServerOptions, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
-    // The client sends something, or is gone. The server notices that later. While the task reads a piece, it has
-    // the descriptor, so a second job would fail.
+    // The server stops, or the event is older than the wait. The server notices later if the client sends something
+    // or is gone. While the task reads a piece, it has the descriptor, so a second job would fail.
     if connection.file.is_waiting { return true }
     if !connection.is_answering() {
         buffer.clear()
@@ -1149,16 +1150,20 @@ fn Connection.end(mut connection: Connection) -> bool needs { std.sys.Net } {
 fn Connection.watch(mut connection: Connection, mut poller: std.sys.Poller, token: u64) -> bool needs { std.sys.Poll } {
     let watched: Watched = if connection.file.is_waiting { .Nothing } else if connection.is_answering() { .Write } else { .Read }
     if watched == connection.interest { return true }
+    let was_watched = connection.interest != .Nothing
     connection.interest = watched
-    let interest = match watched {
-        .Read => std.sys.Interest.of(.Readable)
-        .Write => std.sys.Interest.of(.Writable)
-        // The poller must watch for something, so the connection ignores at most one event for each change.
-        .Nothing => std.sys.Interest.of(.Readable).with(.Edge)
-    }
     let fd = std.os.from_raw(connection.fd)
     defer { let _ = std.os.into_raw(move fd) }
-    (try std.sys.Poll.modify_fd(mut poller, fd.borrow(), std.sys.Token { raw: token }, interest)) is .Ok(_)
+    // A poller cannot watch for nothing. On Windows, the one of Blood would report a socket with data again and
+    // again, so every system forgets the connection in between.
+    if watched == .Nothing { return (try std.sys.Poll.deregister_fd(mut poller, fd.borrow())) is .Ok(_) }
+    let interest = std.sys.Interest.of(if watched == .Read { .Readable } else { .Writable })
+    let id = std.sys.Token { raw: token }
+    if was_watched {
+        (try std.sys.Poll.modify_fd(mut poller, fd.borrow(), id, interest)) is .Ok(_)
+    } else {
+        (try std.sys.Poll.register_fd(mut poller, fd.borrow(), id, interest)) is .Ok(_)
+    }
 }
 
 /// Handles a request in memory like `App.request`, and also sends files. The body has all of the file.

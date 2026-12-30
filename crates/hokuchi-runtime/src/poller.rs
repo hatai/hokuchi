@@ -1,8 +1,4 @@
-use std::{
-    fmt, io,
-    os::fd::{AsFd, AsRawFd},
-    time::Duration,
-};
+use std::{fmt, io, time::Duration};
 
 #[cfg(target_os = "linux")]
 mod epoll;
@@ -12,11 +8,22 @@ use epoll as sys;
 mod kqueue;
 #[cfg(target_os = "macos")]
 use kqueue as sys;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::{self as sys, raw};
+
+/// Everything that has a descriptor. On Windows, only sockets work.
+#[cfg(not(windows))]
+pub use std::os::fd::AsFd as AsSource;
+#[cfg(windows)]
+pub use std::os::windows::io::AsSocket as AsSource;
 
 /// The token of [`Poller::notify`], which no source can have.
 const NOTIFY: usize = usize::MAX;
 
-/// Waits for many sockets on one thread, with epoll on Linux and kqueue on macOS.
+/// Waits for many sockets on one thread, with epoll on Linux, kqueue on macOS, and the state notifications of
+/// Winsock on Windows, which need Windows 11 or Windows Server 2022.
 ///
 /// It reports a source once each time that the source becomes ready (edge-triggered). Therefore read
 /// or write until the source returns [`WouldBlock`](io::ErrorKind::WouldBlock) before you wait again.
@@ -76,19 +83,22 @@ impl Poller {
     /// Do not add a source twice: Linux refuses it, but macOS replaces the token. Call
     /// [`remove`](Self::remove) before you close the source, because Linux otherwise reports it as long
     /// as a duplicate of it is open.
-    pub fn add(&self, source: &impl AsFd, token: usize) -> io::Result<()> {
+    pub fn add(&self, source: &impl AsSource, token: usize) -> io::Result<()> {
         if token == NOTIFY {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "the token usize::MAX is reserved",
             ));
         }
-        self.selector.add(source.as_fd().as_raw_fd(), token)
+        self.selector.add(raw(source), token)
     }
 
     /// Stops the reports for `source`.
-    pub fn remove(&self, source: &impl AsFd) -> io::Result<()> {
-        self.selector.remove(source.as_fd().as_raw_fd())
+    ///
+    /// On Windows, [`wait`](Self::wait) can still return what happened to it before. So do not give its token
+    /// to another source.
+    pub fn remove(&self, source: &impl AsSource) -> io::Result<()> {
+        self.selector.remove(raw(source))
     }
 
     /// Waits until a source is ready, [`notify`](Self::notify) is called, or the time is over, and
@@ -124,7 +134,8 @@ impl Events {
     /// Returns the events of the last wait. The same token can come twice.
     pub fn iter(&self) -> impl Iterator<Item = Event> {
         let events = self.buffer[..self.len].iter().map(sys::RawEvent::event);
-        events.filter(|event| event.token != NOTIFY)
+        // On Windows, the end of a source is an event too, but nobody waits for it.
+        events.filter(|event| event.token != NOTIFY && (event.is_readable || event.is_writable))
     }
 }
 
@@ -134,7 +145,13 @@ impl fmt::Debug for Events {
     }
 }
 
+#[cfg(not(windows))]
+fn raw(source: &impl AsSource) -> sys::RawSource {
+    std::os::fd::AsRawFd::as_raw_fd(&source.as_fd())
+}
+
 /// Turns the result of a system call into an error if it is -1.
+#[cfg(not(windows))]
 pub fn check(result: i32) -> io::Result<i32> {
     if result == -1 {
         return Err(io::Error::last_os_error());

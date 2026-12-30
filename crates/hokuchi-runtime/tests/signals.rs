@@ -1,12 +1,11 @@
 //! Sends real signals. Each test runs its program in a process of its own, because a signal concerns the
 //! whole process.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi_runtime::on_stop_signal;
 use std::{
     env,
     io::{self, BufRead, BufReader, Lines},
-    os::unix::process::ExitStatusExt,
     panic,
     process::{Child, ChildStdout, Command, ExitStatus, Stdio},
     sync::mpsc,
@@ -16,6 +15,15 @@ use std::{
 
 const PROGRAM: &str = "HOKUCHI_TEST_PROGRAM";
 
+/// The signals of a test, and the exit code of a second one. A process of its own group gets no Ctrl+C on Windows.
+#[cfg(unix)]
+const SIGNALS: [(&str, i32); 2] = [("TERM", 143), ("INT", 130)];
+#[cfg(windows)]
+const SIGNALS: [(&str, i32); 1] = [("BREAK", CONTROL_C_EXIT)];
+/// `STATUS_CONTROL_C_EXIT`
+#[cfg(windows)]
+const CONTROL_C_EXIT: i32 = 0xc000_013a_u32 as i32;
+
 /// Another process that runs one of the programs below.
 struct Program {
     child: Child,
@@ -23,17 +31,20 @@ struct Program {
 }
 
 impl Program {
-    /// Starts a program after a few shell commands.
-    fn start(name: &str, setup: &str) -> io::Result<Self> {
-        let mut child = Command::new("sh")
-            .arg("-c")
-            .arg(format!(
-                r#"{setup} exec "$0" --exact programs --nocapture --ignored"#
-            ))
-            .arg(env::current_exe()?)
-            .env(PROGRAM, name)
-            .stdout(Stdio::piped())
-            .spawn()?;
+    fn start(name: &str) -> io::Result<Self> {
+        let mut command = Command::new(env::current_exe()?);
+        command.args(["--exact", "programs", "--nocapture", "--ignored"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+            command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        }
+        Self::spawn(command, name)
+    }
+
+    fn spawn(mut command: Command, name: &str) -> io::Result<Self> {
+        let mut child = command.env(PROGRAM, name).stdout(Stdio::piped()).spawn()?;
         let output = child.stdout.take().expect("a pipe");
         let lines = BufReader::new(output).lines();
         Ok(Self { child, lines })
@@ -49,11 +60,25 @@ impl Program {
         panic!("the program ended before it printed {line}");
     }
 
+    #[cfg(unix)]
     fn send(&self, signal: &str) -> io::Result<()> {
         let id = self.child.id().to_string();
         let status = Command::new("kill").args(["-s", signal, &id]).status()?;
         assert!(status.success());
         Ok(())
+    }
+
+    #[cfg(windows)]
+    fn send(&self, _signal: &str) -> io::Result<()> {
+        const CTRL_BREAK_EVENT: u32 = 1;
+        #[link(name = "kernel32", kind = "raw-dylib")]
+        unsafe extern "system" {
+            safe fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> i32;
+        }
+        match GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.child.id()) {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
     }
 
     fn end(mut self) -> io::Result<ExitStatus> {
@@ -66,6 +91,10 @@ impl Program {
 #[ignore = "only the other tests run it"]
 fn programs() -> io::Result<()> {
     let program = env::var(PROGRAM).unwrap_or_default();
+    #[cfg(windows)]
+    if program == "own handler" {
+        assert_ne!(SetConsoleCtrlHandler(own_handler, 1), 0);
+    }
     let (sender, receiver) = mpsc::channel();
     let other = sender.clone();
     let signal = on_stop_signal(move || sender.send("first").expect("a receiver"))?;
@@ -123,8 +152,8 @@ fn programs() -> io::Result<()> {
 
 #[test]
 fn the_first_signal_runs_every_action() -> io::Result<()> {
-    for signal in ["TERM", "INT"] {
-        let mut program = Program::start("stop", "")?;
+    for (signal, _) in SIGNALS {
+        let mut program = Program::start("stop")?;
         program.wait_for("ready")?;
         program.send(signal)?;
         program.wait_for("stopping")?;
@@ -138,10 +167,10 @@ fn the_first_signal_runs_every_action() -> io::Result<()> {
 
 #[test]
 fn the_second_signal_ends_the_process_at_once() -> io::Result<()> {
-    for (signal, code) in [("TERM", 143), ("INT", 130)] {
-        let mut program = Program::start("hang", "")?;
+    for (signal, code) in SIGNALS {
+        let mut program = Program::start("hang")?;
         program.wait_for("ready")?;
-        program.send("INT")?;
+        program.send(SIGNALS[SIGNALS.len() - 1].0)?;
         program.wait_for("stopping")?;
         program.send(signal)?;
         assert_eq!(program.end()?.code(), Some(code));
@@ -151,37 +180,67 @@ fn the_second_signal_ends_the_process_at_once() -> io::Result<()> {
 
 #[test]
 fn an_action_that_panics_or_blocks_does_not_hold_the_signals_up() -> io::Result<()> {
-    let mut program = Program::start("busy", "")?;
+    let mut program = Program::start("busy")?;
     program.wait_for("ready")?;
-    program.send("TERM")?;
+    let (signal, code) = SIGNALS[0];
+    program.send(signal)?;
     program.wait_for("stopping")?;
-    program.send("TERM")?;
-    assert_eq!(program.end()?.code(), Some(143));
+    program.send(signal)?;
+    assert_eq!(program.end()?.code(), Some(code));
     Ok(())
 }
 
 #[test]
 fn an_action_that_was_taken_back_does_not_run() -> io::Result<()> {
-    let mut program = Program::start("one left", "")?;
+    let mut program = Program::start("one left")?;
     program.wait_for("ready")?;
-    program.send("TERM")?;
+    program.send(SIGNALS[0].0)?;
     assert!(program.end()?.success());
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn signals_do_what_they_did_before_after_the_last_action() -> io::Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+
     for (signal, number) in [("TERM", 15), ("INT", 2)] {
-        let mut program = Program::start("done", "")?;
+        let mut program = Program::start("done")?;
         program.wait_for("ready")?;
         program.send(signal)?;
         assert_eq!(program.end()?.signal(), Some(number));
 
         // The shell makes the process ignore the signals.
-        let mut program = Program::start("done", "trap '' TERM INT;")?;
+        let mut command = Command::new("sh");
+        let script = r#"trap '' TERM INT; exec "$0" --exact programs --nocapture --ignored"#;
+        command.args(["-c", script]).arg(env::current_exe()?);
+        let mut program = Program::spawn(command, "done")?;
         program.wait_for("ready")?;
         program.send(signal)?;
         assert!(program.end()?.success());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    safe fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, is_added: i32) -> i32;
+}
+
+#[cfg(windows)]
+extern "system" fn own_handler(_event: u32) -> i32 {
+    std::process::exit(7);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_signal_does_what_it_did_before_after_the_last_action() -> io::Result<()> {
+    for (name, code) in [("done", CONTROL_C_EXIT), ("own handler", 7)] {
+        let mut program = Program::start(name)?;
+        program.wait_for("ready")?;
+        program.send("BREAK")?;
+        assert_eq!(program.end()?.code(), Some(code));
     }
     Ok(())
 }

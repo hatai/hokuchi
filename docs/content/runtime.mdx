@@ -5,7 +5,7 @@ description: How the async runtime of the Rust edition uses threads, and why.
 
 The Rust edition has its own async runtime, the crate `hokuchi-runtime`. The Blood edition has none. Each thread of its server handles its connections in one loop.
 
-The [server](./server.mdx) uses this runtime, so an app needs no code for it. The runtime has tasks, timers, TCP sockets, and an action for the signals that stop a program.
+The [server](./server.mdx) uses this runtime, so an app needs no code for it. The runtime has tasks, timers, TCP sockets, and an action for the signals that stop a program. All of it works on Linux, macOS, and Windows 11 or Windows Server 2022 and later.
 
 :::note
 A handler of an app cannot await these parts. Its future must be `Send`, and the futures of the runtime are not. To wait for a database or another client in a handler, [use Tokio next to the server](./databases.mdx).
@@ -102,9 +102,22 @@ A socket belongs to the `block_on` in which it was made. To accept connections o
 
 A task that never has to wait still gives way to the others. After 128 operations on sockets, the runtime runs the other tasks first. This limit is for a whole task, so handle independent connections in separate tasks.
 
+### How a thread waits
+
+Each `block_on` has a poller, which waits for all of its sockets at once: with epoll on Linux, and with kqueue on macOS. The poller learns only what changed, so sockets without news cost nothing.
+
+On Windows, we compared two ways for this:
+
+- **`WSAPoll`** gets the list of all sockets again for each wait, so each idle connection makes every wait slower.
+- **An I/O completion port** is a queue of events. Usually a program starts each read and write in advance and the queue tells it which ones are done. The system then writes into the buffers of the program at any time, which would need a second design for the runtime and more `unsafe` code. Since Windows 11 and Windows Server 2022, a program can instead [ask for a notification](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-socket-state-notifications) when a socket becomes readable or writable, like with epoll.
+
+The runtime uses these notifications. COMPARISON_EN
+
+The price is that the Rust edition does not start on Windows 10. A way that also works there would need an interface that Microsoft does not document.
+
 ## Signals
 
-`on_stop_signal` runs a function when the process gets the signal SIGTERM or SIGINT (Ctrl+C) for the first time. A second signal ends the process at once. When the value that it returns ends, the signals do again what they did before:
+`on_stop_signal` runs a function when the process gets the signal SIGTERM or SIGINT (Ctrl+C) for the first time. On Windows, it is Ctrl+C, Ctrl+Break, or the end of the console window. A second signal ends the process at once. When the value that it returns ends, the signals do again what they did before:
 
 ```rust
 use hokuchi_runtime::on_stop_signal;

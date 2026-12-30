@@ -3,7 +3,7 @@ title: Server
 description: How to serve an app over HTTP/1.1, and what the server does not do yet.
 ---
 
-`serve` answers requests with an `App`. It works on Linux and macOS.
+`serve` answers requests with an `App`. It works on Linux and macOS, and [on Windows](#windows).
 
 :::warning
 Do not open the server to the internet yet. It has no TLS.
@@ -46,6 +46,14 @@ The Blood server takes a function that builds the app, because [each of its thre
 The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/hokuchi/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
 
 `Server` does the same in two steps. After `Server::bind` (`Server.bind` in Blood), you can ask for the port, which helps in a test that lets the system choose one with port 0. `run` then answers the requests. In Blood, `run` takes the function that builds the app.
+
+## Windows
+
+The Rust edition needs Windows 11, Windows Server 2022, or a later version. The [runtime](./runtime.mdx#how-a-thread-waits) uses a function that older versions do not have, so a program with hokuchi does not start there.
+
+The Blood edition works too, but Blood calls [its own support for Windows](https://github.com/anomalyco/blood/blob/main/docs/windows-bootstrap.md) experimental. Each of its threads asks for the state of all its connections again and again, so idle connections cost it time too.
+
+A Unix socket works on Linux and macOS only.
 
 ## Listen at a Unix socket
 
@@ -167,6 +175,8 @@ To turn a time limit off, use `Duration::MAX` in Rust and `std.time.nanos(std.u6
 ### On a signal
 
 In Rust, `serve` and `Server::run_until_signal` stop the server on the signal SIGTERM, which process managers and containers send, and on SIGINT (Ctrl+C). The server first [finishes its requests](#what-happens-at-the-end). A second signal ends the process at once, with the status 143 for SIGTERM and 130 for SIGINT.
+
+On Windows, Ctrl+C, Ctrl+Break, and closing the console window stop the server. After somebody has closed the window, Windows ends the process within a few seconds, even if requests are still open. After a second signal, the status of a Rust program is `0xC000013A`, which Windows itself uses for Ctrl+C. A Blood program cannot have that status, so it ends with 130, or with 131 for Ctrl+Break.
 
 In Blood, `serve` and `run` of the package `hokuchi_signals` do the same:
 

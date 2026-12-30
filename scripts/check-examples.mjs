@@ -1,12 +1,15 @@
 // Fails when an app in examples/ does not build, or gives other answers than its cases.tsv says.
+// Usage: node scripts/check-examples.mjs [rust | blood]
 import { once } from "node:events";
 import { readdirSync } from "node:fs";
 import { connect } from "node:net";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
-import { checkCases, compare, editions, port, report, withServer } from "./examples.mjs";
+import { fileURLToPath } from "node:url";
+import { checkCases, compare, editions, isWindows, port, report, sendSignal, withServer } from "./examples.mjs";
 
-process.chdir(new URL("..", import.meta.url).pathname);
+process.chdir(fileURLToPath(new URL("..", import.meta.url)));
+const only = process.argv[2];
 
 // In Blood, the server gets its threads from a pool. With this number, `Tasks.width()` reaches
 // `Tasks.carrier_limit()`, so the pool has no place for the last thread. The server must answer anyway.
@@ -15,6 +18,26 @@ const manyThreads = 'ulimit -n 10240; BLOOD_THREADS=4096 exec "$0"';
 
 // This example stops on signals in both editions.
 const stopsOnSignals = "books";
+
+/** The signals that a server gets, and what it does then. The second signal ends it at once. */
+const signalCases = (edition) => {
+  const answered = "HTTP/1.1 404 Not Found, status 0";
+  if (!isWindows) {
+    return [
+      [["SIGTERM"], answered],
+      [["SIGINT"], answered],
+      [["SIGINT", "SIGTERM"], ", status 143"],
+      [["SIGTERM", "SIGINT"], ", status 130"],
+    ];
+  }
+  const isRust = edition === "rust";
+  return [
+    [["SIGBREAK"], answered],
+    [["SIGINT"], answered],
+    [["SIGINT", "SIGBREAK"], `, status ${isRust ? 0xc000013a : 131}`],
+    [["SIGBREAK", "SIGINT"], `, status ${isRust ? 0xc000013a : 130}`],
+  ];
+};
 
 /** Returns what a server does on signals while it has received only the start of a request. */
 const stop = async (server, ...signals) => {
@@ -25,7 +48,7 @@ const stop = async (server, ...signals) => {
   // Nothing shows that the server has the start of the request.
   await sleep(300);
   for (const signal of signals) {
-    server.kill(signal);
+    sendSignal(server, signal);
     await sleep(300);
   }
   client.end("\r\n");
@@ -36,18 +59,14 @@ const stop = async (server, ...signals) => {
 
 for (const name of readdirSync("examples")) {
   for (const [edition, build] of Object.entries(editions)) {
+    if (only && only !== edition) continue;
     const program = build(name);
     const commands = { [edition]: [program, []] };
-    if (edition === "blood") commands["blood with many threads"] = ["sh", ["-c", manyThreads, program]];
+    if (edition === "blood" && !isWindows) commands["blood with many threads"] = ["sh", ["-c", manyThreads, program]];
     for (const [title, command] of Object.entries(commands)) {
       await checkCases(`examples/${name}`, title, command);
       if (name !== stopsOnSignals) continue;
-      for (const [signals, expected] of [
-        [["SIGTERM"], "HTTP/1.1 404 Not Found, status 0"],
-        [["SIGINT"], "HTTP/1.1 404 Not Found, status 0"],
-        [["SIGINT", "SIGTERM"], ", status 143"],
-        [["SIGTERM", "SIGINT"], ", status 130"],
-      ]) {
+      for (const [signals, expected] of signalCases(edition)) {
         const result = await withServer(...command, (server) => stop(server, ...signals));
         compare(`examples/${name} in ${title}: ${signals.join(", ")}`, expected, result);
       }
