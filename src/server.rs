@@ -1,7 +1,7 @@
-use crate::{App, HttpDate, Method, RequestParser, Response, ServerOptions, Status};
-use hokuchi_runtime::{
-    Task, TcpListener, TcpStream, block_on, on_stop_signal, sleep, spawn, timeout,
+use crate::{
+    App, HttpDate, Method, RequestParser, Response, ServerOptions, Status, listener::Listener,
 };
+use hokuchi_runtime::{Socket, Task, TcpStream, block_on, on_stop_signal, sleep, spawn, timeout};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -10,6 +10,7 @@ use std::{
     net::{self, Shutdown, SocketAddr, ToSocketAddrs},
     num::NonZero,
     panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
     pin::pin,
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
@@ -71,7 +72,7 @@ where
 /// ```
 pub struct Server<S = (), V: Default = ()> {
     app: Arc<App<S, V>>,
-    listener: net::TcpListener,
+    listener: Listener,
     options: ServerOptions,
     stop: Arc<Channel<()>>,
 }
@@ -108,12 +109,34 @@ where
     /// Panics if the app has no state. See [`App::without_state`].
     pub fn bind(app: App<S, V>, address: impl ToSocketAddrs) -> io::Result<Self> {
         app.state();
-        Ok(Self {
+        Ok(Self::new(app, Listener::bind(address)?))
+    }
+
+    /// Starts to listen at the path of a Unix socket, for clients on the same machine, such as a reverse
+    /// proxy.
+    ///
+    /// The file stays after the end of the server. If no program listens there any more, the next
+    /// `bind_unix` replaces it. At any other file, it fails with the error
+    /// [`AddrInUse`](io::ErrorKind::AddrInUse).
+    ///
+    /// Who can connect depends on the permissions of the file, which the `umask` of the process decides,
+    /// and on the ones of its directory.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the app has no state. See [`App::without_state`].
+    pub fn bind_unix(app: App<S, V>, path: impl AsRef<Path>) -> io::Result<Self> {
+        app.state();
+        Ok(Self::new(app, Listener::bind_unix(path.as_ref())?))
+    }
+
+    fn new(app: App<S, V>, listener: Listener) -> Self {
+        Self {
             app: Arc::new(app),
-            listener: net::TcpListener::bind(address)?,
+            listener,
             options: ServerOptions::default(),
             stop: Arc::default(),
-        })
+        }
     }
 
     /// Replaces the settings.
@@ -124,7 +147,8 @@ where
         }
     }
 
-    /// Returns the address that it listens on.
+    /// Returns the address that it listens on. A Unix socket has none, so the error is
+    /// [`Unsupported`](io::ErrorKind::Unsupported) then.
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.listener.local_addr()
     }
@@ -187,20 +211,21 @@ where
 /// If the threads accepted the connections themselves, the first one that wakes would take most of
 /// them.
 async fn accept_all(
-    listener: net::TcpListener,
+    listener: Listener,
     places: &Arc<Places>,
     inboxes: &[Channel<Client>],
     stop: &Channel<()>,
 ) -> io::Result<()> {
-    let listener = TcpListener::from_std(listener)?;
+    listener.set_nonblocking()?;
+    let listener = Socket::new(listener)?;
     let mut next = inboxes.iter().cycle();
     let mut give = |client| next.next().expect("a thread").send(client);
     {
         let mut accept = pin!(async {
             loop {
                 let place = places.take().await;
-                match listener.accept_std().await {
-                    Ok((stream, _)) => give(Client { stream, place }),
+                match listener.read_with(Listener::accept).await {
+                    Ok(stream) => give(Client { stream, place }),
                     Err(_) => sleep(ACCEPT_PAUSE).await,
                 }
             }
@@ -216,7 +241,7 @@ async fn accept_all(
     // concern only one of them. While the system has no descriptor left, the rest of them get none.
     (0..BACKLOG)
         .map_while(|_| places.try_take())
-        .map(|place| Ok((listener.try_accept_std()?.0, place)))
+        .map(|place| Ok((listener.get_ref().accept()?, place)))
         .take_while(|result: &io::Result<_>| {
             let error = result.as_ref().err().map(io::Error::kind);
             error != Some(io::ErrorKind::WouldBlock)

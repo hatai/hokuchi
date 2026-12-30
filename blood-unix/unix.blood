@@ -1,0 +1,55 @@
+namespace hokuchi_unix
+
+/// How many clients can wait to be accepted, if the system allows that many.
+priv const BACKLOG: i32 = 4_096
+/// How long to wait for a program that may listen at the path already.
+priv const CONNECT_TIME: std.time.Duration = std.time.seconds(1)
+/// The bits of `st_mode` that hold the type of a file. They are the same on Linux and macOS.
+priv const FILE_TYPE: u16 = 0o170000
+priv const SOCKET: u16 = 0o140000
+
+/// Starts to listen at the path of a Unix socket, for clients on the same machine, such as a reverse
+/// proxy. It returns a server like the one of `hokuchi.Server.bind`.
+///
+/// The file stays after the end of the server. If no program listens there any more, the next `bind`
+/// replaces it. At any other file, it fails with the code `std.os.EADDRINUSE`.
+///
+/// Who can connect depends on the permissions of the file, which the `umask` of the process decides, and on
+/// the ones of its directory.
+pub fn bind(path: str) -> hokuchi.Server needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let listener = match move (try std.sys.Unix.listen(path, BACKLOG)) {
+        .Ok(listener) => listener
+        .Err(error) => {
+            if !has_code(error, std.os.EADDRINUSE) || !is_unused_socket(path) { fail error }
+            std.sys.Fs.remove(path)?
+            std.sys.Unix.listen(path, BACKLOG)?
+        }
+    }
+    hokuchi.Server.from_listener(move listener)?
+}
+
+/// Returns whether a program has left its socket behind.
+///
+/// On macOS, a listener whose queue of new clients is full refuses a connection like a socket without a
+/// listener, so a server that no longer accepts anybody counts as gone there.
+fn is_unused_socket(path: str) -> bool needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, std.sys.Net } {
+    // `stat` does not follow a symbolic link, because the server would remove only the link.
+    let is_socket = (try std.sys.Fs.stat(path)) is .Ok(data) && data.mode & FILE_TYPE == SOCKET
+    // Linux waits while the queue is full, so a program listens there.
+    let is_unused: Result<bool, std.tasks.Timeout> = try { with_timeout(CONNECT_TIME) { is_refused(path) } }
+    is_socket && is_unused is .Ok(true)
+}
+
+fn is_refused(path: str) -> bool needs { std.sys.Unix, std.sys.Net } {
+    match move (try std.sys.Unix.connect(path)) {
+        .Ok(client) => {
+            std.sys.Net.close_quiet(move client)
+            false
+        }
+        .Err(error) => has_code(error, std.os.ECONNREFUSED)
+    }
+}
+
+fn has_code(error: std.sys.IoError, expected: i32) -> bool {
+    error.kind is .Other { code } && code == expected
+}

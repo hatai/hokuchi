@@ -8,11 +8,16 @@ use hokuchi::{App, Context, Error, HttpDate, Server, serve};
 use std::{
     collections::HashMap,
     env,
-    fs::File,
+    fs::{self, File},
     io::{self, BufRead, BufReader, ErrorKind, Read, Seek, Write},
     iter,
     net::{Shutdown, SocketAddr, TcpStream},
-    process::{Command, Stdio},
+    os::unix::{
+        fs::symlink,
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    process::{self, Command, Stdio},
     sync::{Mutex, mpsc},
     thread,
     time::{Duration, Instant, SystemTime},
@@ -362,5 +367,83 @@ fn a_signal_lets_the_server_finish_its_requests() -> io::Result<()> {
     assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");
     assert!(answer.ends_with("\r\n\r\nHello"), "{answer}");
     assert!(server.wait()?.success());
+    Ok(())
+}
+
+/// A new directory for sockets. Its end removes it.
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new(name: &str) -> io::Result<Self> {
+        let path = env::temp_dir().join(format!("hokuchi-{name}-{}", process::id()));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn hello_at(path: &Path) -> io::Result<Server> {
+    let mut app = App::new();
+    app.get("/", async |c| c.text("Hello"));
+    Server::bind_unix(app, path)
+}
+
+fn get_at(path: &Path) -> io::Result<String> {
+    let mut client = UnixStream::connect(path)?;
+    client.write_all(b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?;
+    io::read_to_string(client)
+}
+
+#[test]
+fn a_server_answers_at_a_unix_socket_and_replaces_only_an_unused_one() -> io::Result<()> {
+    let directory = Directory::new("socket")?;
+    let path = directory.0.join("app.sock");
+    // The first round finds no file, and the second one the socket of the first server.
+    for _ in 0..2 {
+        let server = hello_at(&path)?;
+        let error = server.local_addr().expect_err("no address");
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        let handle = server.handle();
+        let running = thread::spawn(|| server.run());
+        assert!(get_at(&path)?.ends_with("\r\n\r\nHello"));
+
+        let error = hello_at(&path).err().expect("the first server is there");
+        assert_eq!(error.kind(), ErrorKind::AddrInUse);
+        assert!(get_at(&path)?.ends_with("\r\n\r\nHello"));
+        handle.stop();
+        running.join().expect("no panic")?;
+        assert!(path.exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_unix_socket_replaces_no_other_file() -> io::Result<()> {
+    let directory = Directory::new("file")?;
+    let file = directory.0.join("file");
+    fs::write(&file, "text")?;
+    let socket = directory.0.join("socket");
+    drop(UnixListener::bind(&socket)?);
+    let link = directory.0.join("link");
+    symlink(&socket, &link)?;
+    for path in [&file, &link, &directory.0] {
+        let error = hello_at(path).err().expect("another file is there");
+        assert_eq!(error.kind(), ErrorKind::AddrInUse, "{path:?}");
+    }
+    assert_eq!(fs::read_to_string(&file)?, "text");
+    assert!(link.is_symlink());
+
+    let error = hello_at(&directory.0.join("missing/socket")).err();
+    assert_eq!(error.map(|error| error.kind()), Some(ErrorKind::NotFound));
+    let error = hello_at(Path::new("")).err();
+    assert_eq!(
+        error.map(|error| error.kind()),
+        Some(ErrorKind::InvalidInput)
+    );
     Ok(())
 }

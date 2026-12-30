@@ -93,15 +93,20 @@ pub fn ServerHandle.release(move handle: ServerHandle) {
 /// Starts to listen. With port 0, the system chooses a free port. Clients can connect from now on,
 /// but they get answers only from `run`.
 pub fn Server.bind(address: std.sys.SocketAddr) -> Server needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    let listener = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: BACKLOG.to_i32() })?
+    Server.from_listener(std.sys.Net.listen(address, std.sys.ListenOptions { backlog: BACKLOG.to_i32() })?)?
+}
+
+/// Makes a server of a socket that listens already, for example at a Unix socket.
+pub fn Server.from_listener(move listener: std.os.Fd) -> Server needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     errdefer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
-    let port = std.sys.Net.local_port(listener)?
+    // A Unix socket has no port.
+    let port: Option<u16> = try std.sys.Net.local_port(listener)
     let poller = std.sys.Poll.open()?
     errdefer std.sys.Poll.close(mut poller) ?? ()
     let news = News { is_stopping: std.sync.Atomic.new(false), open: std.sync.Atomic.new(0) }
     let handle = ServerHandle { waker: poller.waker(news_token())?, news: std.sync.Shared.new(move news) }
-    Server { listener: move listener, port: port, poller: move poller, handle: move handle, options: ServerOptions {} }
+    Server { listener: move listener, port: port ?? 0, poller: move poller, handle: move handle, options: ServerOptions {} }
 }
 
 /// Replaces the settings.
@@ -127,7 +132,7 @@ pub fn Server.handle(server: Server) -> ServerHandle {
     server.handle.share()
 }
 
-/// Returns the port that it listens on.
+/// Returns the port that it listens on. It is 0 for a Unix socket, which has none.
 pub fn Server.local_port(server: Server) -> u16 {
     server.port
 }

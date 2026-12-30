@@ -17,6 +17,8 @@ mod http_date;
 mod json;
 mod language;
 mod limits;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod listener;
 mod log;
 mod logger;
 mod method;
