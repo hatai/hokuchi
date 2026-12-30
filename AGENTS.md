@@ -10,6 +10,8 @@ A zero-dependency, Hono-like web framework with two editions: a Rust crate (`src
 
 Never delete the Blood code after step 3. It is a product of its own.
 
+Before you call a task done, look for an open issue "CI fails on main" by `github-actions[bot]`. Checks can fail there although the pull request passed, because only a push to `main` mutates all the code. Fix that failure first. Then close the issue when `main` passes.
+
 After each task, run a retro: read `.agents/skills/retro/SKILL.md` and follow it. The Skill tool refuses `retro` because only a person can invoke it. Turn the findings into a lint, a test, or a skill, so that the same mistake cannot happen again.
 
 The plan up to v1.0 is in the [milestones](https://github.com/hatai/hokuchi/milestones). To add a task, follow `.github/ISSUE_TEMPLATE/task.md`, give the issue a milestone and one label (`core`, `runtime`, `client`, or `release`), and set its dependencies as "blocked by" through the API too. Its sub-issues are its steps, in order, and each one fits one pull request. Close the parent when its own "Done when" holds. Run `mise run plan:check` after you change issues.
