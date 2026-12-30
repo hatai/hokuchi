@@ -155,6 +155,19 @@ impl TcpStream {
         self.socket.run(|source| &source.write, write).await
     }
 
+    /// Sends a part of `data` if the system has room for it, and does not wait. Without room, the error is
+    /// [`WouldBlock`](io::ErrorKind::WouldBlock).
+    ///
+    /// It also finds room that is too small for the system to report it. So after a
+    /// [`write`](Self::write) in a [`timeout`](crate::timeout), it shows whether the other side is only
+    /// slow.
+    pub fn try_write(&self, data: &[u8]) -> io::Result<usize> {
+        let count = (&self.socket.inner).write(data)?;
+        // The poller reports only the end of a wait, and there may be no more wait.
+        self.socket.source.write.is_ready.set(true);
+        Ok(count)
+    }
+
     /// Sends all of `data`. It waits while the other side is slower.
     ///
     /// If the future is dropped before its end, a part of the data can be sent.

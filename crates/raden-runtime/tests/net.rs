@@ -93,6 +93,31 @@ fn an_attempt_does_not_wait() -> io::Result<()> {
 }
 
 #[test]
+fn an_attempt_to_write_does_not_wait() -> io::Result<()> {
+    block_on(async {
+        let listener = listen()?;
+        let mut client = net::TcpStream::connect(listener.local_addr()?)?;
+        let (stream, _) = listener.accept().await?;
+        let mut sent = 0;
+        let pause = Duration::from_millis(20);
+        while let Ok(count) = timeout(pause, stream.write(&[b'x'; 100_000])).await {
+            sent += count?;
+        }
+        let error = stream.try_write(b"x").expect_err("no room");
+        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+        // The thread does not look for events, so only an attempt finds the room.
+        client.read_exact(&mut vec![0; sent / 2])?;
+        assert_eq!(retry(|| stream.try_write(b"y"))?, 1);
+        // Now the next write does not wait for an event.
+        let write = timeout(Duration::ZERO, stream.write(b"z")).await;
+        assert_eq!(write.expect("no wait")?, 1);
+        drop(stream);
+        assert!(io::read_to_string(client)?.ends_with("xyz"));
+        Ok(())
+    })?
+}
+
+#[test]
 fn one_thread_serves_many_connections_at_once() -> io::Result<()> {
     const COUNT: usize = 100;
     block_on(async {
