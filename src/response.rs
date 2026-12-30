@@ -127,6 +127,7 @@ impl Status {
     pub const INTERNAL_SERVER_ERROR: Self = Self(500);
     pub const NOT_IMPLEMENTED: Self = Self(501);
     pub const SERVICE_UNAVAILABLE: Self = Self(503);
+    pub const GATEWAY_TIMEOUT: Self = Self(504);
     pub const HTTP_VERSION_NOT_SUPPORTED: Self = Self(505);
 }
 
@@ -174,6 +175,7 @@ impl Status {
             Self::INTERNAL_SERVER_ERROR => "Internal Server Error",
             Self::NOT_IMPLEMENTED => "Not Implemented",
             Self::SERVICE_UNAVAILABLE => "Service Unavailable",
+            Self::GATEWAY_TIMEOUT => "Gateway Timeout",
             Self::HTTP_VERSION_NOT_SUPPORTED => "HTTP Version Not Supported",
             _ => "",
         }

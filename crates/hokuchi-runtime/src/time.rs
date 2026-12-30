@@ -3,9 +3,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fmt,
-    marker::PhantomData,
     pin::Pin,
-    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     task::{Context, Poll, Waker, ready},
     time::{Duration, Instant},
@@ -31,7 +29,6 @@ pub fn sleep(duration: Duration) -> Sleep {
     Sleep {
         key: deadline.map(|deadline| (deadline, id)),
         gave_way: false,
-        thread: PhantomData,
     }
 }
 
@@ -99,11 +96,12 @@ impl<F: Future> Future for Timeout<F> {
 #[must_use = "it does nothing until it is awaited"]
 pub struct Sleep {
     /// It is `None` if the time is too far away for the clock.
+    ///
+    /// Each thread that polls this gets a timer. If it moves to another thread, the old timer stays until
+    /// its time is over, and then wakes a task for nothing.
     key: Option<Key>,
     /// Whether it has let the other tasks run once after its time was over.
     gave_way: bool,
-    /// The timer belongs to the executor of this thread, so it must not leave the thread.
-    thread: PhantomData<Rc<()>>,
 }
 
 impl Future for Sleep {

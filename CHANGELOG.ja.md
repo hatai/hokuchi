@@ -12,6 +12,9 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Error::http` で、クライアントに返すステータスとメッセージを持つエラーを作れます。`with_cause` はログに残す原因を、`with_response` は別のレスポンスを付けます。
 - `Problem` と `problem_details` で、エラーを `application/problem+json`（RFC 9457）の形式で返せます。
 - クライアントに詳細を返さないエラーの原因を、標準エラー出力に書き出します。Blood 版ではサーバーが `std.Log` に渡し、レイヤー `hokuchi.StderrLog` が書き出します。
+- ミドルウェアを追加しました。`logger` はリクエストごとに 1 行のログを書き出し、`request_id` はリクエストに ID を付けます。`server_timing` は処理ごとの時間をクライアントに伝え、`cors` は別のオリジンのページにアプリの利用を許可します。`body_limit` は大きすぎる本文を拒否し、`trim_trailing_slash` と `append_trailing_slash` は存在するほうのパスにリダイレクトします。
+- Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。
+- アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。
 - サーバーの設定 `ServerOptions` で、制限時間、リクエストの大きさの上限、同時に開ける接続の数を変更できるようにしました。接続の数には、これまで上限がありませんでした。今後は、すべてのスレッドを合わせて 10,000 までです。それ以上のクライアントは、接続が 1 つ終わるまで待ちます。
 
 ### 変更

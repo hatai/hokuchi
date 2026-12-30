@@ -70,7 +70,7 @@ pub fn Problem.into_error(move problem: Problem) -> Error {
 /// error. An error that has a response of its own gives that one. The reason for an error goes to the
 /// log, as without this handler.
 pub fn problem_details<S, V>(move error: Error, mut c: Context<S, V>) -> Result<Response, Error> {
-    if error.log_line() is .Some(line) { c.log.push(line) }
+    c.log_error(error)
     if error.response.is_some() { return .Ok(error.into_response()) }
     let problem = if error.status is .Some(status) {
         Problem.new(status, error.message)

@@ -68,7 +68,8 @@ test "shared error cases" {
             assert std.text.from_utf8_lossy(response.body) == columns[4]
             let is_problem = response.headers.get("content-type") == .Some(b"application/problem+json")
             assert is_problem == columns[4].starts_with("{")
-            assert (if log.is_empty() { "-" } else { std.text.join(log, "|") }) == columns[5]
+            assert log.len() <= 1
+            assert (if log.is_empty() { "-" } else { log[0].text }) == columns[5]
             count += 1
         }
         assert count > 0

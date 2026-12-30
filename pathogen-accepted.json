@@ -66,6 +66,14 @@
     },
     {
       "file": "blood/headers.blood",
+      "mutator": "ConditionalExpression",
+      "before": "if headers.get(name).is_none() { return headers.push_valid(name, value) }",
+      "after": "if false { return headers.push_valid(name, value) }",
+      "reason": "It only skips the copy of all headers. The result is the same.",
+      "key": "e387882dd58d46085ca6aba88afeff63"
+    },
+    {
+      "file": "blood/headers.blood",
       "mutator": "IntegerLiteral",
       "before": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 1 } else { 0 })",
       "after": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 2 } else { 0 })",

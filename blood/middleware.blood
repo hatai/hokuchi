@@ -115,7 +115,7 @@ fn respond_to<S: std.Storable, V: std.Storable>(move result: Result<Response, Er
     match move current {
         .Ok(response) => response
         .Err(error) => {
-            if error.log_line() is .Some(line) { context.log.push(line) }
+            context.log_error(error)
             error.into_response()
         }
     }

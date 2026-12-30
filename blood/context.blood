@@ -13,8 +13,11 @@ pub struct Context<S = (), V = ()> {
     priv request: Request
     priv params: Vec<RouteParam>
     priv response_status: Status
-    /// The reasons for the errors that the client gets without them.
-    priv log: Vec<str>
+    /// The lines that the server gives to `std.Log`, because a middleware cannot do that.
+    priv log: Vec<LogLine>
+    priv id_source: IdSource
+    /// The value of the header `server-timing`, or `None` without the middleware for it.
+    priv timings: Option<str>
 }
 
 /// Returns the request.
