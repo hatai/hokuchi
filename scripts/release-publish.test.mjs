@@ -31,8 +31,8 @@ esac
 async function run({ index = {}, packed = {}, args = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "release-publish-"));
   const server = createServer((request, response) => {
-    const file = join(root, "index", request.url.replace("/ho/ku/", ""));
-    if (existsSync(file)) response.end(readFileSync(file));
+    const name = [RUNTIME, WEB].find((name) => request.url === `/ho/ku/${name}` && existsSync(join(root, "index", name)));
+    if (name) response.end(readFileSync(join(root, "index", name)));
     else response.writeHead(404).end();
   });
   try {
