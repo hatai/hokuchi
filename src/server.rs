@@ -1,4 +1,4 @@
-use crate::{App, HttpDate, Limits, Method, RequestParser, Response, Status};
+use crate::{App, HttpDate, Method, RequestParser, Response, ServerOptions, Status};
 use hokuchi_runtime::{Task, TcpListener, TcpStream, block_on, sleep, spawn, timeout};
 use std::{
     cell::{Cell, RefCell},
@@ -20,29 +20,6 @@ use std::{
 const READ_SIZE: usize = 8_192;
 /// Answers to several requests go out together, up to about this size.
 const WRITE_SIZE: usize = 65_536;
-/// How long the server waits for the first byte of the next request.
-const IDLE_TIME: Duration = Duration::from_secs(60);
-/// How long a client has for the headers of a request, from their first byte to their last one.
-const HEADER_TIME: Duration = Duration::from_secs(30);
-/// How long the server waits for the next part of a body.
-const BODY_TIME: Duration = Duration::from_secs(30);
-/// How much time each byte of a body or an answer gives a client. So a client that sends or takes less
-/// than 1000 bytes per second for a long time is too slow, although it never stops.
-const BYTE_TIME: Duration = Duration::from_millis(1);
-/// How long a client has for an answer, before the bytes that it takes give it more time.
-const WRITE_TIME: Duration = Duration::from_secs(60);
-/// The most time that a client can have left for an answer. The systems of both sides hold data back,
-/// so the server sees nothing for a while and then a large part at once, although the client reads all
-/// the time. This is enough for parts of 600 kB. It is also the longest time that a client that stops
-/// reading can keep its connection, because the server cannot tell the two apart.
-const MAX_WRITE_TIME: Duration = Duration::from_secs(600);
-/// How long a closing connection waits for the client to close too.
-const CLOSE_TIME: Duration = Duration::from_secs(2);
-/// How long a server that stops waits for the first request of a new client. The request can be on its
-/// way at that moment, and many clients do not send it again.
-const FIRST_REQUEST_TIME: Duration = Duration::from_secs(1);
-/// How long a server that stops waits for the requests that it still answers.
-const STOP_TIME: Duration = Duration::from_secs(30);
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
 /// descriptor is free, and then the next attempt would fail at once too.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
@@ -91,7 +68,7 @@ where
 pub struct Server<S = (), V: Default = ()> {
     app: Arc<App<S, V>>,
     listener: net::TcpListener,
-    limits: TimeLimits,
+    options: ServerOptions,
     stop: Arc<Channel<()>>,
 }
 
@@ -114,18 +91,6 @@ impl ServerHandle {
     }
 }
 
-#[derive(Clone, Copy)]
-struct TimeLimits {
-    idle: Duration,
-    header: Duration,
-    body: Duration,
-    write: Duration,
-    max_write: Duration,
-    close: Duration,
-    first_request: Duration,
-    stop: Duration,
-}
-
 impl<S, V> Server<S, V>
 where
     S: Send + Sync + 'static,
@@ -142,18 +107,17 @@ where
         Ok(Self {
             app: Arc::new(app),
             listener: net::TcpListener::bind(address)?,
-            limits: TimeLimits {
-                idle: IDLE_TIME,
-                header: HEADER_TIME,
-                body: BODY_TIME,
-                write: WRITE_TIME,
-                max_write: MAX_WRITE_TIME,
-                close: CLOSE_TIME,
-                first_request: FIRST_REQUEST_TIME,
-                stop: STOP_TIME,
-            },
+            options: ServerOptions::default(),
             stop: Arc::default(),
         })
+    }
+
+    /// Replaces the settings.
+    pub fn with_options(self, options: ServerOptions) -> Self {
+        Self {
+            options: options.corrected(),
+            ..self
+        }
     }
 
     /// Returns the address that it listens on.
@@ -184,7 +148,7 @@ where
                 scope.spawn(move || {
                     let work = async {
                         let _ = sender.send(Ok(()));
-                        serve_inbox(app, inbox, self.limits).await;
+                        serve_inbox(app, inbox, self.options).await;
                     };
                     if let Err(error) = block_on(work) {
                         let _ = sender.send(Err(error));
@@ -307,16 +271,16 @@ impl Drop for CloseOnDrop<'_> {
 async fn serve_inbox<S, V>(
     app: &Arc<App<S, V>>,
     inbox: &Channel<net::TcpStream>,
-    limits: TimeLimits,
+    options: ServerOptions,
 ) where
     S: Send + Sync + 'static,
     V: Default + Send + 'static,
 {
     let connections = Rc::new(Connections::default());
     while let Some(stream) = inbox.receive().await {
-        connections.add(Arc::clone(app), stream, limits);
+        connections.add(Arc::clone(app), stream, options);
     }
-    connections.stop(limits.stop).await;
+    connections.stop(options.stop_time).await;
 }
 
 /// The connections of a thread.
@@ -337,8 +301,12 @@ struct Connection {
 }
 
 impl Connections {
-    fn add<S, V>(self: &Rc<Self>, app: Arc<App<S, V>>, stream: net::TcpStream, limits: TimeLimits)
-    where
+    fn add<S, V>(
+        self: &Rc<Self>,
+        app: Arc<App<S, V>>,
+        stream: net::TcpStream,
+        options: ServerOptions,
+    ) where
         S: Send + Sync + 'static,
         V: Default + Send + 'static,
     {
@@ -350,7 +318,7 @@ impl Connections {
         let task = spawn(async move {
             let serve = async {
                 let stream = TcpStream::from_std(stream)?;
-                serve_connection(&app, &stream, limits, &connections.is_stopping, &waker_too).await
+                serve_connection(&app, &stream, options, &connections.is_stopping, &waker_too).await
             };
             // An error means that the client is gone, so nobody needs to know it.
             let _ = serve.await;
@@ -420,31 +388,31 @@ impl Deadlines {
     fn next(
         &mut self,
         parser: &RequestParser,
-        limits: &TimeLimits,
+        options: &ServerOptions,
         count: usize,
         now: Instant,
     ) -> Instant {
         if parser.is_idle() {
             // Empty lines can come before a request. They do not give more time.
             self.header = None;
-            return *self.idle.get_or_insert(now + limits.idle);
+            return *self.idle.get_or_insert(now + options.idle_time);
         }
         if parser.is_before_body() {
-            return *self.header.get_or_insert(now + limits.header);
+            return *self.header.get_or_insert(now + options.header_time);
         }
-        let latest = now + limits.body;
+        let most = options.body_time;
+        let given = options.time_for(count);
         let deadline = self
             .body
-            .map_or(latest, |deadline| extend(deadline, count, now, latest));
+            .map_or(now + most, |deadline| extend(deadline, now, given, most));
         *self.body.insert(deadline)
     }
 }
 
-/// Gives a client more time for the bytes that it has sent or taken.
-fn extend(deadline: Instant, count: usize, now: Instant, latest: Instant) -> Instant {
-    let given = BYTE_TIME * u32::try_from(count).unwrap_or(u32::MAX);
+/// Gives a client more time for the bytes that it has sent or taken, but never more than `most` from now.
+fn extend(deadline: Instant, now: Instant, given: Duration, most: Duration) -> Instant {
     // The deadline can have passed while a handler computed and nobody looked at the connection.
-    latest.min(deadline.max(now) + given)
+    (now + most).min(deadline.max(now) + given.min(most))
 }
 
 /// Returns `None` when the server stops before the future is ready.
@@ -467,7 +435,7 @@ async fn before_stop<T>(
 async fn serve_connection<S, V>(
     app: &App<S, V>,
     stream: &TcpStream,
-    limits: TimeLimits,
+    options: ServerOptions,
     is_stopping: &Cell<bool>,
     waker: &Cell<Option<Waker>>,
 ) -> io::Result<()>
@@ -475,7 +443,7 @@ where
     S: Send + Sync + 'static,
     V: Default + Send + 'static,
 {
-    let mut parser = RequestParser::new(Limits::default());
+    let mut parser = RequestParser::new(options.limits);
     let mut buffer = [0; READ_SIZE];
     let mut count = 0;
     let mut deadlines = Deadlines::default();
@@ -504,22 +472,22 @@ where
                 }
             };
             if !stays_open {
-                return finish(stream, &out, &mut buffer, limits, write_deadline).await;
+                return finish(stream, &out, &mut buffer, options, write_deadline).await;
             }
             if out.len() >= WRITE_SIZE {
-                send(stream, &out, limits, &mut write_deadline).await?;
+                send(stream, &out, options, &mut write_deadline).await?;
                 out.clear();
             }
         }
         if parser.take_continue() {
             out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
         }
-        send(stream, &out, limits, &mut write_deadline).await?;
+        send(stream, &out, options, &mut write_deadline).await?;
         out.clear();
         // The next answer uses the same memory, but a large one does not keep it.
         out.shrink_to(WRITE_SIZE);
         let now = Instant::now();
-        let deadline = deadlines.next(&parser, &limits, count, now);
+        let deadline = deadlines.next(&parser, &options, count, now);
         let read = timeout(
             deadline.saturating_duration_since(now),
             stream.read(&mut buffer),
@@ -535,14 +503,14 @@ where
                         let now = Instant::now();
                         let deadline = deadlines
                             .first_request
-                            .get_or_insert(now + limits.first_request);
+                            .get_or_insert(now + options.first_request_time);
                         let time = deadline.saturating_duration_since(now);
                         timeout(time, stream.read(&mut buffer)).await.ok()
                     };
                     match result {
                         Some(result) => Ok(result),
                         None => {
-                            return finish(stream, b"", &mut buffer, limits, write_deadline).await;
+                            return finish(stream, b"", &mut buffer, options, write_deadline).await;
                         }
                     }
                 }
@@ -561,7 +529,7 @@ where
             Err(_) if parser.is_idle() => return Ok(()),
             Err(_) => {
                 plain(Status::REQUEST_TIMEOUT).encode(Method::Get, false, http_now(), &mut out);
-                return finish(stream, &out, &mut buffer, limits, write_deadline).await;
+                return finish(stream, &out, &mut buffer, options, write_deadline).await;
             }
         }
     }
@@ -574,11 +542,11 @@ where
 async fn send(
     stream: &TcpStream,
     mut data: &[u8],
-    limits: TimeLimits,
+    options: ServerOptions,
     deadline: &mut Instant,
 ) -> io::Result<()> {
     let mut now = Instant::now();
-    *deadline = (*deadline).max(now + limits.write);
+    *deadline = (*deadline).max(now + options.write_time);
     while !data.is_empty() {
         let time = deadline.saturating_duration_since(now);
         let result = timeout(time, stream.write(data)).await;
@@ -586,7 +554,8 @@ async fn send(
         // The system reports room only when a third of its buffer is free, which can be more than a
         // megabyte. So the server looks for itself before it gives up.
         let count = result.unwrap_or_else(|_| stream.try_write(data))?;
-        *deadline = extend(*deadline, count, now, now + limits.max_write);
+        let given = options.time_for(count);
+        *deadline = extend(*deadline, now, given, options.max_write_time);
         data = &data[count..];
     }
     Ok(())
@@ -611,21 +580,22 @@ async fn finish(
     stream: &TcpStream,
     out: &[u8],
     buffer: &mut [u8],
-    limits: TimeLimits,
+    options: ServerOptions,
     mut write_deadline: Instant,
 ) -> io::Result<()> {
-    send(stream, out, limits, &mut write_deadline).await?;
+    send(stream, out, options, &mut write_deadline).await?;
     stream.shutdown(Shutdown::Write)?;
     let read = async {
         while stream.read(buffer).await? != 0 {}
         io::Result::Ok(())
     };
-    timeout(limits.close, read).await.unwrap_or(Ok(()))
+    timeout(options.close_time, read).await.unwrap_or(Ok(()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Limits;
     use std::{
         collections::HashSet,
         io::{ErrorKind, Read, Write},
@@ -635,19 +605,25 @@ mod tests {
     const REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n";
     /// No test waits for so long.
     const LONG: Duration = Duration::from_secs(60);
-    const NO_LIMITS: TimeLimits = TimeLimits {
-        idle: LONG,
-        header: LONG,
-        body: LONG,
-        write: LONG,
-        max_write: LONG,
-        close: LONG,
-        first_request: LONG,
-        stop: LONG,
+    const NO_LIMITS: ServerOptions = ServerOptions {
+        limits: Limits {
+            request_line: 100,
+            headers: 100,
+            body: 5_000,
+        },
+        idle_time: LONG,
+        header_time: LONG,
+        body_time: LONG,
+        byte_time: Duration::from_millis(1),
+        write_time: LONG,
+        max_write_time: LONG,
+        close_time: LONG,
+        first_request_time: LONG,
+        stop_time: LONG,
     };
 
     /// Starts a server that runs until the end of the test.
-    fn start(limits: TimeLimits) -> io::Result<SocketAddr> {
+    fn start(options: ServerOptions) -> io::Result<SocketAddr> {
         let mut app = App::new();
         app.get("/", async |c| c.text("Hello"));
         app.post("/", async |mut c| {
@@ -656,7 +632,7 @@ mod tests {
         });
         app.get("/large", async |c| c.text("x".repeat(3_000_000)));
         let mut server = Server::bind(app, "127.0.0.1:0")?;
-        server.limits = limits;
+        server = server.with_options(options);
         let address = server.local_addr()?;
         thread::spawn(|| server.run());
         Ok(address)
@@ -710,7 +686,10 @@ mod tests {
     fn a_connection_without_a_request_closes_without_an_answer() -> io::Result<()> {
         // A pause of the client can take much longer on a busy machine, so half of the time is a lot.
         let idle = Duration::from_millis(800);
-        let address = start(TimeLimits { idle, ..NO_LIMITS })?;
+        let address = start(ServerOptions {
+            idle_time: idle,
+            ..NO_LIMITS
+        })?;
         assert_eq!(io::read_to_string(connect(address)?)?, "");
 
         // Each request gives the connection the whole time again.
@@ -730,8 +709,8 @@ mod tests {
     #[test]
     fn slow_headers_get_the_status_408() -> io::Result<()> {
         let header = Duration::from_millis(300);
-        let address = start(TimeLimits {
-            header,
+        let address = start(ServerOptions {
+            header_time: header,
             ..NO_LIMITS
         })?;
         let mut client = connect(address)?;
@@ -762,7 +741,10 @@ mod tests {
     #[test]
     fn a_body_that_stops_gets_the_status_408() -> io::Result<()> {
         let body = Duration::from_millis(400);
-        let address = start(TimeLimits { body, ..NO_LIMITS })?;
+        let address = start(ServerOptions {
+            body_time: body,
+            ..NO_LIMITS
+        })?;
         let mut client = connect(address)?;
         let begin = Instant::now();
         // The bytes of a part give enough time for the next one.
@@ -784,19 +766,20 @@ mod tests {
     #[test]
     fn deadlines_move_only_for_enough_data() {
         let second = Duration::from_secs(1);
-        let limits = TimeLimits {
-            idle: second * 60,
-            header: second * 30,
-            body: second * 20,
+        let options = ServerOptions {
+            idle_time: second * 60,
+            header_time: second * 30,
+            body_time: second * 20,
+            byte_time: Duration::from_millis(2),
             ..NO_LIMITS
         };
         let start = Instant::now();
-        let mut parser = RequestParser::new(Limits::default());
+        let mut parser = RequestParser::new(NO_LIMITS.limits);
         let mut deadlines = Deadlines::default();
         let mut next = |data: &[u8], count, seconds| {
             parser.push(data);
             assert_eq!(parser.parse(), Ok(None));
-            deadlines.next(&parser, &limits, count, start + second * seconds) - start
+            deadlines.next(&parser, &options, count, start + second * seconds) - start
         };
         assert_eq!(next(b"", 0, 0), second * 60);
         // Empty lines do not give more time, also when they come in two parts.
@@ -809,23 +792,113 @@ mod tests {
             second * 85
         );
         assert_eq!(next(b"\r\n", 2, 70), second * 90);
-        // Each byte of the body gives a millisecond, up to the whole time.
-        assert_eq!(next(b"x", 1, 80), second * 90 + Duration::from_millis(1));
+        // Each byte of the body gives two milliseconds, up to the whole time.
+        assert_eq!(next(b"x", 1, 80), second * 90 + Duration::from_millis(2));
         assert_eq!(
-            next(b"x", 5_000, 80),
-            second * 95 + Duration::from_millis(1)
+            next(b"x", 2_500, 80),
+            second * 95 + Duration::from_millis(2)
         );
         assert_eq!(next(b"x", 8_000, 80), second * 100);
-        assert_eq!(next(b"x", 1_000, 110), second * 111);
+        assert_eq!(next(b"x", 500, 110), second * 111);
     }
 
-    /// The buffers of the system take a part of the answer, so only `max_write` limits the time here.
+    #[test]
+    fn a_time_that_the_clock_cannot_count_is_no_limit() -> io::Result<()> {
+        let forever = Duration::MAX;
+        let (address, handle, _) = start_with_handle(ServerOptions {
+            limits: NO_LIMITS.limits,
+            idle_time: forever,
+            header_time: forever,
+            body_time: forever,
+            byte_time: forever,
+            write_time: forever,
+            max_write_time: forever,
+            close_time: forever,
+            first_request_time: forever,
+            stop_time: forever,
+        })?;
+        let mut client = connect(address)?;
+        for part in [
+            "POST / HT",
+            "TP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\nxx",
+        ] {
+            client.write_all(part.as_bytes())?;
+            thread::sleep(Duration::from_millis(50));
+        }
+        client.write_all(b"xx")?;
+        client.shutdown(Shutdown::Write)?;
+        assert!(io::read_to_string(client)?.ends_with("\r\n\r\nThanks"));
+
+        let mut late = connect(address)?;
+        thread::sleep(Duration::from_millis(50));
+        handle.stop();
+        thread::sleep(Duration::from_millis(50));
+        late.write_all(REQUEST)?;
+        assert!(io::read_to_string(late)?.ends_with("\r\n\r\nHello"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_time_for_an_answer_also_counts_after_its_first_part() -> io::Result<()> {
+        let mut client = connect(start(ServerOptions {
+            write_time: LONG,
+            max_write_time: Duration::from_millis(100),
+            ..NO_LIMITS
+        })?)?;
+        client.write_all(b"GET /large HTTP/1.1\r\nHost: a\r\n\r\n")?;
+        client.shutdown(Shutdown::Write)?;
+        thread::sleep(Duration::from_millis(400));
+        assert!(io::read_to_string(client)?.len() > 3_000_000);
+        Ok(())
+    }
+
+    #[test]
+    fn a_closing_connection_waits_for_the_client_as_long_as_the_options_say() -> io::Result<()> {
+        let close = Duration::from_millis(300);
+        let mut client = connect(start(ServerOptions {
+            close_time: close,
+            ..NO_LIMITS
+        })?)?;
+        let begin = Instant::now();
+        client.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
+        let mut answer = String::new();
+        client.read_to_string(&mut answer)?;
+        assert!(answer.ends_with("\r\n\r\nHello"), "{answer}");
+        while client.write_all(b"x").is_ok() {
+            assert!(begin.elapsed() < Duration::from_secs(5), "still open");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(begin.elapsed() >= close);
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_can_be_as_large_as_the_options_say() -> io::Result<()> {
+        let address = start(NO_LIMITS)?;
+        for (size, end) in [
+            (5_000, "\r\n\r\n5000"),
+            (5_001, "\r\n\r\n413 Content Too Large"),
+        ] {
+            let mut client = connect(address)?;
+            write!(
+                client,
+                "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: {size}\r\n\r\n"
+            )?;
+            client.write_all(&vec![b'x'; size])?;
+            client.shutdown(Shutdown::Write)?;
+            let answer = io::read_to_string(client)?;
+            assert!(answer.ends_with(end), "{answer}");
+        }
+        Ok(())
+    }
+
+    /// The buffers of the system take a part of the answer, so only `max_write_time` limits the time here.
     #[test]
     fn a_client_that_takes_no_answer_loses_its_connection() -> io::Result<()> {
         let write = Duration::from_millis(300);
-        let address = start(TimeLimits {
-            write,
-            max_write: write,
+        let address = start(ServerOptions {
+            write_time: write,
+            max_write_time: write,
             ..NO_LIMITS
         })?;
         let mut client = connect(address)?;
@@ -845,13 +918,8 @@ mod tests {
         let second = Duration::from_secs(1);
         let start = Instant::now();
         let next = |deadline, count, now| {
-            let latest = start + second * (now + 600);
-            extend(
-                start + second * deadline,
-                count,
-                start + second * now,
-                latest,
-            ) - start
+            let (deadline, now) = (start + second * deadline, start + second * now);
+            extend(deadline, now, NO_LIMITS.time_for(count), second * 600) - start
         };
         assert_eq!(next(60, 0, 20), second * 60);
         assert_eq!(next(60, 1, 20), second * 60 + Duration::from_millis(1));
@@ -873,9 +941,9 @@ mod tests {
             let (time, pause) = (Duration::from_millis(600), Duration::from_millis(50));
             (10_000_000, 50_000, time, pause)
         };
-        let limits = TimeLimits {
-            write: time,
-            max_write: time,
+        let options = ServerOptions {
+            write_time: time,
+            max_write_time: time,
             ..NO_LIMITS
         };
         let listener = net::TcpListener::bind("127.0.0.1:0")?;
@@ -896,7 +964,7 @@ mod tests {
         block_on(async {
             let stream = TcpStream::from_std(stream)?;
             let mut deadline = Instant::now();
-            send(&stream, &vec![b'x'; size], limits, &mut deadline).await
+            send(&stream, &vec![b'x'; size], options, &mut deadline).await
         })??;
         assert_eq!(reader.join().expect("no panic")?, size);
         Ok(())
@@ -906,7 +974,10 @@ mod tests {
     fn an_answer_waits_for_the_ones_before_it() -> io::Result<()> {
         // The time comes either from the start of the answer or from the answers before it.
         for (write, left) in [(LONG, Duration::ZERO), (Duration::ZERO, LONG)] {
-            let limits = TimeLimits { write, ..NO_LIMITS };
+            let options = ServerOptions {
+                write_time: write,
+                ..NO_LIMITS
+            };
             let listener = net::TcpListener::bind("127.0.0.1:0")?;
             let client = connect(listener.local_addr()?)?;
             let stream = listener.accept()?.0;
@@ -921,7 +992,7 @@ mod tests {
                     io::read_to_string(client).map(|answers| answers.len() - size)
                 });
                 let mut deadline = Instant::now() + left;
-                send(&stream, b"next", limits, &mut deadline).await?;
+                send(&stream, b"next", options, &mut deadline).await?;
                 io::Result::Ok(reader)
             })??;
             assert_eq!(reader.join().expect("no panic")?, 4);
@@ -985,7 +1056,7 @@ mod tests {
 
     /// Runs a server, and returns how to stop it and how to wait for its end.
     fn start_with_handle(
-        limits: TimeLimits,
+        options: ServerOptions,
     ) -> io::Result<(SocketAddr, ServerHandle, thread::JoinHandle<io::Result<()>>)> {
         let mut app = App::new();
         app.get("/", async |c| c.text("Hello"));
@@ -1005,7 +1076,7 @@ mod tests {
             c.text("Done")
         });
         let mut server = Server::bind(app, "127.0.0.1:0")?;
-        server.limits = limits;
+        server = server.with_options(options);
         let (address, handle) = (server.local_addr()?, server.handle());
         Ok((address, handle, thread::spawn(|| server.run())))
     }
@@ -1047,7 +1118,10 @@ mod tests {
     #[test]
     fn a_server_that_stops_does_not_wait_forever() -> io::Result<()> {
         let stop = Duration::from_millis(300);
-        let (address, handle, running) = start_with_handle(TimeLimits { stop, ..NO_LIMITS })?;
+        let (address, handle, running) = start_with_handle(ServerOptions {
+            stop_time: stop,
+            ..NO_LIMITS
+        })?;
         let mut client = connect(address)?;
         client.write_all(b"GET / HT")?;
         // Nothing shows that the server has the data, so it gets a lot of time.
@@ -1129,11 +1203,11 @@ mod tests {
     #[test]
     fn a_first_request_can_end_later_than_the_time_for_its_first_byte() -> io::Result<()> {
         let first_request = Duration::from_millis(400);
-        let limits = TimeLimits {
-            first_request,
+        let options = ServerOptions {
+            first_request_time: first_request,
             ..NO_LIMITS
         };
-        let (address, handle, running) = start_with_handle(limits)?;
+        let (address, handle, running) = start_with_handle(options)?;
         let mut client = connect(address)?;
         thread::sleep(Duration::from_millis(100));
         handle.stop();
@@ -1148,11 +1222,11 @@ mod tests {
     #[test]
     fn a_new_client_without_a_request_does_not_delay_the_stop_for_long() -> io::Result<()> {
         let first_request = Duration::from_millis(600);
-        let limits = TimeLimits {
-            first_request,
+        let options = ServerOptions {
+            first_request_time: first_request,
             ..NO_LIMITS
         };
-        let (address, handle, running) = start_with_handle(limits)?;
+        let (address, handle, running) = start_with_handle(options)?;
         let mut client = connect(address)?;
         thread::sleep(Duration::from_millis(100));
         let begin = Instant::now();

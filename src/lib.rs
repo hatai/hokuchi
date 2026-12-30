@@ -21,6 +21,8 @@ mod response;
 mod router;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod server_options;
 
 pub use app::{App, AppOptions, RouteInfo};
 pub use conditions::Conditions;
@@ -43,3 +45,5 @@ pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use server::{Server, ServerHandle, serve};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use server_options::ServerOptions;
