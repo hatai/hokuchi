@@ -65,6 +65,10 @@ description = "Refuse the markers of an unresolved merge conflict"
 # "hk util check-merge-conflict" finds nothing once the merge is committed.
 run = "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'"
 
+[tasks."lint:release"]
+description = "Check that the versions of both editions and the changelogs match"
+run = "node scripts/release-notes.mjs"
+
 [tasks."lint:rust"]
 description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in raden-runtime"
 run = [
@@ -132,6 +136,10 @@ run = "sh scripts/fuzz-editions.sh"
 description = "Run the mutation tests of both editions only for the lines that differ from main"
 env = { MUTANTS_SINCE = "origin/main" }
 run = ["sh scripts/mutants.sh rust", "sh scripts/mutants.sh blood"]
+
+[tasks."release:notes"]
+description = "Check that a tag such as v0.1.0 is ready, and write the text of its GitHub Release to target/release-notes.md"
+run = "node scripts/release-notes.mjs"
 
 [tasks."plan:check"]
 description = "Check the milestones, labels, and dependencies of the issues on GitHub"

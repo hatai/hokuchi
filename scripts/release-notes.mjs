@@ -1,0 +1,69 @@
+// Fails when the versions of the two editions and the changelogs do not match.
+// With a tag, such as `v0.1.0`, it also checks that this version is ready, and writes the text of its GitHub Release.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+process.chdir(new URL("..", import.meta.url).pathname);
+
+const VERSIONS = [
+  ["Cargo.toml", /^version = "(.+)"$/m],
+  ["Cargo.toml", /^raden-runtime = .*\bversion = "([^"]+)"/m],
+  ["crates/raden-runtime/Cargo.toml", /^version = "(.+)"$/m],
+  ["blood/package.blood", /^ *version: "(.+)"$/m],
+];
+const UNRELEASED = ["not released yet", "未リリース"];
+
+const errors = [];
+
+/** Returns the sections of a changelog. The date is missing until the release. */
+function sectionsOf(file) {
+  const [, ...parts] = readFileSync(file, "utf8").split(/^## /m);
+  return parts.map((part) => {
+    const [heading, ...lines] = part.split("\n");
+    const [, version, state] = heading.match(/^(\d+\.\d+\.\d+(?:-[\w.-]+)?) ?[(（](.+)[)）]$/) ?? [];
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(state) ? state : undefined;
+    if (!date && !UNRELEASED.includes(state)) {
+      errors.push(`${file}: "## ${heading}" needs a version and a date, such as "## 0.1.0 (2027-01-31)"`);
+    }
+    return { version, date, text: lines.join("\n").trim() };
+  });
+}
+
+const found = VERSIONS.map(([file, pattern]) => ({ file, version: readFileSync(file, "utf8").match(pattern)?.[1] }));
+const version = found[0].version;
+for (const other of found) {
+  if (!other.version || other.version !== version) {
+    errors.push(`${other.file} has the version ${other.version}, but the package in Cargo.toml has ${version}`);
+  }
+}
+
+const english = sectionsOf("CHANGELOG.md");
+const japanese = sectionsOf("CHANGELOG.ja.md");
+const headings = (sections) => sections.map((section) => `${section.version} (${section.date ?? UNRELEASED[0]})`).join(", ");
+const readable = [...english, ...japanese].every((section) => section.version);
+if (readable && headings(english) !== headings(japanese)) {
+  errors.push(`CHANGELOG.md lists ${headings(english)}, but CHANGELOG.ja.md lists ${headings(japanese)}`);
+}
+// A date on the newest section means that this commit is ready for its tag.
+if (english[0]?.date && english[0].version !== version) {
+  errors.push(`CHANGELOG.md has a date for ${english[0].version}, but the packages have the version ${version}`);
+}
+
+const tag = process.argv[2];
+if (tag !== undefined) {
+  if (tag !== `v${version}`) errors.push(`the tag is ${tag}, but the packages have the version ${version}`);
+  if (english[0]?.version !== version) errors.push(`${version} is not the first section of CHANGELOG.md`);
+  if (!english[0]?.date) errors.push("the first section of CHANGELOG.md has no date");
+  if (!english[0]?.text || !japanese[0]?.text) errors.push("the first section of a changelog is empty");
+}
+
+if (errors.length > 0) {
+  console.error(errors.join("\n"));
+  process.exit(1);
+}
+
+if (tag !== undefined) {
+  // The headings of the Japanese text go one level down, below its own heading.
+  const translation = japanese[0].text.replace(/^###/gm, "####");
+  mkdirSync("target", { recursive: true });
+  writeFileSync("target/release-notes.md", `## ${version}\n\n${english[0].text}\n\n### 日本語\n\n${translation}\n`);
+}

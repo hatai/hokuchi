@@ -56,6 +56,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:doc-examples` | That the examples of the documentation compile, and are the same in English and Japanese |
 | `mise run lint:links` | That the links between the Markdown files lead to files and headings that exist. `docs:build` checks the links of the site |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
+| `mise run lint:release` | That both editions have the same version, and that both changelogs list the same versions and dates |
 | `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -119,3 +120,23 @@ Three rules apply to every change:
 - Do not add a dependency to either edition. Rust `dev-dependencies` need a reason in the pull request.
 - Include the benchmark and its results when you claim that a change is faster.
 - Update the English and the Japanese version of a document together. The English version is the source.
+
+## Release a version
+
+A tag makes the [GitHub Release](https://github.com/hatai/raden/releases). The workflow does not publish to a package registry yet.
+
+1. Open a pull request that prepares the release:
+   - Set the version in `Cargo.toml`, `crates/raden-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `raden-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
+   - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
+   - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
+2. After the merge, tag the commit on `main` and push the tag:
+
+   ```sh
+   git fetch origin main
+   git tag v0.1.0 origin/main
+   git push origin v0.1.0
+   ```
+
+3. The workflow in `.github/workflows/release.yml` repeats the check, and stops if the tag is not on `main`. Then [create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) publishes the release, with the changelog in both languages. A version such as `0.2.0-beta.1` becomes a pre-release.
+
+If the workflow fails before the release exists, delete the tag with `git push origin --delete v0.1.0`, fix the problem in a pull request, and tag the new commit.
