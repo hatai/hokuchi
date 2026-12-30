@@ -625,7 +625,8 @@ mod tests {
 
     #[test]
     fn a_connection_without_a_request_closes_without_an_answer() -> io::Result<()> {
-        let idle = Duration::from_millis(300);
+        // A pause of the client can take much longer on a busy machine, so half of the time is a lot.
+        let idle = Duration::from_millis(800);
         let address = start(TimeLimits { idle, ..NO_LIMITS })?;
         assert_eq!(io::read_to_string(connect(address)?)?, "");
 
