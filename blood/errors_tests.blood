@@ -1,0 +1,95 @@
+namespace hokuchi
+
+fn sign_in() -> Response {
+    let response = Response.html("<p>Sign in</p>")
+    response.headers.push_valid("www-authenticate", "basic")
+    response
+}
+
+fn failing_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.get("/other", { _ => .Err(Error.new("secret")) })?
+    // An error has no other reasons in Blood, but the text is the same as in Rust.
+    app.get("/chain", { _ => .Err(Error.new("no port: invalid digit found in string")) })?
+    app.get("/lines", { _ => .Err(Error.new("a\r\nb\u{1b}\u{7f}\u{85}\u{a0}é")) })?
+    app.get("/http", { _ => .Err(Error.http(Status.NOT_FOUND, "no such user")) })?
+    app.get("/cause", { _ => .Err(Error.http(Status.SERVICE_UNAVAILABLE, "Try again").with_cause("secret")) })?
+    app.get("/response", { _ => .Err(Error.http(Status.UNAUTHORIZED, "unused").with_response(sign_in())) })?
+    app.get("/late-cause", { _ => .Err(Error.new("first").with_cause("second")) })?
+    app.get("/late-response", { _ => .Err(Error.new("secret").with_response(sign_in())) })?
+    app.get("/problem", { _ =>
+        let problem = Problem.new(Status.FORBIDDEN, "It costs 50.").with("type", "/balance").with("balance", 30u64)
+        .Err(problem.with("title", "Not \"enough\"").into_error())
+    })?
+    app.get("/unknown", { _ =>
+        match (try Status.new(418)) {
+            .Ok(status) => .Ok(Problem.new(status, "tea").into_response())
+            .Err(_) => .Err(Error.new("invalid status"))
+        }
+    })?
+    app
+}
+
+fn show_cause(move error: Error, c: Context) -> Result<Response, Error> {
+    let message = error.message()
+    if error.cause() is .Some(cause) { return c.text("$message ($cause)") }
+    c.text("$message")
+}
+
+/// Runs `cases/errors.tsv`, which the Rust tests also run.
+/// Each line has the app, a path, the status, the header `www-authenticate`, the body, and the line for the
+/// log. `-` means none.
+test "shared error cases" {
+    let plain = failing_app()?
+    let problem = failing_app()?
+    problem.on_error({ move error, c => problem_details(move error, mut c) })
+    // The outer handler does not get an error that the inner one has answered.
+    let inner = failing_app()?
+    inner.on_error({ move error, c => problem_details(move error, mut c) })
+    let mounted = App.new()
+    mounted.route("/in", inner)?
+    mounted.on_error({ move _, c => c.text("outer") })
+    let handled = failing_app()?
+    handled.on_error({ move error, c => show_cause(move error, c) })
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/errors.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "${columns[1]}")?
+            let (response, log) = match columns[0] {
+                "plain" => plain.answer(move request)
+                "problem" => problem.answer(move request)
+                "mounted" => mounted.answer(move request)
+                _ => handled.answer(move request)
+            }
+            assert "${response.status.code()}" == columns[2]
+            let header = if response.headers.get("www-authenticate") is .Some(value) { std.text.from_utf8_lossy(value) } else { "-" }
+            assert header == columns[3]
+            assert std.text.from_utf8_lossy(response.body) == columns[4]
+            let is_problem = response.headers.get("content-type") == .Some(b"application/problem+json")
+            assert is_problem == columns[4].starts_with("{")
+            assert (if log.is_empty() { "-" } else { std.text.join(log, "|") }) == columns[5]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "the reason for an error goes to stderr" {
+    let app = failing_app()?
+    provide { std.sys.Stdio.Capture, StderrLog } {
+        let response = app.request_with_log(Request.new(.Get, "/cause")?)
+        assert response.status == Status.SERVICE_UNAVAILABLE
+        std.Log.warn("a\nb")
+        assert std.sys.Stdio.Capture.stderr_text()? == "hokuchi: 503 Try again: secret\nhokuchi: a\\x0ab\n"
+    }
+}
+
+test "an error has its status and its cause" {
+    let error = Error.http(Status.BAD_REQUEST, "Not a number").with_cause("letters")
+    assert error.status() == .Some(Status.BAD_REQUEST)
+    assert error.cause() == .Some("letters")
+    assert Problem.new(Status.FORBIDDEN, "It costs 50.").into_error().message() == "It costs 50."
+    assert Error.new("x").status() == .None
+    assert Error.new("x").cause() == .None
+}

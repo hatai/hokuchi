@@ -3,5 +3,5 @@
 Package {
     name: "books"
     entry: "books.main"
-    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler] }]
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }]
 }

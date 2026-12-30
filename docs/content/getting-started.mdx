@@ -40,10 +40,10 @@ You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Clang 16 or newe
 ```sh
 blood new hello
 cd hello
-blood pkg add https://github.com/hatai/hokuchi --tag=v0.1.1 --path=blood --name=hokuchi --caps=Clock --caps=Net --caps=Scheduler
+blood pkg add https://github.com/hatai/hokuchi --tag=v0.1.1 --path=blood --name=hokuchi --caps=Clock --caps=Net --caps=Scheduler --caps=Stdio
 ```
 
-The three `caps` allow hokuchi to use the clock, the network and several threads, and nothing else. Replace the content of `main.blood`:
+The four `caps` allow hokuchi to use the clock, the network, several threads and stderr, and nothing else. Replace the content of `main.blood`:
 
 ```blood
 namespace hello
@@ -56,7 +56,7 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }

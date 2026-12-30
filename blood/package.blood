@@ -2,6 +2,6 @@
 Package {
     name: "hokuchi"
     version: "0.1.1"
-    caps: [.Clock, .Net, .Scheduler]
+    caps: [.Clock, .Net, .Scheduler, .Stdio]
     test_caps: [.Fs, .Process]
 }

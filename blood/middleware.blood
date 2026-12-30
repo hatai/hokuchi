@@ -106,7 +106,7 @@ fn respond_to<S: std.Storable, V: std.Storable>(move result: Result<Response, Er
             .Err(error) => {
                 // The handler that failed can have taken the body, so no error handler gets it.
                 context.request.body = []
-                context.response_status = Status.INTERNAL_SERVER_ERROR
+                context.response_status = error.status ?? Status.INTERNAL_SERVER_ERROR
                 let next = handler(move error, mut context)
                 current = own(mut next)
             }
@@ -114,6 +114,9 @@ fn respond_to<S: std.Storable, V: std.Storable>(move result: Result<Response, Er
     }
     match move current {
         .Ok(response) => response
-        .Err(_) => Response.text("500 Internal Server Error").with_status(Status.INTERNAL_SERVER_ERROR)
+        .Err(error) => {
+            if error.log_line() is .Some(line) { context.log.push(line) }
+            error.into_response()
+        }
     }
 }

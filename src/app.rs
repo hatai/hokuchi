@@ -368,11 +368,12 @@ where
         self
     }
 
-    /// Sets the handler for errors of handlers and middleware. Its status is 500 unless it sets
-    /// another.
+    /// Sets the handler for errors of handlers and middleware. It starts with the status of
+    /// [`Error::http`], or with 500 for any other error.
     ///
-    /// The request in its context has no body, because the handler that failed owned the body. An
-    /// error of this handler gets the default response.
+    /// The request in its context has no body, because the handler that failed owned the body. If this
+    /// handler returns an error too, the client gets the response of
+    /// [`Error::into_response`]. Without this handler, that is the answer to every error.
     ///
     /// ```
     /// use hokuchi::{App, Status};
@@ -547,8 +548,8 @@ where
     /// Handles a request in memory, without a server.
     ///
     /// A `HEAD` request also matches the routes for `GET`. Its response has the header
-    /// `content-length`, but no body. An error becomes a response with the status 500, without
-    /// details, unless [`on_error`](Self::on_error) sets a handler for it.
+    /// `content-length`, but no body. An error becomes the response of
+    /// [`Error::into_response`], unless [`on_error`](Self::on_error) sets a handler for it.
     pub async fn request(&self, request: Request) -> Response {
         let method = request.method;
         let mut response = if self.allows_host(&request) {

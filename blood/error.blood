@@ -1,19 +1,109 @@
 namespace hokuchi
 
+/// The message of an error without a status.
+const INTERNAL: str = "Internal Server Error"
+
 /// The error that a handler returns.
 ///
-/// The client sees the message only if the handler of `App.on_error` sends it.
+/// The client gets the status 500 without details for `Error.new`, and a status and a message for
+/// `Error.http`.
 @derive(Eq)
 pub struct Error {
+    /// It is `None` for `Error.new`.
+    priv status: Option<Status>
     priv message: str
+    priv cause: Option<str>
+    priv response: Option<Response>
 }
 
-/// Creates an error from a message.
+/// Creates an error from a message. The client does not see it.
 pub fn Error.new(message: str) -> Error {
-    Error { message: "$message" }
+    Error { status: .None, message: "$message", cause: .None, response: .None }
 }
 
-/// Returns the message.
+/// Creates an error that the client gets as a text response with this status and message.
+pub fn Error.http(status: Status, message: str) -> Error {
+    Error { status: .Some(status), message: "$message", cause: .None, response: .None }
+}
+
+/// Adds the reason for the error. It never goes to the client. The server gives it to `std.Log`, unless a
+/// handler of `App.on_error` answers.
+///
+/// An error without a status is only a reason itself. It becomes an error with the status 500 and the
+/// new reason.
+pub fn Error.with_cause(move error: Error, cause: str) -> Error {
+    let http = into_http(move error)
+    http.cause = .Some("$cause")
+    http
+}
+
+/// Replaces the text response, for example to add a header such as `www-authenticate`.
+///
+/// The response gets the status of the error. An error without a status becomes one with the status 500.
+pub fn Error.with_response(move error: Error, move response: Response) -> Error {
+    let http = into_http(move error)
+    http.response = .Some(response)
+    http
+}
+
+fn into_http(move error: Error) -> Error {
+    if error.status.is_some() { return error }
+    Error.http(Status.INTERNAL_SERVER_ERROR, INTERNAL).with_cause(error.message)
+}
+
+/// Returns the status, or `None` for an error that did not come from `Error.http`. The message of such
+/// an error can contain secrets.
+pub fn Error.status(error: Error) -> Option<Status> {
+    error.status
+}
+
+/// Returns the message. For an error from `Error.http`, this is the one for the client.
 pub fn Error.message(error: Error) -> view str {
     error.message
+}
+
+/// Returns the reason for the error from `Error.with_cause`.
+pub fn Error.cause(error: Error) -> Option<str> {
+    error.cause.clone()
+}
+
+/// Returns the response that the client gets if no handler of `App.on_error` answers.
+///
+/// It has the status and the message of `Error.http`, or the response of `Error.with_response`. Any
+/// other error gives the status 500 without details.
+pub fn Error.into_response(move error: Error) -> Response {
+    let Error { status, message, response, .. } = move error
+    let .Some(known) = status else {
+        return Response.text("500 Internal Server Error").with_status(Status.INTERNAL_SERVER_ERROR)
+    }
+    match move response {
+        .Some(own) => own.with_status(known)
+        .None => Response.text(message).with_status(known)
+    }
+}
+
+/// Returns a line with the reason for the error, unless the client gets all of it.
+fn Error.log_line(error: Error) -> Option<str> {
+    let text = if error.status is .Some(status) {
+        let cause = error.cause.clone()?
+        "${status.code()} ${error.message}: $cause"
+    } else {
+        "500 $INTERNAL: ${error.message}"
+    }
+    .Some(escape_controls(text))
+}
+
+/// A client can choose a part of the text, and must not write a second line with it.
+fn escape_controls(text: str) -> str {
+    let line = ""
+    for character in text.chars() {
+        let number: u32 = character
+        if number < 32 || (number >= 127 && number < 160) {
+            line.push("\\x")
+            line.push(std.enc.hex_str([number.to_u8()]))
+        } else {
+            std.text.push_char(mut line, character)
+        }
+    }
+    line
 }
