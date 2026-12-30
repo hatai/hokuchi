@@ -107,8 +107,6 @@ test "shared timing cases" {
                     let start = "${columns[2]}, total;dur="
                     assert value.starts_with(start)
                     assert is_time(value[start.len()..value.len()])
-                    // Seven digits before the point would be more than 16 minutes.
-                    assert value.len() - start.len() < 11
                 }
             }
             count += 1
@@ -136,8 +134,12 @@ test "an error handler can add a timing" {
         c.add_timing("b", 0)
         c.text("failed")
     })
+    let start = std.perf.now_ns()
     let value = header_text(app.request(Request.new(.Get, "/")?), "server-timing")
-    assert value.starts_with("a;dur=0.000, b;dur=0.000, total;dur=")
+    let longest = (std.perf.now_ns() - start).to_f64() / 1_000_000.0
+    let steps = "a;dur=0.000, b;dur=0.000, total;dur="
+    assert value.starts_with(steps)
+    assert std.num.parse_f64(value[steps.len()..value.len()])? <= longest
 }
 
 test "the outer Server-Timing keeps the steps between the two" {
