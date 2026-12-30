@@ -1,42 +1,42 @@
-use crate::{Context, Error, Method, Request, Response, Result, Status, router::Param};
+use crate::{Context, Error, Method, Response, Result, Status, context::Kept, router::Param};
 use std::{fmt, pin::Pin, sync::Arc};
 
 pub(crate) type BoxFuture = Pin<Box<dyn Future<Output = Result> + Send>>;
-pub(crate) type HandlerFn = Arc<dyn Fn(Context) -> BoxFuture + Send + Sync>;
-pub(crate) type MiddlewareFn = Arc<dyn Fn(Context, Next) -> BoxFuture + Send + Sync>;
-pub(crate) type ErrorFn = Arc<dyn Fn(Error, Context) -> BoxFuture + Send + Sync>;
+pub(crate) type HandlerFn<S, V> = Arc<dyn Fn(Context<S, V>) -> BoxFuture + Send + Sync>;
+pub(crate) type MiddlewareFn<S, V> =
+    Arc<dyn Fn(Context<S, V>, Next<S, V>) -> BoxFuture + Send + Sync>;
+pub(crate) type ErrorFn<S, V> = Arc<dyn Fn(Error, Context<S, V>) -> BoxFuture + Send + Sync>;
 
 /// The rest of the work for a request: the middleware that was added later, and the handler.
 ///
 /// See [`App::middleware`](crate::App::middleware).
-pub struct Next {
+pub struct Next<S = (), V: Default = ()> {
     /// The middleware in reverse order, so that the next one is at the end.
-    pub(crate) middleware: Vec<Step<MiddlewareFn>>,
-    pub(crate) handler: Step<HandlerFn>,
+    pub(crate) middleware: Vec<Step<MiddlewareFn<S, V>, S, V>>,
+    pub(crate) handler: Step<HandlerFn<S, V>, S, V>,
     /// The status that the handler starts with, if the middleware must not choose it.
     pub(crate) status: Option<Status>,
     /// The methods of the routes for the path, if none of them has the method of the request.
     pub(crate) allowed: Vec<Method>,
-    /// The request without its body, for error handlers. The handler of the route owns the rest.
-    pub(crate) request: Option<Arc<Request>>,
+    /// What error handlers get from the request, if there is one.
+    pub(crate) kept: Option<Arc<Kept<V>>>,
 }
 
-pub(crate) struct Step<F> {
+pub(crate) struct Step<F, S, V: Default> {
     pub(crate) run: F,
     pub(crate) params: Arc<[Param]>,
-    pub(crate) on_error: ErrorHandlers,
+    pub(crate) on_error: ErrorHandlers<S, V>,
 }
 
 /// The error handlers of a step. The first one that returns a response wins.
-#[derive(Clone)]
-pub(crate) struct ErrorHandlers {
+pub(crate) struct ErrorHandlers<S, V: Default> {
     /// The ones of the mounted apps around the step, from the inside to the outside.
-    pub(crate) mounted: Option<Arc<[ErrorFn]>>,
-    pub(crate) app: Option<ErrorFn>,
+    pub(crate) mounted: Option<Arc<[ErrorFn<S, V>]>>,
+    pub(crate) app: Option<ErrorFn<S, V>>,
 }
 
-impl ErrorHandlers {
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &ErrorFn> {
+impl<S, V: Default> ErrorHandlers<S, V> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &ErrorFn<S, V>> {
         self.mounted
             .iter()
             .flat_map(|mounted| &**mounted)
@@ -45,38 +45,47 @@ impl ErrorHandlers {
 }
 
 /// The error handlers of a step, and what they can see of the request.
-struct OnError {
-    handlers: ErrorHandlers,
-    request: Arc<Request>,
+struct OnError<S, V: Default> {
+    handlers: ErrorHandlers<S, V>,
+    kept: Arc<Kept<V>>,
+    state: Arc<S>,
     params: Arc<[Param]>,
 }
 
-impl<F> Step<F> {
-    /// Splits the step into the parts for its context and for its errors.
-    fn split(self, request: &Option<Arc<Request>>) -> (F, Arc<[Param]>, Option<OnError>) {
-        let on_error = request.as_ref().map(|request| OnError {
+impl<F, S, V: Default> Step<F, S, V> {
+    /// Puts the parameters into the context, and splits the step into its function and its errors.
+    fn enter(
+        self,
+        context: &mut Context<S, V>,
+        kept: &Option<Arc<Kept<V>>>,
+    ) -> (F, Option<OnError<S, V>>) {
+        let on_error = kept.as_ref().map(|kept| OnError {
             handlers: self.on_error,
-            request: Arc::clone(request),
+            kept: Arc::clone(kept),
+            state: context.shared_state(),
             params: Arc::clone(&self.params),
         });
-        (self.run, self.params, on_error)
+        context.params = Some(self.params);
+        (self.run, on_error)
     }
 }
 
-impl Next {
+impl<S, V> Next<S, V>
+where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
     /// Runs the rest and returns its response.
     ///
     /// An error in the rest is a response already, so the caller can change every response. The call
     /// starts the next handler, and the future finishes it.
-    pub fn run(mut self, mut context: Context) -> impl Future<Output = Response> + Send {
+    pub fn run(mut self, mut context: Context<S, V>) -> impl Future<Output = Response> + Send {
         // This part is not async, because its variables would make the future larger.
         let (future, on_error) = if let Some(step) = self.middleware.pop() {
-            let (run, params, on_error) = step.split(&self.request);
-            context.params = Some(params);
+            let (run, on_error) = step.enter(&mut context, &self.kept);
             (run(context, self), on_error)
         } else {
-            let (run, params, on_error) = self.handler.split(&self.request);
-            context.params = Some(params);
+            let (run, on_error) = self.handler.enter(&mut context, &self.kept);
             if let Some(status) = self.status {
                 context.status(status);
             }
@@ -104,7 +113,11 @@ impl Next {
 /// app.middleware("*", method_not_allowed);
 /// app.get("/users", async |c| c.text("All users"));
 /// ```
-pub async fn method_not_allowed(c: Context, mut next: Next) -> Result {
+pub async fn method_not_allowed<S, V>(c: Context<S, V>, mut next: Next<S, V>) -> Result
+where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
     if !next.allowed.is_empty() {
         let mut allow: Vec<_> = next.allowed.iter().map(Method::as_str).collect();
         if allow.contains(&"GET") && !allow.contains(&"HEAD") {
@@ -125,12 +138,17 @@ pub async fn method_not_allowed(c: Context, mut next: Next) -> Result {
 }
 
 /// Turns the error of a handler or of a middleware into a response.
-async fn respond_to(mut error: Error, on_error: Option<OnError>) -> Response {
+async fn respond_to<S, V>(mut error: Error, on_error: Option<OnError<S, V>>) -> Response
+where
+    V: Default,
+{
     let status = Status::INTERNAL_SERVER_ERROR;
     if let Some(on_error) = on_error {
         for handler in on_error.handlers.iter() {
-            let request = Request::clone(&on_error.request);
-            let context = Context::new(request, Some(Arc::clone(&on_error.params)), status);
+            let state = Arc::clone(&on_error.state);
+            let context = on_error
+                .kept
+                .context(state, Arc::clone(&on_error.params), status);
             match handler(error, context).await {
                 Ok(response) => return response,
                 Err(next) => error = next,
@@ -140,7 +158,7 @@ async fn respond_to(mut error: Error, on_error: Option<OnError>) -> Response {
     Response::text("500 Internal Server Error").with_status(status)
 }
 
-impl fmt::Debug for Next {
+impl<S, V: Default> fmt::Debug for Next<S, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Next").finish_non_exhaustive()
     }

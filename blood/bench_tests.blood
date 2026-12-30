@@ -195,7 +195,7 @@ const ROUTES: [(Method, str); 22] = [
 /// Runs a handler that reads a parameter.
 pub fn bench_app_request(mut b: std.perf.Bencher) -> u64 {
     let app = App.new()
-    let _ = try app.get("/users/:id", { move c => c.text(c.param("id").unwrap_or("")) })
+    let _ = try app.get("/users/:id", { c => c.text(c.param("id").unwrap_or("")) })
     let paths = ["/users/42", "/users/7"]
     let total: u64 = 0u64
     let i: u64 = 0u64
@@ -212,13 +212,13 @@ pub fn bench_app_request(mut b: std.perf.Bencher) -> u64 {
 /// Runs a handler behind two middlewares, of which one changes the response.
 pub fn bench_app_middleware(mut b: std.perf.Bencher) -> u64 {
     let app = App.new()
-    let _ = try app.middleware("*", { move c, move next =>
-        let response = next.run(move c)
+    let _ = try app.middleware("*", { c, move next =>
+        let response = next.run(mut c)
         let _ = try response.headers.set("x-frame-options", "DENY")
         .Ok(response)
     })
-    let _ = try app.middleware("/users/*", { move c, move next => .Ok(next.run(move c)) })
-    let _ = try app.get("/users/:id", { move c => c.text(c.param("id").unwrap_or("")) })
+    let _ = try app.middleware("/users/*", { c, move next => .Ok(next.run(mut c)) })
+    let _ = try app.get("/users/:id", { c => c.text(c.param("id").unwrap_or("")) })
     let paths = ["/users/42", "/users/7"]
     let total: u64 = 0u64
     let i: u64 = 0u64
@@ -237,8 +237,8 @@ const BROWSER_REQUEST: str = "GET /search?q=blood HTTP/1.1\r\nHost: example.com\
 /// Sends the body of a typical API response with indentation.
 pub fn bench_pretty_json(mut b: std.perf.Bencher) -> u64 {
     let app = App.new()
-    let added = try app.middleware("*", { move c, move next => pretty_json(move c, move next) })
-    let routed = try app.get("/article", { move c => c.json_text("$JSON_BODY") })
+    let added = try app.middleware("*", { c, move next => pretty_json(mut c, move next) })
+    let routed = try app.get("/article", { c => c.json_text("$JSON_BODY") })
     assert added.is_ok() && routed.is_ok()
     let target = "/article?pretty"
     let total: u64 = 0u64
@@ -319,7 +319,7 @@ pub fn bench_conditions_not_modified(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_etag_middleware(mut b: std.perf.Bencher) -> u64 {
     let app = App.new()
     let _ = try app.middleware("*", etag)
-    let _ = try app.get("/", { move c => c.text("0123456789abcdef".repeat(640)) })
+    let _ = try app.get("/", { c => c.text("0123456789abcdef".repeat(640)) })
     let total: u64 = 0u64
     while b.step() {
         match move (try Request.new(.Get, "/")) {

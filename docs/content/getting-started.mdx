@@ -50,8 +50,8 @@ namespace hello
 
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
     let app = hokuchi.App.new()
-    app.get("/", { move c => c.text("Hello, world!") })?
-    app.get("/hello/:name", { move c => c.text("Hello, ${c.param("name") ?? ""}!") })?
+    app.get("/", { c => c.text("Hello, world!") })?
+    app.get("/hello/:name", { c => c.text("Hello, ${c.param("name") ?? ""}!") })?
     app
 }
 

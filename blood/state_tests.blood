@@ -1,0 +1,130 @@
+namespace hokuchi
+
+struct ExampleState {
+    name: str
+    visits: std.cell.Cell<u64>
+}
+
+@derive(Default)
+struct ExampleVars {
+    user: str
+    /// One letter for each step that ran.
+    steps: str
+}
+
+fn example_state() -> ExampleState {
+    ExampleState { name: "tinder", visits: std.cell.Cell.new(0) }
+}
+
+fn count_visit(state: ExampleState) -> u64 {
+    state.visits.replace(state.visits.get() + 1)
+}
+
+fn describe(c: Context<ExampleState, ExampleVars>) -> str {
+    "${c.state().name} ${c.vars.user} ${c.vars.steps}"
+}
+
+fn describe_inner_error(move error: Error, mut c: Context<ExampleState, ExampleVars>) -> Result<Response, Error> {
+    if error.message() == "twice" {
+        c.vars.steps.push("e")
+        return .Err(Error.new("second"))
+    }
+    c.text("inner ${describe(c)}")
+}
+
+fn stateless_app() -> App<ExampleState, ExampleVars> fails { InvalidPattern } {
+    let app: App<ExampleState, ExampleVars> = App.without_state(AppOptions {})?
+    app.middleware("*", { c, move next =>
+        c.vars.steps.push("c")
+        .Ok(next.run(mut c))
+    })?
+    app.get("/", { c => c.text(describe(c)) })?
+    app.get("/:error", { c =>
+        c.vars.steps.push("d")
+        .Err(Error.new(c.param("error") ?? ""))
+    })?
+    app.on_error({ move error, c => describe_inner_error(move error, mut c) })
+    app
+}
+
+fn stateful_app() -> App<ExampleState, ExampleVars> fails { InvalidPattern } {
+    let app: App<ExampleState, ExampleVars> = App.with_state(example_state(), AppOptions {})?
+    app.middleware("*", { c, move next =>
+        c.vars.steps.push("a")
+        .Ok(next.run(mut c))
+    })?
+    app.middleware("/user/:name", { c, move next =>
+        c.vars.user = c.param("name") ?? ""
+        c.vars.steps.push("b")
+        .Ok(next.run(mut c))
+    })?
+    app.middleware("/early", { c, move _ =>
+        c.vars.user = "early"
+        c.text(describe(c))
+    })?
+    app.middleware("/late", { c, move next =>
+        let _ = next.run(mut c)
+        .Err(Error.new("late"))
+    })?
+    app.get("/", { c => c.text(describe(c)) })?
+    app.get("/user/:name", { c => c.text(describe(c)) })?
+    app.get("/fail", { c =>
+        c.vars.steps.push("d")
+        .Err(Error.new("first"))
+    })?
+    app.get("/late", { c =>
+        c.vars.steps.push("d")
+        c.text("unused")
+    })?
+    app.route("/in", stateless_app()?)?
+    app.not_found({ c => c.text("missing ${describe(c)}") })
+    app.on_error({ move error, c => c.text("outer ${error.message()} ${describe(c)}") })
+    app
+}
+
+/// Runs `cases/state.tsv`, which the Rust tests also run.
+/// Each line has a request, the status, and the body. `-` means none.
+test "shared state cases" {
+    let app = stateful_app()?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/state.tsv")?.lines() {
+            let columns = line.split("\t")
+            let parts = columns[0].split(" ")
+            let response = app.request(Request.new(Method.parse(parts[0])?, "${parts[1]}")?)
+            assert "${response.status.code()}" == columns[1]
+            let body = std.text.from_utf8_lossy(response.body)
+            assert (if body.is_empty() { "-" } else { body }) == columns[2]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "a state with a cell counts the requests" {
+    let app: App<ExampleState> = App.with_state(example_state(), AppOptions {})?
+    app.get("/", { c => c.text("${count_visit(c.state())}") })?
+    for expected in ["0", "1"] {
+        let response = app.request(Request.new(.Get, "/")?)
+        assert std.text.from_utf8_lossy(response.body) == expected
+    }
+}
+
+/// After `next.run`, the context has the parameters and the status of the middleware again.
+fn repeat_name(mut c: Context, move next: Next) -> Result<Response, Error> {
+    c.status(Status.CREATED)
+    let _ = next.run(mut c)
+    c.text("${c.param("outer") ?? "-"} ${c.param("inner") ?? "-"}")
+}
+
+test "a middleware keeps its parameters and its status after the rest" {
+    let app = App.new()
+    app.middleware("/:outer", repeat_name)?
+    app.get("/:inner", { c =>
+        c.status(Status.ACCEPTED)
+        c.text("")
+    })?
+    let response = app.request(Request.new(.Get, "/x")?)
+    assert response.status == Status.CREATED
+    assert std.text.from_utf8_lossy(response.body) == "x -"
+}

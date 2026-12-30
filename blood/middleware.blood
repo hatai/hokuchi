@@ -3,76 +3,72 @@ namespace hokuchi
 /// The rest of the work for a request: the middleware that was added later, and the handler.
 ///
 /// See `App.middleware`.
-pub struct Next {
+pub struct Next<S = (), V = ()> {
     /// The middleware in reverse order, so that the next one is at the end.
-    priv middleware: Vec<MiddlewareStep>
-    priv handler: HandlerStep
+    priv middleware: Vec<MiddlewareStep<S, V>>
+    priv handler: HandlerStep<S, V>
     /// The methods of the routes for the path, if none of them has the method of the request.
     priv allowed: Vec<Method>
     /// Whether the answer is a list of the allowed methods instead of the one of the handler.
     priv refuses_method: bool = false
-    /// The request without its body, for error handlers. The handler of the route owns the rest.
-    priv request: Option<Request>
 }
 
-struct MiddlewareStep {
-    run: fn(move Context, move Next) -> Result<Response, Error>
+struct MiddlewareStep<S, V> {
+    run: fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>
     params: Vec<RouteParam>
     /// The error handlers, from the inside to the outside. The first one that returns a response wins.
-    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
+    on_error: Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>
 }
 
-struct HandlerStep {
-    run: fn(move Context) -> Result<Response, Error>
+struct HandlerStep<S, V> {
+    run: fn(mut Context<S, V>) -> Result<Response, Error>
     params: Vec<RouteParam>
     /// The error handlers, from the inside to the outside. The first one that returns a response wins.
-    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
+    on_error: Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>
     /// The status that the handler starts with, if the middleware must not choose it.
     status: Option<Status>
 }
 
-/// The error handlers of a step, and what they can see of the request.
-struct OnError {
-    handlers: Vec<fn(move Error, move Context) -> Result<Response, Error>>
-    request: Request
-    params: Vec<RouteParam>
-}
-
-/// Each step pays for a copy of the headers, because a shared value must be released by hand, also
-/// in a middleware that never uses its `Next`.
-fn new_on_error(move handlers: Vec<fn(move Error, move Context) -> Result<Response, Error>>, request: Option<Request>, params: [RouteParam]) -> Option<OnError> {
-    match request {
-        .Some(head) => .Some(OnError { handlers: handlers, request: head.head(), params: params.to_vec() })
-        .None => .None
-    }
-}
-
 /// Runs the rest and returns its response.
 ///
-/// An error in the rest is a response already, so the caller can change every response.
-pub fn Next.run(move next: Next, move context: Context) -> Response {
+/// An error in the rest is a response already, so the caller can change every response. Afterwards, the
+/// context has the values that the rest has set, but the rest may have taken the body of the request.
+pub fn Next.run<S: std.Storable, V: std.Storable>(move next: Next<S, V>, mut context: Context<S, V>) -> Response {
     let rest = move next
-    let current = move context
+    let caller_status = context.response_status
     if (try rest.middleware.pop()) is .Ok(step) {
-        let run = step.run
-        let on_error = new_on_error(step.on_error, rest.request, step.params)
-        current.params = step.params
-        return match run(move current, move rest) {
-            .Ok(response) => response
-            .Err(error) => respond_to(move error, move on_error)
-        }
+        let MiddlewareStep { run, params, on_error } = move step
+        let caller_params = std.mem.replace(mut context.params, move params)
+        let result = run(mut context, move rest)
+        let response = respond_to(own(mut result), on_error, mut context)
+        context.leave(move caller_params, caller_status)
+        return response
     }
 
-    if rest.refuses_method { return refuse_method(current.request.method, rest.allowed) }
-    let handler = rest.handler
-    let run = handler.run
-    let on_error = new_on_error(handler.on_error, rest.request, handler.params)
-    current.params = handler.params
-    if handler.status is .Some(status) { current.response_status = status }
-    match run(move current) {
-        .Ok(response) => response
-        .Err(error) => respond_to(move error, move on_error)
-    }
+    if rest.refuses_method { return refuse_method(context.request.method, rest.allowed) }
+    let HandlerStep { run, params, on_error, status } = rest.handler
+    let caller_params = std.mem.replace(mut context.params, move params)
+    if status is .Some(known) { context.response_status = known }
+    let result = run(mut context)
+    let response = respond_to(own(mut result), on_error, mut context)
+    context.leave(move caller_params, caller_status)
+    response
+}
+
+/// Gives the context back to the middleware that called the rest.
+fn Context.leave<S, V>(mut context: Context<S, V>, move params: Vec<RouteParam>, status: Status) {
+    context.params = params
+    context.response_status = status
+}
+
+/// Moves the result of a stored function out of the variable that got it.
+///
+/// Blood 0.0.26 takes such a result for a view of the context, although it owns all of its parts, and
+/// then refuses to pass the context on. It has no such doubt about a value that was swapped.
+fn own(mut result: Result<Response, Error>) -> Result<Response, Error> from {} {
+    let owned: Result<Response, Error> = .Err(Error.new(""))
+    std.mem.swap(mut owned, mut result)
+    owned
 }
 
 /// A middleware that tells the client which methods a path has.
@@ -80,10 +76,10 @@ pub fn Next.run(move next: Next, move context: Context) -> Response {
 /// It replaces the 404 for a path that has routes, but none for the method. A request with `OPTIONS`
 /// gets the status 204, and any other one gets 405. Both have the header `allow`. All other middleware
 /// still runs, so it can answer first, such as one for CORS that answers a preflight request.
-pub fn method_not_allowed(move c: Context, move next: Next) -> Result<Response, Error> {
+pub fn method_not_allowed<S: std.Storable, V: std.Storable>(mut c: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
     let rest = move next
     rest.refuses_method = !rest.allowed.is_empty()
-    .Ok(rest.run(move c))
+    .Ok(rest.run(mut c))
 }
 
 /// Tells the client which methods the path has.
@@ -102,17 +98,22 @@ fn refuse_method(method: Method, allowed: [Method]) -> Response {
 }
 
 /// Turns the error of a handler or of a middleware into a response.
-fn respond_to(move error: Error, move on_error: Option<OnError>) -> Response {
-    let status = Status.INTERNAL_SERVER_ERROR
-    if move on_error is .Some(found) {
-        let current = move error
-        for handler in found.handlers {
-            let context = Context { request: found.request.head(), params: found.params.clone(), response_status: status }
-            match handler(move current, move context) {
-                .Ok(response) => { return response }
-                .Err(next) => { current = next }
+fn respond_to<S: std.Storable, V: std.Storable>(move result: Result<Response, Error>, handlers: [fn(move Error, mut Context<S, V>) -> Result<Response, Error>], mut context: Context<S, V>) -> Response {
+    let current = move result
+    for handler in handlers {
+        match move current {
+            .Ok(response) => { return response }
+            .Err(error) => {
+                // The handler that failed can have taken the body, so no error handler gets it.
+                context.request.body = []
+                context.response_status = Status.INTERNAL_SERVER_ERROR
+                let next = handler(move error, mut context)
+                current = own(mut next)
             }
         }
     }
-    Response.text("500 Internal Server Error").with_status(status)
+    match move current {
+        .Ok(response) => response
+        .Err(_) => Response.text("500 Internal Server Error").with_status(Status.INTERNAL_SERVER_ERROR)
+    }
 }

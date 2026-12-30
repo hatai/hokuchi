@@ -2,47 +2,47 @@ namespace hokuchi
 
 fn example_app() -> App fails { InvalidPattern, InvalidMethod } {
     let app = App.new()
-    app.get("/", { move c => c.text("home") })?
-    app.get("/users/:id", { move c => c.text("user ${c.param("id").unwrap_or("")}") })?
-    app.post("/users/:id", { move c =>
+    app.get("/", { c => c.text("home") })?
+    app.get("/users/:id", { c => c.text("user ${c.param("id").unwrap_or("")}") })?
+    app.post("/users/:id", { c =>
         c.status(Status.CREATED)
         c.json_text("{\"id\":42}")
     })?
-    app.put("/users/:id", { move c => c.html("<p>put</p>") })?
-    app.patch("/users/:id", { move c => c.text("patch") })?
-    app.delete("/users/:id", { move c => c.text("delete") })?
-    app.options("/users/:id", { move c => c.text("options") })?
-    app.all("/all", { move c => c.text(c.request().method.as_str().clone()) })?
-    app.get("/search", { move c => c.text(c.request().query("q").unwrap_or("")) })?
-    app.get("/fail", { move _ => .Err(Error.new("secret")) })?
-    app.get("/old", { move c => c.redirect("/") })?
-    app.get("/bad-redirect", { move c => c.redirect("/\r\n") })?
-    app.on([.Head], ["/head"], { move c =>
+    app.put("/users/:id", { c => c.html("<p>put</p>") })?
+    app.patch("/users/:id", { c => c.text("patch") })?
+    app.delete("/users/:id", { c => c.text("delete") })?
+    app.options("/users/:id", { c => c.text("options") })?
+    app.all("/all", { c => c.text(c.request().method.as_str().clone()) })?
+    app.get("/search", { c => c.text(c.request().query("q").unwrap_or("")) })?
+    app.get("/fail", { _ => .Err(Error.new("secret")) })?
+    app.get("/old", { c => c.redirect("/") })?
+    app.get("/bad-redirect", { c => c.redirect("/\r\n") })?
+    app.on([.Head], ["/head"], { c =>
         c.status(Status.ACCEPTED)
         c.text("head")
     })?
-    app.get("/head", { move c => c.text("get") })?
-    app.on([.Head], ["/length"], { move _ =>
+    app.get("/head", { c => c.text("get") })?
+    app.on([.Head], ["/length"], { _ =>
         let response = Response.text("")
         match (try response.headers.set("content-length", "12345")) {
             .Ok(_) => .Ok(response)
             .Err(_) => .Err(Error.new("invalid header"))
         }
     })?
-    app.get("/empty", { move c =>
+    app.get("/empty", { c =>
         c.status(Status.NO_CONTENT)
         c.text("")
     })?
-    app.get("/unchanged", { move c =>
+    app.get("/unchanged", { c =>
         c.status(Status.NOT_MODIFIED)
         c.text("")
     })?
-    app.all("/files/*", { move c => c.text("all") })?
-    app.get("/files/a", { move c => c.text("get") })?
-    app.get("/late/a", { move c => c.text("get") })?
-    app.all("/late/*", { move c => c.text("fallback") })?
-    app.query("/find", { move c => c.text("${std.text.from_utf8_lossy(c.take_body())}found") })?
-    app.on([.Put, Method.parse("PURGE")?, .Head], ["/cache", "/cache/:key"], { move c =>
+    app.all("/files/*", { c => c.text("all") })?
+    app.get("/files/a", { c => c.text("get") })?
+    app.get("/late/a", { c => c.text("get") })?
+    app.all("/late/*", { c => c.text("fallback") })?
+    app.query("/find", { c => c.text("${std.text.from_utf8_lossy(c.take_body())}found") })?
+    app.on([.Put, Method.parse("PURGE")?, .Head], ["/cache", "/cache/:key"], { c =>
         c.text("${c.request().method.as_str()} ${c.param("key") ?? "-"}")
     })?
     app
@@ -93,12 +93,12 @@ test "shared head cases" {
 
 test "not_found can be replaced" {
     let app = App.new()
-    app.not_found { move c => c.text("no ${c.request().path()}") }
+    app.not_found { c => c.text("no ${c.request().path()}") }
     let response = app.request(Request.new(.Get, "/x")?)
     assert response.status == Status.NOT_FOUND
     assert std.text.from_utf8_slice(response.body)? == "no /x"
 
-    app.not_found { move c =>
+    app.not_found { c =>
         c.status(Status.OK)
         c.text("")
     }
@@ -107,7 +107,7 @@ test "not_found can be replaced" {
 
 test "a context reads the request" {
     let app = App.new()
-    app.post("/", { move c =>
+    app.post("/", { c =>
         let body = std.text.from_utf8_lossy(c.take_body())
         if c.request().body.is_empty() { c.text(body) } else { .Err(Error.new("not empty")) }
     })?
@@ -118,7 +118,7 @@ test "a context reads the request" {
 
 test "an invalid pattern is an error" {
     let app = App.new()
-    let result = try app.get("users", { move c => c.text("") })
+    let result = try app.get("users", { c => c.text("") })
     assert result.err() == .Some(InvalidPattern.Start)
 }
 
@@ -127,7 +127,7 @@ test "an error keeps its message" {
 }
 
 test "an invalid redirect names the location" {
-    let context = Context { request: Request.new(.Get, "/")?, params: [], response_status: Status.OK }
+    let context = Context { vars: (), state: Vec.filled(1, ()), request: Request.new(.Get, "/")?, params: [], response_status: Status.OK }
     if context.redirect("/\r\n") is .Err(error) {
         assert error.message() == "invalid redirect location"
     } else {
@@ -138,22 +138,22 @@ test "an invalid redirect names the location" {
 /// Without an error handler, only the two lists of middleware and the headers of the response
 /// allocate, not a copy of the request.
 @budget(max_heap_allocs: 4)
-fn answer_request(app: App, move request: Request) -> Response {
+fn answer_request(mut app: App, move request: Request) -> Response {
     app.request(move request)
 }
 
 test "a request without an error handler is not copied" {
     let app = App.new()
-    app.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
-    app.get("/a/path/that/is/longer/than/a/short/string", { move c => c.text("") })?
+    app.middleware("*", { c, move next => .Ok(next.run(mut c)) })?
+    app.get("/a/path/that/is/longer/than/a/short/string", { c => c.text("") })?
     let request = Request.new(.Get, "/a/path/that/is/longer/than/a/short/string")?
     request.headers.set("x-test", "a value that is longer than a short string")?
-    assert answer_request(app, move request).status == Status.OK
+    assert answer_request(mut app, move request).status == Status.OK
 }
 
 test "an invalid pattern in a list adds no route" {
     let app = App.new()
-    let result = try app.on([.Get, .Put], ["/a", "b"], { move c => c.text("") })
+    let result = try app.on([.Get, .Put], ["/a", "b"], { c => c.text("") })
     assert result.err() == .Some(InvalidPattern.Start)
     assert app.routes().is_empty()
 }

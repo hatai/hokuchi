@@ -3,14 +3,21 @@ namespace hokuchi
 /// A web app: routes and their handlers.
 ///
 /// A handler takes a `Context` and returns a `Result<Response, Error>`. Blood can only store a
-/// function that captures nothing and needs no capability, so a handler has no shared state and no
-/// I/O. Use a `Router` for these, with an enum of your routes as the handler type. See `Router` for
-/// the patterns and for the route that wins when several match.
-pub struct App {
-    priv router: Router<Handler>
-    priv middlewares: Router<Middleware>
-    priv fallback: fn(move Context) -> Result<Response, Error>
-    priv error_handler: Option<fn(move Error, move Context) -> Result<Response, Error>>
+/// function that captures nothing and needs no capability, so a handler has no I/O. Use a `Router` for
+/// that, with an enum of your routes as the handler type. See `Router` for the patterns and for the
+/// route that wins when several match.
+///
+/// `S` is the type of the state that all handlers share, and `V` is the type of the values that belong
+/// to one request. `App.with_state` describes both.
+pub struct App<S = (), V = ()> {
+    /// The only state. It is empty if the app gets its state from the one that it is mounted in, and while
+    /// a context has the state.
+    priv state: Vec<S>
+    priv router: Router<Handler<S, V>>
+    priv middlewares: Router<Middleware<S, V>>
+    priv fallback: fn(mut Context<S, V>) -> Result<Response, Error>
+    /// Empty, or the only handler for errors.
+    priv error_handler: Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>
     priv base_path: str
     priv allowed_hosts: Vec<HostPattern>
 }
@@ -43,38 +50,57 @@ pub struct RouteInfo {
     pub is_middleware: bool
 }
 
-struct Handler {
-    run: fn(move Context) -> Result<Response, Error>
+struct Handler<S, V> {
+    run: fn(mut Context<S, V>) -> Result<Response, Error>
     /// The error handlers of the mounted apps around the route, from the inside to the outside.
-    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
+    on_error: Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>
 }
 
-struct Middleware {
-    run: fn(move Context, move Next) -> Result<Response, Error>
+struct Middleware<S, V> {
+    run: fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>
     /// The error handlers of the mounted apps around it, from the inside to the outside.
-    on_error: Vec<fn(move Error, move Context) -> Result<Response, Error>>
+    on_error: Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>
     /// The number of routes that were added before it. It does not run for them.
     routes_before: u64
 }
 
 /// Creates an app without routes.
 pub fn App.new() -> App {
-    App {
-        router: Router.new(),
-        middlewares: Router.new(),
-        fallback: { move c => c.text("404 Not Found") },
-        error_handler: .None,
-        base_path: "",
-        allowed_hosts: [],
-    }
+    empty_app([()])
 }
 
 /// Creates an app without routes, with other settings than the default ones.
 ///
 /// Fails if the base path is invalid or ends with a `*`, or if a host name is invalid.
 pub fn App.with_options(move options: AppOptions) -> App fails { InvalidPattern } {
+    App.with_state((), move options)?
+}
+
+/// Creates an app without routes, whose handlers share a state.
+///
+/// The state lives as long as the app, and handlers read it with `Context.state`. A part that changes
+/// needs a type such as `std.cell.Cell`. The server creates an app for each of its threads, so each
+/// thread has a state of its own.
+///
+/// The second type of the app holds the values of one request, in `Context.vars`. They start with their
+/// defaults. A middleware sets them, and the handler reads them. Both types are checked when the app is
+/// compiled.
+///
+/// Fails like `App.with_options`.
+pub fn App.with_state<S, V>(move state: S, move options: AppOptions) -> App<S, V> fails { InvalidPattern } {
+    let app: App<S, V> = App.without_state(move options)?
+    app.state.push(state)
+    app
+}
+
+/// Creates an app without routes, for `App.route` or `App.host` of an app that has a state of the type
+/// `S`. The handlers read the state of that app.
+///
+/// Fails like `App.with_options`. If the app is not mounted, a handler that reads the state stops the
+/// program.
+pub fn App.without_state<S, V>(move options: AppOptions) -> App<S, V> fails { InvalidPattern } {
     let _ = join_pattern(options.base_path, "/")?
-    let app = App.new()
+    let app: App<S, V> = empty_app([])
     app.router.strict = options.strict
     app.middlewares.strict = options.strict
     for host in options.allowed_hosts { app.allowed_hosts.push(HostPattern.parse(host)?) }
@@ -82,57 +108,69 @@ pub fn App.with_options(move options: AppOptions) -> App fails { InvalidPattern 
     app
 }
 
+fn empty_app<S, V>(move state: Vec<S>) -> App<S, V> {
+    App {
+        state: state,
+        router: Router.new(),
+        middlewares: Router.new(),
+        fallback: { c => c.text("404 Not Found") },
+        error_handler: [],
+        base_path: "",
+        allowed_hosts: [],
+    }
+}
+
 /// Adds a handler for several methods and patterns, such as `[.Put, .Patch]` and `["/users/:id"]`.
 ///
 /// Fails if a pattern is invalid. An error changes nothing.
-pub fn App.on(mut app: App, methods: [Method], patterns: [str], handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.on<S, V>(mut app: App<S, V>, methods: [Method], patterns: [str], handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     for pattern in patterns { let _ = app.full_pattern("", pattern, .None)? }
     for pattern in patterns {
         for method in methods { app.add(.Some(method), pattern, handler)? }
     }
 }
 
-fn App.add(mut app: App, method: Option<Method>, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+fn App.add<S, V>(mut app: App<S, V>, method: Option<Method>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.router.add(method, app.full_pattern("", pattern, .None)?, Handler { run: handler, on_error: [] })?
 }
 
 /// Adds a handler for `GET`.
-pub fn App.get(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.get<S, V>(mut app: App<S, V>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.add(.Some(.Get), pattern, handler)?
 }
 
 /// Adds a handler for `POST`.
-pub fn App.post(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.post<S, V>(mut app: App<S, V>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.add(.Some(.Post), pattern, handler)?
 }
 
 /// Adds a handler for `PUT`.
-pub fn App.put(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.put<S, V>(mut app: App<S, V>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.add(.Some(.Put), pattern, handler)?
 }
 
 /// Adds a handler for `DELETE`.
-pub fn App.delete(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.delete<S, V>(mut app: App<S, V>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.add(.Some(.Delete), pattern, handler)?
 }
 
 /// Adds a handler for `OPTIONS`.
-pub fn App.options(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.options<S, V>(mut app: App<S, V>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.add(.Some(.Options), pattern, handler)?
 }
 
 /// Adds a handler for `PATCH`.
-pub fn App.patch(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.patch<S, V>(mut app: App<S, V>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.add(.Some(.Patch), pattern, handler)?
 }
 
 /// Adds a handler for `QUERY`.
-pub fn App.query(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.query<S, V>(mut app: App<S, V>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.add(.Some(.Query), pattern, handler)?
 }
 
 /// Adds a handler for every method.
-pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.all<S, V>(mut app: App<S, V>, pattern: str, handler: fn(mut Context<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     app.add(.None, pattern, handler)?
 }
 
@@ -141,7 +179,7 @@ pub fn App.all(mut app: App, pattern: str, handler: fn(move Context) -> Result<R
 /// `Next.run` runs the rest and returns its response. Without that call, the middleware answers the
 /// request itself. Middleware runs in the order in which it was added. It runs for the routes that
 /// are added after it, and for requests without a route.
-pub fn App.middleware(mut app: App, pattern: str, middleware: fn(move Context, move Next) -> Result<Response, Error>) fails { InvalidPattern } {
+pub fn App.middleware<S, V>(mut app: App<S, V>, pattern: str, middleware: fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>) fails { InvalidPattern } {
     let routes_before = app.router.routes.len()
     app.middlewares.add(.None, app.full_pattern("", pattern, .None)?, Middleware { run: middleware, on_error: [], routes_before: routes_before })?
 }
@@ -150,8 +188,8 @@ pub fn App.middleware(mut app: App, pattern: str, middleware: fn(move Context, m
 ///
 /// The request in its context has no body, because the handler that failed owned the body. An error
 /// of this handler gets the default response.
-pub fn App.on_error(mut app: App, handler: fn(move Error, move Context) -> Result<Response, Error>) {
-    app.error_handler = .Some(handler)
+pub fn App.on_error<S, V>(mut app: App<S, V>, handler: fn(move Error, mut Context<S, V>) -> Result<Response, Error>) {
+    app.error_handler = [handler]
 }
 
 /// Adds the routes and the middleware of another app under a path.
@@ -160,11 +198,11 @@ pub fn App.on_error(mut app: App, handler: fn(move Error, move Context) -> Resul
 /// route `/` of an app that is mounted at `/api` answers `/api`. Parameters of the prefix also reach
 /// the handlers. An error goes to the error handler of the other app first, and to the one of this
 /// app if that handler returns an error too. The handler of the other app for requests without a
-/// route is not used.
+/// route is not used, and neither is its state.
 ///
 /// Fails if the prefix is invalid or ends with a `*`, or if a pattern repeats the name of a parameter
 /// in it. An error changes nothing.
-pub fn App.route(mut app: App, prefix: str, move other: App) fails { InvalidPattern } {
+pub fn App.route<S, V>(mut app: App<S, V>, prefix: str, move other: App<S, V>) fails { InvalidPattern } {
     let _ = join_pattern(prefix, "/")?
     app.mount(prefix, .None, move other)?
 }
@@ -180,7 +218,7 @@ pub fn App.route(mut app: App, prefix: str, move other: App) fails { InvalidPatt
 ///
 /// Fails if the host name is invalid, if a pattern repeats the name of a parameter in it, or if the
 /// other app has routes for a host name itself. An error changes nothing.
-pub fn App.host(mut app: App, name: str, move other: App) fails { InvalidPattern } {
+pub fn App.host<S, V>(mut app: App<S, V>, name: str, move other: App<S, V>) fails { InvalidPattern } {
     let host = HostPattern.parse(name)?
     for route in other.routes() {
         if route.host.is_some() { fail InvalidPattern.NestedHost }
@@ -188,7 +226,7 @@ pub fn App.host(mut app: App, name: str, move other: App) fails { InvalidPattern
     app.mount("", .Some(host), move other)?
 }
 
-fn App.mount(mut app: App, prefix: str, host: Option<HostPattern>, move other: App) fails { InvalidPattern } {
+fn App.mount<S, V>(mut app: App<S, V>, prefix: str, host: Option<HostPattern>, move other: App<S, V>) fails { InvalidPattern } {
     for route in other.router.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
     for route in other.middlewares.routes { let _ = app.full_pattern(prefix, route.pattern, inner_host(route.host, host))? }
 
@@ -208,16 +246,16 @@ fn App.mount(mut app: App, prefix: str, host: Option<HostPattern>, move other: A
 }
 
 /// Adds the error handler of an app to the handlers of a route that it contains.
-fn add_outer(handlers: [fn(move Error, move Context) -> Result<Response, Error>], outer: Option<fn(move Error, move Context) -> Result<Response, Error>>) -> Vec<fn(move Error, move Context) -> Result<Response, Error>> {
+fn add_outer<S, V>(handlers: [fn(move Error, mut Context<S, V>) -> Result<Response, Error>], outer: [fn(move Error, mut Context<S, V>) -> Result<Response, Error>]) -> Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>> {
     let all = handlers.to_vec()
-    if outer is .Some(handler) { all.push(handler) }
+    all.append_cloned(outer.to_vec())
     all
 }
 
 /// Returns all routes and middleware, also those of mounted apps, in matching order.
 ///
 /// The first route that matches wins. A middleware runs for the routes after it.
-pub fn App.routes(app: App) -> Vec<RouteInfo> {
+pub fn App.routes<S, V>(app: App<S, V>) -> Vec<RouteInfo> {
     let all: Vec<RouteInfo> = []
     let start: u64 = 0
     for next in app.middlewares.routes {
@@ -238,7 +276,7 @@ fn route_info<T>(route: Route<T>, is_middleware: bool) -> RouteInfo {
 /// Puts the base path and the prefix of a mounted app in front of a pattern.
 ///
 /// Fails if a parameter of the host has the name of one in the whole pattern.
-fn App.full_pattern(app: App, prefix: str, pattern: str, host: Option<HostPattern>) -> str fails { InvalidPattern } {
+fn App.full_pattern<S, V>(app: App<S, V>, prefix: str, pattern: str, host: Option<HostPattern>) -> str fails { InvalidPattern } {
     let joined = join_pattern(app.base_path, join_pattern(prefix, pattern)?)?
     if host is .Some(known) {
         for segment in parse_pattern(joined)? {
@@ -268,7 +306,7 @@ fn join_pattern(prefix: str, pattern: str) -> str fails { InvalidPattern } {
 }
 
 /// Replaces the handler for requests without a route. Its status is 404 unless it sets another.
-pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response, Error>) {
+pub fn App.not_found<S, V>(mut app: App<S, V>, handler: fn(mut Context<S, V>) -> Result<Response, Error>) {
     app.fallback = handler
 }
 
@@ -277,7 +315,7 @@ pub fn App.not_found(mut app: App, handler: fn(move Context) -> Result<Response,
 /// A `HEAD` request also matches the routes for `GET`. Its response has the header
 /// `content-length`, but no body. An error becomes a response with the status 500, without
 /// details, unless `on_error` sets a handler for it.
-pub fn App.request(app: App, move request: Request) -> Response {
+pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response {
     let method = request.method
     let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
     if !app.allows_host(request) {
@@ -285,18 +323,21 @@ pub fn App.request(app: App, move request: Request) -> Response {
         if method == .Head { refused.remove_body() }
         return refused
     }
+    let next = app.find_steps(methods, request)
+    let state = std.mem.take(mut app.state)
+    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK }
+    let response = next.run(mut context)
+    let Context { state, .. } = move context
+    app.state = state
+    if method == .Head { response.remove_body() }
+    response
+}
+
+/// Finds the middleware and the handler for a request.
+fn App.find_steps<S, V>(app: App<S, V>, methods: [Method; 2], request: Request) -> Next<S, V> {
     let found = app.router.find_route(methods, request.path(), request.headers)
-    let handler = HandlerStep { run: app.fallback, params: [], on_error: add_outer([], app.error_handler), status: .Some(Status.NOT_FOUND) }
-    if found is .Some(index) {
-        let route = app.router.routes[index]
-        handler = HandlerStep {
-            run: route.handler.run,
-            params: route.params.clone(),
-            on_error: add_outer(route.handler.on_error, app.error_handler),
-            status: .None,
-        }
-    }
-    let middleware: Vec<MiddlewareStep> = []
+    let handler = app.handler_step(found)
+    let middleware: Vec<MiddlewareStep<S, V>> = []
     let indexes = app.middlewares.find_routes(methods, request.path(), request.headers)
     for i in 0..indexes.len() {
         let route = app.middlewares.routes[indexes[indexes.len() - 1 - i]]
@@ -305,26 +346,30 @@ pub fn App.request(app: App, move request: Request) -> Response {
             middleware.push(MiddlewareStep { run: route.handler.run, params: route.params.clone(), on_error: on_error })
         }
     }
-    let handles_errors = !handler.on_error.is_empty()
-    for step in middleware {
-        if !step.on_error.is_empty() { handles_errors = true }
-    }
-    let head: Option<Request> = if handles_errors { .Some(request.head()) } else { .None }
-
     // Only a middleware can use these, so the other requests do not pay for the search.
     let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {
         app.router.find_methods(request.path(), request.headers)
     } else {
         []
     }
-    let next = Next { middleware: middleware, handler: handler, allowed: allowed, request: head }
-    let context = Context { request: request, params: [], response_status: Status.OK }
-    let response = next.run(move context)
-    if method == .Head { response.remove_body() }
-    response
+    Next { middleware: middleware, handler: handler, allowed: allowed }
 }
 
-fn App.allows_host(app: App, request: Request) -> bool {
+/// Returns the handler of a route, or the one for requests without a route.
+fn App.handler_step<S, V>(app: App<S, V>, found: Option<u64>) -> HandlerStep<S, V> {
+    let .Some(index) = found else {
+        return HandlerStep { run: app.fallback, params: [], on_error: app.error_handler.view_of().to_vec(), status: .Some(Status.NOT_FOUND) }
+    }
+    let route = app.router.routes[index]
+    HandlerStep {
+        run: route.handler.run,
+        params: route.params.clone(),
+        on_error: add_outer(route.handler.on_error, app.error_handler),
+        status: .None,
+    }
+}
+
+fn App.allows_host<S, V>(app: App<S, V>, request: Request) -> bool {
     for host in app.allowed_hosts {
         if host.matches(request.headers) { return true }
     }

@@ -4,6 +4,17 @@
 
 hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor version can change the API. Both editions have the same version.
 
+## 0.2.0 (not released yet)
+
+### Added
+
+- Handlers can share a state, and a middleware can pass values to the handler of the same request. Both have types of your own: `App<State, Vars>`, `App::with_state`, `Context::state` and `Context::vars`.
+
+### Changed
+
+- Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
+- Blood: `App.request` needs a `mut` app.
+
 ## 0.1.1 (2026-12-31)
 
 ### Fixed
