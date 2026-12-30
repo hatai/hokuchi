@@ -1,4 +1,4 @@
-// Fails when the versions of the two editions and the changelogs do not match.
+// Fails when the versions of the two editions, the changelogs and the install command of the documentation do not match.
 // With a tag, such as `v0.1.0`, it also checks that this version is ready, and writes the text of its GitHub Release.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -10,6 +10,7 @@ const VERSIONS = [
   ["crates/hokuchi-runtime/Cargo.toml", /^version = "(.+)"$/m],
   ["blood/package.blood", /^ *version: "(.+)"$/m],
 ];
+const GUIDES = ["docs/content/getting-started.mdx", "docs/content/ja/getting-started.mdx"];
 const UNRELEASED = ["not released yet", "未リリース"];
 
 const errors = [];
@@ -49,6 +50,17 @@ if (readable && !english.some((section) => section.version === version)) {
 // A date on the newest section means that this commit is ready for its tag.
 if (english[0]?.date && english[0].version !== version) {
   errors.push(`CHANGELOG.md has a date for ${english[0].version}, but the packages have the version ${version}`);
+}
+
+// The guides install a version that is no pre-release. They follow a release, so they can be one version behind.
+const installable = english.filter((section) => section.date && !section.version.includes("-")).slice(0, 2);
+const installs = GUIDES.map((file) => readFileSync(file, "utf8").match(/--tag=v(\S+)/)?.[1] ?? "no version");
+if (installs[0] !== installs[1]) errors.push(`${GUIDES.join(" and ")} install different versions`);
+for (const [index, file] of GUIDES.entries()) {
+  const installed = installs[index];
+  if (!installable.some((section) => section.version === installed)) {
+    errors.push(`${file} installs ${installed}, but CHANGELOG.md has the newer ${installable[0].version}`);
+  }
 }
 
 const tag = process.argv[2];

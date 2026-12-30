@@ -123,7 +123,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 ## バージョンをリリースする
 
-タグを付けると、[GitHub Release](https://github.com/hatai/hokuchi/releases) が作られます。crates.io への公開は、最後の手順で手動で行います。
+タグを付けると、[GitHub Release](https://github.com/hatai/hokuchi/releases) が作られます。crates.io への公開は、手順 4 で手動で行います。
 
 1. リリースを準備する Pull Request を作成します。
    - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
@@ -132,22 +132,27 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 2. マージされたら、`main` のコミットにタグを付けて push します。
 
    ```sh
-   git fetch origin main
-   git tag v0.1.0 origin/main
+   git fetch origin main &&
+   git tag v0.1.0 origin/main &&
+   git checkout v0.1.0 &&
    git push origin v0.1.0
    ```
+
+   push の前に、タグをチェックアウトしてください。`pre-push` フックがテストするのは、push するコミットではなく、手元のファイルです。
 
 3. `.github/workflows/release.yml` のワークフローが同じ検査をもう一度行い、タグが `main` にない場合も停止します。その後、[create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) が、日英の変更履歴を本文にしたリリースを公開します。`0.2.0-beta.1` のようなバージョンは、プレリリースになります。
 
 4. タグのコミットから、2 つの crate を crates.io に公開します。[crates.io](https://crates.io/settings/tokens) で、有効期限の短い API トークンを作成してください。スコープは `publish-update` で、新しい crate には `publish-new` も必要です。公開したバージョンは、あとから差し替えられません。
 
    ```sh
-   git checkout v0.1.0
-   cargo login
+   git checkout v0.1.0 &&
+   cargo login &&
    cargo publish --workspace --locked
    cargo logout
    ```
 
    `hokuchi-runtime` だけが公開された場合は、`cargo publish -p hokuchi --locked` で残りを公開します。
+
+5. 空のフォルダーで、公開したバージョンを使って導入ガイドのとおりに試します。その後、`docs/content/getting-started.mdx` と `docs/content/ja/getting-started.mdx` の `blood pkg add` コマンドのバージョンを変更する Pull Request を作成します。`cargo add` は変更不要です。プレリリースでは、この手順は要りません。
 
 リリースが作られる前にワークフローが失敗した場合は、GitHub のタグを `git push origin --delete v0.1.0` で、手元のタグを `git tag -d v0.1.0` で削除します。その後、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。
