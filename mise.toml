@@ -73,13 +73,17 @@ description = "Refuse the markers of an unresolved merge conflict"
 run = "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'"
 
 [tasks."lint:release"]
-description = "Check that the versions of both editions and the changelogs match, and test that check"
+description = "Check that the versions of both editions, the changelogs and the install command match, and test that check"
 run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs"]
 
 [tasks."lint:rust"]
-description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in hokuchi-runtime"
+description = "Run Clippy, compile the crates as crates.io gets them, refuse runtime dependencies, and keep unsafe code in hokuchi-runtime"
 run = [
   "cargo clippy --workspace --all-targets --locked -- -D warnings",
+  # A published crate has only its own files, so code that reads a file outside the crate compiles only here.
+  # Cargo reuses what it unpacked and compiled for the same version of hokuchi-runtime, so this starts from nothing.
+  "rm -rf target/packages",
+  "CARGO_HOME=$PWD/target/packages/home CARGO_TARGET_DIR=target/packages cargo package --quiet --workspace --locked --allow-dirty --offline",
   "sh scripts/check-zero-deps.sh",
   "sh scripts/check-unsafe.sh",
 ]

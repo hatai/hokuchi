@@ -12,6 +12,8 @@ const READY = {
   "blood/package.blood": 'Package {\n    version: "0.2.0"\n}\n',
   "CHANGELOG.md": "# Changelog\n\n## 0.2.0 (2027-01-31)\n\nNew.\n\n### Apps\n\n- One.\n\n## 0.1.0 (2027-01-01)\n\nOld.\n",
   "CHANGELOG.ja.md": "# 変更履歴\n\n## 0.2.0（2027-01-31）\n\n新版。\n\n### アプリ\n\n- 1 つ。\n\n## 0.1.0（2027-01-01）\n\n旧版。\n",
+  "docs/content/getting-started.mdx": "blood pkg add hokuchi --tag=v0.2.0 --path=blood\n",
+  "docs/content/ja/getting-started.mdx": "blood pkg add hokuchi --tag=v0.2.0 --path=blood\n",
 };
 
 /** Runs the script on the files of a release that is ready, after `edits` of the form [file, from, to]. */
@@ -38,9 +40,15 @@ function run(tag, ...edits) {
   }
 }
 
+const GUIDES_BEHIND = [
+  ["docs/content/getting-started.mdx", "0.2.0", "0.1.0"],
+  ["docs/content/ja/getting-started.mdx", "0.2.0", "0.1.0"],
+];
+
 const UNDATED = [
   ["CHANGELOG.md", "0.2.0 (2027-01-31)", "0.2.0 (not released yet)"],
   ["CHANGELOG.ja.md", "0.2.0（2027-01-31）", "0.2.0（未リリース）"],
+  ...GUIDES_BEHIND,
 ];
 
 test("writes the newest section in both languages", () => {
@@ -52,6 +60,11 @@ test("writes the newest section in both languages", () => {
 
 test("accepts an unfinished version only without a tag, and writes no notes", () => {
   assert.deepEqual(run(undefined, ...UNDATED), { status: 0, stderr: "", notes: undefined });
+});
+
+test("accepts an install command that is one version behind", () => {
+  const { status, stderr } = run("v0.2.0", ...GUIDES_BEHIND);
+  assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
 });
 
 for (const [name, message, tag, ...edits] of [
@@ -73,6 +86,13 @@ for (const [name, message, tag, ...edits] of [
     ["crates/hokuchi-runtime/Cargo.toml", "0.2.0", "0.2.1"]],
   ["another version in the dependency", /Cargo\.toml has the version 0\.2\.1/, undefined,
     ["Cargo.toml", 'runtime", version = "0.2.0"', 'runtime", version = "0.2.1"']],
+  ["install commands two versions behind", /content\/getting-started\.mdx installs 0\.1\.0, but CHANGELOG\.md has the newer 0\.2\.0/, undefined,
+    ["CHANGELOG.md", "## 0.1.0", "## 0.1.1 (2027-01-02)\n\n## 0.1.0"], ...GUIDES_BEHIND],
+  ["install commands of different versions", /install different versions/, undefined, GUIDES_BEHIND[1]],
+  ["an install command without a tag", /content\/getting-started\.mdx installs no version/, undefined,
+    ["docs/content/getting-started.mdx", "--tag=v0.2.0", "--branch=main"]],
+  ["an install command of a pre-release", /content\/getting-started\.mdx installs 0\.2\.0-beta\.1, .* newer 0\.1\.0/, undefined,
+    ["CHANGELOG.md", "## 0.2.0", "## 0.2.0-beta.1"], ["docs/content/getting-started.mdx", "0.2.0", "0.2.0-beta.1"]],
   ["a version without a section", /no section for 0\.3\.0/, undefined,
     ["Cargo.toml", '[package]\nversion = "0.2.0"', '[package]\nversion = "0.3.0"']],
 ]) {
