@@ -99,12 +99,17 @@ fn an_attempt_to_write_does_not_wait() -> io::Result<()> {
         let mut client = net::TcpStream::connect(listener.local_addr()?)?;
         let (stream, _) = listener.accept().await?;
         let mut sent = 0;
-        // The system can find more room for a moment after the last write, so the pause is long.
-        let pause = Duration::from_millis(300);
-        while let Ok(count) = timeout(pause, stream.write(&[b'x'; 100_000])).await {
-            sent += count?;
-        }
-        let error = stream.try_write(b"x").expect_err("no room");
+        let pause = Duration::from_millis(20);
+        let error = loop {
+            while let Ok(count) = timeout(pause, stream.write(&[b'x'; 100_000])).await {
+                sent += count?;
+            }
+            // The system can have room that it does not report, because it is only a small part of its buffer.
+            match stream.try_write(&[b'x'; 100_000]) {
+                Ok(count) => sent += count,
+                Err(error) => break error,
+            }
+        };
         assert_eq!(error.kind(), ErrorKind::WouldBlock);
         // The thread does not look for events, so only an attempt finds the room.
         client.read_exact(&mut vec![0; sent / 2])?;
