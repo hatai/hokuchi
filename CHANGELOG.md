@@ -10,9 +10,11 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 
 - Handlers can share a state, and a middleware can pass values to the handler of the same request. Both have types of your own: `App<State, Vars>`, `App::with_state`, `Context::state` and `Context::vars`. `App::without_state` creates an app that you mount in one with a state. In Rust, all threads of the server share one state. In Blood, each thread has its own, because it also has its own app.
 - The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
+- The server can stop on SIGTERM and SIGINT (Ctrl+C) after it finishes its open requests. In Rust, `Server::run_until_signal` does this. In Blood, use the new package `hokuchi_signals`, because code for signals needs the capability `.Process`.
 
 ### Changed
 
+- Rust: `serve` stops on SIGTERM and SIGINT after it finishes its open requests, and then returns. A second signal ends the process at once. `Server::run` still leaves signals alone.
 - Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
 - Blood: `App.request` needs a `mut` app.
 

@@ -1,0 +1,32 @@
+namespace hokuchi_signals
+
+fn invalid_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("no slash", { mut c => c.text("") })?
+    app
+}
+
+/// Returns whether a server that cannot build its app reports that.
+fn has_pattern_error() -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process } fails { std.sys.IoError, hokuchi.InvalidPattern } {
+    try {
+        serve({ => try invalid_app() }, std.sys.SocketAddr.localhost(0))?
+        false
+    } catch {
+        hokuchi.InvalidPattern.Start => true
+        _ => ?
+    }
+}
+
+test "a server that ends without a signal does not wait for one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
+        let handle = server.handle()
+        defer hokuchi.ServerHandle.release(move handle)
+        handle.stop()
+        run(move server, { => .Ok(hokuchi.App.new()) })?
+    }
+}
+
+test "a server reports a pattern that its app cannot have" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert has_pattern_error()? }
+}

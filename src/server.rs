@@ -1,5 +1,7 @@
 use crate::{App, HttpDate, Method, RequestParser, Response, ServerOptions, Status};
-use hokuchi_runtime::{Task, TcpListener, TcpStream, block_on, sleep, spawn, timeout};
+use hokuchi_runtime::{
+    Task, TcpListener, TcpStream, block_on, on_stop_signal, sleep, spawn, timeout,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -27,9 +29,9 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 /// limit, new clients could keep the server busy forever.
 const BACKLOG: usize = 4_096;
 
-/// Serves an app over HTTP/1.1 at an address. It returns only when it cannot start.
+/// Serves an app over HTTP/1.1 at an address, until the process gets the signal SIGTERM or SIGINT (Ctrl+C).
 ///
-/// It is a short form of [`Server::bind`] and [`Server::run`].
+/// It is a short form of [`Server::bind`] and [`Server::run_until_signal`].
 ///
 /// ```no_run
 /// use hokuchi::{App, serve};
@@ -44,7 +46,7 @@ where
     S: Send + Sync + 'static,
     V: Default + Send + 'static,
 {
-    Server::bind(app, address)?.run()
+    Server::bind(app, address)?.run_until_signal()
 }
 
 /// An HTTP/1.1 server for an [`App`]. It works on Linux and macOS.
@@ -132,8 +134,19 @@ where
         }
     }
 
+    /// Like [`run`](Self::run), but the first signal SIGTERM or SIGINT (Ctrl+C) also stops the server, as
+    /// [`ServerHandle::stop`] does. A second one ends the process at once, with the status 128 plus the
+    /// number of the signal.
+    pub fn run_until_signal(self) -> io::Result<()> {
+        let handle = self.handle();
+        let _signal = on_stop_signal(move || handle.stop())?;
+        self.run()
+    }
+
     /// Answers requests, with one thread for each core. It returns after [`ServerHandle::stop`], or
     /// when it cannot start.
+    ///
+    /// Signals do what the program decides. Use [`run_until_signal`](Self::run_until_signal) to stop on them.
     ///
     /// The connections are divided evenly between the threads. Each one stays on its thread, so a
     /// handler that computes for a long time delays the other connections of that thread.

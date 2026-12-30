@@ -9,10 +9,10 @@ use std::{
     collections::HashMap,
     env,
     fs::File,
-    io::{self, ErrorKind, Read, Seek, Write},
+    io::{self, BufRead, BufReader, ErrorKind, Read, Seek, Write},
     iter,
     net::{Shutdown, SocketAddr, TcpStream},
-    process::Command,
+    process::{Command, Stdio},
     sync::{Mutex, mpsc},
     thread,
     time::{Duration, SystemTime},
@@ -318,5 +318,39 @@ fn a_server_goes_on_after_a_time_without_free_file_descriptors() -> io::Result<(
     client.set_read_timeout(Some(Duration::from_secs(5)))?;
     client.shutdown(Shutdown::Write)?;
     assert!(io::read_to_string(client)?.ends_with("Hello"));
+    Ok(())
+}
+
+/// Prints its port, and runs until a signal stops it.
+#[test]
+#[ignore = "only the next test runs it, in a process of its own"]
+fn server_until_signal() -> io::Result<()> {
+    let mut app = App::new();
+    app.get("/", async |c| c.text("Hello"));
+    let server = Server::bind(app, "127.0.0.1:0")?;
+    println!("\nport {}", server.local_addr()?.port());
+    server.run_until_signal()
+}
+
+#[test]
+fn a_signal_lets_the_server_finish_its_requests() -> io::Result<()> {
+    let mut server = Command::new(env::current_exe()?)
+        .args(["--exact", "server_until_signal", "--ignored", "--nocapture"])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let output = BufReader::new(server.stdout.take().expect("a pipe"));
+    let mut lines = output.lines().map_while(Result::ok);
+    let port = lines.find_map(|line| line.strip_prefix("port ")?.parse::<u16>().ok());
+    let mut client = TcpStream::connect(("127.0.0.1", port.expect("a port")))?;
+    client.write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\nGET / HT")?;
+    // The first answer shows that the server runs.
+    client.read_exact(&mut [0; 1])?;
+    Command::new("kill").arg(server.id().to_string()).status()?;
+    thread::sleep(Duration::from_millis(300));
+    client.write_all(b"TP/1.1\r\nHost: a\r\n\r\n")?;
+    let answer = io::read_to_string(client)?;
+    assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");
+    assert!(answer.ends_with("\r\n\r\nHello"), "{answer}");
+    assert!(server.wait()?.success());
     Ok(())
 }
