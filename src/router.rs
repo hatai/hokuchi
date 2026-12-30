@@ -433,7 +433,7 @@ pub(crate) fn find_param<'a>(
     segment_at(path, param.index).map(|text| decode(text, false))
 }
 
-/// Returns the segment with the index of a path or a host name. An empty segment counts as missing.
+/// Returns the segment of a path with the index. An empty segment counts as missing.
 pub(crate) fn segment_at(path: &str, index: usize) -> Option<&str> {
     let mut rest = path;
     for _ in 0..index {

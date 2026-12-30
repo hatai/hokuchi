@@ -89,10 +89,10 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
     writeFileSync(`${directory}/example.blood`, code);
     run(`${page}: cannot install hokuchi`, directory, "blood", ...install);
     run(`${page}: a Blood example does not compile`, directory, "blood", "check");
-    const [, namespace] = code.match(/^namespace (\w+)/m);
+    const [namespace = ""] = code.match(/^namespace \w+$/m) ?? [];
     const apps = [...code.matchAll(/^(?:pub )?fn (\w+)\(\) -> hokuchi\.App\b.*$/gm)];
     const tests = apps.map(([line, app]) => `test "build ${app}" { let _app = ${app}()${line.includes(" fails ") ? "?" : ""} }\n`);
-    if (tests.length > 0) writeFileSync(`${directory}/apps_tests.blood`, `namespace ${namespace}\n\n${tests.join("\n")}`);
+    if (tests.length > 0) writeFileSync(`${directory}/apps_tests.blood`, `${namespace}\n\n${tests.join("\n")}`);
     if (tests.length > 0 || /^test "/m.test(code)) run(`${page}: a Blood example fails`, directory, "blood", "test");
   }
 }
