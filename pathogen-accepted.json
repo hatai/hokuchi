@@ -178,6 +178,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "if connection.out.cap() > WRITE_SIZE { connection.out = [] }",
+      "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "2face94c7e3bc3f6cd2305b98f6fef42"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "write_deadline: 0,",
       "after": "write_deadline: 1,",

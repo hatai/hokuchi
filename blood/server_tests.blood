@@ -889,7 +889,9 @@ fn check_write_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel
     defer std.sys.Net.close_quiet(move client)
     probe.sent_vanishes.store(true, .Release)
     probe.send_room.store(0, .Release)
-    std.sys.Net.send(client, LARGE)?
+    // The server reads a part of the next request together with the first one. While it cannot send, that
+    // must not give the client more time. One call sends both, so that they arrive together.
+    std.sys.Net.send(client, "${LARGE}GET / HT")?
     event_loop.turn(app, inbox)?
     assert event_loop.slots[0].waits_to_write && deadline(mut event_loop, 0) == 70_000_000_000
     std.sys.Clock.Test.advance(std.time.seconds(20))
