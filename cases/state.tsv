@@ -1,0 +1,11 @@
+GET /	200	tinder  a
+GET /	200	tinder  a
+GET /user/mio	200	tinder mio ab
+GET /user/	404	missing tinder  a
+GET /early	200	tinder early a
+GET /in	200	tinder  ac
+GET /in/fail	500	inner tinder  acd
+GET /in/twice	500	outer second tinder  acde
+GET /fail	500	outer first tinder  ad
+GET /late	500	outer late tinder  ad
+HEAD /fail	500	-

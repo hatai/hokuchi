@@ -19,15 +19,15 @@ app.middleware("*", async |c, next| {
 app.get("/", async |c| c.text("Hello"));
 ```
 
-The code before `next.run` sees the request. The code after it can change the response.
+The code before `next.run` sees the request. The code after it can change the response. To pass a value to the handler, use [`c.vars`](./state.mdx).
 
 In Blood, a handler or a middleware is a closure that cannot capture variables. Put longer code in a function:
 
 ```blood
 namespace headers
 
-fn no_sniffing(move c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
-    let response = next.run(move c)
+fn no_sniffing(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    let response = next.run(mut c)
     match (try response.headers.set("x-content-type-options", "nosniff")) {
         .Ok(_) => .Ok(response)
         .Err(_) => .Err(hokuchi.Error.new("invalid header"))
@@ -36,8 +36,8 @@ fn no_sniffing(move c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuc
 
 pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
     let app = hokuchi.App.new()
-    app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
-    app.get("/", { move c => c.text("Hello") })?
+    app.middleware("*", { c, move next => no_sniffing(mut c, move next) })?
+    app.get("/", { c => c.text("Hello") })?
     app
 }
 ```

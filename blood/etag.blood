@@ -12,10 +12,10 @@ namespace hokuchi
 /// Clients could then keep the old one. Set an `ETag` of your own if that matters.
 ///
 /// Add this before any middleware that changes the body, because the tag must fit the final body.
-pub fn etag(move context: Context, move next: Next) -> Result<Response, Error> {
+pub fn etag<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
     let method = context.request().method
     let conditions = Conditions.of(context.request())
-    let response = next.run(move context)
+    let response = next.run(mut context)
     if needs_etag(method, response) {
         response.headers.push_valid("etag", etag_of(response.body))
     }
