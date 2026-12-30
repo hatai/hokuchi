@@ -37,8 +37,8 @@ enum Kind {
 /// much the client likes the offer, in thousandths. The largest one decides.
 type Fit = (usize, usize, Liking);
 
-/// How much a client likes an offer, in thousandths, and whether the offer is no fallback. `en` is a
-/// fallback for `en-US`, so `en-US` wins if both have the same quality.
+/// How much a client likes an offer, in thousandths, and whether the header accepts the offer directly. If
+/// it has only `en-US`, `en` is a fallback, and loses to `en-US` although both have the same quality.
 type Liking = (u16, bool);
 
 /// The quality of a part of the header that names none.
@@ -76,7 +76,7 @@ impl Accept {
     ///   too. The offer can have more, such as `text/html; charset=UTF-8`. Without the header, the client
     ///   accepts every type.
     /// - Languages: `en` accepts the offer `en-US`. The offer `en` is also a fallback for `en-US`, unless
-    ///   the client names `en` itself. Without the header, the client accepts every language.
+    ///   another language in the header accepts it, such as `en`. Without the header, the client accepts every language.
     /// - Encodings: the client accepts the offer `identity` unless it refuses that, but likes everything
     ///   in the header more. Without the header, it accepts only `identity`.
     ///

@@ -9,7 +9,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 ### 追加
 
 - ハンドラーで状態を共有し、ミドルウェアから同じリクエストのハンドラーに値を渡せるようにしました。どちらも型は自分で決めます。`App<State, Vars>`、`App::with_state`、`Context::state`、`Context::vars` を使います。状態を持つアプリにマウントするアプリは、`App::without_state` で作ります。Rust 版では、サーバーのすべてのスレッドが 1 つの状態を共有します。Blood 版ではスレッドごとにアプリがあるため、状態もスレッドごとに別になります。
-- `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` から、クライアントが望む形式、言語、圧縮方式を選び、`Vary` にヘッダーの名前を加えます。
+- `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` を読みます。`best` は、クライアントが望む形式、言語、圧縮方式を選びます。`vary` は、`Vary` にヘッダーの名前を加えます。
 
 ### 変更
 

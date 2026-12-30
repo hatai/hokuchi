@@ -63,5 +63,5 @@ The RFC leaves some cases open, and hokuchi decides them like this:
 | --- | --- |
 | The client sends no `Accept` or no `Accept-Language` | It accepts every version, so the first one wins |
 | The client sends no `Accept-Encoding` | It accepts only `identity`, which means no compression |
-| The client asks for `en-US`, and you have only `en` | `en` is a fallback, unless the client names `en` itself |
+| The client asks for `en-US`, and you have only `en` | `en` is a fallback, unless the header also has `en` with a quality of its own |
 | The client asks for `application/json;charset=utf-8` | Only a version with this parameter matches, such as `application/json; charset=UTF-8` |

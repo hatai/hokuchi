@@ -28,8 +28,8 @@ struct AcceptFit {
     liking: AcceptLiking
 }
 
-/// How much a client likes an offer, in thousandths, and whether the offer is no fallback. `en` is a
-/// fallback for `en-US`, so `en-US` wins if both have the same quality.
+/// How much a client likes an offer, in thousandths, and whether the header accepts the offer directly. If
+/// it has only `en-US`, `en` is a fallback, and loses to `en-US` although both have the same quality.
 @derive(Copy, Eq, Ord)
 struct AcceptLiking {
     quality: u64
@@ -74,8 +74,8 @@ fn accept_header(kind: AcceptKind) -> str {
 /// - Types: a parameter that the client asks for, as in `text/html;level=1`, must be in the offer too.
 ///   The offer can have more, such as `text/html; charset=UTF-8`. Without the header, the client accepts
 ///   every type.
-/// - Languages: `en` accepts the offer `en-US`. The offer `en` is also a fallback for `en-US`, unless the
-///   client names `en` itself. Without the header, the client accepts every language.
+/// - Languages: `en` accepts the offer `en-US`. The offer `en` is also a fallback for `en-US`, unless
+///   another language in the header accepts it, such as `en`. Without the header, the client accepts every language.
 /// - Encodings: the client accepts the offer `identity` unless it refuses that, but likes everything in
 ///   the header more. Without the header, it accepts only `identity`.
 pub fn Accept.best(accept: Accept, offers: [str]) -> Option<view str> from { offers } {
