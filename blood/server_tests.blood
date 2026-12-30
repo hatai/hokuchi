@@ -278,6 +278,8 @@ struct Probe {
     send_blocks: std.sync.Atomic<bool>
     /// How many bytes the system still takes from the server.
     send_room: std.sync.Atomic<i64>
+    /// Nothing leaves the server, so `send_room` counts and not the buffers of the system.
+    sent_vanishes: std.sync.Atomic<bool>
     wait_fails: std.sync.Atomic<bool>
     register_fails: std.sync.Atomic<bool>
     modify_fails: std.sync.Atomic<bool>
@@ -303,7 +305,8 @@ layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net, std.sys.Clock.Te
         let _ = probe.sends.fetch_add(1, .AcqRel)
         let room = probe.send_room.load(.Acquire).to_u64()
         if probe.send_blocks.load(.Acquire) || room == 0 { fail std.sys.IoError { kind: .WouldBlock, path: "" } }
-        let count = std.sys.Net.send_vectored2(fd, a[..std.num.min(room, a.len())], b)?
+        let allowed = a[..std.num.min(room, a.len())]
+        let count = if probe.sent_vanishes.load(.Acquire) { allowed.len() } else { std.sys.Net.send_vectored2(fd, allowed, b)? }
         let _ = probe.send_room.fetch_sub(count.to_i64(), .AcqRel)
         count
     }
@@ -428,6 +431,7 @@ fn new_probe() -> Probe {
         receive_is_slow: std.sync.Atomic.new(false),
         send_blocks: std.sync.Atomic.new(false),
         send_room: std.sync.Atomic.new(std.i64.MAX),
+        sent_vanishes: std.sync.Atomic.new(false),
         wait_fails: std.sync.Atomic.new(false),
         register_fails: std.sync.Atomic.new(false),
         modify_fails: std.sync.Atomic.new(false),
@@ -639,7 +643,7 @@ fn check_slow_client(app: App, mut event_loop: EventLoop, inbox: std.sync.Channe
     probe.receive_fails.store(false, .Release)
     let answer = std.bytes.Bytes.with_capacity(0)
     while event_loop.slots[0].waits_to_write {
-        let _ = std.sys.Net.recv_upto(client, mut answer, 1_000_000)?
+        take(client, mut answer)?
         event_loop.advance(0, app)
     }
     // A small answer leaves its memory for the next one, but a large one does not.
@@ -883,6 +887,7 @@ fn check_body_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<
 fn check_write_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, inbox, peer)?
     defer std.sys.Net.close_quiet(move client)
+    probe.sent_vanishes.store(true, .Release)
     probe.send_room.store(0, .Release)
     std.sys.Net.send(client, LARGE)?
     event_loop.turn(app, inbox)?
@@ -920,9 +925,10 @@ fn check_write_time_of_next_answer(app: App, mut event_loop: EventLoop, inbox: s
     event_loop.turn(app, inbox)?
     let answer = std.bytes.Bytes.with_capacity(0)
     while event_loop.slots[0].waits_to_write {
-        let _ = std.sys.Net.recv_upto(client, mut answer, 1_000_000)?
+        take(client, mut answer)?
         event_loop.advance(0, app)
     }
+    probe.sent_vanishes.store(true, .Release)
     // The time that the large answer gave is still there after 100 seconds, but not after 550.
     let left: Vec<u64> = [500, 60]
     for i in 0..2 {
@@ -1012,7 +1018,7 @@ fn check_stop(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.o
     let large = std.bytes.Bytes.with_capacity(0)
     while event_loop.slots[2].phase == .Open {
         event_loop.advance(2, app)
-        let _ = std.sys.Net.recv_upto(reading, mut large, 1_000_000)?
+        take(reading, mut large)?
     }
     assert large.len() + receive_all(reading)?.len() > 3_000_000
     std.sys.Net.shutdown_write(idle)?
@@ -1102,14 +1108,25 @@ fn check_stop_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<
     assert event_loop.is_over() && event_loop.slots[0].phase == .Open
 }
 
-/// Connects clients, and waits until the system has put them all at the listener.
-fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    for _ in 0..count { clients.push(std.os.into_raw(connect(port)?)) }
-    // The clock of the test does not move, so a poller without descriptors waits here.
+/// Reads what the client has so far. Without data it waits a moment, because the server may have more to send
+/// but still wait for the news that the client has read the last part.
+fn take(client: std.os.Fd, mut answer: std.bytes.Bytes) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    if std.sys.Net.readable(client)? == 0 { return pause(1_000_000)? }
+    let _ = std.sys.Net.recv_upto(client, mut answer, 1_000_000)?
+}
+
+/// Waits for this many nanoseconds of real time. The clock of the test stands still.
+fn pause(ns: u64) needs { std.sys.Poll } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poller) ?? ()
     let events: Vec<std.sys.PollEvent> = []
-    let _ = std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000))?
+    let _ = std.sys.Poll.wait(mut poller, mut events, .Some(ns))?
+}
+
+/// Connects clients, and waits until the system has put them all at the listener.
+fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    for _ in 0..count { clients.push(std.os.into_raw(connect(port)?)) }
+    pause(100_000_000)?
 }
 
 fn count_waiting(inboxes: [std.sync.Channel<std.os.Fd>]) -> [u64; 2] { [inboxes[0].len(), inboxes[1].len()] }
