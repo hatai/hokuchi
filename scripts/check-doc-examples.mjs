@@ -77,6 +77,7 @@ const installSignals = [
 const counts = { rust: 0, blood: 0 };
 // An invalid pattern compiles, but fails when the app is built.
 const programs = [];
+const serves = (code) => /\bserve\(|\bserver\.run\(/i.test(code);
 for (const page of readdirSync("docs/content", { recursive: true })) {
   if (!page.endsWith(".mdx") || page.startsWith("ja/")) continue;
   for (const language of Object.keys(counts)) {
@@ -88,7 +89,7 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
   for (const code of examples(page, "rust")) {
     counts.rust += 1;
     const program = `${name}-${counts.rust}`;
-    if (!/\b(serve|Server|listen)/.test(code)) programs.push({ page, program });
+    if (!serves(code)) programs.push({ page, program });
     writeFileSync(
       `${crate}/src/bin/${program}.rs`,
       // An example with a `main` is a whole program.
@@ -107,6 +108,9 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
     const [namespaceLine = ""] = code.match(/^namespace [\w.]+/m) ?? [];
     const apps = [...code.matchAll(/^(?:pub )?fn (\w+)\(\) -> hokuchi\.App\b.*$/gm)];
     const tests = apps.map(([line, app]) => `test "build ${app}" { let _app = ${app}()${line.includes(" fails ") ? "?" : ""} }\n`);
+    if (!serves(code) && /^pub fn main\(\)/m.test(code)) {
+      tests.push(`test "run main" { main()${/^pub fn main\(\) fails /m.test(code) ? "?" : ""} }\n`);
+    }
     if (tests.length > 0) writeFileSync(`${directory}/apps_tests.blood`, `${namespaceLine}\n\n${tests.join("\n")}`);
     if (tests.length > 0 || /^test "/m.test(code)) run(`${page}: a Blood example fails`, directory, "blood", "test");
   }

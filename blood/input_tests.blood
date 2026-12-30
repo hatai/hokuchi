@@ -1,0 +1,193 @@
+namespace hokuchi
+
+struct Item {
+    id: u32
+    slug: Option<str>
+    page: Option<u8>
+    is_strict: bool
+    rate: f64
+}
+
+fn read_item(mut input: Input) -> Option<Item> {
+    let id = input.param<u32>("id")
+    let slug = input.param<Option<str>>("slug")
+    let page = input.query<Option<u8>>("page")
+    let is_strict = input.query<bool>("strict")
+    let rate = input.header<f64>("x-rate")
+    .Some(Item { id: id?, slug: slug?, page: page?, is_strict: is_strict?, rate: rate? })
+}
+
+fn show_item(mut c: Context) -> Result<Response, Error> {
+    let item = c.valid(read_item)?
+    let page = if item.page is .Some(page) { "$page" } else { "none" }
+    c.text("${item.id} ${item.slug ?? "none"} $page ${item.is_strict} ${std.json.encode(item.rate)}")
+}
+
+fn show_limit(mut c: Context) -> Result<Response, Error> {
+    let limit = c.valid({ input =>
+        let limit = input.query<i16>("limit")?
+        if limit > 100 { input.refuse(.Query, "limit", "at most 100") }
+        .Some(limit)
+    })?
+    c.text("$limit")
+}
+
+fn show_nothing(mut c: Context) -> Result<Response, Error> {
+    let nothing: str = c.valid({ _ => .None })?
+    c.text(nothing)
+}
+
+fn no_item(errors: [InvalidInput]) -> Error {
+    let source = if errors[0].source == .Path { "path" } else { "other" }
+    Error.http(Status.NOT_FOUND, "${errors.len()} wrong: $source ${errors[0].name}")
+}
+
+fn show_own(mut c: Context) -> Result<Response, Error> {
+    let id = c.valid_or({ input => input.param<u8>("id") }, no_item)?
+    // The context still has its request and its parameters.
+    c.text("$id of ${c.request().path()} (${c.param("id") ?? ""})")
+}
+
+/// Runs `cases/input.tsv`, which the Rust tests also run.
+/// Each line has a target, the headers with a `|` between them, the status, and the body.
+test "shared input cases" {
+    let app = App.new()
+    app.get("/items/:id/:slug?", show_item)?
+    app.get("/limit", show_limit)?
+    app.get("/nothing", show_nothing)?
+    app.get("/own/:id", show_own)?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/input.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, unescape_text(columns[0])?)?
+            for header in columns[1].split("|") {
+                if header == "-" { continue }
+                let parts = header.split(": ")
+                request.headers.append(parts[0], unescape(header[parts[0].len() + 2..header.len()]))?
+            }
+            let response = app.request(move request)
+            assert "${response.status.code()}" == columns[2]
+            assert response.body == unescape(columns[3])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// A type with a value of its own for a request that does not have it.
+@derive(Copy, std.Json)
+@std.Json(transparent)
+struct Size { value: u8 }
+
+impl FromText for Size {
+    fn expected() -> str { FromText.expected<u8>() }
+    fn from_text(text: str) -> Option<Size> {
+        .Some(Size { value: FromText.from_text<u8>(text)? })
+    }
+    fn missing() -> Option<Size> { .Some(Size { value: 20 }) }
+}
+
+fn show_size(mut c: Context) -> Result<Response, Error> {
+    let (size, names) = c.valid({ input =>
+        let size = input.json<Size>("size")
+        let names = input.json_as<Option<Vec<str>>>("names", "a list of texts")
+        .Some((size?, names?))
+    })?
+    c.text("${size.value} ${if names is .Some(list) { list.len() } else { 0 }}")
+}
+
+fn show_form(mut c: Context) -> Result<Response, Error> {
+    let (name, age) = c.valid({ input =>
+        let name = input.form<str>("name")
+        let age = input.form<Option<u8>>("age")
+        .Some((name?, age?))
+    })?
+    c.text("$name ${if age is .Some(years) { "$years" } else { "none" }}")
+}
+
+fn show_json(mut c: Context) -> Result<Response, Error> {
+    let (name, age, tags) = c.valid({ input =>
+        let name = input.json<str>("name")
+        let age = input.json<Option<u8>>("age")
+        let tags = input.json_as<Vec<str>>("tags", "a list of texts")
+        .Some((name?, age?, tags?))
+    })?
+    c.text("$name ${if age is .Some(years) { "$years" } else { "none" }} ${tags.len()}")
+}
+
+/// Runs `cases/input_bodies.tsv`, which the Rust tests also run.
+/// Each line has a path, the `Content-Type`, a body, the status, and the body of the response. `-` means no
+/// `Content-Type`.
+test "shared input body cases" {
+    let app = App.new()
+    app.post("/form", show_form)?
+    app.post("/json", show_json)?
+    app.post("/size", show_size)?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/input_bodies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Post, "${columns[0]}")?
+            if columns[1] != "-" { request.headers.append("content-type", columns[1])? }
+            request.body = unescape(columns[2])
+            let response = app.request(move request)
+            assert "${response.status.code()}" == columns[3]
+            assert response.body == unescape(columns[4])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Returns the value as JSON, `none` for a missing one, and what the type expects for a wrong one.
+fn input_json<T: FromText + std.Json>(text: Option<str>) -> str {
+    let value: Option<T> = if text is .Some(known) { FromText.from_text<T>(known) } else { FromText.missing<T>() }
+    let .Some(known) = value else { return "expected ${FromText.expected<T>()}" }
+    let json = std.json.encode(known)
+    if json == "null" { "none" } else { json }
+}
+
+fn input_value(kind: str, text: Option<str>) -> str {
+    match kind {
+        "bool" => input_json<bool>(text)
+        "u8" => input_json<u8>(text)
+        "u16" => input_json<u16>(text)
+        "u32" => input_json<u32>(text)
+        "u64" => input_json<u64>(text)
+        "i8" => input_json<i8>(text)
+        "i16" => input_json<i16>(text)
+        "i32" => input_json<i32>(text)
+        "i64" => input_json<i64>(text)
+        "f64" => input_json<f64>(text)
+        "u8?" => input_json<Option<u8>>(text)
+        "bool?" => input_json<Option<bool>>(text)
+        _ => ""
+    }
+}
+
+/// Runs `cases/input_values.tsv`, which the Rust tests also run.
+/// Each line has a type, a text, and its value, or what the type expects. `-` means no text, and `none` is
+/// the empty value of an optional type, whose name ends with a `?`.
+test "shared input value cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/input_values.tsv")?.lines() {
+            let columns = line.split("\t")
+            let text: Option<str> = if columns[1] == "-" { .None } else { .Some(unescape_text(columns[1])?) }
+            match columns[0] {
+                "text" => {
+                    let value: Option<str> = if text is .Some(known) { FromText.from_text<str>(known) } else { FromText.missing<str>() }
+                    if value.is_none() { assert columns[2] == "expected ${FromText.expected<str>()}" } else { assert value == .Some(unescape_text(columns[2])?) }
+                }
+                "text?" => {
+                    let value: Option<Option<str>> = if text is .Some(known) { FromText.from_text<Option<str>>(known) } else { FromText.missing<Option<str>>() }
+                    if columns[2] == "none" { assert value == .Some(.None) } else { assert value == .Some(.Some(unescape_text(columns[2])?)) }
+                }
+                _ => assert input_value(columns[0], text) == columns[2]
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}

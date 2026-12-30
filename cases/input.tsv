@@ -1,0 +1,13 @@
+/items/7/pearl?page=2&strict=true	x-rate: 1.5	200	7 pearl 2 true 1.5
+/items/7?strict=false	x-rate: 2.5	200	7 none none false 2.5
+/items/7?strict=false&page=	x-rate: 2.5	200	7 none none false 2.5
+/items/7/a%20b?strict=true&strict=x&page=%31	x-rate: 2.5|x-rate: y	200	7 a b 1 true 2.5
+/items/x?page=256	-	400	{"title":"Bad Request","status":400,"detail":"Invalid input: path id: expected an integer from 0 to 4294967295, query page: expected an integer from 0 to 255, query strict: expected true or false, header x-rate: expected a number","errors":[{"in":"path","name":"id","expected":"an integer from 0 to 4294967295"},{"in":"query","name":"page","expected":"an integer from 0 to 255"},{"in":"query","name":"strict","expected":"true or false"},{"in":"header","name":"x-rate","expected":"a number"}]}
+/items/7?strict=true	x-rate: \xff	400	{"title":"Bad Request","status":400,"detail":"Invalid input: header x-rate: expected a number","errors":[{"in":"header","name":"x-rate","expected":"a number"}]}
+/items/7?strict=true	x-rate: 1.25|x-rate: \xff	200	7 none none true 1.25
+/limit?limit=100	-	200	100
+/limit?limit=101	-	400	{"title":"Bad Request","status":400,"detail":"Invalid input: query limit: expected at most 100","errors":[{"in":"query","name":"limit","expected":"at most 100"}]}
+/limit	-	400	{"title":"Bad Request","status":400,"detail":"Invalid input: query limit: expected an integer from -32768 to 32767","errors":[{"in":"query","name":"limit","expected":"an integer from -32768 to 32767"}]}
+/nothing	-	400	{"title":"Bad Request","status":400,"detail":"Invalid input","errors":[]}
+/own/3	-	200	3 of /own/3 (3)
+/own/x	-	404	1 wrong: path id

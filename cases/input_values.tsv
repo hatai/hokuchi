@@ -1,0 +1,80 @@
+bool	true	true
+bool	false	false
+bool	True	expected true or false
+bool	1	expected true or false
+bool	""	expected true or false
+bool	true 	expected true or false
+text	a b	a b
+text	""	""
+text	\xc3\xa9	\xc3\xa9
+u8	0	0
+u8	255	255
+u8	256	expected an integer from 0 to 255
+u8	007	7
+u8	+1	expected an integer from 0 to 255
+u8	-1	expected an integer from 0 to 255
+u8	-0	expected an integer from 0 to 255
+u8	 1	expected an integer from 0 to 255
+u8	1 	expected an integer from 0 to 255
+u8	1.0	expected an integer from 0 to 255
+u8	1e1	expected an integer from 0 to 255
+u8	1_0	expected an integer from 0 to 255
+u8	0x1	expected an integer from 0 to 255
+u8	""	expected an integer from 0 to 255
+u8	\xd9\xa1	expected an integer from 0 to 255
+u16	65535	65535
+u16	65536	expected an integer from 0 to 65535
+u32	4294967295	4294967295
+u32	4294967296	expected an integer from 0 to 4294967295
+u64	18446744073709551615	18446744073709551615
+u64	18446744073709551616	expected an integer from 0 to 18446744073709551615
+u64	00000000000000000000000000001	1
+i8	-128	-128
+i8	-129	expected an integer from -128 to 127
+i8	127	127
+i8	128	expected an integer from -128 to 127
+i8	-0	0
+i8	\x2d	expected an integer from -128 to 127
+i8	--1	expected an integer from -128 to 127
+i8	-+1	expected an integer from -128 to 127
+i8	- 1	expected an integer from -128 to 127
+i8	+1	expected an integer from -128 to 127
+i8	""	expected an integer from -128 to 127
+i16	-32768	-32768
+i16	32767	32767
+i16	32768	expected an integer from -32768 to 32767
+i16	-32769	expected an integer from -32768 to 32767
+i32	-2147483648	-2147483648
+i32	2147483647	2147483647
+i32	2147483648	expected an integer from -2147483648 to 2147483647
+i32	-2147483649	expected an integer from -2147483648 to 2147483647
+i64	-9223372036854775808	-9223372036854775808
+i64	-9223372036854775809	expected an integer from -9223372036854775808 to 9223372036854775807
+i64	9223372036854775807	9223372036854775807
+i64	9223372036854775808	expected an integer from -9223372036854775808 to 9223372036854775807
+f64	1.5	1.5
+f64	-2	-2.0
+f64	1e2	100.0
+f64	1E-1	0.1
+f64	1.	expected a number
+f64	.5	expected a number
+f64	01	expected a number
+f64	+1	expected a number
+f64	inf	expected a number
+f64	NaN	expected a number
+f64	1e999	expected a number
+f64	 1	expected a number
+f64	1 	expected a number
+f64	1\n	expected a number
+f64	""	expected a number
+u8?	5	5
+u8?	""	none
+u8?	x	expected an integer from 0 to 255
+u8?	-	none
+u8	-	expected an integer from 0 to 255
+text?	""	""
+text?	-	none
+bool?	""	none
+text	\x2d	\x2d
+text	-	expected a text
+bool?	x	expected true or false

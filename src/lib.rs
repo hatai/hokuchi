@@ -14,6 +14,7 @@ mod headers;
 mod host;
 mod http1;
 mod http_date;
+mod input;
 mod json;
 mod language;
 mod limits;
@@ -47,6 +48,7 @@ pub use fields::{FieldLimits, Fields, InvalidFields};
 pub use headers::{Headers, InvalidHeader};
 pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
+pub use input::{FromText, Input, InputSource, InvalidInput};
 pub use json::{
     FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
     pretty_json, to_json, write_json_object,

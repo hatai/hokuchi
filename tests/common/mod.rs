@@ -12,6 +12,11 @@ pub fn unescape(text: &str) -> Vec<u8> {
         return Vec::new();
     }
     let text = text.replace("\\r", "\r").replace("\\n", "\n");
+    // The editions would read another escape, such as the `\u` of JSON, differently.
+    assert!(
+        !text.replace("\\x", "").contains('\\'),
+        "write a backslash as \\x5c in {text}"
+    );
     let mut parts = text.split("\\x");
     let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
     for part in parts {
