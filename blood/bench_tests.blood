@@ -300,6 +300,22 @@ pub fn bench_cookie_get(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Chooses between three types with the header of a browser.
+pub fn bench_accept_best(mut b: std.perf.Bencher) -> u64 {
+    let types = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+    let offers = ["application/json", "text/plain", "text/html; charset=UTF-8"]
+    let total: u64 = 0u64
+    if (try Request.new(.Get, "/")) is .Ok(request) {
+        let _ = try request.headers.append("accept", types)
+        while b.step() {
+            if Accept.types(request).best(offers) is .Some(best) {
+                total = total.wrapping_add(best.len().black_box())
+            }
+        }
+    }
+    total
+}
+
 /// Answers 304, because the second tag of the client is the current one.
 pub fn bench_conditions_not_modified(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64

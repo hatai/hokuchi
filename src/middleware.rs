@@ -142,10 +142,10 @@ async fn respond_to<S, V>(mut error: Error, on_error: Option<OnError<S, V>>) -> 
 where
     V: Default,
 {
-    let status = Status::INTERNAL_SERVER_ERROR;
     if let Some(on_error) = on_error {
         for handler in on_error.handlers.iter() {
             let state = Arc::clone(&on_error.state);
+            let status = error.status().unwrap_or(Status::INTERNAL_SERVER_ERROR);
             let context = on_error
                 .kept
                 .context(state, Arc::clone(&on_error.params), status);
@@ -155,7 +155,8 @@ where
             }
         }
     }
-    Response::text("500 Internal Server Error").with_status(status)
+    error.log();
+    error.into_response()
 }
 
 impl<S, V: Default> fmt::Debug for Next<S, V> {

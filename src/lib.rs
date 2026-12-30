@@ -1,5 +1,6 @@
 //! A zero-dependency web framework, written in both Rust and Blood.
 
+mod accept;
 mod app;
 mod conditions;
 mod context;
@@ -16,6 +17,7 @@ mod json;
 mod method;
 mod middleware;
 mod percent;
+mod problem;
 mod request;
 mod response;
 mod router;
@@ -24,6 +26,7 @@ mod server;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server_options;
 
+pub use accept::Accept;
 pub use app::{App, AppOptions, RouteInfo};
 pub use conditions::Conditions;
 pub use context::Context;
@@ -40,6 +43,7 @@ pub use json::{
 };
 pub use method::{CustomMethod, InvalidMethod, Method};
 pub use middleware::{Next, method_not_allowed};
+pub use problem::{Problem, problem_details};
 pub use request::{InvalidTarget, Request};
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};

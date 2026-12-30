@@ -99,8 +99,8 @@ run = [
   "for example in ../examples/*/; do (cd $example && blood lint) || exit 1; done",
   # "blood lint" accepts dbg, which is only for debugging.
   "! git grep -nE --untracked '(^|[^[:alnum:]_])dbg *[(]' -- ':/*.blood'",
-  # Only the server does I/O. The rest stays pure, so that it needs no capabilities.
-  "! grep -l 'std\\.sys\\.' $(ls *.blood | grep -vE '^server\\.blood$|_tests\\.blood$')",
+  # Only the server and the log do I/O. The rest stays pure, so that it needs no capabilities.
+  "! grep -l 'std\\.sys\\.' $(ls *.blood | grep -vE '^(server|log)\\.blood$|_tests\\.blood$')",
 ]
 
 [tasks."format:rust"]
@@ -154,6 +154,14 @@ run = "node scripts/fuzz-editions.mjs"
 [tasks."test:speed"]
 description = "Count the instructions of the benchmarks on Linux, and fail if a change needs many more than main"
 run = ["node --test scripts/bench-limit.test.mjs scripts/bench-lines.test.mjs", "BENCH_BASE=${BENCH_BASE-origin/main} node scripts/bench-count.mjs"]
+
+[tasks."mutants:rust"]
+description = "Run the mutation tests of the Rust edition for all the code, or for the part in MUTANTS_SHARD, such as 0/4"
+run = "sh scripts/mutants.sh rust"
+
+[tasks."mutants:blood"]
+description = "Run the mutation tests of the Blood edition for all the code, or for the part in MUTANTS_SHARD, such as 0/4"
+run = "sh scripts/mutants.sh blood"
 
 [tasks."mutants:changed"]
 description = "Run the mutation tests of both editions only for the lines that differ from main"

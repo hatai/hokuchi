@@ -13,7 +13,7 @@ permissions:
 concurrency:
   # In a call, github.workflow is the name of the caller. The caller would then wait for itself.
   group: CI-${{ github.ref }}
-  # A push to main runs the full mutation tests, so let it finish.
+  # A push to main tests all the mutants, so let it finish.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -49,7 +49,7 @@ jobs:
     if: ${{ !cancelled() && needs.dynamic-ci.outputs.check != 'false' }}
     runs-on: ubuntu-26.04
     # The merge queue tests a pull request together with those before it, so it has more lines to mutate.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       # Trunk can leave out rows only if the rows are JSON.
@@ -84,14 +84,8 @@ jobs:
         with:
           install_args: ${{ matrix.tools }}
           cache_key_prefix: mise-${{ matrix.task }}
-      # Linux usually hands data to a socket on the same machine before `write` returns, but not on a busy
-      # machine. Here another CPU always does it, so a test that expects the data at once fails in CI too.
-      # A small limit for the send buffer finds the tests that expect the system to take a lot of data.
-      - name: Make the local sockets late and small
-        if: ${{ contains(fromJSON('["test:rust", "test:blood"]'), matrix.task) }}
-        run: |
-          printf '%x' $(((1 << $(nproc)) - 1)) | sudo tee /sys/class/net/lo/queues/rx-0/rps_cpus
-          sudo sysctl net.ipv4.tcp_wmem='4096 16384 262144'
+      - if: ${{ contains(fromJSON('["test:rust", "test:blood"]'), matrix.task) }}
+        run: sh scripts/ci-sockets.sh
       - name: Install Valgrind
         if: ${{ matrix.task == 'test:speed' }}
         run: sudo apt-get update -q && sudo apt-get install -yq valgrind
@@ -100,8 +94,9 @@ jobs:
           TASK: ${{ matrix.task }}
           GH_TOKEN: ${{ github.token }}
           MISE_AUTO_INSTALL: "false"
-          # A pull request mutates only the lines it changes. A push to main mutates everything.
-          MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
+          # A pull request mutates only the lines it changes. In a push to main or of a tag, nothing differs
+          # from the commit itself, so the job below mutates everything.
+          MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.sha }}
           # A push to main only counts the instructions, because it has nothing to compare with. The merge queue
           # does too, because it tests a pull request on top of others, whose changes would add up.
           BENCH_BASE: ${{ !startsWith(github.head_ref, 'trunk-merge/') && github.base_ref && format('origin/{0}', github.base_ref) || '' }}
@@ -117,6 +112,39 @@ jobs:
           test-collection-id: ${{ vars.TRUNK_TEST_COLLECTION_ID }}
           token: ${{ secrets.TRUNK_API_KEY }}
           allow-forked-pr-uploads: ${{ github.event.pull_request.head.repo.fork == true }}
+
+  # One machine needs more than an hour for all the mutants of an edition. A job that runs out of time counts
+  # as a failure, but does not say which mutants survived, so add parts long before that.
+  mutants:
+    name: ${{ matrix.task }} ${{ matrix.shard }}
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ["mutants:rust", "mutants:blood"]
+        shard: ["0/4", "1/4", "2/4", "3/4"]
+        include:
+          - task: mutants:rust
+            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants
+          - task: mutants:blood
+            tools: blood
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.8.0
+        with:
+          install_args: ${{ matrix.tools }}
+          cache_key_prefix: mise-${{ matrix.task }}
+      - run: sh scripts/ci-sockets.sh
+      - run: mise run "$TASK"
+        env:
+          TASK: ${{ matrix.task }}
+          GH_TOKEN: ${{ github.token }}
+          MISE_AUTO_INSTALL: "false"
+          MUTANTS_SHARD: ${{ matrix.shard }}
 
   # The ruleset of main requires this job, because a check that Trunk skips reports no status.
   # GitHub also skips `check` when the run is canceled early, so a skip passes only if Trunk chose it.
@@ -189,8 +217,8 @@ jobs:
   # machine, which says nothing about the code.
   report:
     name: report a failure on main
-    needs: [check, macos]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.check.result != 'success' || needs.macos.result == 'failure') }}
+    needs: [check, mutants, macos]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.check.result != 'success' || needs.mutants.result != 'success' || needs.macos.result == 'failure') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # This job does not check out the code, so nothing in the repository runs with this permission.

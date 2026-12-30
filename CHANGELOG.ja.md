@@ -9,12 +9,18 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 ### 追加
 
 - ハンドラーで状態を共有し、ミドルウェアから同じリクエストのハンドラーに値を渡せるようにしました。どちらも型は自分で決めます。`App<State, Vars>`、`App::with_state`、`Context::state`、`Context::vars` を使います。状態を持つアプリにマウントするアプリは、`App::without_state` で作ります。Rust 版では、サーバーのすべてのスレッドが 1 つの状態を共有します。Blood 版ではスレッドごとにアプリがあるため、状態もスレッドごとに別になります。
+- `Error::http` で、クライアントに返すステータスとメッセージを持つエラーを作れます。`with_cause` はログに残す原因を、`with_response` は別のレスポンスを付けます。
+- `Problem` と `problem_details` で、エラーを `application/problem+json`（RFC 9457）の形式で返せます。
+- `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` を読みます。`best` は、クライアントが望む形式、言語、圧縮方式を選びます。`vary` は、`Vary` にヘッダーの名前を加えます。
+- クライアントに詳細を返さないエラーの原因を、標準エラー出力に書き出します。Blood 版ではサーバーが `std.Log` に渡し、レイヤー `hokuchi.StderrLog` が書き出します。
 - サーバーの設定 `ServerOptions` で、制限時間、リクエストの大きさの上限、同時に開ける接続の数を変更できるようにしました。接続の数には、これまで上限がありませんでした。今後は、すべてのスレッドを合わせて 10,000 までです。それ以上のクライアントは、接続が 1 つ終わるまで待ちます。
 
 ### 変更
 
 - Blood 版：ハンドラーは `move c` の代わりに `mut c` を受け取り、ミドルウェアは `next.run(mut c)` を呼びます。クロージャは `{ move c => ... }` ではなく、`{ c => c.text("Hello") }` のように書きます。
 - Blood 版：`App.request` には `mut` のアプリが必要です。
+- Blood 版：サーバーには `hokuchi.StderrLog` や `std.Log.Null` など、`std.Log` のレイヤーが必要です。また、hokuchi に機能 `.Stdio` の許可が必要です。
+- エラーがステータスを持つ場合、`on_error` はそのステータスから始まります。
 
 ## 0.1.1（2026-12-31）
 

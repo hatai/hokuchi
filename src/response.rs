@@ -72,7 +72,7 @@ impl Response {
     }
 
     /// The content type must be a valid header value.
-    fn with_type(content_type: &str, body: String) -> Self {
+    pub(crate) fn with_type(content_type: &str, body: String) -> Self {
         let mut headers = Headers::new();
         headers.push(b"content-type".iter().copied(), content_type.as_bytes());
         Self {
