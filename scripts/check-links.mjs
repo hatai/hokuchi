@@ -1,5 +1,6 @@
-// Fails when a Markdown file links to a file or a heading of this repository that does not exist.
-// It does not open links to other sites. The pages of the site count too, because `mise run docs:build` only warns about a missing heading.
+// Fails when a Markdown file links to a file or a heading of this repository that does not exist, also with the
+// address of GitHub. It does not open links to other sites. The pages of the site count too, because
+// `mise run docs:build` only warns about a missing heading.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
@@ -60,7 +61,10 @@ function decode(text) {
 }
 
 /** Returns what is wrong with a link, or nothing. */
-function problem(file, link) {
+function problem(file, address) {
+  const [, kind, rest] = address.match(/^https:\/\/github\.com\/hatai\/hokuchi\/(blob\/main|tree\/main|pull|issues)(\/.*)$/) ?? [];
+  if (kind === "pull" || kind === "issues") return /^\/\d+(?!\w)/.test(rest) ? undefined : `no number in "${address}"`;
+  const link = rest ?? address;
   if (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(link)) return;
   const [, path, anchor] = link.match(/^([^?#]*)[^#]*#?(.*)$/s).map(decode);
   // GitHub reads a path that starts with a slash from the root of the repository.

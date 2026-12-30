@@ -1,3 +1,4 @@
+// The order and the number of the lines of history.jsonl, which bench-history.mjs writes.
 const kept = 500;
 
 /** Returns the commit of a line of history.jsonl. */

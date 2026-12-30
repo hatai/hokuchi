@@ -1,0 +1,17 @@
+# A program that uses a library for Tokio in a hokuchi app. It is a workspace of its own, so its
+# dependencies stay out of the Cargo.lock of hokuchi.
+[package]
+name = "hokuchi-with-sqlx"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+hokuchi = { path = "../.." }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1.55.1", features = ["rt-multi-thread"] }
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"

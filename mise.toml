@@ -67,7 +67,7 @@ run = "node scripts/check-doc-examples.mjs"
 
 [tasks."lint:links"]
 description = "Check that the links between the Markdown files lead to files and headings that exist"
-run = "node scripts/check-links.mjs"
+run = ["node scripts/check-links.mjs", "node --test scripts/check-links.test.mjs"]
 
 [tasks."lint:conflicts"]
 description = "Refuse the markers of an unresolved merge conflict"
@@ -141,6 +141,12 @@ run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 [tasks."test:examples"]
 description = "Run the example apps of both editions and check their answers"
 run = "node scripts/check-examples.mjs"
+
+[tasks."test:integrations"]
+description = "Check, build and run the programs in integrations/ that use hokuchi with other libraries"
+run = "node scripts/check-integrations.mjs"
+# Both use port 3000.
+wait_for = ["test:examples"]
 
 [tasks."test:fuzz"]
 description = "Give random requests, URLs, routes, headers, JSON texts and forms to both editions and compare the answers"
