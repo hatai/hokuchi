@@ -48,15 +48,21 @@ blood pkg add https://github.com/hatai/raden --branch=main --path=blood --name=r
 ```blood
 namespace hello
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+fn app() -> raden.App fails { raden.InvalidPattern } {
     let app = raden.App.new()
     app.get("/", { move c => c.text("Hello, world!") })?
     app.get("/hello/:name", { move c => c.text("Hello, ${c.param("name") ?? ""}!") })?
-    provide { std.sys.Host } {
-        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    app
+}
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
+
+サーバーは、[スレッド](./server.mdx#スレッド)ごとに 1 回 `app` を呼びます。
 
 `blood run` でサーバーを起動します。
 
