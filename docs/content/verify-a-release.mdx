@@ -1,0 +1,47 @@
+---
+title: Verify a release
+description: How to check which commit a version of hokuchi was built from, in Rust and in Blood.
+---
+
+A workflow in the repository of hokuchi builds and publishes each version. For every file of a release, it makes an attestation: a signed statement of the commit and the workflow that the file comes from. The signature comes from GitHub and [Sigstore](https://www.sigstore.dev), so nobody can make one for another file by hand.
+
+:::note
+Versions 0.1.0 and 0.1.1 have no attestation. A person published them. Their crates can still be [built again](#build-a-crate-again).
+:::
+
+You need the [GitHub CLI](https://cli.github.com), signed in to any account. The examples check version 0.2.0. Use the version that you installed.
+
+## Rust
+
+Cargo keeps the file of each crate that it downloads. Check both crates of hokuchi:
+
+```sh
+gh attestation verify ~/.cargo/registry/cache/*/hokuchi-0.2.0.crate --repo hatai/hokuchi --signer-workflow hatai/hokuchi/.github/workflows/release.yml
+gh attestation verify ~/.cargo/registry/cache/*/hokuchi-runtime-0.2.0.crate --repo hatai/hokuchi --signer-workflow hatai/hokuchi/.github/workflows/release.yml
+```
+
+The command fails if the file has other bytes than the one that the workflow built. Add `--source-ref refs/tags/v0.2.0` to check the tag too.
+
+## Blood
+
+Blood installs hokuchi from its Git repository. The file `package.lock` of your program has the commit, on the line `commit:`. Download the source of the Blood package from the release, and check that it comes from the same commit:
+
+```sh
+gh release download v0.2.0 --repo hatai/hokuchi --pattern 'hokuchi-blood-*'
+gh attestation verify hokuchi-blood-0.2.0.tar.gz --repo hatai/hokuchi --signer-workflow hatai/hokuchi/.github/workflows/release.yml --source-digest COMMIT
+```
+
+Replace `COMMIT` with the commit from `package.lock`. If the command succeeds, the workflow ran every check on this commit before the release.
+
+## Build a crate again
+
+You can also compare a crate with its source without a signature. The same commit and the same version of Cargo always give the same bytes. Rust 1.101.0 built both crates of version 0.1.1:
+
+```sh
+git clone --branch v0.1.1 https://github.com/hatai/hokuchi
+cd hokuchi
+cargo package --workspace --locked --no-verify
+sha256sum target/package/*.crate
+```
+
+crates.io lists the checksums in its index, as `cksum` in the files for [`hokuchi`](https://index.crates.io/ho/ku/hokuchi) and [`hokuchi-runtime`](https://index.crates.io/ho/ku/hokuchi-runtime).

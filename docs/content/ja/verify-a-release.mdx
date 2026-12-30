@@ -1,0 +1,47 @@
+---
+title: リリースを検証する
+description: hokuchi のあるバージョンが、どのコミットから作られたかを確かめる方法。Rust 版と Blood 版のそれぞれの手順。
+---
+
+hokuchi の各バージョンは、リポジトリのワークフローが作成して公開します。ワークフローは、リリースのファイルごとに証明（attestation）を作ります。証明は、そのファイルの元になったコミットとワークフローを示す、署名付きの記録です。GitHub と [Sigstore](https://www.sigstore.dev) が署名するので、別のファイルの証明を人が手作業で作ることはできません。
+
+:::note
+バージョン 0.1.0 と 0.1.1 は人が公開したため、証明がありません。crate は[もう一度作って比べられます](#crate-をもう一度作る)。
+:::
+
+[GitHub CLI](https://cli.github.com) が必要です。どのアカウントでもよいので、サインインしておいてください。例ではバージョン 0.2.0 を調べます。インストールしたバージョンに読み替えてください。
+
+## Rust
+
+Cargo は、ダウンロードした crate のファイルを保存しています。hokuchi の 2 つの crate を調べます。
+
+```sh
+gh attestation verify ~/.cargo/registry/cache/*/hokuchi-0.2.0.crate --repo hatai/hokuchi --signer-workflow hatai/hokuchi/.github/workflows/release.yml
+gh attestation verify ~/.cargo/registry/cache/*/hokuchi-runtime-0.2.0.crate --repo hatai/hokuchi --signer-workflow hatai/hokuchi/.github/workflows/release.yml
+```
+
+ワークフローが作ったファイルと内容が違うと、コマンドは失敗します。`--source-ref refs/tags/v0.2.0` を付けると、タグも確かめられます。
+
+## Blood
+
+Blood は、hokuchi を Git リポジトリからインストールします。プログラムの `package.lock` の `commit:` の行に、そのコミットがあります。リリースから Blood パッケージのソースをダウンロードし、同じコミットから作られたことを確かめます。
+
+```sh
+gh release download v0.2.0 --repo hatai/hokuchi --pattern 'hokuchi-blood-*'
+gh attestation verify hokuchi-blood-0.2.0.tar.gz --repo hatai/hokuchi --signer-workflow hatai/hokuchi/.github/workflows/release.yml --source-digest COMMIT
+```
+
+`COMMIT` は、`package.lock` にあるコミットに置き換えてください。コマンドが成功すれば、ワークフローはリリースの前に、このコミットですべての検査を実行しています。
+
+## crate をもう一度作る
+
+署名を使わずに、crate とソースを比べることもできます。同じコミットと同じバージョンの Cargo からは、いつも同じ内容のファイルができます。バージョン 0.1.1 の 2 つの crate は、Rust 1.101.0 で作りました。
+
+```sh
+git clone --branch v0.1.1 https://github.com/hatai/hokuchi
+cd hokuchi
+cargo package --workspace --locked --no-verify
+sha256sum target/package/*.crate
+```
+
+crates.io のチェックサムは、[`hokuchi`](https://index.crates.io/ho/ku/hokuchi) と [`hokuchi-runtime`](https://index.crates.io/ho/ku/hokuchi-runtime) のインデックスのファイルに `cksum` として載っています。
