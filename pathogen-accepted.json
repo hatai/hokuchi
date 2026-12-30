@@ -29,16 +29,16 @@
       "mutator": "IntegerLiteral",
       "before": "app.next_stream += 1",
       "after": "app.next_stream += 2",
-      "reason": "Any step gives each upload a number of its own.",
-      "key": "7193a9bc99018e8200205c9d62bf6229"
+      "reason": "Any step gives each stream a number of its own.",
+      "key": "87dac4967c2d5bd36ca30e8d90b7e5c5"
     },
     {
       "file": "blood/body.blood",
       "mutator": "IntegerLiteral",
       "before": "app.next_stream += 1",
       "after": "app.next_stream += 2",
-      "reason": "Any step gives each stream a number of its own.",
-      "key": "87dac4967c2d5bd36ca30e8d90b7e5c5"
+      "reason": "Any step gives each upload a number of its own.",
+      "key": "fc669d8f777923ec61a0ab5037a9ba53"
     },
     {
       "file": "blood/cookie.blood",
@@ -79,6 +79,22 @@
       "after": "while at <= text.len() {",
       "reason": "At the end of the text, one more round finds only an empty field, which is skipped.",
       "key": "6d74506967168762b55c3212e3f16720"
+    },
+    {
+      "file": "blood/files.blood",
+      "mutator": "StringLiteral",
+      "before": "let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new(\"there is no file\")) }",
+      "after": "let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new(\"\")) }",
+      "reason": "open_file always sets the file before this handler runs",
+      "key": "6ee1a41dcd4b489e0199644526f36a03"
+    },
+    {
+      "file": "blood/files.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const FILE_PIECE_SIZE: u64 = 65_536",
+      "after": "const FILE_PIECE_SIZE: u64 = 65537",
+      "reason": "a larger piece only changes how often the server reads",
+      "key": "b0e862cf18e3811f28fbbf861f82f6c2"
     },
     {
       "file": "blood/headers.blood",
@@ -233,12 +249,36 @@
       "key": "bdb08db334f06a3ab2870562a6d91529"
     },
     {
+      "file": "blood/safe_path.blood",
+      "mutator": "IntegerLiteral",
+      "before": "while end > 0 && name[end - 1] == ' ' { end -= 1 }",
+      "after": "while end > 1 && name[end - 1] == ' ' { end -= 1 }",
+      "reason": "a name of spaces is refused before, and an empty name is no device",
+      "key": "3e72bfd92503844c0fe62377e95565af"
+    },
+    {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "for _ in 0..BACKLOG {",
       "after": "for _ in 1..BACKLOG {",
       "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
       "key": "0633dd1373a0f74421491497e47529e5"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "FileState { fd: -1, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }",
+      "after": "FileState { fd: -2, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }",
+      "reason": "the start and the end get their values with the file, and each negative number means no file",
+      "key": "0b3017c21060c925a3c36669398323dc"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "LogicalOperand",
+      "before": "if !(is_right && framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
+      "after": "if !(is_right && rest.keep_alive) { connection.phase = .Ending }",
+      "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
+      "key": "0f118c5fdbec92d347006d0f532f70e7"
     },
     {
       "file": "blood/server.blood",
@@ -251,6 +291,22 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
+      "before": "write_deadline: 0,",
+      "after": "write_deadline: 1,",
+      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
+      "key": "1985f82eb70fa5473a14a38cd85c2145"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "FileState { fd: -1, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }",
+      "after": "FileState { fd: -1, start: 0, end: 1, query: .None, is_waiting: false, needs_job: false }",
+      "reason": "the start and the end get their values with the file, and each negative number means no file",
+      "key": "2c6b4471d1af281452f09948a2f43b9c"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
       "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
       "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
       "reason": "The app gives the request its number later, and nobody reads this one.",
@@ -258,11 +314,11 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "if connection.out.len() < WRITE_SIZE && connection.rest is .Some(rest) {",
-      "after": "if connection.out.len() <= WRITE_SIZE && connection.rest is .Some(rest) {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "63d6bb9635038eec05b356291fa72082"
+      "mutator": "IntegerLiteral",
+      "before": "connection.file.fd = -1",
+      "after": "connection.file.fd = -2",
+      "reason": "a server never gets descriptor 0, and each negative number means no file",
+      "key": "69f6160d4fbdc06b178318b6b65c8570"
     },
     {
       "file": "blood/server.blood",
@@ -271,6 +327,22 @@
       "after": "priv const READ_SIZE: u64 = 8193",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "6cf0f931d057e46ea209ba587f8d8213"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "LogicalOperand",
+      "before": "if !(is_right && framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
+      "after": "if !(framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
+      "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
+      "key": "712826fef69122480d545ab6e45ef8e0"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "FileState { fd: -1, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }",
+      "after": "FileState { fd: -1, start: 1, end: 0, query: .None, is_waiting: false, needs_job: false }",
+      "reason": "the start and the end get their values with the file, and each negative number means no file",
+      "key": "7c5e82c02d078b04498b2c05beffbc56"
     },
     {
       "file": "blood/server.blood",
@@ -286,7 +358,15 @@
       "before": "while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {",
       "after": "while connection.phase == .Open && connection.out.len() <= WRITE_SIZE && connection.rest.is_none() {",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "900e399e9618695d559e27e378177a0e"
+      "key": "912e1c40be5cd94bb76bd980ef7bae7f"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "ConditionalExpression",
+      "before": "if event_loop.slots[index].file.needs_job { event_loop.waiting.push(event_loop.token(index)) }",
+      "after": "if true { event_loop.waiting.push(event_loop.token(index)) }",
+      "reason": "send_jobs skips a connection without a job",
+      "key": "9a355fc301f445b5370db4a9c1719419"
     },
     {
       "file": "blood/server.blood",
@@ -307,10 +387,26 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
+      "before": "if file.fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(file.fd)) }",
+      "after": "if file.fd >= 1 { std.sys.Net.close_quiet(std.os.from_raw(file.fd)) }",
+      "reason": "a server never gets descriptor 0, and each negative number means no file",
+      "key": "c78b0d101c947accc6e54e4f00ac65bb"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
       "before": "priv const BACKLOG: u64 = 4_096",
       "after": "priv const BACKLOG: u64 = 4097",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "cab582d0a9db540edcef4987e2bc0a8e"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "file.fd = -1",
+      "after": "file.fd = -2",
+      "reason": "a server never gets descriptor 0, and each negative number means no file",
+      "key": "cb61db6dd8afb4a4958b30ab3417305e"
     },
     {
       "file": "blood/server.blood",
@@ -330,19 +426,35 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "if file.fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(file.fd)) }",
+      "after": "if file.fd > 0 { std.sys.Net.close_quiet(std.os.from_raw(file.fd)) }",
+      "reason": "a server never gets descriptor 0, and each negative number means no file",
+      "key": "e2652613ea17e6fdef17441942324c64"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "LogicalOperand",
+      "before": "if is_right && !is_last {",
+      "after": "if !is_last {",
+      "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
+      "key": "e76be319163434fe9bc0a53a0dad4559"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "BooleanLiteral",
+      "before": "return true",
+      "after": "return false",
+      "reason": "the rest of the answer ends the loop too",
+      "key": "ebae7e1ac34069c646357fd42f145bfe"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "priv const WRITE_SIZE: u64 = 65_536",
       "after": "priv const WRITE_SIZE: u64 = 65537",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f62ba1e2df8ce40186b42629a14c31b0"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "write_deadline: 0,",
-      "after": "write_deadline: 1,",
-      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
-      "key": "fa272faa495ffed54fbbbc0adc1f900b"
     }
   ]
 }

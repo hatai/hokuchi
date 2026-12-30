@@ -43,6 +43,7 @@ pub fn Next.run<S: std.Storable, V: std.Storable>(move next: Next<S, V>, mut con
         let result = own(mut returned)
         context.keep_handlers(on_error)
         let response = respond_to(move result, on_error, mut context)
+        context.keep_headers(mut response)
         context.leave(move caller_params, caller_status)
         return response
     }
@@ -55,6 +56,7 @@ pub fn Next.run<S: std.Storable, V: std.Storable>(move next: Next<S, V>, mut con
     let result = own(mut returned)
     context.keep_handlers(on_error)
     let response = respond_to(move result, on_error, mut context)
+    context.keep_headers(mut response)
     context.leave(move caller_params, caller_status)
     response
 }
@@ -104,7 +106,8 @@ fn refuse_method(method: Method, allowed: [Method]) -> Response {
 /// Turns the error of a handler or of a middleware into a response.
 fn respond_to<S: std.Storable, V: std.Storable>(move result: Result<Response, Error>, handlers: [fn(move Error, mut Context<S, V>) -> Result<Response, Error>], mut context: Context<S, V>) -> Response {
     let current = move result
-    for handler in handlers {
+    for i in 0..handlers.len() {
+        let handler = handlers[i]
         match move current {
             .Ok(response) => { return response }
             .Err(error) => {
@@ -113,6 +116,8 @@ fn respond_to<S: std.Storable, V: std.Storable>(move result: Result<Response, Er
                 context.response_status = error.status ?? Status.INTERNAL_SERVER_ERROR
                 let next = handler(move error, mut context)
                 current = own(mut next)
+                // This handler can wait for a file. An error there is only for the handlers after it.
+                context.keep_handlers(handlers[i + 1..])
             }
         }
     }

@@ -21,6 +21,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。
 - サーバーの設定 `ServerOptions` で、制限時間、リクエストの大きさの上限、同時に開ける接続の数を変更できるようにしました。接続の数には、これまで上限がありませんでした。今後は、すべてのスレッドを合わせて 10,000 までです。それ以上のクライアントは、接続が 1 つ終わるまで待ちます。
 - SIGTERM と SIGINT（Ctrl+C）を受けたサーバーが、処理中のリクエストを終えてから止まるようにできます。Rust 版では `Server::run_until_signal` を使います。シグナルを扱うコードには権限 `.Process` が必要なので、Blood 版では新しいパッケージ `hokuchi_signals` を使います。
+- `Context::files` でフォルダーのファイルを、`Context::file` で 1 つのファイルを送れるようにしました。Blood 版では、権限 `.Fs` が必要なので、新しいパッケージ `hokuchi_files` がファイルを読みます。`safe_path` は、リクエストのパスを、フォルダーの外に出ないパスに変えます。ランタイムの `unblock` は、スレッドを止める関数を別のスレッドで実行します。
 - Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
 - `App::stream_requests` で指定したパスでは、ハンドラーがリクエストの本文を少しずつ読めるようにしました。この本文には上限がなく、クライアントが送る前に拒否することもできます。`Context::read` は届いた部分を順に返し、`Context::collect` は上限を決めて本文全体を読みます。Blood 版では、どちらもレスポンスを作る関数を受け取ります。
@@ -33,6 +34,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - Blood 版：ハンドラーは `move c` の代わりに `mut c` を受け取り、ミドルウェアは `next.run(mut c)` を呼びます。クロージャは `{ move c => ... }` ではなく、`{ c => c.text("Hello") }` のように書きます。
 - Blood 版：`App.request` には `mut` のアプリが必要です。
 - Blood 版：サーバーには `hokuchi.StderrLog(.Text)` や `std.Log.Null` など、`std.Log` のレイヤーが必要です。また、hokuchi に機能 `.Stdio` の許可が必要です。
+- Blood 版：サーバーには `hokuchi.FileSystem` のレイヤーも必要です。ファイルを送るアプリでは `hokuchi_files.Live`、ほかのアプリでは `hokuchi.NoFiles` を使います。
 - エラーがステータスを持つ場合、`on_error` はそのステータスから始まります。
 
 ## 0.1.1（2026-12-31）

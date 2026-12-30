@@ -11,6 +11,8 @@ pub struct Response {
     body: Vec<u8>
     /// Produces the rest of the body over time. See `Context.stream`.
     stream: Option<BodyStream> = .None
+    /// The file that the app waits for.
+    priv file: Option<FileQuery> = .None
 }
 
 /// Creates a response without headers and body.

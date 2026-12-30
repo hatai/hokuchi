@@ -76,6 +76,14 @@ fn test_app() -> App<(), u64> fails { InvalidPattern } {
     app.get("/length/:length", length_handler)?
     app.get("/stream/fail", failing_stream_handler)?
     app.get("/stream/304", stream_without_body_handler)?
+    app.get("/file/:name", { c =>
+        let name = "${c.param("name") ?? ""}"
+        c.file(name)
+    })?
+    let pages: App<(), u64> = App.with_state((), AppOptions {})?
+    pages.get("/a", { c => c.file("missing") })?
+    pages.on_error({ move _error, c => c.file("small.txt") })
+    app.route("/page", pages)?
     app.stream_requests("/read/*")?
     app.all("/read", count_handler)?
     app.post("/read/refused", { c => c.text("No") })?
@@ -237,13 +245,13 @@ fn check_clients(port: u16, exchanges: str, curl: str) needs { std.sys.Net, std.
 }
 
 /// Runs a server for the test app, and returns whether it ended without an error.
-fn try_run(move server: Server) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } {
+fn try_run(move server: Server) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, std.Log } {
     let result: Option<()> = try Server.run(move server, { => try test_app() })
     result is .Some(_)
 }
 
 test "a server answers its clients until it stops" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles } {
         let exchanges = std.sys.Fs.read_text("../cases/server_exchanges.tsv")?
         let curl = std.sys.Fs.read_text("../cases/curl.tsv")?
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
@@ -293,7 +301,7 @@ test "a server follows its options, and a time that the clock cannot count is no
         first_request_time: forever,
         stop_time: forever,
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
         let port = server.local_port()
         let handle = server.handle()
@@ -354,7 +362,7 @@ fn check_limit(port: u16, handle: ServerHandle) needs { std.sys.Net, std.sys.Clo
 }
 
 test "new clients wait at the limit until a connection ends" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles } {
         // 0 counts as 1.
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { max_connections: 0 })
         let port = server.local_port()
@@ -398,7 +406,7 @@ fn check_stuck_log(port: u16, gate: LogGate) needs { std.sys.Net } fails { std.s
 }
 
 /// Runs a server with a stuck log, which opens only before the server stops.
-fn run_with_stuck_log(gate: LogGate) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+fn run_with_stuck_log(gate: LogGate) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem } fails { std.sys.IoError } {
     provide { SlowLog(gate) } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
         let port = server.local_port()
@@ -419,7 +427,7 @@ fn run_with_stuck_log(gate: LogGate) -> bool needs { std.tasks.Tasks, std.sys.Ne
 
 test "a slow log does not delay a request, and the server writes all of it" {
     let gate = LogGate { is_open: std.sync.Atomic.new(false), records: std.sync.Atomic.new(0) }
-    provide { std.sys.Host, std.tasks.PoolTasks } { assert run_with_stuck_log(gate)? }
+    provide { std.sys.Host, std.tasks.PoolTasks, NoFiles } { assert run_with_stuck_log(gate)? }
     assert gate.records.load(.Acquire) == 20
 }
 
@@ -439,7 +447,7 @@ test "the header date has the time of the clock" {
     }
 }
 
-fn has_io_error(address: std.sys.SocketAddr) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { InvalidPattern } {
+fn has_io_error(address: std.sys.SocketAddr) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, std.Log } fails { InvalidPattern } {
     try {
         serve({ => try test_app() }, address)?
         false
@@ -449,7 +457,7 @@ fn has_io_error(address: std.sys.SocketAddr) -> bool needs { std.tasks.Tasks, st
     }
 }
 
-fn has_pattern_error(build: () -> Result<App<(), u64>, InvalidPattern>) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { std.sys.IoError, InvalidPattern } {
+fn has_pattern_error(build: () -> Result<App<(), u64>, InvalidPattern>) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, std.Log } fails { std.sys.IoError, InvalidPattern } {
     try {
         serve(build, std.sys.SocketAddr.localhost(0))?
         false
@@ -471,7 +479,7 @@ fn build_slowly(steps: std.sync.Atomic<u64>) -> Result<App<(), u64>, InvalidPatt
 }
 
 test "a used address is an error" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let address = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
@@ -480,7 +488,7 @@ test "a used address is an error" {
 }
 
 test "an app that nobody can build is an error" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles } {
         assert has_pattern_error({ => try invalid_app() })?
         // One thread fails at once, and the others start only after the server has given up.
         let calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
@@ -670,6 +678,10 @@ const ENDLESS: str = "GET /endless HTTP/1.1\r\nHost: a\r\n\r\n"
 const LARGE: str = "GET /large HTTP/1.1\r\nHost: a\r\n\r\n"
 
 
+fn Connection.waits_to_write(connection: Connection) -> bool {
+    connection.interest == .Write
+}
+
 fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let .Ok(app) = move (try test_app()) else {
         assert false
@@ -724,6 +736,8 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
             21 => check_stream_end(app, mut event_loop, inbox, peer, probe)?
             22 => check_upload(app, mut event_loop, inbox, peer)?
             23 => check_upload_end(app, mut event_loop, inbox, peer, probe)?
+            24 => check_files(app, mut event_loop, inbox, peer, probe)?
+            25 => check_file_at_the_end(app, mut event_loop, inbox, peer, probe)?
             _ => check_options(app, mut event_loop, inbox, peer, probe)?
         }
     }
@@ -885,7 +899,7 @@ fn check_slow_client(app: (move Work) -> Response, mut event_loop: EventLoop, in
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.send(client, LARGE.repeat(5))?
     event_loop.turn(app, inbox)?
-    assert event_loop.slots[0].phase == .Open && event_loop.slots[0].waits_to_write
+    assert event_loop.slots[0].phase == .Open && event_loop.slots[0].waits_to_write()
     // While it waits to write, it does not read.
     std.sys.Net.send(client, HELLO)?
     probe.receive_fails.store(true, .Release)
@@ -893,7 +907,7 @@ fn check_slow_client(app: (move Work) -> Response, mut event_loop: EventLoop, in
     assert event_loop.slots[0].phase == .Open
     probe.receive_fails.store(false, .Release)
     let answer = std.bytes.Bytes.with_capacity(0)
-    while event_loop.slots[0].waits_to_write {
+    while event_loop.slots[0].waits_to_write() {
         take(client, mut answer)?
         event_loop.advance(0, app)
     }
@@ -909,10 +923,10 @@ fn check_blocked_answers(app: (move Work) -> Response, mut event_loop: EventLoop
     std.sys.Net.send(client, HELLO)?
     probe.send_blocks.store(true, .Release)
     event_loop.turn(app, inbox)?
-    assert event_loop.slots[0].waits_to_write
+    assert event_loop.slots[0].waits_to_write()
     probe.send_blocks.store(false, .Release)
     event_loop.turn(app, inbox)?
-    assert !event_loop.slots[0].waits_to_write
+    assert !event_loop.slots[0].waits_to_write()
     // Now it waits for data again, and nothing else wakes the server.
     assert std.sys.Poll.wait(mut event_loop.poller, mut event_loop.events, .Some(0))? == 0
 
@@ -1090,7 +1104,7 @@ fn check_long_handler(app: (move Work) -> Response, mut event_loop: EventLoop, i
     end_timers(app, mut event_loop)
     probe.send_blocks.store(false, .Release)
     // The time for the next request does not start before the client has the answer.
-    assert event_loop.slots[1].waits_to_write && event_loop.slots[1].deadlines.idle is .None
+    assert event_loop.slots[1].waits_to_write() && event_loop.slots[1].deadlines.idle is .None
     assert seconds_left(mut event_loop, 1) == 60
 
     // A client that has left gets no answer.
@@ -1153,7 +1167,7 @@ fn check_write_time(app: (move Work) -> Response, mut event_loop: EventLoop, inb
     // must not give the client more time. One call sends both, so that they arrive together.
     std.sys.Net.send(client, "${LARGE}GET / HT")?
     event_loop.turn(app, inbox)?
-    assert event_loop.slots[0].waits_to_write && deadline(mut event_loop, 0) == 70_000_000_000
+    assert event_loop.slots[0].waits_to_write() && deadline(mut event_loop, 0) == 70_000_000_000
     std.sys.Clock.Test.advance(std.time.seconds(20))
     // An event without room for more data gives no time.
     event_loop.advance(0, app)
@@ -1190,12 +1204,12 @@ fn check_stream(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: 
     // The first piece goes out before the producer writes the next one.
     let sends = probe.sends.load(.Acquire)
     assert sends == 1 && std.i64.MAX - probe.send_room.load(.Acquire) < 2_000
-    assert event_loop.slots[0].waits_to_write && event_loop.slots[0].out.len() == 0
+    assert event_loop.slots[0].waits_to_write() && event_loop.slots[0].out.len() == 0
     // The next requests wait, and nobody reads them meanwhile.
     std.sys.Net.send(client, HELLO)?
     probe.receive_fails.store(true, .Release)
     event_loop.turn(app, inbox)?
-    assert event_loop.slots[0].waits_to_write && probe.sends.load(.Acquire) == sends + 1
+    assert event_loop.slots[0].waits_to_write() && probe.sends.load(.Acquire) == sends + 1
     probe.receive_fails.store(false, .Release)
     assert deadline(mut event_loop, 0) > 60_000_000_000
 
@@ -1234,13 +1248,201 @@ fn check_stream_end(app: (move Work) -> Response, mut event_loop: EventLoop, inb
     event_loop.turn(app, inbox)?
     std.sys.Clock.Test.advance(std.time.seconds(5))
     probe.send_blocks.store(false, .Release)
-    while event_loop.slots[0].waits_to_write { event_loop.turn(app, inbox)? }
-    assert !event_loop.slots[0].waits_to_write && event_loop.slots[0].rest.is_none()
+    while event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+    assert !event_loop.slots[0].waits_to_write() && event_loop.slots[0].rest.is_none()
     assert event_loop.slots[0].phase == .Open && deadline(mut event_loop, 0) == 75_000_000_000
     std.sys.Net.send(client, "GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
     event_loop.turn(app, inbox)?
     while event_loop.slots[0].rest.is_some() { event_loop.turn(app, inbox)? }
     assert event_loop.slots[0].phase == .Closing
+}
+
+/// Has files whose names say how they behave. The descriptors of the large ones belong to sockets.
+layer TestFiles: FileSystem needs { std.sys.Net } {
+    fn open(query: FileQuery) -> (FileInfo, Option<std.os.Fd>) fails { Error } {
+        let info = FileInfo { path: "${query.path}", size: 200_000, modified: std.time.Timestamp { ns: 1_000_000_000_000_000_005 }, content: std.bytes.of_str("small") }
+        if query.path == "missing" { fail status_error(Status.NOT_FOUND) }
+        if query.path == "small.txt" || query.path == "old" {
+            info.modified.ns = if query.path == "old" { -1 } else { 0 }
+            return (info, .None)
+        }
+        if query.path == "damaged" { info.size = 300_000 }
+        let file = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { error => fail Error.new("$error") }
+        (info, .Some(move file))
+    }
+
+    fn read(file: std.os.Fd, start: u64, count: u64) -> Vec<u8> fails { Error } {
+        let _ = file
+        digits(start, std.num.min(count, 200_000 - start))
+    }
+}
+
+fn digits(start: u64, count: u64) -> Vec<u8> {
+    let content: Vec<u8> = []
+    for i in start..start + count { content.push('0' + (i % 7).to_u8()) }
+    content
+}
+
+/// Does all jobs for files that wait, and gives the results to the event loop. Returns how many there were.
+fn do_jobs(app: (move Work) -> Response, mut event_loop: EventLoop, jobs: std.sync.Channel<FileJob>, answers: std.sync.Channel<FileAnswer>, sender: FileSender) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    event_loop.send_jobs(jobs, sender)
+    let count: u64 = 0
+    while move jobs.try_recv() is .Ok(job) {
+        count += 1
+        provide { TestFiles } { FileJob.run(move job) }
+    }
+    while move answers.try_recv() is .Ok(answer) { event_loop.take_file(move answer, app) }
+    count
+}
+
+/// Sends the text, and returns how many descriptors are closed after that.
+fn send_and_count(client: std.os.Fd, text: str, probe: Probe) -> i64 needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.send(client, text)?
+    probe.closes.load(.Acquire)
+}
+
+fn get_file(name: str) -> str { "GET /file/$name HTTP/1.1\r\nHost: a\r\n\r\n" }
+
+/// While a connection waits for a file, it needs nothing else, and the others go on.
+fn check_files(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let jobs: std.sync.Channel<FileJob> = std.sync.Channel.unbounded()
+    defer give_up_jobs(move jobs)
+    let answers: std.sync.Channel<FileAnswer> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move answers) { move answer => FileAnswer.release(move answer) }
+    let sender = FileSender { answers: answers.sink(), waker: event_loop.poller.waker(arrival_token())? }
+    defer FileSender.release(move sender)
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, get_file("small.txt"))?
+    event_loop.turn(app, inbox)?
+    // The client is not to blame for a slow disk.
+    assert event_loop.slots[0].interest == .Nothing && deadline(mut event_loop, 0) == std.u64.MAX
+    // The next request waits until the file is there.
+    std.sys.Net.send(client, HELLO)?
+    visit(app, mut event_loop, inbox, peer, HELLO)?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].interest == .Nothing && event_loop.slots[0].out.len() == 0
+    std.sys.Clock.Test.advance(std.time.seconds(5))
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    event_loop.turn(app, inbox)?
+    let both = take_until(client, "Hello")?
+    assert both.contains("\r\n\r\nsmallHTTP/1.1 200 OK\r\n")
+    assert event_loop.slots[0].interest == .Read && deadline(mut event_loop, 0) == 75_000_000_000
+
+    while event_loop.slots[1].phase != .Closed { event_loop.turn(app, inbox)? }
+
+    // The server has only one piece of a large file in the memory.
+    let closes = send_and_count(client, "${get_file("large")}$HELLO", probe)?
+    event_loop.turn(app, inbox)?
+    probe.send_room.store(1_000, .Release)
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 0
+    assert event_loop.slots[0].waits_to_write() && event_loop.slots[0].out.len() <= FILE_PIECE_SIZE + 1_000
+    probe.send_room.store(std.i64.MAX, .Release)
+    let count: u64 = 0
+    while event_loop.slots[0].interest != .Read {
+        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        count += do_jobs(app, mut event_loop, jobs, answers, sender)
+    }
+    assert count == 3 && probe.closes.load(.Acquire) == closes + 1
+    let answer = take_until(client, "Hello")?
+    let expected = std.text.from_utf8_lossy(digits(0, 200_000))
+    assert answer.contains("\r\ncontent-length: 200000\r\n") && answer.contains("\r\n\r\n${expected}HTTP/1.1 200 OK\r\n")
+
+    // Nobody reads a file that the client does not get.
+    closes = send_and_count(client, get_file("large").replace("GET", "HEAD"), probe)?
+    event_loop.turn(app, inbox)?
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1 && event_loop.slots[0].interest == .Read
+    assert probe.closes.load(.Acquire) == closes + 1
+    assert take_until(client, "\r\n\r\n")?.contains("\r\ncontent-length: 200000\r\n")
+    std.sys.Net.send(client, "${get_file("missing")}$HELLO")?
+    event_loop.turn(app, inbox)?
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    assert take_until(client, "Hello")?.starts_with("HTTP/1.1 404 Not Found\r\n")
+
+    // An error handler can send another file.
+    std.sys.Net.send(client, "GET /page/a HTTP/1.1\r\nHost: a\r\n\r\n")?
+    event_loop.turn(app, inbox)?
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1 && event_loop.slots[0].interest == .Nothing
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    assert take_until(client, "small")?.starts_with("HTTP/1.1 404 Not Found\r\n")
+
+    // The client notices that the rest of this one is missing, because the connection ends.
+    closes = send_and_count(client, "${get_file("damaged")}$HELLO", probe)?
+    event_loop.turn(app, inbox)?
+    probe.sent_vanishes.store(true, .Release)
+    count = 0
+    while event_loop.slots[0].phase == .Open {
+        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        count += do_jobs(app, mut event_loop, jobs, answers, sender)
+    }
+    assert count == 5 && event_loop.slots[0].phase == .Closing && probe.closes.load(.Acquire) == closes + 1
+
+    // The connection can end before its file is there, for example when the server stops.
+    let index = event_loop.free[event_loop.free.len() - 1]
+    visit(app, mut event_loop, inbox, peer, get_file("large"))?
+    event_loop.send_jobs(jobs, sender)
+    assert jobs.len() == 1 && event_loop.slots[index].phase == .Open
+    event_loop.end_connection(index, app)
+    let ended = probe.closes.load(.Acquire)
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    assert probe.closes.load(.Acquire) == ended + 1
+}
+
+/// A client that waits for a file still gets it after the server has begun to stop, and each descriptor is closed once.
+fn check_file_at_the_end(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let jobs: std.sync.Channel<FileJob> = std.sync.Channel.unbounded()
+    defer give_up_jobs(move jobs)
+    let answers: std.sync.Channel<FileAnswer> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move answers) { move answer => FileAnswer.release(move answer) }
+    let sender = FileSender { answers: answers.sink(), waker: event_loop.poller.waker(arrival_token())? }
+    defer FileSender.release(move sender)
+    // This connection ends while the task reads its file.
+    let gone = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move gone)
+    std.sys.Net.send(gone, get_file("large"))?
+    event_loop.turn(app, inbox)?
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    event_loop.send_jobs(jobs, sender)
+    let closes = probe.closes.load(.Acquire)
+    event_loop.end_connection(0, app)
+    assert jobs.len() == 1 && probe.closes.load(.Acquire) == closes + 1
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    assert probe.closes.load(.Acquire) == closes + 2
+
+    // This client wants only one answer.
+    let single = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move single)
+    std.sys.Net.send(single, get_file("large").replace("Host: a", "Host: a\r\nConnection: close"))?
+    event_loop.turn(app, inbox)?
+    while event_loop.slots[0].is_answering() {
+        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        do_jobs(app, mut event_loop, jobs, answers, sender)
+    }
+    assert event_loop.slots[0].phase == .Closing
+    event_loop.end_connection(0, app)
+
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, get_file("large"))?
+    event_loop.turn(app, inbox)?
+    closes = probe.closes.load(.Acquire)
+    std.sync.Channel.close(inbox)
+    event_loop.receive(app, inbox)
+    assert event_loop.slots[0].phase == .Open
+    while event_loop.slots[0].phase == .Open {
+        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        do_jobs(app, mut event_loop, jobs, answers, sender)
+    }
+    while event_loop.slots[0].phase == .Ending { event_loop.turn(app, inbox)? }
+    let answer = receive_all(client)?
+    assert answer.contains("\r\nconnection: close\r\n") && answer.ends_with(std.text.from_utf8_lossy(digits(0, 200_000)))
+    assert probe.closes.load(.Acquire) == closes + 1
+    std.sys.Net.shutdown_write(client)?
+    closes = probe.closes.load(.Acquire)
+    while !event_loop.is_over() { event_loop.turn(app, inbox)? }
+    assert probe.closes.load(.Acquire) == closes + 1
 }
 
 /// Takes answers until they end with this text, because they can come late.
@@ -1322,7 +1524,7 @@ fn check_write_time_of_next_answer(app: (move Work) -> Response, mut event_loop:
     std.sys.Net.send(client, LARGE)?
     event_loop.turn(app, inbox)?
     let answer = std.bytes.Bytes.with_capacity(0)
-    while event_loop.slots[0].waits_to_write {
+    while event_loop.slots[0].waits_to_write() {
         take(client, mut answer)?
         event_loop.advance(0, app)
     }
@@ -1334,10 +1536,10 @@ fn check_write_time_of_next_answer(app: (move Work) -> Response, mut event_loop:
         probe.send_room.store(0, .Release)
         std.sys.Net.send(client, HELLO)?
         event_loop.advance(0, app)
-        assert event_loop.slots[0].waits_to_write && seconds_left(mut event_loop, 0) == left[i]
+        assert event_loop.slots[0].waits_to_write() && seconds_left(mut event_loop, 0) == left[i]
         probe.send_room.store(1_000_000, .Release)
         event_loop.advance(0, app)
-        assert !event_loop.slots[0].waits_to_write
+        assert !event_loop.slots[0].waits_to_write()
     }
 }
 
@@ -1386,7 +1588,7 @@ fn check_stop(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: st
     std.sys.Net.send(reading, LARGE)?
     probe.send_blocks.store(true, .Release)
     event_loop.turn(app, inbox)?
-    assert !event_loop.is_over() && event_loop.slots[2].waits_to_write
+    assert !event_loop.is_over() && event_loop.slots[2].waits_to_write()
     // This client has sent its request, but the server has not accepted it yet.
     let waiting = connect_to(peer)?
     defer std.sys.Net.close_quiet(move waiting)
@@ -1446,7 +1648,7 @@ fn check_stop_while_writing(app: (move Work) -> Response, mut event_loop: EventL
     probe.send_blocks.store(true, .Release)
     std.sys.Net.send(client, HELLO)?
     event_loop.turn(app, inbox)?
-    assert event_loop.slots[0].waits_to_write
+    assert event_loop.slots[0].waits_to_write()
     std.sys.Net.send(client, HELLO)?
     event_loop.stop(app)
     assert event_loop.slots[0].phase == .Open
@@ -1636,7 +1838,7 @@ fn run_acceptor(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fa
             peers.push_linear(Peer { inbox: inboxes.view_linear()[peers.len_linear()].sink(), waker: peer_poller.waker(arrival_token())? })
         }
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
-        let Server { listener, port, poller, handle } = move server
+        let Server { listener, port, poller, handle, .. } = move server
         defer ServerHandle.release(move handle)
         let acceptor = Acceptor.new(move listener, move poller, handle.share(), 1_000)
         if check == 0 || check == 4 {
@@ -1782,7 +1984,7 @@ test "the acceptor shares the connections evenly" {
 }
 
 /// Runs a server that stops at once, and returns how many threads it had.
-fn count_threads(probe: Probe) -> u64 needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { std.sys.IoError, InvalidPattern } {
+fn count_threads(probe: Probe) -> u64 needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, std.Log } fails { std.sys.IoError, InvalidPattern } {
     provide { ProbedPoll(probe) } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
         server.handle.stop()
@@ -1795,16 +1997,16 @@ fn count_threads(probe: Probe) -> u64 needs { std.tasks.Tasks, std.sys.Net, std.
 }
 
 test "a server has a thread for each core" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } { assert count_threads(new_probe())? == std.tasks.Tasks.width() }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles } { assert count_threads(new_probe())? == std.tasks.Tasks.width() }
 }
 
-fn run_with_broken_poller(probe: Probe) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { InvalidPattern } {
+fn run_with_broken_poller(probe: Probe) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, std.Log } fails { InvalidPattern } {
     probe.wait_fails.store(true, .Release)
     provide { ProbedPoll(probe) } { has_io_error(std.sys.SocketAddr.localhost(0))? }
 }
 
 test "a server that cannot wait returns the error" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } { assert run_with_broken_poller(new_probe())? }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles } { assert run_with_broken_poller(new_probe())? }
 }
 
 fn check_close(probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
@@ -1820,6 +2022,6 @@ test "a server that does not run closes its poller" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..25 { run_stepped(check, new_probe())? }
+        for check in 0..27 { run_stepped(check, new_probe())? }
     }
 }

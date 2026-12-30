@@ -1,0 +1,9 @@
+/// Lets a server of hokuchi send files. It is a package of its own, because Blood code that reads files needs the
+/// capability `.Fs`, and an app that does not use it should not have to allow that.
+Package {
+    name: "hokuchi_files"
+    version: "0.1.1"
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }]
+    caps: [.Clock, .Fs, .Net, .Scheduler, .Stdio]
+    test_caps: [.Env]
+}
