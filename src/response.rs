@@ -1,4 +1,4 @@
-use crate::{Headers, InvalidHeader, ToJson, to_json};
+use crate::{BodyStream, Headers, InvalidHeader, ToJson, to_json};
 use std::{error::Error, fmt};
 
 /// An HTTP response.
@@ -17,8 +17,10 @@ pub struct Response {
     pub status: Status,
     /// The headers.
     pub headers: Headers,
-    /// The whole body.
+    /// The whole body, or its start if there is a [`stream`](Self::stream).
     pub body: Vec<u8>,
+    /// Produces the rest of the body over time. See [`Context::stream`](crate::Context::stream).
+    pub stream: Option<BodyStream>,
 }
 
 impl Response {
@@ -28,7 +30,42 @@ impl Response {
             status,
             headers: Headers::new(),
             body: Vec::new(),
+            stream: None,
         }
+    }
+
+    /// Returns the whole body. It waits for the end of a [`stream`](Self::stream).
+    ///
+    /// It fails when the producer fails, or when the body has more than `limit` bytes.
+    ///
+    /// ```
+    /// use hokuchi::{App, Method, Request};
+    ///
+    /// # let run = async {
+    /// let mut app = App::new();
+    /// app.get("/", async |c| c.stream(async |mut out| out.write("Hello").await));
+    ///
+    /// let response = app.request(Request::new(Method::Get, "/")?).await;
+    /// assert_eq!(response.collect(1_000).await?, b"Hello");
+    /// # hokuchi::Result::Ok(()) };
+    /// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    /// # assert!(matches!(std::pin::pin!(run).poll(&mut context), std::task::Poll::Ready(Ok(()))));
+    /// ```
+    pub async fn collect(self, limit: usize) -> crate::Result<Vec<u8>> {
+        let Self {
+            mut body, stream, ..
+        } = self;
+        if let Some(mut stream) = stream {
+            while body.len() <= limit
+                && let Some(piece) = stream.next().await
+            {
+                body.extend(piece?);
+            }
+        }
+        if body.len() > limit {
+            return Err(crate::Error::new("the response body is too large"));
+        }
+        Ok(body)
     }
 
     /// Creates a plain text response with the status 200.
@@ -79,6 +116,7 @@ impl Response {
             status: Status::OK,
             headers,
             body: body.into_bytes(),
+            stream: None,
         }
     }
 }
@@ -143,6 +181,11 @@ impl Status {
     /// Returns the number.
     pub const fn code(self) -> u16 {
         self.0
+    }
+
+    /// Returns whether a response with this status can have a body.
+    pub(crate) fn allows_body(self) -> bool {
+        self.0 >= 200 && self != Self::NO_CONTENT && self != Self::NOT_MODIFIED
     }
 
     /// Returns the text for the status line, or an empty text for a code without a constant. Clients

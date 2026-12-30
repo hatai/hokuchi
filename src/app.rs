@@ -572,6 +572,9 @@ where
         if method == Method::Head {
             remove_body(&mut response);
         }
+        if !response.status.allows_body() {
+            response.stream = None;
+        }
         response
     }
 
@@ -707,12 +710,13 @@ fn remove_body(response: &mut Response) {
     let has_length = response.status == Status::NO_CONTENT
         || response.status == Status::NOT_MODIFIED
         || response.headers.get("content-length").is_some();
-    if !has_length {
+    if !has_length && response.stream.is_none() {
         let name = b"content-length".iter().copied();
         let length = response.body.len().to_string();
         response.headers.push(name, length.as_bytes());
     }
     response.body = Vec::new();
+    response.stream = None;
 }
 
 fn check<T>(pattern: &str, result: std::result::Result<T, InvalidPattern>) -> T {

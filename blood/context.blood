@@ -18,6 +18,8 @@ pub struct Context<S = (), V = ()> {
     priv id_source: IdSource
     /// The value of the header `server-timing`, or `None` without the middleware for it.
     priv timings: Option<str>
+    /// The producers of the responses from `stream`.
+    priv producers: Vec<fn(mut Context<S, V>, mut BodyWriter) -> Result<(), Error>> = []
 }
 
 /// Returns the request.

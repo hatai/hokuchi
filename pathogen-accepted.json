@@ -25,6 +25,14 @@
       "key": "63a905e6d546dc816acd1ce79af9a6ba"
     },
     {
+      "file": "blood/body.blood",
+      "mutator": "IntegerLiteral",
+      "before": "app.next_stream += 1",
+      "after": "app.next_stream += 2",
+      "reason": "Any step gives each stream a number of its own.",
+      "key": "9085e0d66a4718d278c4e77d71b8ac86"
+    },
+    {
       "file": "blood/cookie.blood",
       "mutator": "EqualityOperator",
       "before": "while from < header.len() {",
@@ -98,11 +106,19 @@
     },
     {
       "file": "blood/http1.blood",
-      "mutator": "BooleanLiteral",
-      "before": "Message { request: request, keep_alive: false }",
-      "after": "Message { request: request, keep_alive: true }",
-      "reason": "start_body sets this before the first use.",
-      "key": "75595d8a4b5d8f3430e9e6b1bf7c2f3b"
+      "mutator": "StringLiteral",
+      "before": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 1 }",
+      "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 1 }",
+      "reason": "The first request line replaces this placeholder.",
+      "key": "1d973ffec6c924130a9fdc510bd310bf"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 1 }",
+      "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 2 }",
+      "reason": "The first request line replaces this placeholder.",
+      "key": "26120464255b09a2a646329025175ff6"
     },
     {
       "file": "blood/http1.blood",
@@ -111,14 +127,6 @@
       "after": "while from <= value.len() {",
       "reason": "At the end of the value, one more round finds only an empty element, which is skipped.",
       "key": "85974a1af98c59321dad2abef5f7e535"
-    },
-    {
-      "file": "blood/http1.blood",
-      "mutator": "IntegerLiteral",
-      "before": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 1 }",
-      "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 2 }",
-      "reason": "The first request line replaces this placeholder.",
-      "key": "9824fe6b4a22a1991a2651636bea6feb"
     },
     {
       "file": "blood/http1.blood",
@@ -138,11 +146,19 @@
     },
     {
       "file": "blood/http1.blood",
-      "mutator": "StringLiteral",
-      "before": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"/\", path_len: 1 }",
-      "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 1 }",
-      "reason": "The first request line replaces this placeholder.",
-      "key": "f64c126a4004f1a773ba6f7d7092a783"
+      "mutator": "BooleanLiteral",
+      "before": "Message { request: request, keep_alive: false, framing: .Close }",
+      "after": "Message { request: request, keep_alive: true, framing: .Close }",
+      "reason": "start_body sets this before the first use.",
+      "key": "dda1707fd464c19e96027549b689e589"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "ConditionalExpression",
+      "before": "let given_length: Option<[u8]> = if is_streamed || !has_body {",
+      "after": "let given_length: Option<[u8]> = if true {",
+      "reason": "Nothing reads the length then, so the check only saves the search.",
+      "key": "eef7c7821d7426b2412fe43a8ade6a5d"
     },
     {
       "file": "blood/http_date.blood",
@@ -202,19 +218,19 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "if connection.out.len() < WRITE_SIZE && connection.rest is .Some(rest) {",
+      "after": "if connection.out.len() <= WRITE_SIZE && connection.rest is .Some(rest) {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "3c90b8028a6147ce7b087bdac7aa9b60"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "write_deadline: 0,",
       "after": "write_deadline: 1,",
       "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
-      "key": "1ebc3a41b55d39dfc7ebca668eafee8b"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "while connection.out.len() < WRITE_SIZE {",
-      "after": "while connection.out.len() <= WRITE_SIZE {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "2ad6e8c6c51fd8a24e6a6bb4bd7d2411"
+      "key": "479f5aba632f8f9ff2d44b37bc2885e7"
     },
     {
       "file": "blood/server.blood",
@@ -223,6 +239,14 @@
       "after": "priv const READ_SIZE: u64 = 8193",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "6cf0f931d057e46ea209ba587f8d8213"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {",
+      "after": "while connection.phase == .Open && connection.out.len() <= WRITE_SIZE && connection.rest.is_none() {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "7e1f87d4c56aca642b6559704519cb2e"
     },
     {
       "file": "blood/server.blood",
@@ -255,6 +279,14 @@
       "after": "errdefer ()",
       "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
       "key": "d0b65ad012dda8eb201a8b989611c2f6"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EarlyReturn",
+      "before": "return false",
+      "after": "",
+      "reason": "The app no longer knows the stream then, so the next step ends the connection in the same way.",
+      "key": "d23b26b13e3ba8fa6e1377dae4381d49"
     },
     {
       "file": "blood/server.blood",

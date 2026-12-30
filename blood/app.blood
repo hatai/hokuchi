@@ -22,6 +22,9 @@ pub struct App<S = (), V = ()> {
     priv allowed_hosts: Vec<HostPattern>
     priv method_override: Option<MethodOverride>
     priv id_source: IdSource
+    /// The bodies that the app still produces, by the number of the stream.
+    priv streams: std.Map<u64, Stream<S, V>>
+    priv next_stream: u64 = 0
 }
 
 /// The settings of an `App`, such as `AppOptions { base_path: "/api" }`.
@@ -126,6 +129,7 @@ fn empty_app<S, V>(move state: Vec<S>) -> App<S, V> {
         allowed_hosts: [],
         method_override: .None,
         id_source: std.Default.default<IdSource>(),
+        streams: std.Map.new(),
     }
 }
 
@@ -355,9 +359,11 @@ fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>
     app.id_source.request += 1
     let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, log: [], id_source: app.id_source, timings: .None }
     let response = next.run(mut context)
-    let Context { state, log, .. } = move context
-    app.state = state
+    app.state = std.mem.take(mut context.state)
+    let log = std.mem.take(mut context.log)
     if method == .Head { response.remove_body() }
+    if !response.status.allows_body() { response.stream = .None }
+    if response.stream is .Some(stream) { response.stream = .Some(app.keep_stream(stream, move context)) }
     (response, log)
 }
 
@@ -410,6 +416,7 @@ fn Response.remove_body(mut response: Response) {
     let has_length = response.status == Status.NO_CONTENT
         || response.status == Status.NOT_MODIFIED
         || response.headers.get("content-length").is_some()
-    if !has_length { response.headers.push_valid("content-length", "${response.body.len()}") }
+    if !has_length && response.stream.is_none() { response.headers.push_valid("content-length", "${response.body.len()}") }
     response.body = []
+    response.stream = .None
 }

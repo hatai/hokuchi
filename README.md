@@ -34,6 +34,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Routes by host name, and a list of allowed hosts | Works | Works |
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
 | HTTP/1.1 server | Works | Works |
+| Response bodies that a handler sends in pieces | Works | Works |
 | Server settings: time limits, size limits, and a limit on connections | Works | Works |
 | Server at a Unix socket | Works | `hokuchi_unix` |
 | Server stops on SIGTERM and Ctrl+C after its open requests | Works | `hokuchi_signals` |

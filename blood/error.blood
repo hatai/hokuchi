@@ -93,6 +93,12 @@ fn Error.log_line(error: Error) -> Option<str> {
     .Some(escape_controls(text))
 }
 
+/// Returns a line that tells why a streamed body has no end. The client gets nothing of it.
+fn Error.stream_line(error: Error) -> str {
+    let cause = if error.cause is .Some(cause) { ": $cause" } else { "" }
+    escape_controls("The response body ended early: ${error.message}$cause")
+}
+
 /// A client can choose a part of the text, and must not write a second line with it.
 fn escape_controls(text: str) -> str {
     let line = ""

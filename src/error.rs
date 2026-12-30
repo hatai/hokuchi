@@ -165,15 +165,27 @@ impl Error {
             }
             Kind::Other(error) => (Status::INTERNAL_SERVER_ERROR, INTERNAL, &**error),
         };
-        let mut text = format!("{} {message}", status.code());
-        let mut next: Option<&dyn StdError> = Some(cause);
-        while let Some(error) = next {
-            // An error that cannot describe itself must not stop the answer.
-            let _ = write!(text, ": {error}");
-            next = error.source();
-        }
-        log(&text);
+        log_causes(format!("{} {message}", status.code()), Some(cause));
     }
+
+    /// Writes to stderr why a streamed body has no end. The client gets nothing of the error.
+    pub(crate) fn log_stream(&self) {
+        let cause = match &self.0 {
+            Kind::Http(error) => error.cause.as_deref().map(|cause| cause as &dyn StdError),
+            Kind::Other(error) => error.source(),
+        };
+        log_causes(format!("The response body ended early: {self}"), cause);
+    }
+}
+
+/// Writes the text, the cause, and the causes of the cause to stderr.
+fn log_causes(mut text: String, mut cause: Option<&dyn StdError>) {
+    while let Some(error) = cause {
+        // An error that cannot describe itself must not stop the answer.
+        let _ = write!(text, ": {error}");
+        cause = error.source();
+    }
+    log(&text);
 }
 
 // `Error` cannot implement `std::error::Error`, because this would then convert it into itself.

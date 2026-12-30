@@ -4,7 +4,7 @@
 mod common;
 
 use common::{columns, escape, unescape};
-use hokuchi::{App, Context, Error, HttpDate, Server, serve};
+use hokuchi::{App, Context, Error, HttpDate, Server, Status, serve};
 use std::{
     collections::HashMap,
     env,
@@ -38,6 +38,35 @@ fn start() -> io::Result<SocketAddr> {
         Ok(response)
     });
     app.get("/large", async |c| c.text("x".repeat(3_000_000)));
+    // The producers write no chunk that is empty, and end in different ways.
+    app.get("/stream", async |c| {
+        let mut response = c.stream(async |mut out| {
+            out.write("one,").await?;
+            out.write("").await?;
+            out.write("sixteen letters.").await
+        })?;
+        response.body = b"zero,".to_vec();
+        Ok(response)
+    });
+    app.get("/length/:length", async |c| {
+        let mut response = c.stream(async |mut out| {
+            out.write("one").await?;
+            out.write(",two").await
+        })?;
+        let length = c.param("length").unwrap_or_default();
+        response.headers.set("content-length", length.as_bytes())?;
+        Ok(response)
+    });
+    app.get("/stream/fail", async |c| {
+        c.stream(async |mut out| {
+            out.write("one").await?;
+            Err(Error::new("no reason"))
+        })
+    });
+    app.get("/stream/304", async |mut c| {
+        c.status(Status::NOT_MODIFIED);
+        c.stream(async |mut out| out.write("one").await)
+    });
     app.get("/panic", async |_| panic!("a handler panics on purpose"));
     app.get("/thread", async |c| {
         c.text(format!("{:?}", thread::current().id()))

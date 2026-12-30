@@ -2,6 +2,7 @@
 
 mod accept;
 mod app;
+mod body;
 mod conditions;
 mod context;
 mod cookie;
@@ -39,6 +40,7 @@ mod trailing_slash;
 
 pub use accept::Accept;
 pub use app::{App, AppOptions, RouteInfo};
+pub use body::{BodyStream, BodyWriter};
 pub use conditions::Conditions;
 pub use context::Context;
 pub use cookie::{Cookie, InvalidCookie, SameSite};

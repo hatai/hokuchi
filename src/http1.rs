@@ -67,6 +67,8 @@ pub struct Message {
     pub request: Request,
     /// Whether the client allows another request on the connection.
     pub keep_alive: bool,
+    /// How to send a body of unknown length to the client.
+    pub(crate) framing: Framing,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,6 +140,11 @@ impl RequestParser {
     pub fn is_idle(&self) -> bool {
         self.state == State::Closed
             || self.state == State::RequestLine && self.start == self.buffer.len()
+    }
+
+    /// Returns how many bytes wait for the next call of [`parse`](Self::parse).
+    pub(crate) fn unread(&self) -> usize {
+        self.buffer[self.start..].len()
     }
 
     /// Returns whether the headers of the next request are not complete yet.
@@ -311,6 +318,10 @@ impl RequestParser {
             set.map_err(|_| InvalidMessage::Syntax)?;
         }
 
+        self.message.framing = match self.version {
+            Version::Http10 => Framing::Close,
+            Version::Http11 => Framing::Chunks,
+        };
         self.message.keep_alive =
             self.version == Version::Http11 && !has_token(headers, "connection", "close");
         let state = body_state(headers, self.version, self.limits.body)?;
@@ -356,6 +367,7 @@ impl Message {
         Self {
             request: Request::new(Method::Get, "/").expect("a valid target"),
             keep_alive: false,
+            framing: Framing::Close,
         }
     }
 }
@@ -448,16 +460,18 @@ fn body_state(headers: &Headers, version: Version, limit: usize) -> Result<State
         return Ok(State::ChunkSize);
     }
 
-    let mut length = 0usize;
-    for digit in length_digits.unwrap_or_default() {
-        length = length
-            .saturating_mul(10)
-            .saturating_add(usize::from(digit - b'0'));
-        if length > limit {
-            return Err(InvalidMessage::BodyTooLarge);
-        }
+    match parse_length(length_digits.unwrap_or_default()) {
+        length if length > limit => Err(InvalidMessage::BodyTooLarge),
+        length => Ok(State::Body(length)),
     }
-    Ok(State::Body(length))
+}
+
+/// Reads the digits of `content-length`. A number that is too large for `usize` becomes the largest one.
+fn parse_length(digits: &[u8]) -> usize {
+    digits.iter().fold(0, |length: usize, digit| {
+        let digit = usize::from(digit - b'0');
+        length.saturating_mul(10).saturating_add(digit)
+    })
 }
 
 /// Returns the digits of the header `content-length`. More than one value, or a value that is not a
@@ -572,6 +586,9 @@ impl Response {
     ///
     /// `date` is the value for the header `date`, unless the response has one. RFC 9110, section 6.6.1,
     /// asks every server with a clock to send it.
+    ///
+    /// If the response has a [`stream`](Self::stream), this writes only the headers. A server sends the
+    /// body after them.
     pub fn encode(
         &self,
         method: Method,
@@ -579,11 +596,30 @@ impl Response {
         date: Option<HttpDate>,
         out: &mut Vec<u8>,
     ) -> bool {
+        self.encode_start(method, keep_alive, Framing::Chunks, date, out)
+            .keep_alive
+    }
+
+    /// Does the same as [`encode`](Self::encode), and tells how to send the rest of the body.
+    /// `framing` is for a body of unknown length. If it is `Close`, `keep_alive` must be `false`.
+    pub(crate) fn encode_start(
+        &self,
+        method: Method,
+        keep_alive: bool,
+        framing: Framing,
+        date: Option<HttpDate>,
+        out: &mut Vec<u8>,
+    ) -> Encoded {
         let is_final = self.status.code() >= 200;
-        let keep_alive = keep_alive && is_final && !has_token(&self.headers, "connection", "close");
         let can_have_length = is_final && self.status != Status::NO_CONTENT;
-        let has_body =
-            can_have_length && method != Method::Head && self.status != Status::NOT_MODIFIED;
+        let has_body = self.status.allows_body() && method != Method::Head;
+        let is_streamed = has_body && self.stream.is_some();
+        let given_length = (is_streamed || !has_body)
+            .then(|| content_length(&self.headers).ok().flatten())
+            .flatten();
+        let rest = is_streamed
+            .then(|| given_length.map_or(framing, |length| Framing::Length(parse_length(length))));
+        let keep_alive = keep_alive && is_final && !has_token(&self.headers, "connection", "close");
 
         out.extend_from_slice(b"HTTP/1.1 ");
         out.extend_from_slice(self.status.code().to_string().as_bytes());
@@ -600,21 +636,72 @@ impl Response {
         {
             write_header(out, "date", &date.to_bytes());
         }
-        if has_body {
+        if has_body && rest.is_none() {
             let length = self.body.len().to_string();
             write_header(out, "content-length", length.as_bytes());
-        } else if can_have_length && let Ok(Some(length)) = content_length(&self.headers) {
-            // The length says how long the body of `GET` would be.
+        } else if can_have_length && let Some(length) = given_length {
+            // The length says how long the body of `GET` or the stream would be.
             write_header(out, "content-length", length);
+        } else if rest == Some(Framing::Chunks) {
+            write_header(out, "transfer-encoding", b"chunked");
         }
         if !keep_alive {
             write_header(out, "connection", b"close");
         }
         out.extend_from_slice(b"\r\n");
-        if has_body {
+        if has_body && rest.is_none() {
             out.extend_from_slice(&self.body);
         }
-        keep_alive
+        Encoded { keep_alive, rest }
+    }
+}
+
+pub(crate) struct Encoded {
+    pub keep_alive: bool,
+    /// How to send the body, including its start, if the response has a stream.
+    pub rest: Option<Framing>,
+}
+
+/// How the client finds the end of a streamed body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Framing {
+    Chunks,
+    /// The handler has set `content-length`. This is the number of bytes that are still missing.
+    Length(usize),
+    /// The end of the connection is the end of the body, because HTTP/1.0 has no chunks.
+    Close,
+}
+
+impl Framing {
+    /// Adds a piece of the body. It returns `false` if the body is longer than its header says. The client
+    /// would take the bytes after that for the next response.
+    pub fn write(&mut self, piece: &[u8], out: &mut Vec<u8>) -> bool {
+        match self {
+            // An empty chunk would be the end.
+            Self::Chunks if piece.is_empty() => {}
+            Self::Chunks => {
+                out.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
+                out.extend_from_slice(piece);
+                out.extend_from_slice(b"\r\n");
+            }
+            Self::Length(missing) => {
+                let Some(rest) = missing.checked_sub(piece.len()) else {
+                    return false;
+                };
+                *missing = rest;
+                out.extend_from_slice(piece);
+            }
+            Self::Close => out.extend_from_slice(piece),
+        }
+        true
+    }
+
+    /// Adds the end of the body. It returns `false` if the body is shorter than its header says.
+    pub fn finish(self, out: &mut Vec<u8>) -> bool {
+        if self == Self::Chunks {
+            out.extend_from_slice(b"0\r\n\r\n");
+        }
+        !matches!(self, Self::Length(1..))
     }
 }
 

@@ -1,0 +1,149 @@
+/// Tests response bodies that a producer writes over time.
+namespace hokuchi
+
+/// Writes the number of calls that are left.
+fn countdown(mut c: Context<u64, u64>, mut out: BodyWriter) -> Result<(), Error> {
+    if c.vars > 0 { out.write("${c.vars},") }
+    if c.vars == c.state() { return .Err(Error.new("no luck")) }
+    c.vars -= std.num.min(c.vars, 1)
+    .Ok(())
+}
+
+fn stream_app() -> App<u64, u64> fails { InvalidPattern } {
+    // The producer fails at the number of the state.
+    let app: App<u64, u64> = App.with_state(13, AppOptions {})?
+    app.get("/from/:start", { c =>
+        c.vars = std.num.parse_u64(c.param("start") ?? "") ?? 0
+        c.status(Status.CREATED)
+        let response = c.stream(countdown)?
+        response.body = std.bytes.of_str("go ")
+        .Ok(response)
+    })?
+    app.get("/second", { c =>
+        let _ = c.stream(countdown)?
+        c.stream({ c, out =>
+            if c.vars == 0 {
+                out.write("sec")
+                out.write("ond")
+            }
+            c.vars = 1
+            .Ok(())
+        })
+    })?
+    app.get("/endless", { c =>
+        c.stream({ _c, out =>
+            out.write("more")
+            .Ok(())
+        })
+    })?
+    app.get("/unchanged", { c =>
+        c.status(Status.NOT_MODIFIED)
+        c.stream(countdown)
+    })?
+    app.get("/text", { c => c.text("text") })?
+    app
+}
+
+fn ask(mut app: App<u64, u64>, method: Method, move target: str) -> Response fails { InvalidTarget } {
+    app.request(Request.new(method, move target)?)
+}
+
+fn text_of(move body: Result<Vec<u8>, Error>) -> str {
+    match move body {
+        .Ok(bytes) => std.text.from_utf8_lossy(bytes)
+        .Err(error) => "error: ${error.message()}"
+    }
+}
+
+test "each producer keeps the context of its own request" {
+    let app = stream_app()?
+    let first = ask(mut app, .Get, "/from/3")?
+    let second = ask(mut app, .Get, "/from/2")?
+    assert first.status == Status.CREATED && first.body == std.bytes.of_str("go ") && first != second
+    assert app.streams.len() == 2
+    assert text_of(app.collect(move second, 100)) == "go 2,1,"
+    assert text_of(app.collect(move first, 100)) == "go 3,2,1,"
+    assert text_of(app.collect(ask(mut app, .Get, "/second")?, 100)) == "second"
+    assert app.streams.len() == 0
+}
+
+test "the error of a producer ends the body" {
+    let app = stream_app()?
+    assert text_of(app.collect(ask(mut app, .Get, "/from/14")?, 100)) == "error: no luck"
+    assert app.streams.len() == 0
+    // The other requests still have the state.
+    assert text_of(app.collect(ask(mut app, .Get, "/from/1")?, 100)) == "go 1,"
+}
+
+test "collect has a limit" {
+    let app = stream_app()?
+    assert text_of(app.collect(ask(mut app, .Get, "/from/2")?, 7)) == "go 2,1,"
+    assert text_of(app.collect(ask(mut app, .Get, "/from/2")?, 6)) == "error: the response body is too large"
+    assert text_of(app.collect(ask(mut app, .Get, "/from/2")?, 5)) == "error: the response body is too large"
+    assert text_of(app.collect(ask(mut app, .Get, "/endless")?, 5)) == "error: the response body is too large"
+    assert app.streams.len() == 0
+    assert text_of(app.collect(ask(mut app, .Get, "/text")?, 4)) == "text"
+    assert text_of(app.collect(ask(mut app, .Get, "/text")?, 3)) == "error: the response body is too large"
+}
+
+test "the answer to HEAD has no stream" {
+    let app = stream_app()?
+    let response = ask(mut app, .Head, "/from/3")?
+    assert response.stream.is_none() && response.body.is_empty() && app.streams.len() == 0
+    assert response.headers.get("content-length").is_none()
+}
+
+test "a status without a body has no stream" {
+    let app = stream_app()?
+    assert ask(mut app, .Get, "/unchanged")?.stream.is_none() && app.streams.len() == 0
+}
+
+test "a stream of another app fails" {
+    let app = stream_app()?
+    app.get("/foreign", { _c =>
+        let response = Response.new(Status.OK)
+        response.stream = .Some(BodyStream { id: 0 })
+        .Ok(response)
+    })?
+    let first = ask(mut app, .Get, "/from/1")?
+    assert text_of(app.collect(ask(mut app, .Get, "/foreign")?, 100)) == "error: the app does not know the stream"
+    assert text_of(app.collect(move first, 100)) == "go 1,"
+}
+
+test "etag leaves a stream alone" {
+    let app = App.new()
+    app.middleware("*", etag)?
+    app.get("/", { c => c.stream({ _c, _out => .Ok(()) }) })?
+    let response = app.request(Request.new(.Get, "/")?)
+    assert response.headers.get("etag").is_none() && response.stream.is_some()
+}
+
+test "pretty_json leaves a stream alone" {
+    let app = App.new()
+    app.middleware("*", { c, move next => pretty_json(mut c, move next) })?
+    app.get("/", { c =>
+        let response = c.stream({ _c, _out => .Ok(()) })?
+        response.headers.set("content-type", "application/json") ?? ()
+        response.body = std.bytes.of_str("[1]")
+        .Ok(response)
+    })?
+    assert app.request(Request.new(.Get, "/?pretty")?).body == std.bytes.of_str("[1]")
+}
+
+test "the reason for a failed stream goes to stderr" {
+    let app = App.new()
+    app.get("/cause", { c =>
+        c.stream({ _c, _out => .Err(Error.http(Status.BAD_REQUEST, "Gone\n").with_cause("secret")) })
+    })?
+    app.get("/other", { c => c.stream({ _c, _out => .Err(Error.new("no luck")) }) })?
+    provide { std.sys.Stdio.Capture, StderrLog } {
+        for path in ["/cause", "/other"] {
+            let response = app.work(.Request(Request.new(.Get, path.clone())?))
+            assert response.stream.is_some()
+            let end = app.work(.Piece(response.stream ?? BodyStream { id: 0 }))
+            assert end.status == Status.INTERNAL_SERVER_ERROR && end.stream.is_none()
+        }
+        let expected = "hokuchi: The response body ended early: Gone\\x0a: secret\nhokuchi: The response body ended early: no luck\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == expected
+    }
+}

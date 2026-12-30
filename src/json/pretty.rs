@@ -7,8 +7,8 @@ const MAX_BYTES: usize = 67_108_864;
 /// Middleware that indents JSON responses if the query of the request has the name `pretty`.
 ///
 /// It works for the content type `application/json` and for types that end with `+json`. A body that
-/// is not valid JSON stays as it is, and so do a part of a body with `content-range` and a body that
-/// would become much longer. The limit is 32 times its length plus 64 KiB, and at most 64 MiB.
+/// is not valid JSON stays as it is, and so do a part of a body with `content-range`, a streamed
+/// body, and a body that would become much longer. The limit is 32 times its length plus 64 KiB, and at most 64 MiB.
 ///
 /// ```
 /// use hokuchi::{App, pretty_json};
@@ -26,6 +26,7 @@ where
     let mut response = next.run(context).await;
     if is_asked
         && is_json(&response)
+        && response.stream.is_none()
         && response.headers.get("content-range").is_none()
         && let Some(body) = indent_body(&response.body)
     {
