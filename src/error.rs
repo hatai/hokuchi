@@ -1,4 +1,4 @@
-use crate::{LogHandle, LogLevel, LogValue, Response, Status, log::TARGET};
+use crate::{LogHandle, LogLevel, Response, Status, log::TARGET};
 use std::{
     error::Error as StdError,
     fmt::{self, Write as _},
