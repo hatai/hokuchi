@@ -15,10 +15,12 @@ version = "0.1.0"
 edition = "2024"
 description = "A zero-dependency web framework for Rust and Blood"
 license = "MIT"
+homepage = "https://hatai.github.io/hokuchi/"
 repository = "https://github.com/hatai/hokuchi"
 readme = "README.md"
 include = ["/src/**", "/README.md", "/LICENSE"]
-publish = false
+keywords = ["web", "framework", "http", "server", "router"]
+categories = ["web-programming::http-server", "asynchronous"]
 
 [dependencies]
 hokuchi-runtime = { path = "crates/hokuchi-runtime", version = "0.1.0" }

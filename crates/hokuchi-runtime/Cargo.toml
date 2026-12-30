@@ -5,7 +5,8 @@ edition = "2024"
 description = "The async runtime of the hokuchi web framework"
 license = "MIT"
 repository = "https://github.com/hatai/hokuchi"
-publish = false
+keywords = ["async", "runtime", "epoll", "kqueue"]
+categories = ["asynchronous", "network-programming"]
 
 # The only crate that may use `unsafe`, so it does not use the lints of the workspace.
 [lints.rust]
