@@ -943,7 +943,7 @@ mod tests {
             let begin = Instant::now();
             poll_fn(|context| {
                 context.waker().wake_by_ref();
-                let is_done = begin.elapsed() >= Duration::from_millis(800);
+                let is_done = begin.elapsed() >= Duration::from_secs(1);
                 if is_done {
                     Poll::Ready(())
                 } else {
@@ -969,7 +969,10 @@ mod tests {
         computing.write_all(&b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n".repeat(2))?;
         let mut sending = connect(address)?;
         sending.write_all(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nx")?;
-        thread::sleep(Duration::from_millis(200));
+        // The first byte shows that the server has the request of the idle client. Nothing shows this for
+        // the other two, so they get a lot of time.
+        idle.peek(&mut [0])?;
+        thread::sleep(Duration::from_millis(300));
         let begin = Instant::now();
         handle.clone().stop();
 
@@ -996,7 +999,8 @@ mod tests {
         let (address, handle, running) = start_with_handle(TimeLimits { stop, ..NO_LIMITS })?;
         let mut client = connect(address)?;
         client.write_all(b"GET / HT")?;
-        thread::sleep(Duration::from_millis(100));
+        // Nothing shows that the server has the data, so it gets a lot of time.
+        thread::sleep(Duration::from_millis(300));
         let begin = Instant::now();
         handle.stop();
         assert_eq!(io::read_to_string(client)?, "");
