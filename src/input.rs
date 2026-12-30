@@ -1,6 +1,10 @@
 use crate::{
-    Error, FieldLimits, Fields, FromJson, Problem, Request, Status, ToJson, context::param_of,
-    from_json, json::json_members, router::Param, write_json_object,
+    Error, FieldLimits, Fields, FromJson, Problem, Request, Status, ToJson,
+    context::param_of,
+    from_json,
+    json::{Members, json_members},
+    router::Param,
+    write_json_object,
 };
 use std::fmt;
 
@@ -18,9 +22,6 @@ pub struct Input<'a> {
     /// The same for the JSON object in the body.
     members: Option<Option<Members<'a>>>,
 }
-
-/// The names of the members of a JSON object, and the text of each value.
-type Members<'a> = Vec<(String, &'a [u8])>;
 
 /// A part of a request that has input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,7 +100,7 @@ impl<'a> Input<'a> {
     ///
     /// For a type without [`FromText`], such as a list or a struct, use [`json_as`](Self::json_as).
     pub fn json<T: FromText + FromJson>(&mut self, name: &str) -> Option<T> {
-        self.member(name, &T::expected(), <T as FromText>::missing())
+        self.member(name, T::expected, <T as FromText>::missing)
     }
 
     /// Does the same as [`json`](Self::json), and describes the right values to the client with `expected`.
@@ -127,11 +128,16 @@ impl<'a> Input<'a> {
     /// });
     /// ```
     pub fn json_as<T: FromJson>(&mut self, name: &str, expected: &str) -> Option<T> {
-        self.member(name, expected, from_json("null").ok())
+        self.member(name, || expected.into(), || from_json("null").ok())
     }
 
     /// Reads a member of the JSON object in the body, or returns `missing` if the object does not have it.
-    fn member<T: FromJson>(&mut self, name: &str, expected: &str, missing: Option<T>) -> Option<T> {
+    fn member<T: FromJson>(
+        &mut self,
+        name: &str,
+        expected: impl FnOnce() -> String,
+        missing: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
         if self.members.is_none() {
             let members = json_members(&self.request.body).ok();
             self.members = Some(self.check_body(InputSource::Json, "a JSON object", members));
@@ -139,13 +145,13 @@ impl<'a> Input<'a> {
         let members = self.members.as_ref()?.as_ref()?;
         let mut values = members.iter().filter(|member| member.0 == name);
         let value = match (values.next(), values.next()) {
-            (None, _) => missing,
+            (None, _) => missing(),
             (Some(member), None) => from_json(member.1).ok(),
             // Two programs can choose different ones of two members with the same name.
             _ => None,
         };
         if value.is_none() {
-            self.refuse(InputSource::Json, name, expected);
+            self.refuse(InputSource::Json, name, &expected());
         }
         value
     }
