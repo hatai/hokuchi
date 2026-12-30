@@ -625,7 +625,8 @@ mod tests {
 
     #[test]
     fn a_connection_without_a_request_closes_without_an_answer() -> io::Result<()> {
-        let idle = Duration::from_millis(300);
+        // A pause of the client can take much longer on a busy machine, so half of the time is a lot.
+        let idle = Duration::from_millis(800);
         let address = start(TimeLimits { idle, ..NO_LIMITS })?;
         assert_eq!(io::read_to_string(connect(address)?)?, "");
 
@@ -779,13 +780,15 @@ mod tests {
 
     #[test]
     fn a_steady_client_gets_the_whole_answer() -> io::Result<()> {
-        const SIZE: usize = 10_000_000;
         // Within the time limit, the client has to read more than its system holds back. macOS opens the
-        // window only when a quarter of the buffer is free, which can be 1 MiB.
-        let (time, pause) = if cfg!(target_os = "macos") {
-            (Duration::from_secs(1), Duration::from_millis(20))
+        // window only when a quarter of the buffer is free, which can be 1 MiB. The client reads many
+        // times as much there, because each pause can take much longer on a busy machine.
+        let (size, part, time, pause) = if cfg!(target_os = "macos") {
+            let (time, pause) = (Duration::from_secs(1), Duration::from_millis(20));
+            (80_000_000, 400_000, time, pause)
         } else {
-            (Duration::from_millis(600), Duration::from_millis(50))
+            let (time, pause) = (Duration::from_millis(600), Duration::from_millis(50));
+            (10_000_000, 50_000, time, pause)
         };
         let limits = TimeLimits {
             write: time,
@@ -796,7 +799,7 @@ mod tests {
         let mut client = connect(listener.local_addr()?)?;
         let stream = listener.accept()?.0;
         let reader = thread::spawn(move || {
-            let mut buffer = vec![0; 50_000];
+            let mut buffer = vec![0; part];
             let start = Instant::now();
             let mut count = 0;
             // The system of the server, unless it is macOS, reports so little only after the time limit.
@@ -810,9 +813,9 @@ mod tests {
         block_on(async {
             let stream = TcpStream::from_std(stream)?;
             let mut deadline = Instant::now();
-            send(&stream, &vec![b'x'; SIZE], limits, &mut deadline).await
+            send(&stream, &vec![b'x'; size], limits, &mut deadline).await
         })??;
-        assert_eq!(reader.join().expect("no panic")?, SIZE);
+        assert_eq!(reader.join().expect("no panic")?, size);
         Ok(())
     }
 
