@@ -148,7 +148,9 @@ fn start_thread() -> io::Result<()> {
 fn receive(signal: c_int) {
     let mut watch = lock();
     if watch.previous.is_none() {
-        // The last action ended while the signal was on its way.
+        // The last action ended while the signal was on its way. The handler of the program runs on this
+        // thread, and must not find the lock taken.
+        drop(watch);
         raise(signal);
     } else {
         // The end of the last action before this one can have reset it.
@@ -210,4 +212,23 @@ extern "C" fn forward(signal: c_int) {
     unsafe { write(WRITER.load(Ordering::Relaxed), (&raw const byte).cast(), 1) };
     // SAFETY: As above.
     unsafe { *errno = before };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static WAS_UNLOCKED: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn try_lock(_signal: c_int) {
+        WAS_UNLOCKED.store(WATCH.try_lock().is_ok(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_late_signal_goes_to_the_handler_of_the_program_without_the_lock() {
+        // SAFETY: The handler runs only during the call of `raise`, on the same thread.
+        assert_ne!(unsafe { super::signal(SIGTERM, try_lock) }, SIG_ERR);
+        receive(SIGTERM);
+        assert!(WAS_UNLOCKED.load(Ordering::Relaxed));
+    }
 }

@@ -60,9 +60,11 @@ export const withServer = async (command, args, use) => {
     }
     return await use(server);
   } finally {
-    // The first signal lets the server finish its requests. The second one ends it at once.
+    // The first signal lets the server finish its requests. A second one can be lost before the server
+    // gets the first.
     server.kill();
-    server.kill();
+    const timer = setTimeout(() => server.kill("SIGKILL"), 5_000);
     await exit;
+    clearTimeout(timer);
   }
 };
