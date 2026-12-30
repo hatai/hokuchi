@@ -63,6 +63,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run format:blood` | Trailing whitespace and final newlines in the Blood files and the test cases, because Blood has no formatter yet |
 | `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, the tests again in a release build, and the mutation tests |
 | `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
+| `mise run test:speed` | That no benchmark needs many more instructions than on `main`, in both editions. It needs Linux and is skipped elsewhere |
 | `mise run test:examples` | That the apps in `examples/` build, and that both editions give the answers in their `cases.tsv`. They use port 3000 |
 | `mise run test:fuzz` | That both editions give the same answer to random requests, URLs, routes, headers, JSON texts and forms |
 | `mise run docs:build` | The links and the build of the documentation site |
@@ -99,6 +100,22 @@ A new parser needs such a test, and so does any other code that reads input from
 2. In the Rust test file, add an ignored test whose name starts with `write_random_`. It makes inputs with `random_inputs` and writes them with their answers, in the format of the case file. `tests/fields.rs` is a short example.
 
 `test:fuzz` finds the new test and the Blood test for its file by itself.
+
+### Keep the speed
+
+`test:speed` counts the instructions of each benchmark for your branch and for the newest commit of `main` that the branch has. In CI, that is the current `main`. The merge queue does not compare, because the changes of all pull requests in it would add up. It fails if a benchmark needs over 5% more instructions in Rust, or over 10% more in Blood.
+
+The limits come from measurements. The same commit gave the same counts on three CI machines with CPUs from Intel and AMD, while the time differed by up to 52% between two runs on one machine. A count can still move without a change to the code that it measures, because the compiler then arranges the program in another way. Over 12 commits, that moved a count by up to 3% in Rust and 7% in Blood, except for one benchmark in Blood that moved by 19%.
+
+If a benchmark is above the limit, make the code faster. If the slower result has a good reason, or the code that it measures did not change, add a line with that reason to the message of a commit in your pull request:
+
+```text
+Slower: rust http1_encode: each response now has a Date header
+```
+
+Each line accepts one benchmark of one edition, `rust` or `blood`. After the merge, the next pull request has to keep the new count.
+
+The counts of two computers can differ, so compare only counts from the same run. To compare the time as well, run `BENCH_BASE=origin/main mise run bench`.
 
 ### Meet the coverage and mutation limits
 
