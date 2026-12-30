@@ -314,6 +314,78 @@ layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net, std.sys.Clock.Te
     ..
 }
 
+/// The two ends of a connection.
+struct Ends {
+    client: i32
+    server: i32
+}
+
+/// What a client sends can reach the server a moment later, also on one machine. The checks turn the event
+/// loop by hand and expect it at once, so here a client goes on only after the server's system has it.
+layer PromptNet(): std.sys.Net needs { std.sys.Net, std.sys.Poll } {
+    let connections: std.sync.Mutex<Vec<Ends>> = std.sync.Mutex.new([])
+    let newest_client: std.sync.Atomic<i32> = std.sync.Atomic.new(-1)
+
+    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
+        let client = std.sys.Net.connect(addr, timeout)?
+        newest_client.store(client.borrow().raw_fd(), .Release)
+        client
+    }
+    fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+        let server = std.sys.Net.accept(listener)?
+        let ends = Ends { client: newest_client.load(.Acquire), server: server.borrow().raw_fd() }
+        connections.with(|mut all: Vec<Ends>| { all.push(ends) })
+        server
+    }
+    fn send(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        let server = find_server(connections, fd.borrow().raw_fd())
+        let count = bytes.len() + (if server is .Some(end) { count_arrived(end)? } else { 0 })
+        std.sys.Net.send(fd, bytes)?
+        if server is .Some(end) { wait_for_arrival(end, .Some(count))? }
+    }
+    fn shutdown_write(fd: std.os.Fd) fails { std.sys.IoError } {
+        std.sys.Net.shutdown_write(fd)?
+        if find_server(connections, fd.borrow().raw_fd()) is .Some(end) { wait_for_arrival(end, .None)? }
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        let raw = fd.borrow().raw_fd()
+        let server = find_server(connections, raw)
+        connections.with(|mut all: Vec<Ends>| { all.retain(|ends: Ends| ends.client != raw && ends.server != raw) })
+        std.sys.Net.close(move fd)?
+        if server is .Some(end) { wait_for_arrival(end, .None)? }
+    }
+    ..
+}
+
+/// Returns the end of the server, if this is the end of a client and both are open.
+fn find_server(connections: std.sync.Mutex<Vec<Ends>>, client: i32) -> Option<i32> {
+    connections.with(|mut all: Vec<Ends>| -> Option<i32> {
+        for ends in all { if ends.client == client { return .Some(ends.server) } }
+        .None
+    })
+}
+
+fn count_arrived(server: i32) -> u64 needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(server)
+    defer { let _ = std.os.into_raw(move fd) }
+    std.sys.Net.readable(fd)?
+}
+
+/// Waits until this many bytes are there, or until the client has ended its data.
+fn wait_for_arrival(server: i32, count: Option<u64>) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    std.sys.Poll.register(mut poller, server, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable).with(.Edge))?
+    let events: Vec<std.sys.PollEvent> = []
+    while true {
+        if count is .Some(count) && count_arrived(server)? >= count { return }
+        if std.sys.Poll.wait(mut poller, mut events, .Some(5_000_000_000))? == 0 {
+            fail std.sys.IoError { kind: .TimedOut, path: "" }
+        }
+        if count is .None && events[0].hangup { return }
+    }
+}
+
 layer ProbedPoll(probe: Probe): std.sys.Poll needs { std.sys.Poll } {
     fn open() -> std.sys.Poller fails { std.sys.IoError } {
         let _ = probe.polls.fetch_add(1, .AcqRel)
@@ -368,7 +440,7 @@ const LARGE: str = "GET /large HTTP/1.1\r\nHost: a\r\n\r\n"
 /// Runs one of the checks that drive an event loop turn by turn. The clock stands still until the
 /// check moves it.
 fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    provide { std.sys.Clock.Test, ProbedNet(probe), ProbedPoll(probe) } {
+    provide { std.sys.Clock.Test, PromptNet(), ProbedNet(probe), ProbedPoll(probe) } {
         let app = test_app() ?? App.new()
         let event_loop = EventLoop.new(std.sys.Poll.open()?)
         defer event_loop.close()
@@ -1035,7 +1107,7 @@ fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net
     let poller = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poller) ?? ()
     let events: Vec<std.sys.PollEvent> = []
-    let _ = std.sys.Poll.wait(mut poller, mut events, .Some(10_000_000))?
+    let _ = std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000))?
 }
 
 fn count_waiting(inboxes: [std.sync.Channel<std.os.Fd>]) -> [u64; 2] { [inboxes[0].len(), inboxes[1].len()] }
