@@ -980,6 +980,16 @@ fn check_stop_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<
     assert event_loop.is_over() && event_loop.slots[0].phase == .Open
 }
 
+/// Connects clients, and waits until the system has put them all at the listener.
+fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    for _ in 0..count { clients.push(std.os.into_raw(connect(port)?)) }
+    // The clock of the test does not move, so a poller without descriptors waits here.
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut poller, mut events, .Some(10_000_000))?
+}
+
 fn count_waiting(inboxes: [std.sync.Channel<std.os.Fd>]) -> [u64; 2] { [inboxes[0].len(), inboxes[1].len()] }
 
 /// Tests an acceptor with two inboxes. Nobody takes the connections from them.
@@ -1002,21 +1012,26 @@ fn run_acceptor(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fa
         if check == 0 {
             defer acceptor.close()
             acceptor.watch_listener()?
-            check_acceptor(mut acceptor, port, inboxes.view_linear(), peers.view_linear(), mut poller, probe)?
+            check_acceptor(mut acceptor, port, inboxes.view_linear(), mut peers, mut poller, probe)?
         } else {
             handle.stop()
             let all = std.mem.replace(mut peers, Vec.new_linear())
-            check_accept_all(move acceptor, port, inboxes.view_linear(), move all, check == 2, probe)?
+            check_accept_all(move acceptor, port, inboxes.view_linear(), move all, check, probe)?
         }
     }
 }
 
-fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], peers: [Peer], mut poller: std.sys.Poller, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], mut peers: Vec<Peer>, mut poller: std.sys.Poller, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     std.sys.Clock.Test.advance(std.time.seconds(10))
+    let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move starts) { move start => release_start(move start) }
     let clients: Vec<i32> = []
     defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
-    for _ in 0..3 { clients.push(std.os.into_raw(connect(port)?)) }
-    assert acceptor.turn(peers)? && count_waiting(inboxes) == [2, 1]
+    // The second thread starts later than the first one, and a third one cannot start.
+    if move (try peers.pop_linear()) is .Ok(late) { send_start(starts, .Some(move late)) }
+    send_start(starts, .None)
+    connect_all(mut clients, 3, port)?
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [2, 1]
     // One for each client, one that finds nobody.
     assert probe.accepts.load(.Acquire) == 4
     // The threads wake up.
@@ -1024,51 +1039,53 @@ fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<
     assert std.sys.Poll.wait(mut poller, mut events, .Some(0))? == 1 && events[0].token == arrival_token()
 
     // A stop does not wait for many clients that come at once.
-    for _ in 0..130 { clients.push(std.os.into_raw(connect(port)?)) }
-    assert acceptor.turn(peers)? && count_waiting(inboxes) == [66, 65]
-    assert acceptor.turn(peers)? && count_waiting(inboxes) == [67, 66]
+    connect_all(mut clients, 130, port)?
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [66, 65]
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 66]
 
     // After an error, it waits before it tries again.
     let accepts = probe.accepts.load(.Acquire)
     probe.failing_accepts.store(1_000, .Release)
-    clients.push(std.os.into_raw(connect(port)?))
-    assert acceptor.turn(peers)? && acceptor.time_left() is .Some(100_000_000)
-    assert acceptor.turn(peers)? && probe.accepts.load(.Acquire) == accepts + 1
+    connect_all(mut clients, 1, port)?
+    assert acceptor.turn(starts, mut peers)? && acceptor.time_left() is .Some(100_000_000)
+    assert acceptor.turn(starts, mut peers)? && probe.accepts.load(.Acquire) == accepts + 1
     probe.failing_accepts.store(0, .Release)
     std.sys.Clock.Test.advance(std.time.millis(100))
-    assert acceptor.turn(peers)? && acceptor.time_left() is .None && count_waiting(inboxes) == [67, 66]
-    assert acceptor.turn(peers)? && count_waiting(inboxes) == [67, 67]
+    assert acceptor.turn(starts, mut peers)? && acceptor.time_left() is .None && count_waiting(inboxes) == [67, 66]
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 67]
 
     // A thread that has ended gets no connection.
     std.sync.Channel.close(inboxes[0])
-    let refused = connect(port)?
+    connect_all(mut clients, 1, port)?
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 67]
+    let refused = std.os.from_raw(clients.pop() ?? -1)
     defer std.sys.Net.close_quiet(move refused)
-    assert acceptor.turn(peers)? && count_waiting(inboxes) == [67, 67]
     assert receive_all(refused)? == ""
-    clients.push(std.os.into_raw(connect(port)?))
-    assert acceptor.turn(peers)? && count_waiting(inboxes) == [67, 68]
+    connect_all(mut clients, 1, port)?
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 68]
 
     // The last clients get their answers too. One of them is gone before the server accepts it.
-    for _ in 0..200 { clients.push(std.os.into_raw(connect(port)?)) }
+    connect_all(mut clients, 200, port)?
     let accepts = probe.accepts.load(.Acquire)
     probe.failing_accepts.store(1, .Release)
-    acceptor.accept_rest(peers)
+    acceptor.accept_rest(peers.view_linear())
     assert count_waiting(inboxes) == [67, 168] && probe.accepts.load(.Acquire) == accepts + 202
 }
 
 /// The server stops before it has accepted anything. The clients that are already there get to the threads,
-/// unless a thread could not start.
-fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], move peers: Vec<Peer>, is_broken: bool, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+/// unless no thread could start (check 2). A thread that has not started yet gets none (check 3).
+fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], move peers: Vec<Peer>, check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.close_drain(move starts) { move start => release_start(move start) }
-    if is_broken { send_start(starts, .None) }
+    if check == 2 { send_start(starts, .None) }
+    if check == 3 && move (try peers.pop_linear()) is .Ok(late) { Peer.release(move late) }
     peers.drain_with { move peer => send_start(starts, .Some(move peer)) }
     let clients: Vec<i32> = []
     defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
-    for _ in 0..200 { clients.push(std.os.into_raw(connect(port)?)) }
+    connect_all(mut clients, 200, port)?
     let closes = probe.closes.load(.Acquire)
-    Acceptor.accept_all(move acceptor, starts, 2)?
-    assert count_waiting(inboxes) == (if is_broken { [0, 0] } else { [100, 100] })
+    Acceptor.accept_all(move acceptor, starts)?
+    assert count_waiting(inboxes) == (if check == 1 { [100, 100] } else if check == 2 { [0, 0] } else { [200, 0] })
     // The listener and the poller.
     assert probe.closes.load(.Acquire) == closes + 2
     match move (try connect(port)) {
@@ -1082,7 +1099,7 @@ fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Chann
 
 test "the acceptor shares the connections evenly" {
     provide { std.sys.Host } {
-        for check in 0..3 { run_acceptor(check, new_probe())? }
+        for check in 0..4 { run_acceptor(check, new_probe())? }
     }
 }
 

@@ -129,4 +129,4 @@ The two editions use the processor in different ways:
 
 The threads of the Rust edition share one `App`. Blood 0.0.26 cannot share an `App` between threads, so each thread of the Blood edition builds its own when the server starts. The function that builds the app therefore runs once for each thread. If it fails, `serve` and `run` return the error.
 
-The Blood edition gives each new connection to the next thread in turn. The number of threads is `std.tasks.Tasks.width()`. The environment variable `BLOOD_THREADS` changes it.
+The Blood edition gives each new connection to the next thread in turn. The number of threads is `std.tasks.Tasks.width()`. The environment variable `BLOOD_THREADS` changes it. These threads come from the same pool as the other tasks of your program. If tasks that compute without a pause use the whole pool, the server does not answer until one of them ends.

@@ -105,7 +105,8 @@ pub fn Server.local_port(server: Server) -> u16 {
 /// cannot go on.
 ///
 /// Blood cannot share an `App` between threads, so each thread calls `build` to get its own. The threads
-/// come from the layer `std.tasks.PoolTasks`. A layer without real threads makes the server wait forever.
+/// come from the layer `std.tasks.PoolTasks`. A layer without real threads makes the server wait forever,
+/// and so do other tasks that compute without a pause on every thread of the pool.
 ///
 /// The connections are divided evenly between the threads. Each one stays on its thread, so a handler
 /// that computes for a long time delays the other connections of that thread.
@@ -126,8 +127,8 @@ pub fn Server.run(move server: Server, build: () -> Result<App, InvalidPattern>)
                 serve_inbox(build, starts)?
             })
         }
-        accepted = try Acceptor.accept_all(move acceptor, starts, count)
-        // After an error, some threads can start only now. They end at once.
+        accepted = try Acceptor.accept_all(move acceptor, starts)
+        // Some threads can start only now. They end at once.
         std.sync.Channel.close(starts)
         while move starts.try_recv() is .Ok(start) { release_start(move start) }
         tasks.drain_with { move task =>
@@ -191,29 +192,34 @@ fn Acceptor.new(move listener: std.os.Fd, move poller: std.sys.Poller) -> Accept
     Acceptor { poller: move poller, listener: std.os.into_raw(move listener), events: [], given: 0, paused_until: .None }
 }
 
-/// Waits until all threads have started, and then accepts connections until the server stops. At the
-/// end, the threads get the connections that are already there, and then finish.
-fn Acceptor.accept_all(move acceptor: Acceptor, starts: std.sync.Channel<Option<Peer>>, count: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+/// Accepts connections until the server stops. At the end, the threads get the connections that are
+/// already there, and then finish.
+///
+/// It starts with the first thread that is ready. The others get connections as soon as they are ready
+/// too, so a thread that finds no place in the pool does not keep the server from answering.
+fn Acceptor.accept_all(move acceptor: Acceptor, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     defer acceptor.close()
     let peers: Vec<Peer> = Vec.new_linear()
     defer peers.drain_with { move peer => Peer.release(move peer) }
-    for _ in 0..count {
-        // A thread that could not start reports its error itself.
-        let .Ok(start) = move (try starts.recv()) else { return }
-        if move start is .Some(peer) { peers.push_linear(move peer) } else { return }
-    }
+    // A thread that could not start reports its error itself.
+    let .Ok(start) = move (try starts.recv()) else { return }
+    if move start is .Some(peer) { peers.push_linear(move peer) } else { return }
     acceptor.watch_listener()?
-    while acceptor.turn(peers.view_linear())? {}
+    while acceptor.turn(starts, mut peers)? {}
     acceptor.accept_rest(peers.view_linear())
 }
 
 /// Waits until there is something to do, and does it. It returns `false` when the server stops.
-fn Acceptor.turn(mut acceptor: Acceptor, peers: [Peer]) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+fn Acceptor.turn(mut acceptor: Acceptor, starts: std.sync.Channel<Option<Peer>>, mut peers: Vec<Peer>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let time_left = acceptor.time_left()
     let count = std.sys.Poll.wait(mut acceptor.poller, mut acceptor.events, time_left)?
+    while move starts.try_recv() is .Ok(start) {
+        // A thread that could not start stops the server.
+        if move start is .Some(peer) { peers.push_linear(move peer) }
+    }
     for i in 0..count {
         if acceptor.events[i].token == stop_token() { return false }
-        acceptor.accept(peers)?
+        acceptor.accept(peers.view_linear())?
     }
     if acceptor.paused_until is .Some(time) && time <= std.sys.Clock.now() {
         acceptor.paused_until = .None

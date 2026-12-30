@@ -27,7 +27,7 @@ With two CPUs for the server:
 
 ## Where raden is slower
 
-The Rust edition is slower than the Blood edition. It answers about 30% fewer requests on one CPU, and about 20% fewer on two. With two CPUs, its slowest answers still come sooner: 99% of them within 589 µs instead of 693 µs.
+The median of the Rust edition is about 30% below the one of the Blood edition on one CPU, and about 20% below it on two. The ranges overlap, so the difference can be smaller.
 
 The comparison has only one server that is not part of raden: a server with the HTTP module of Node.js and no framework. It shows the scale of the numbers. raden has not been compared with other frameworks yet.
 
