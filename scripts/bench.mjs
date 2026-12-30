@@ -18,7 +18,7 @@ const run = (command, args, cwd, env) =>
 const editions = {
   rust(root) {
     const env = { RUSTFLAGS: "-C target-cpu=native", CARGO_PROFILE_BENCH_OVERFLOW_CHECKS: "true", CARGO_TARGET_DIR: "target/bench" };
-    const lines = run("cargo", ["bench", "--quiet", "--locked", "--bench", "raden", "--", ...(filter ? [filter] : [])], root, env).split("\n").filter(Boolean);
+    const lines = run("cargo", ["bench", "--quiet", "--locked", "--bench", "hokuchi", "--", ...(filter ? [filter] : [])], root, env).split("\n").filter(Boolean);
     return lines.map((line) => line.split("\t")).map(([name, median]) => [name, Number(median)]);
   },
   blood(root) {
@@ -34,7 +34,7 @@ const editions = {
       process.exit(1);
     }
     const report = JSON.parse(output);
-    return report.benchmarks.map(({ name, stats }) => [name.replace("raden.bench_", ""), stats.median_ns_per_iter]);
+    return report.benchmarks.map(({ name, stats }) => [name.replace("hokuchi.bench_", ""), stats.median_ns_per_iter]);
   },
 };
 

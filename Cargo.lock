@@ -3,12 +3,12 @@
 version = 4
 
 [[package]]
-name = "raden"
+name = "hokuchi"
 version = "0.1.0"
 dependencies = [
- "raden-runtime",
+ "hokuchi-runtime",
 ]
 
 [[package]]
-name = "raden-runtime"
+name = "hokuchi-runtime"
 version = "0.1.0"

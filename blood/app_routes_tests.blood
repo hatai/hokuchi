@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// `cases/app_routes.tsv` has the routes of the app in matching order. The Rust tests also read it.
 test "shared app route cases" {

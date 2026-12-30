@@ -7,12 +7,12 @@ use std::{borrow::Cow, error::Error, fmt};
 /// An HTTP request.
 ///
 /// ```
-/// use raden::{Method, Request};
+/// use hokuchi::{Method, Request};
 ///
 /// let request = Request::new(Method::Get, "/search?q=mother+of%20pearl")?;
 /// assert_eq!(request.path(), "/search");
 /// assert_eq!(request.query("q").as_deref(), Some("mother of pearl"));
-/// # Ok::<(), raden::InvalidTarget>(())
+/// # Ok::<(), hokuchi::InvalidTarget>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Request {
@@ -102,7 +102,7 @@ impl Request {
     /// Reads the body as JSON, whatever the header `content-type` says.
     ///
     /// ```
-    /// use raden::{App, Status, json_object};
+    /// use hokuchi::{App, Status, json_object};
     ///
     /// struct User {
     ///     name: String,

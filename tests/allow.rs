@@ -3,7 +3,7 @@
 mod common;
 
 use common::{block_on, columns, wrap};
-use raden::{App, Method, Request, Response, method_not_allowed};
+use hokuchi::{App, Method, Request, Response, method_not_allowed};
 
 fn example_app(name: &str) -> App {
     let mut items = App::new();

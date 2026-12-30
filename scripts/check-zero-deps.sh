@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fails when raden gains a runtime or build dependency in Rust or Blood.
+# Fails when hokuchi gains a runtime or build dependency in Rust or Blood.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -7,11 +7,11 @@ cd "$(dirname "$0")/.."
 tree=$(cargo tree --workspace --locked --edges normal,build --target all --all-features --prefix none)
 others=$(printf '%s\n' "$tree" | grep -vF -e "($PWD)" -e "($PWD/crates/" | grep . || true)
 if [ -n "$others" ]; then
-	printf 'raden must have no Rust dependencies, but cargo tree reports:\n%s\n' "$others" >&2
+	printf 'hokuchi must have no Rust dependencies, but cargo tree reports:\n%s\n' "$others" >&2
 	exit 1
 fi
 
 if grep -Eq '^[[:space:]]*deps:' blood/package.blood; then
-	echo 'raden must have no Blood dependencies: remove "deps" from blood/package.blood' >&2
+	echo 'hokuchi must have no Blood dependencies: remove "deps" from blood/package.blood' >&2
 	exit 1
 fi

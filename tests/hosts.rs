@@ -3,7 +3,7 @@
 mod common;
 
 use common::{block_on, columns, escape, random_inputs, unescape, wrap, write_lines};
-use raden::{App, AppOptions, Method, Request};
+use hokuchi::{App, AppOptions, Method, Request};
 use std::panic::catch_unwind;
 
 fn example_app(allowed_hosts: &[&str]) -> App {

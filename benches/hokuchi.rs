@@ -4,7 +4,7 @@
 //! benchmark: its name, a tab, and the median time of one iteration in nanoseconds. An argument
 //! selects the benchmarks whose name contains it.
 
-use raden::{
+use hokuchi::{
     App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request,
     RequestParser, Response, Router, SameSite, Status, etag,
 };
@@ -46,7 +46,7 @@ struct Comment {
     likes: u32,
 }
 
-raden::json_object!(Article {
+hokuchi::json_object!(Article {
     id,
     title,
     draft,
@@ -57,8 +57,8 @@ raden::json_object!(Article {
     comments,
     next
 });
-raden::json_object!(Author { id, name, email });
-raden::json_object!(Comment { id, text, likes });
+hokuchi::json_object!(Author { id, name, email });
+hokuchi::json_object!(Comment { id, text, likes });
 
 fn main() {
     bench("method_parse", |iterations| {
@@ -119,7 +119,7 @@ fn main() {
     bench("json_read_struct", |iterations| {
         let mut total = 0u64;
         for _ in 0..iterations {
-            if let Ok(article) = raden::from_json::<Article>(black_box(JSON_BODY)) {
+            if let Ok(article) = hokuchi::from_json::<Article>(black_box(JSON_BODY)) {
                 total = total.wrapping_add(black_box(&article).comments.len() as u64);
             }
         }
@@ -128,10 +128,10 @@ fn main() {
 
     // Writes the same structs.
     bench("json_write_struct", |iterations| {
-        let article: Article = raden::from_json(JSON_BODY).expect("valid JSON");
+        let article: Article = hokuchi::from_json(JSON_BODY).expect("valid JSON");
         let mut total = 0u64;
         for _ in 0..iterations {
-            total = total.wrapping_add(raden::to_json(black_box(&article)).len() as u64);
+            total = total.wrapping_add(hokuchi::to_json(black_box(&article)).len() as u64);
         }
         total
     });
@@ -152,7 +152,10 @@ fn main() {
     // Finds routes with parameters, and reads the last one.
     bench("router_param", |iterations| {
         let router = github_router();
-        let paths = ["/repos/hatai/raden/issues/42", "/repos/hatai/raden/pulls/7"];
+        let paths = [
+            "/repos/hatai/hokuchi/issues/42",
+            "/repos/hatai/hokuchi/pulls/7",
+        ];
         let mut total = 0u64;
         for i in 0..iterations {
             if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
@@ -167,7 +170,7 @@ fn main() {
     // Looks for paths without a route.
     bench("router_missing", |iterations| {
         let router = github_router();
-        let paths = ["/repos/hatai/raden/wiki", "/favicon.ico"];
+        let paths = ["/repos/hatai/hokuchi/wiki", "/favicon.ico"];
         let mut total = 0u64;
         for i in 0..iterations {
             if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
@@ -228,7 +231,7 @@ fn main() {
     // Sends the body of a typical API response with indentation.
     bench("pretty_json", |iterations| {
         let mut app = App::new();
-        app.middleware("*", raden::pretty_json)
+        app.middleware("*", hokuchi::pretty_json)
             .get("/article", async |c| c.json_text(JSON_BODY));
         let mut context = Context::from_waker(Waker::noop());
         let mut total = 0u64;

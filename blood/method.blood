@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// An HTTP request method.
 @derive(Copy, Eq)

@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// A middleware that adds an `ETag` to responses, and answers 304 when the client has the content
 /// already.

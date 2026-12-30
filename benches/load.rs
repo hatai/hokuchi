@@ -5,7 +5,7 @@
 //! next request. The output has the number of answers in that time, then the 50th, the 99th and the
 //! 99.9th percentile of the time for an answer, and the longest one, in nanoseconds.
 
-use raden_runtime::{TcpStream, block_on, spawn};
+use hokuchi_runtime::{TcpStream, block_on, spawn};
 use std::{
     env, io, net,
     num::NonZero,
@@ -14,7 +14,7 @@ use std::{
 };
 
 const REQUEST: &[u8] =
-    b"GET / HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nUser-Agent: raden-load\r\nAccept: */*\r\n\r\n";
+    b"GET / HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nUser-Agent: hokuchi-load\r\nAccept: */*\r\n\r\n";
 
 /// The time before the measurement, in which the server and the connections warm up.
 const WARM_UP: Duration = Duration::from_millis(500);

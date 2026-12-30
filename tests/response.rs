@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, unescape};
-use raden::{InvalidHeader, InvalidStatus, Response, Status};
+use hokuchi::{InvalidHeader, InvalidStatus, Response, Status};
 
 /// Each line has a helper, its input, the status or the error, the header, and the body.
 /// `-` means none.

@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/cookies.tsv`, which the Rust tests also run.
 /// Each line has the `Cookie` headers with a `|` between them, a name, and its value. `-` means none.

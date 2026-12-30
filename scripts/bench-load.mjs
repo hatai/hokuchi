@@ -21,8 +21,8 @@ const nodeServer = `require("node:http")
   .createServer((_, response) => response.setHeader("content-type", "text/plain; charset=UTF-8").end("Hello, world!"))
   .listen(${port}, "127.0.0.1")`;
 const servers = {
-  "raden (Rust)": [editions.rust("hello", true), []],
-  "raden (Blood)": [editions.blood("hello", true), []],
+  "hokuchi (Rust)": [editions.rust("hello", true), []],
+  "hokuchi (Blood)": [editions.blood("hello", true), []],
   [`node:http (Node.js ${process.version})`]: [process.execPath, ["-e", nodeServer]],
 };
 

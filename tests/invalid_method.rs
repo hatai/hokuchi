@@ -1,6 +1,6 @@
 //! Tests the error that `Method` returns for an invalid name.
 
-use raden::InvalidMethod;
+use hokuchi::InvalidMethod;
 
 #[test]
 fn invalid_method_explains_itself() {

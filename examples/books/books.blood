@@ -17,58 +17,58 @@ fn book(index: u64) -> Book {
     Book { id: index + 1, title: "${TITLES[index]}" }
 }
 
-fn failure(move c: raden.Context, status: raden.Status, error: str) -> Result<raden.Response, raden.Error> {
+fn failure(move c: hokuchi.Context, status: hokuchi.Status, error: str) -> Result<hokuchi.Response, hokuchi.Error> {
     c.status(status)
     c.json(Failure { error: "$error" })
 }
 
-fn list_books(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+fn list_books(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
     let list: Vec<Book> = Vec.new()
     for i in 0..TITLES.len() { list.push(book(i)) }
     c.json(list)
 }
 
-fn show_book(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+fn show_book(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
     // An error goes to the handler of `on_error`.
     let parsed: Option<u64> = try std.num.parse_u64(c.param("id") ?? "")
     let id = match parsed {
         .Some(id) => id
-        .None => { return .Err(raden.Error.new("invalid id")) }
+        .None => { return .Err(hokuchi.Error.new("invalid id")) }
     }
     if id == 0 || id > TITLES.len() {
-        return failure(move c, raden.Status.NOT_FOUND, "no such book")
+        return failure(move c, hokuchi.Status.NOT_FOUND, "no such book")
     }
     c.json(book(id - 1))
 }
 
-fn books_app() -> raden.App fails { raden.InvalidPattern } {
-    let books = raden.App.new()
+fn books_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let books = hokuchi.App.new()
     books.get("/", { move c => list_books(move c) })?
     books.get("/:id", { move c => show_book(move c) })?
     // The only errors of these handlers come from an `id` that is not a number.
-    books.on_error({ move _, move c => failure(move c, raden.Status.BAD_REQUEST, "the id must be a number") })
+    books.on_error({ move _, move c => failure(move c, hokuchi.Status.BAD_REQUEST, "the id must be a number") })
     books
 }
 
 /// Runs for every request, and changes the response on its way back.
-fn no_sniffing(move c: raden.Context, move next: raden.Next) -> Result<raden.Response, raden.Error> {
+fn no_sniffing(move c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
     let response = next.run(move c)
     match (try response.headers.set("x-content-type-options", "nosniff")) {
         .Ok(_) => .Ok(response)
-        .Err(_) => .Err(raden.Error.new("invalid header"))
+        .Err(_) => .Err(hokuchi.Error.new("invalid header"))
     }
 }
 
-fn app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
     app.route("/api/books", books_app()?)?
-    app.not_found({ move c => failure(move c, raden.Status.NOT_FOUND, "not found") })
+    app.not_found({ move c => failure(move c, hokuchi.Status.NOT_FOUND, "not found") })
     app
 }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }

@@ -14,7 +14,7 @@ use crate::{Conditions, Context, Method, Next, Response, Result, Status};
 /// Add this before any middleware that changes the body, because the tag must fit the final body.
 ///
 /// ```
-/// use raden::{App, Method, Request, etag};
+/// use hokuchi::{App, Method, Request, etag};
 ///
 /// let mut app = App::new();
 /// app.middleware("*", etag);
@@ -23,7 +23,7 @@ use crate::{Conditions, Context, Method, Next, Response, Result, Status};
 /// # let run = std::pin::pin!(async {
 /// let response = app.request(Request::new(Method::Get, "/")?).await;
 /// assert_eq!(response.headers.get("etag"), Some(&br#""5-6051a5adb1ca71b3""#[..]));
-/// # Ok::<(), raden::InvalidTarget>(()) });
+/// # Ok::<(), hokuchi::InvalidTarget>(()) });
 /// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
 /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
 /// ```

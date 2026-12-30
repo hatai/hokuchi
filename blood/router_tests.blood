@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/routes.tsv`, which the Rust tests also run.
 /// Each line has routes, a request, the index of the route that wins, and its parameters.

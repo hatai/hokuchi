@@ -1,6 +1,6 @@
 ---
 title: Benchmarks
-description: How fast the servers of both editions are, how raden measures that, and where it is slower.
+description: How fast the servers of both editions are, how hokuchi measures that, and where it is slower.
 ---
 
 `mise run bench:load` puts the same load on the servers of both editions. These are results of 30 December 2026. They come from one machine, so use them to compare the servers, not to predict the speed of your app.
@@ -13,27 +13,27 @@ With one CPU for the server:
 
 | Server | Requests per second | Half of the answers within | 99% of the answers within |
 | --- | --- | --- | --- |
-| raden (Rust) | 79,273 (74,049 to 86,648) | 784 µs (747 to 863) | 1,361 µs (1,070 to 1,431) |
-| raden (Blood) | 114,431 (75,683 to 134,897) | 538 µs (451 to 916) | 1,261 µs (1,027 to 1,436) |
+| hokuchi (Rust) | 79,273 (74,049 to 86,648) | 784 µs (747 to 863) | 1,361 µs (1,070 to 1,431) |
+| hokuchi (Blood) | 114,431 (75,683 to 134,897) | 538 µs (451 to 916) | 1,261 µs (1,027 to 1,436) |
 | `node:http` | 29,877 (28,547 to 33,568) | 1,998 µs (1,793 to 2,147) | 5,386 µs (5,081 to 5,917) |
 
 With two CPUs for the server:
 
 | Server | Requests per second | Half of the answers within | 99% of the answers within |
 | --- | --- | --- | --- |
-| raden (Rust) | 162,871 (150,497 to 230,136) | 400 µs (267 to 442) | 589 µs (463 to 717) |
-| raden (Blood) | 205,468 (186,518 to 248,948) | 295 µs (239 to 331) | 693 µs (602 to 701) |
+| hokuchi (Rust) | 162,871 (150,497 to 230,136) | 400 µs (267 to 442) | 589 µs (463 to 717) |
+| hokuchi (Blood) | 205,468 (186,518 to 248,948) | 295 µs (239 to 331) | 693 µs (602 to 701) |
 | `node:http` | 30,713 (29,940 to 34,756) | 2,022 µs (1,831 to 2,084) | 2,770 µs (2,592 to 3,376) |
 
-## Where raden is slower
+## Where hokuchi is slower
 
 The median of the Rust edition is about 30% below the one of the Blood edition on one CPU, and about 20% below it on two. The ranges overlap, so the difference can be smaller.
 
-The comparison has only one server that is not part of raden: a server with the HTTP module of Node.js and no framework. It shows the scale of the numbers. raden has not been compared with other frameworks yet.
+The comparison has only one server that is not part of hokuchi: a server with the HTTP module of Node.js and no framework. It shows the scale of the numbers. hokuchi has not been compared with other frameworks yet.
 
 ## Method
 
-- **App.** The app is [`examples/hello`](https://github.com/hatai/raden/tree/main/examples/hello), in a release build. It answers `GET /` with a short text. An app that does more work is slower, and the differences between the servers then matter less.
+- **App.** The app is [`examples/hello`](https://github.com/hatai/hokuchi/tree/main/examples/hello), in a release build. It answers `GET /` with a short text. An app that does more work is slower, and the differences between the servers then matter less.
 - **Load.** A client keeps 64 connections open for 2 seconds. Each connection sends its next request only after it has the answer to the last one. A slow server therefore also gets fewer requests, so these times do not show what happens when more requests arrive than a server can answer.
 - **Order.** The rounds go through all servers in turn, so that a disturbance does not hit only one of them.
 - **CPUs.** The server and the client run on the same machine, on CPUs of their own. No network is between them.

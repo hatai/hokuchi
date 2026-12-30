@@ -1,7 +1,7 @@
 //! A small REST API for a list of books. Run it with `cargo run --example books`, and open
 //! `http://localhost:3000/api/books`.
 
-use raden::{App, Context, Status, json_object, serve};
+use hokuchi::{App, Context, Status, json_object, serve};
 
 const TITLES: [&str; 3] = ["Snow Country", "Kokoro", "The Pillow Book"];
 
@@ -25,7 +25,7 @@ fn book(index: usize) -> Book {
     }
 }
 
-fn failure(mut c: Context, status: Status, error: &str) -> raden::Result {
+fn failure(mut c: Context, status: Status, error: &str) -> hokuchi::Result {
     c.status(status);
     c.json(&Failure {
         error: error.into(),

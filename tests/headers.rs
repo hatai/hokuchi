@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, unescape};
-use raden::{Headers, InvalidHeader};
+use hokuchi::{Headers, InvalidHeader};
 
 /// Each line has a name, a value, and the stored header or the error.
 #[test]

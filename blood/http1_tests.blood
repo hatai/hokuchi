@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 fn small_limits() -> Limits {
     Limits { request_line: 40, headers: 120, body: 20 }

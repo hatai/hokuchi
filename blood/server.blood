@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// How many bytes one read takes from a connection.
 priv const READ_SIZE: u64 = 8_192

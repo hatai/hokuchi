@@ -3,7 +3,7 @@
 mod common;
 
 use common::{block_on, columns, escape, headers, unescape};
-use raden::{App, Context, Error, Method, Request, Response, Status, etag};
+use hokuchi::{App, Context, Error, Method, Request, Response, Status, etag};
 
 /// Each line has a body and its tag.
 #[test]

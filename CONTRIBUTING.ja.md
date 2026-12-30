@@ -1,4 +1,4 @@
-# raden へのコントリビューション
+# hokuchi へのコントリビューション
 
 [English](CONTRIBUTING.md)
 
@@ -57,7 +57,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:links` | Markdown ファイル間のリンク先のファイルと見出しが存在すること。サイトのリンクは `docs:build` が検査します |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
 | `mise run lint:release` | 両版のバージョンが同じであることと、日英の変更履歴にあるバージョンと日付が一致すること |
-| `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
+| `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `hokuchi-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | Blood のファイルとテストケースの行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
@@ -108,7 +108,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 ## コードを変更する
 
 1. 機能の追加や API の変更をする場合は、先に Issue を作成します。
-2. `src/` に Rust で変更を書きます。OS を呼び出すコードは `crates/raden-runtime/` に書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
+2. `src/` に Rust で変更を書きます。OS を呼び出すコードは `crates/hokuchi-runtime/` に書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
 3. `blood/` に Blood で移植し、同じテストケースを読み込みます。
 4. Blood 版からより良い設計が見つかったら、Rust に戻します。
 5. 新しい部分を追加した場合は、README の状態の表を更新します。
@@ -123,10 +123,10 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 ## バージョンをリリースする
 
-タグを付けると、[GitHub Release](https://github.com/hatai/raden/releases) が作られます。パッケージのレジストリへの公開は、まだ行いません。
+タグを付けると、[GitHub Release](https://github.com/hatai/hokuchi/releases) が作られます。パッケージのレジストリへの公開は、まだ行いません。
 
 1. リリースを準備する Pull Request を作成します。
-   - `Cargo.toml`、`crates/raden-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `raden-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
+   - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
    - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
    - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
 2. マージされたら、`main` のコミットにタグを付けて push します。

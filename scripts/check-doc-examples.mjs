@@ -20,8 +20,8 @@ name = "doc-examples"
 edition = "2024"
 
 [dependencies]
-raden = { path = "../.." }
-raden-runtime = { path = "../../crates/raden-runtime" }
+hokuchi = { path = "../.." }
+hokuchi-runtime = { path = "../../crates/hokuchi-runtime" }
 
 [lints.cargo]
 unused_dependencies = "allow"
@@ -56,13 +56,13 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
     counts.blood += 1;
     const workspace = `${workspaces}/${name}-${counts.blood}`;
     mkdirSync(`${workspace}/example`, { recursive: true });
-    cpSync("blood", `${workspace}/raden`, { recursive: true, filter: (path) => !path.endsWith("_tests.blood") });
-    writeFileSync(`${workspace}/workspace.blood`, `Workspace { members: ["example", "raden"] }\n`);
+    cpSync("blood", `${workspace}/hokuchi`, { recursive: true, filter: (path) => !path.endsWith("_tests.blood") });
+    writeFileSync(`${workspace}/workspace.blood`, `Workspace { members: ["example", "hokuchi"] }\n`);
     writeFileSync(
       `${workspace}/example/package.blood`,
       `Package {
     name: "example"
-    deps: [Dep { name: "raden", caps: [.Clock, .Net] }]
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net] }]
 }
 `,
     );

@@ -2,5 +2,5 @@
 Package {
     name: "hello"
     entry: "hello.main"
-    deps: [Dep { name: "raden", caps: [.Clock, .Net] }]
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net] }]
 }

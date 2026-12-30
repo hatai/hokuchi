@@ -1,6 +1,6 @@
-/// A zero-dependency web framework: the Blood edition of raden.
+/// A zero-dependency web framework: the Blood edition of hokuchi.
 Package {
-    name: "raden"
+    name: "hokuchi"
     version: "0.1.0"
     caps: [.Clock, .Net]
     test_caps: [.Fs, .Process, .Scheduler]

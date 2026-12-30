@@ -3,7 +3,7 @@
 mod common;
 
 use common::{block_on, columns};
-use raden::{App, Error, Method, Request, Response, Status};
+use hokuchi::{App, Error, Method, Request, Response, Status};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

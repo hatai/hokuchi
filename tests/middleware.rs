@@ -3,7 +3,7 @@
 mod common;
 
 use common::{block_on, columns, wrap, yield_now};
-use raden::{App, Error, Headers, Method, Request, Status};
+use hokuchi::{App, Error, Headers, Method, Request, Status};
 use std::{
     num::ParseIntError,
     sync::{Arc, Mutex},
