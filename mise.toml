@@ -73,8 +73,8 @@ description = "Refuse the markers of an unresolved merge conflict"
 run = "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'"
 
 [tasks."lint:release"]
-description = "Check that the versions of both editions and the changelogs match"
-run = "node scripts/release-notes.mjs"
+description = "Check that the versions of both editions and the changelogs match, and test that check"
+run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs"]
 
 [tasks."lint:rust"]
 description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in raden-runtime"
