@@ -91,12 +91,12 @@ run = [
 ]
 
 [tasks."lint:blood"]
-description = "Type-check and lint the Blood package, lint the examples, and refuse calls of dbg"
+description = "Type-check and lint the Blood packages, lint the examples, and refuse calls of dbg"
 dir = "blood"
 run = [
   "blood check",
   "blood lint",
-  "for example in ../examples/*/; do (cd $example && blood lint) || exit 1; done",
+  "for package in ../blood-signals ../examples/*/; do (cd $package && blood lint) || exit 1; done",
   # "blood lint" accepts dbg, which is only for debugging.
   "! git grep -nE --untracked '(^|[^[:alnum:]_])dbg *[(]' -- ':/*.blood'",
   # Only the server and the log do I/O. The rest stays pure, so that it needs no capabilities.
@@ -112,8 +112,8 @@ run = "cargo fmt --all --check"
 [tasks."format:blood"]
 description = "Check the whitespace of the Blood files and the test cases"
 run = [
-  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'examples/*.blood' '*.tsv' | xargs -0 hk util trailing-whitespace",
-  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'examples/*.blood' '*.tsv' | xargs -0 hk util end-of-file-fixer",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'blood-signals/*.blood' 'examples/*.blood' '*.tsv' | xargs -0 hk util trailing-whitespace",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'blood-signals/*.blood' 'examples/*.blood' '*.tsv' | xargs -0 hk util end-of-file-fixer",
 ]
 
 [tasks."test:rust"]
@@ -135,6 +135,7 @@ run = [
 
 [tasks."test:blood"]
 description = "Run the Blood tests, then the mutation tests"
+# The mutation tests leave blood-signals/ out, because only "test:examples" sends real signals.
 run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
 [tasks."test:examples"]

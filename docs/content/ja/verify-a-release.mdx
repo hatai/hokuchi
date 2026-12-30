@@ -24,7 +24,7 @@ gh attestation verify ~/.cargo/registry/cache/*/hokuchi-runtime-0.2.0.crate --re
 
 ## Blood
 
-Blood は、hokuchi を Git リポジトリからインストールします。プログラムの `package.lock` の `commit:` の行に、そのコミットがあります。リリースから Blood パッケージのソースをダウンロードし、同じコミットから作られたことを確かめます。
+Blood は、hokuchi を Git リポジトリからインストールします。プログラムの `package.lock` の `commit:` の行に、そのコミットがあります。リリースからすべての Blood パッケージのソースをダウンロードし、同じコミットから作られたことを確かめます。
 
 ```sh
 gh release download v0.2.0 --repo hatai/hokuchi --pattern 'hokuchi-blood-*'

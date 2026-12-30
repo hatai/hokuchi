@@ -21,7 +21,7 @@ The plan up to v1.0 is in the [milestones](https://github.com/hatai/hokuchi/mile
 - **No dependencies.** Rust uses `std` only. Blood uses `std` only, so do not `blood pkg add` official packages such as `http`. `scripts/check-zero-deps.sh` enforces both.
 - **`unsafe` only in `crates/hokuchi-runtime`.** Every other crate forbids it. `scripts/check-unsafe.sh` enforces this. The runtime needs no Blood port, because the `std` of Blood has one.
 - **Same behavior in both editions.** Give both the same type names and behavior. Put test cases in `cases/*.tsv`, which the tests of both editions read. If a client can choose the input, also write random cases, as "Run the random tests" in `CONTRIBUTING.md` describes. `scripts/check-editions.mjs` compares the names of types and constants, and the use of the cases. Idioms may differ, such as `Result` in Rust and `fails` in Blood. If `std` of Blood has the type already, use it and list it in that script.
-- **Few Blood capabilities.** `blood/package.blood` lists them, and only `server.blood` and `log.blood` may use them. Keep parsing and routing pure.
+- **Few Blood capabilities.** `blood/package.blood` lists them, and only `server.blood` and `log.blood` may use them. Keep parsing and routing pure. Code that needs another capability gets a package of its own, such as `blood-signals/`, because Blood asks every user of a package to allow all that its code can use.
 - **Honest claims.** Do not document a feature before it works. Do not claim a speedup without a benchmark.
 - **References are for design.** Read Hono for the API, Tokio for the runtime, and [blood-web](https://github.com/anomalyco/blood-web) for Blood web code. If you copy code, keep its license notice.
 

@@ -3,5 +3,8 @@
 Package {
     name: "books"
     entry: "books.main"
-    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }]
+    deps: [
+        Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] },
+        Dep { name: "hokuchi_signals", caps: [.Clock, .Net, .Process, .Scheduler, .Stdio] },
+    ]
 }
