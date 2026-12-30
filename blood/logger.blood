@@ -1,20 +1,26 @@
 namespace hokuchi
 
-/// A middleware that writes a line to the log for each request, such as `GET /users/7 200 0.042ms`.
+/// A middleware that adds a record to the log for each request, such as
+/// `info hokuchi request method=GET path=/users/7 status=200 duration_ms=0.042`.
 ///
-/// The line has the method, the path, the status of the response, and the time until the response was
-/// ready. It leaves out the query, because a query can contain secrets. It keeps the path, so do not put
-/// secrets there. The server gives the line to `std.Log`, and the layer `StderrLog` writes it to stderr.
+/// The field `duration_ms` is the time until the response was ready. The record leaves out the query,
+/// because a query can contain secrets. It keeps the path, so do not put secrets there. It also has the
+/// ID from the middleware `request_id`.
 ///
 /// Add it first, so that it also measures the other middleware.
 pub fn logger<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
     let start = std.perf.now_ns()
     let response = next.run(mut context)
-    let time = milliseconds(std.perf.now_ns() - start)
-    let request = context.request
-    let text = "${request.method.as_str()} ${request.path()} ${response.status.code()} ${time}ms"
-    context.log.push(LogLine { level: .Info, text: text })
+    let time = to_millis(std.perf.now_ns() - start)
+    let method = context.request.method.as_str()
+    let path = "${context.request.path()}"
+    context.log(.Info, TARGET, "request", [.Str("method", method), .Str("path", path), .Uint("status", response.status.code().to_u64()), .Float("duration_ms", time)])
     .Ok(response)
+}
+
+/// Leaves out what is less than a microsecond.
+fn to_millis(nanoseconds: u64) -> f64 {
+    (nanoseconds / 1000).to_f64() / 1000.0
 }
 
 /// Shows a time in milliseconds, with three digits after the point.

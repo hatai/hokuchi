@@ -1,14 +1,147 @@
 namespace hokuchi
 
-/// Writes the messages for `std.Log` to stderr, one on each line, with `hokuchi: ` in front.
+/// The part of the program that the records of hokuchi itself have.
+const TARGET: str = "hokuchi"
+
+/// Which records an app keeps: the lowest level for the whole app, and others for some of its parts,
+/// such as `LogLevels.new(.Warn).part("orders", .Debug)`. The default of `AppOptions` is `.Info`.
+@derive(Eq)
+pub struct LogLevels {
+    priv level: std.log.Level
+    priv parts: Vec<LogPart>
+}
+
+@derive(Eq)
+struct LogPart {
+    target: str
+    level: std.log.Level
+}
+
+/// Keeps the records with this level, and the more important ones.
+pub fn LogLevels.new(level: std.log.Level) -> LogLevels {
+    LogLevels { level: level, parts: [] }
+}
+
+/// Sets another level for one part of the program. The last call for a part counts.
+pub fn LogLevels.part(move levels: LogLevels, target: str, level: std.log.Level) -> LogLevels {
+    levels.parts.push(LogPart { target: "$target", level: level })
+    levels
+}
+
+/// Whether the app keeps a record.
+pub fn LogLevels.allows(levels: LogLevels, level: std.log.Level, target: str) -> bool {
+    let lowest = levels.level
+    for part in levels.parts { if part.target == target { lowest = part.level } }
+    level >= lowest
+}
+
+/// How to write a record as one line.
 ///
-/// It leaves out the fields and the spans.
-pub layer StderrLog: std.Log needs { std.sys.Stdio } {
+/// No value can start a second line, or send a control code to a terminal.
+@derive(Copy, Eq)
+pub enum LogFormat {
+    /// For people, such as `2026-01-02T03:04:05.678Z info orders order created id=7 user="Mio K"`.
+    Text
+    /// A JSON object for tools, with the names `time`, `level`, `target`, `message` and `fields`.
+    Json
+}
+
+/// Returns the line, with a line break at the end. The time is in milliseconds since 1970.
+pub fn LogFormat.line(format: LogFormat, time: i64, level: std.log.Level, target: str, message: str, fields: [std.log.Field]) -> str {
+    let line = ""
+    match format {
+        .Text => {
+            push_rfc3339(mut line, time)
+            line.push(" ${level.as_str()} ")
+            push_escaped(mut line, target)
+            line.push(" ")
+            // Without quotes, a message such as `no user a status=200` would seem to have a field.
+            if message.contains("=") || message.contains("\"") { push_quoted(mut line, message) } else { push_escaped(mut line, message) }
+            for field in fields {
+                line.push(" ")
+                push_escaped(mut line, field.key())
+                line.push("=")
+                if field is .Str(_, text) && is_word(text) { line.push(text) } else { push_json(mut line, field) }
+            }
+        }
+        .Json => {
+            line.push("{\"time\":\"")
+            push_rfc3339(mut line, time)
+            line.push("\",\"level\":\"${level.as_str()}\",\"target\":")
+            push_quoted(mut line, target)
+            line.push(",\"message\":")
+            push_quoted(mut line, message)
+            line.push(",\"fields\":{")
+            for i in 0..fields.len() {
+                if i > 0 { line.push(",") }
+                push_quoted(mut line, fields[i].key())
+                line.push(":")
+                push_json(mut line, fields[i])
+            }
+            line.push("}}")
+        }
+    }
+    line.push("\n")
+    line
+}
+
+/// Writes the value of a field.
+fn push_json(mut line: str, field: std.log.Field) {
+    match field {
+        .Str(_, text) => push_quoted(mut line, text)
+        .Int(_, number) => std.text.push_i64(mut line, number)
+        .Uint(_, number) => std.text.push_u64(mut line, number)
+        .Float(_, number) => line.push(std.json.encode(number))
+        .Bool(_, is_true) => line.push(if is_true { "true" } else { "false" })
+    }
+}
+
+/// Whether a text needs no quotes in `LogFormat.Text`.
+fn is_word(text: str) -> bool {
+    for byte in std.bytes.of_str(text) { if byte == ' ' || byte == '"' || byte == '=' || byte == '\\' { return false } }
+    !text.is_empty() && !has_special(text)
+}
+
+/// Writes a JSON string.
+fn push_quoted(mut line: str, text: str) {
+    push_escaped(mut line, std.json.encode(text))
+}
+
+/// Replaces the characters that can start a line, and the control codes, with the escapes of JSON.
+fn push_escaped(mut line: str, text: str) {
+    if !has_special(text) {
+        line.push(text)
+        return
+    }
+    for character in text.chars() {
+        let number: u32 = character
+        if is_special(number) {
+            line.push("\\u")
+            line.push(std.enc.hex_str([(number >> 8).to_u8(), (number & 0xff).to_u8()]))
+        } else {
+            std.text.push_char(mut line, character)
+        }
+    }
+}
+
+fn has_special(text: str) -> bool {
+    for character in text.chars() { if is_special(character) { return true } }
+    false
+}
+
+fn is_special(character: u32) -> bool {
+    character < 32 || (character >= 127 && character < 160) || character == 0x2028 || character == 0x2029
+}
+
+/// Writes each record for `std.Log` to stderr as one line, such as `StderrLog(.Json)`.
+///
+/// The time is the one when it writes the record. The app goes on when nobody reads its stderr. It leaves
+/// out the spans.
+pub layer StderrLog(format: LogFormat): std.Log needs { std.sys.Stdio, std.sys.Clock } {
     fn enabled(_level: std.log.Level, _target: str) -> bool { true }
-    fn emit(_level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
-        let line = std.bytes.of_str("hokuchi: ${escape_controls(msg)}\n")
-        // The server goes on when nobody reads its stderr.
-        std.sys.Stdio.write_err_bytes_no_sigpipe(line) ?? ()
+    fn emit(level: std.log.Level, target: str, _ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let line = format.line(std.time.wall_ns() / 1_000_000, level, target, msg, fields)
+        std.sys.Stdio.write_err_bytes_no_sigpipe(std.bytes.of_str(line)) ?? ()
     }
     fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
     fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
@@ -16,13 +149,115 @@ pub layer StderrLog: std.Log needs { std.sys.Stdio } {
     }
 }
 
-/// A message that waits until the server can give it to `std.Log`.
+/// A record that waits until the server can give it to `std.Log`.
 struct LogLine {
     level: std.log.Level
-    text: str
+    target: str
+    message: str
+    fields: Vec<OwnedField>
+}
+
+struct OwnedField {
+    name: str
+    value: OwnedValue
+}
+
+enum OwnedValue {
+    Str(str)
+    Int(i64)
+    Uint(u64)
+    Float(f64)
+    Bool(bool)
+}
+
+fn own_field(field: std.log.Field) -> OwnedField {
+    let value: OwnedValue = match field {
+        .Str(_, text) => .Str("$text")
+        .Int(_, number) => .Int(number)
+        .Uint(_, number) => .Uint(number)
+        .Float(_, number) => .Float(number)
+        .Bool(_, is_true) => .Bool(is_true)
+    }
+    OwnedField { name: "${field.key()}", value: value }
+}
+
+fn OwnedField.as_field(field: OwnedField) -> std.log.Field {
+    match field.value {
+        .Str(text) => .Str(field.name, text)
+        .Int(number) => .Int(field.name, number)
+        .Uint(number) => .Uint(field.name, number)
+        .Float(number) => .Float(field.name, number)
+        .Bool(is_true) => .Bool(field.name, is_true)
+    }
+}
+
+/// Gives the record to the layer.
+fn LogLine.emit(line: LogLine) needs { std.Log } {
+    let fields: Vec<std.log.Field> = []
+    for i in 0..line.fields.len() { fields.push(line.fields[i].as_field()) }
+    std.Log.log(line.level, line.target, line.message, fields)
+}
+
+/// How many records can wait for a slow layer of `std.Log`, for all threads together.
+const MAX_WAITING: u64 = 10_000
+
+/// Adds the records of a request to the ones of all threads, without waiting. It counts the ones that find no
+/// place.
+fn add_lines(waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, move lines: Vec<LogLine>) {
+    lines.drain_with { move line =>
+        if waiting.try_send(move line).is_err() { let _ = lost.fetch_add(1, .AcqRel) }
+    }
+}
+
+/// Gives the records to `std.Log`, until the channel is closed and empty.
+fn write_lines(waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>) needs { std.Log } {
+    let written: u64 = 0
+    while (try waiting.recv()) is .Ok(line) {
+        line.emit()
+        written += 1
+        // Records are lost after the ones that wait, so the count comes after them. While more and more
+        // arrive, the channel never gets empty, so it also comes once for each full channel.
+        if waiting.len() == 0 || written % MAX_WAITING == 0 { log_lost(lost) }
+    }
+    // A thread counts a record only after it found no place, and that can be after the last check.
+    log_lost(lost)
+}
+
+fn log_lost(lost: std.sync.Atomic<u64>) needs { std.Log } {
+    let count = lost.swap(0, .AcqRel)
+    if count > 0 { std.Log.log(.Warn, TARGET, "log records lost", [.Uint("count", count)]) }
+}
+
+/// The log of one request.
+struct RequestLog {
+    levels: LogLevels
+    lines: Vec<LogLine>
+    /// The ID, if a middleware has set one.
+    request_id: Option<str>
+}
+
+/// Adds a record to the log, if `AppOptions.log_levels` allows it.
+///
+/// The target is the part of your program that the record comes from, such as `orders`. The record also
+/// gets the field `request_id`, if the middleware `request_id` has run. For example,
+/// `c.log(.Info, "orders", "order created", [.Uint("id", 7), .Str("user", "Mio")])`.
+///
+/// The server gives the records to `std.Log` after the response is ready, so a request that adds more than
+/// 10,000 can lose some. `App.request` drops them.
+pub fn Context.log<S, V>(mut context: Context<S, V>, level: std.log.Level, target: str, message: str, fields: [std.log.Field]) {
+    if context.records.levels.allows(level, target) { context.records.add(level, target, message, fields) }
+}
+
+fn RequestLog.add(mut log: RequestLog, level: std.log.Level, target: str, message: str, fields: [std.log.Field]) {
+    let owned: Vec<OwnedField> = []
+    for field in fields { owned.push(own_field(field)) }
+    if log.request_id is .Some(id) { owned.push(OwnedField { name: "request_id", value: .Str("$id") }) }
+    log.lines.push(LogLine { level: level, target: "$target", message: "$message", fields: owned })
 }
 
 /// Keeps the reason for an error, unless the client gets all of the error.
 fn Context.log_error<S, V>(mut context: Context<S, V>, error: Error) {
-    if error.log_line() is .Some(text) { context.log.push(LogLine { level: .Error, text: text }) }
+    let .Some(reason) = error.reason() else { return }
+    let level: std.log.Level = if reason.status.code() < 500 { .Warn } else { .Error }
+    context.log(level, TARGET, reason.message, [.Uint("status", reason.status.code().to_u64()), .Str("cause", reason.cause)])
 }

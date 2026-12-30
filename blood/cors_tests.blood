@@ -76,11 +76,11 @@ fn cors_with_header(mut c: Context, move next: Next, name: str, is_exposed: bool
 
 test "an invalid header name is an error" {
     let app = App.new()
-    app.middleware("/headers", { c, move next => cors_with_header(mut c, move next, "x a", false) })?
-    app.middleware("/exposed", { c, move next => cors_with_header(mut c, move next, "x a", true) })?
+    app.middleware("/headers", { c, move next => cors_with_header(mut c, move next, "x\"a", false) })?
+    app.middleware("/exposed", { c, move next => cors_with_header(mut c, move next, "x\"a", true) })?
     for path in ["/headers", "/exposed"] {
         let (response, log) = app.answer(Request.new(.Get, "$path")?)
         assert response.status == Status.INTERNAL_SERVER_ERROR
-        assert log[0].text == "500 Internal Server Error: invalid header name \"x a\""
+        assert show_line(log[0]) == "error hokuchi Internal Server Error status=500 cause=\"invalid header name \\\"x\\\"a\\\"\""
     }
 }

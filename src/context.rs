@@ -1,5 +1,5 @@
 use crate::{
-    InvalidHeader, Request, Response, Result, Status, ToJson,
+    InvalidHeader, LogHandle, LogLevel, LogValue, Request, Response, Result, Status, ToJson,
     host::host_name,
     request_id,
     router::{Param, find_param},
@@ -29,6 +29,7 @@ pub struct Context<S = (), V: Default = ()> {
     kept: Option<Arc<Kept<V>>>,
     /// `None` without the middleware that needs them.
     timings: Option<Timings>,
+    log: LogHandle,
 }
 
 /// What an error handler gets from the request, because the handler that fails owns the context.
@@ -37,8 +38,6 @@ pub(crate) struct Kept<V> {
     request: Request,
     /// The values of the last context that ended.
     vars: Mutex<Option<V>>,
-    /// The ID, if a middleware has set one.
-    request_id: OnceLock<Vec<u8>>,
     timings: OnceLock<Timings>,
 }
 
@@ -47,7 +46,6 @@ impl<V: Default> Kept<V> {
         Self {
             request: request.head(),
             vars: Mutex::default(),
-            request_id: OnceLock::new(),
             timings: OnceLock::new(),
         }
     }
@@ -63,9 +61,10 @@ impl<V: Default> Kept<V> {
         state: Arc<S>,
         params: Arc<[Param]>,
         status: Status,
+        log: LogHandle,
     ) -> Context<S, V> {
         let mut request = self.request.clone();
-        if let Some(id) = self.request_id.get() {
+        if let Some(id) = log.request_id() {
             request
                 .headers
                 .set(request_id::HEADER, id)
@@ -79,6 +78,7 @@ impl<V: Default> Kept<V> {
             status,
             kept: Some(Arc::clone(self)),
             timings: self.timings.get().cloned(),
+            log,
         }
     }
 }
@@ -100,7 +100,12 @@ impl<S, V: Default> fmt::Debug for Context<S, V> {
 }
 
 impl<S, V: Default> Context<S, V> {
-    pub(crate) fn new(request: Request, state: Arc<S>, kept: Option<Arc<Kept<V>>>) -> Self {
+    pub(crate) fn new(
+        request: Request,
+        state: Arc<S>,
+        kept: Option<Arc<Kept<V>>>,
+        log: LogHandle,
+    ) -> Self {
         Self {
             vars: V::default(),
             request,
@@ -109,15 +114,62 @@ impl<S, V: Default> Context<S, V> {
             status: Status::OK,
             kept,
             timings: None,
+            log,
         }
     }
 
     pub(crate) fn set_request_id(&mut self, id: &[u8]) -> std::result::Result<(), InvalidHeader> {
         self.request.headers.set(request_id::HEADER, id)?;
-        if let Some(kept) = &self.kept {
-            let _ = kept.request_id.set(id.to_vec());
-        }
+        self.log.set_request_id(id);
         Ok(())
+    }
+
+    pub(crate) fn log_handle_ref(&self) -> &LogHandle {
+        &self.log
+    }
+
+    /// Returns the log of the app with the ID of this request, for code that has no context.
+    ///
+    /// ```
+    /// use hokuchi::{App, LogLevel, Status};
+    ///
+    /// let mut app = App::new();
+    /// app.middleware("*", async |c, next| {
+    ///     let log = c.log_handle();
+    ///     let response = next.run(c).await;
+    ///     if response.status == Status::NOT_FOUND {
+    ///         log.log(LogLevel::Debug, "routes", "nothing found", &[]);
+    ///     }
+    ///     Ok(response)
+    /// });
+    /// ```
+    pub fn log_handle(&self) -> LogHandle {
+        self.log.clone()
+    }
+
+    /// Adds a record to the log, if [`AppOptions::log_levels`](crate::AppOptions::log_levels) allows it.
+    ///
+    /// The target is the part of your program that the record comes from, such as `orders`. The record
+    /// also gets the field `request_id`, if the middleware [`request_id`](crate::request_id()) has run.
+    ///
+    /// ```
+    /// use hokuchi::{App, LogLevel};
+    ///
+    /// let mut app = App::new();
+    /// app.post("/orders", async |c| {
+    ///     let fields = [("id", 7.into()), ("user", "Mio".into())];
+    ///     c.log(LogLevel::Info, "orders", "order created", &fields);
+    ///     c.text("Thank you")
+    /// });
+    /// ```
+    pub fn log(
+        &self,
+        level: LogLevel,
+        target: &'static str,
+        message: &str,
+        fields: &[(&'static str, LogValue<'_>)],
+    ) {
+        self.log.log(level, target, message, fields);
     }
 
     /// Lets [`add_timing`](Self::add_timing) keep the steps, unless it does already.

@@ -35,13 +35,13 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text) } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. The layer `hokuchi.StderrLog` writes the [reasons for errors](./middleware.mdx#errors) to stderr, and all other messages that your code gives to `std.Log`. To drop them, use `std.Log.Null`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net, .Scheduler, .Stdio]`.
+The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. The layer `hokuchi.StderrLog` writes the [log](./logging.mdx) to stderr. To drop it, use `std.Log.Null`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net, .Scheduler, .Stdio]`.
 
 The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/hokuchi/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
 
@@ -100,7 +100,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
         limits: hokuchi.Limits { body: 50 * 1024 * 1024, ..hokuchi.Limits.new() },
         idle_time: std.time.seconds(10),
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text) } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
         hokuchi.Server.run(move server, { => try app() })?
     }
@@ -143,7 +143,7 @@ namespace signals
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text) } {
         hokuchi_signals.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
@@ -180,7 +180,7 @@ namespace stop
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text) } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
         defer hokuchi.ServerHandle.release(move handle)

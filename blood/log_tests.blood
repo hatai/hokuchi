@@ -1,0 +1,201 @@
+namespace hokuchi
+
+/// Returns the line of a record without its time.
+fn show_line(line: LogLine) -> str {
+    let fields: Vec<std.log.Field> = []
+    for i in 0..line.fields.len() { fields.push(line.fields[i].as_field()) }
+    let text = LogFormat.Text.line(0, line.level, line.target, line.message, fields)
+    assert text.starts_with("1970-01-01T00:00:00.000Z ") && text.ends_with("\n")
+    "${text[25..text.len() - 1]}"
+}
+
+const LEVELS: [std.log.Level; 5] = [.Trace, .Debug, .Info, .Warn, .Error]
+
+fn read_level(name: str) -> std.log.Level {
+    for level in LEVELS { if level.as_str() == name { return level } }
+    assert false
+    .Error
+}
+
+/// Reads the type, the name and the value of a field, such as `int:count=-3`.
+fn read_field(text: str) -> OwnedField fails { std.NotFound, std.Malformed, std.Overflow } {
+    let kind = text[0..text.find(":")?]
+    let rest = text[kind.len() + 1..text.len()]
+    let end = rest.find("=")?
+    let value = rest[end + 1..rest.len()]
+    let owned: OwnedValue = match kind {
+        "str" => .Str(unescape_text(value)?)
+        "int" => .Int(std.num.parse_i64(value)?)
+        "uint" => .Uint(std.num.parse_u64(value)?)
+        "float" => .Float(read_float(value)?)
+        _ => .Bool(value == "true")
+    }
+    OwnedField { name: unescape_text(rest[0..end])?, value: owned }
+}
+
+fn read_float(text: str) -> f64 fails { std.Malformed } {
+    match text {
+        "NaN" => 0.0 / 0.0
+        "inf" => 1.0 / 0.0
+        _ => std.num.parse_f64(text)?
+    }
+}
+
+/// Runs `cases/log_lines.tsv`, which the Rust tests also run.
+/// Each line has the format, the milliseconds since 1970, the level, the target, the message, the fields with
+/// `|` between them or `-`, and the line.
+test "shared log line cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/log_lines.tsv")?.lines() {
+            let columns = line.split("\t")
+            let owned: Vec<OwnedField> = []
+            if columns[5] != "-" { for field in columns[5].split("|") { owned.push(read_field(field)?) } }
+            let fields: Vec<std.log.Field> = []
+            for i in 0..owned.len() { fields.push(owned[i].as_field()) }
+            let format: LogFormat = if columns[0] == "text" { .Text } else { .Json }
+            let target = unescape_text(columns[3])?
+            let message = unescape_text(columns[4])?
+            let text = format.line(std.num.parse_i64(columns[1])?, read_level(columns[2]), target, message, fields)
+            assert text == "${unescape_text(columns[6])?}\n"
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/log_levels.tsv`, which the Rust tests also run.
+/// Each line has the target, and the levels that the app keeps.
+test "shared log level cases" {
+    let levels = LogLevels.new(.Info).part("loud", .Debug).part("quiet", .Error).part("loud", .Trace)
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/log_levels.tsv")?.lines() {
+            let columns = line.split("\t")
+            let kept: Vec<str> = []
+            for level in LEVELS { if levels.allows(level, columns[0]) { kept.push(level.as_str()) } }
+            assert std.text.join(kept, " ") == columns[1]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn log_order(mut c: Context) -> Result<Response, Error> {
+    c.log(.Debug, "orders", "order created", [.Uint("id", 7), .Bool("ok", true)])
+    c.log(.Trace, "orders", "not kept", [])
+    c.log(.Info, "other", "not kept", [])
+    c.log(.Warn, "other", "still here", [])
+    .Err(Error.new("failed"))
+}
+
+fn order_request(path: str) -> Request fails { InvalidTarget, InvalidHeader } {
+    let request = Request.new(.Get, "$path")?
+    request.headers.append("x-request-id", "a-1")?
+    request
+}
+
+test "a handler logs with the request ID" {
+    let app = App.with_options(AppOptions { log_levels: LogLevels.new(.Warn).part("orders", .Debug) })?
+    app.middleware("/id/*", { c, move next => request_id(mut c, move next) })?
+    app.get("/id/order", { c => log_order(mut c) })?
+    app.get("/order", { c => log_order(mut c) })?
+    // The app keeps its levels for the next request.
+    for _ in 0..2 {
+        let (_, lines) = app.answer(order_request("/id/order")?)
+        assert lines.len() == 3
+        assert show_line(lines[0]) == "debug orders order created id=7 ok=true request_id=a-1"
+        assert show_line(lines[1]) == "warn other still here request_id=a-1"
+        assert show_line(lines[2]) == "error hokuchi Internal Server Error status=500 cause=failed request_id=a-1"
+    }
+    // Without the middleware, nobody has checked the ID.
+    let (_, lines) = app.answer(order_request("/order")?)
+    assert show_line(lines[0]) == "debug orders order created id=7 ok=true"
+}
+
+test "stderr gets the lines" {
+    provide { std.sys.Clock.Test, std.sys.Stdio.Capture, StderrLog(.Json) } {
+        std.sys.Clock.Test.advance(std.time.millis(1_500))
+        std.Log.log(.Info, "app", "hello", [.Int("a", -1)])
+        let line = std.sys.Stdio.Capture.stderr_text()?
+        assert line == "{\"time\":\"1970-01-01T00:00:01.500Z\",\"level\":\"info\",\"target\":\"app\",\"message\":\"hello\",\"fields\":{\"a\":-1}}\n"
+    }
+}
+
+test "all records after the request ID have it" {
+    let app = App.new()
+    app.middleware("*", { c, move next =>
+        let _ = next.run(mut c)
+        .Err(Error.new("failed"))
+    })?
+    app.middleware("*", { c, move next => request_id(mut c, move next) })?
+    app.middleware("*", { c, move next => logger(mut c, move next) })?
+    app.get("/order", { _ =>
+        let response = Response.text("")
+        response.headers.set_valid("x-request-id", std.bytes.of_str("of-another-service"))
+        .Ok(response)
+    })?
+    let (_, lines) = app.answer(order_request("/order")?)
+    assert lines.len() == 2
+    assert show_line(lines[0]).starts_with("info hokuchi request ") && show_line(lines[0]).ends_with(" request_id=a-1")
+    assert show_line(lines[1]) == "error hokuchi Internal Server Error status=500 cause=failed request_id=a-1"
+}
+
+test "a log that never catches up counts the lost records too" {
+    let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(MAX_WAITING + 2)
+    defer std.sync.Channel.release(move waiting)
+    let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
+    for i in 0..MAX_WAITING + 2 {
+        add_lines(waiting, lost, [LogLine { level: .Info, target: "test", message: "$i", fields: [] }])
+    }
+    std.sync.Channel.close(waiting)
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Capture, StderrLog(.Text) } {
+        write_lines(waiting, lost)
+        let lines = std.sys.Stdio.Capture.stderr_text()?.lines()
+        assert lines.len() == 10_003
+        assert lines[10_000].ends_with(" warn hokuchi log records lost count=1")
+        assert lines[10_002].ends_with(" info test 10001")
+    }
+}
+
+test "a log that catches up counts the lost records at once" {
+    let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move waiting)
+    let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    for _ in 0..2 { add_lines(waiting, lost, [LogLine { level: .Info, target: "test", message: "a record", fields: [] }]) }
+    std.sync.Channel.close(waiting)
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Capture, StderrLog(.Text) } {
+        write_lines(waiting, lost)
+        let lines = std.sys.Stdio.Capture.stderr_text()?.lines()
+        assert lines.len() == 2
+        assert lines[1].ends_with(" warn hokuchi log records lost count=1")
+    }
+}
+
+test "a log that ends counts the lost records again" {
+    let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move waiting)
+    std.sync.Channel.close(waiting)
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Capture, StderrLog(.Text) } {
+        write_lines(waiting, std.sync.Atomic.new(2))
+        assert std.sys.Stdio.Capture.stderr_text()?.ends_with(" warn hokuchi log records lost count=2\n")
+    }
+}
+
+test "records without a place are counted" {
+    let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(MAX_WAITING)
+    defer std.sync.Channel.release(move waiting)
+    let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    for i in 0..10_003 {
+        add_lines(waiting, lost, [LogLine { level: .Info, target: "test", message: "a record", fields: [own_field(.Int("index", i.to_i64()))] }])
+    }
+    std.sync.Channel.close(waiting)
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Capture, StderrLog(.Text) } {
+        write_lines(waiting, lost)
+        let lines = std.sys.Stdio.Capture.stderr_text()?.lines()
+        assert lines.len() == 10_001
+        assert lines[0].ends_with(" info test a record index=0")
+        assert lines[9_999].ends_with(" info test a record index=9999")
+        assert lines[10_000].ends_with(" warn hokuchi log records lost count=3")
+    }
+}
