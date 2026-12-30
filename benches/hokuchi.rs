@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// The members of the article that `valid_json` reads, and two that it does not know.
+const ARTICLE: &str = r#"{"id":"a1b2c3","title":"Hello from hokuchi","likes":42,"published":true,"tags":["rust","blood","web"],"author":{"name":"Mio","id":7}}"#;
+
 const SAMPLES: usize = 5;
 const MIN_SAMPLE: Duration = Duration::from_millis(20);
 
@@ -285,6 +288,67 @@ fn main() {
         let mut total = 0u64;
         for _ in 0..iterations {
             if let Ok(request) = Request::new(Method::Get, black_box("/article?pretty")) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
+    // Reads and checks a parameter of the path, two of the query and a header.
+    bench("valid_text", |iterations| {
+        let mut app = App::new();
+        app.get("/shops/:id", async |c| {
+            let (id, page, sort, agent) = c.valid(|input| {
+                let id = input.param::<u32>("id");
+                let page = input.query::<Option<u32>>("page");
+                let sort = input.query::<String>("sort");
+                let agent = input.header::<Option<String>>("user-agent");
+                Some((id?, page?, sort?, agent?))
+            })?;
+            let number = id + page.unwrap_or(1);
+            c.text(if agent.is_none() && number > 0 {
+                sort
+            } else {
+                String::new()
+            })
+        });
+        let targets = ["/shops/42?page=2&sort=newest", "/shops/7?sort=oldest"];
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let target = targets[black_box((i % 2) as usize)];
+            if let Ok(request) = Request::new(Method::Get, target) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
+    // Reads and checks four members of a JSON object, and skips two more.
+    bench("valid_json", |iterations| {
+        let mut app = App::new();
+        app.post("/articles", async |c| {
+            let (title, likes, published, tags) = c.valid(|input| {
+                let title = input.json::<String>("title");
+                let likes = input.json::<u32>("likes");
+                let published = input.json::<bool>("published");
+                let tags = input.json_as::<Vec<String>>("tags", "a list of texts");
+                Some((title?, likes?, published?, tags?))
+            })?;
+            let is_new = published && likes < 1000 && tags.len() == 3;
+            c.text(if is_new { title } else { String::new() })
+        });
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(mut request) = Request::new(Method::Post, "/articles") {
+                request.body = black_box(ARTICLE).as_bytes().to_vec();
                 let response = pin!(app.request(request)).poll(&mut context);
                 if let Poll::Ready(response) = response {
                     total = total.wrapping_add(response.body.len() as u64);
