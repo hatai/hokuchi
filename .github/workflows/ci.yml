@@ -70,6 +70,7 @@ jobs:
           {"task": "format:blood", "tools": "hk"},
           {"task": "test:rust", "tools": "rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov node"},
           {"task": "test:blood", "tools": "blood node"},
+          {"task": "test:speed", "tools": "blood node rust mr-boxington"},
           {"task": "test:examples", "tools": "blood node rust mr-boxington"},
           {"task": "test:fuzz", "tools": "blood node rust mr-boxington"}
         ]}') }}
@@ -90,6 +91,9 @@ jobs:
         run: |
           printf '%x' $(((1 << $(nproc)) - 1)) | sudo tee /sys/class/net/lo/queues/rx-0/rps_cpus
           sudo sysctl net.ipv4.tcp_wmem='4096 16384 262144'
+      - name: Install Valgrind
+        if: ${{ matrix.task == 'test:speed' }}
+        run: sudo apt-get update -q && sudo apt-get install -yq valgrind
       - run: mise run "$TASK"
         env:
           TASK: ${{ matrix.task }}
@@ -97,6 +101,9 @@ jobs:
           MISE_AUTO_INSTALL: "false"
           # A pull request mutates only the lines it changes. A push to main mutates everything.
           MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
+          # A push to main only counts the instructions, because it has nothing to compare with. The merge queue
+          # does too, because it tests a pull request on top of others, whose changes would add up.
+          BENCH_BASE: ${{ !startsWith(github.head_ref, 'trunk-merge/') && github.base_ref && format('origin/{0}', github.base_ref) || '' }}
       # Skipped until the variables exist. A pull request from a fork has no secrets,
       # so it uploads with its own token if the collection in Trunk allows that.
       - name: Upload the test results to Trunk
