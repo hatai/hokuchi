@@ -186,17 +186,43 @@ impl TcpStream {
     }
 }
 
-/// A socket that the poller of an executor watches.
+/// Any socket that has no type of its own here, such as a [`UnixListener`]. The caller says how to use it.
+///
+/// It works only in the [`block_on`](crate::block_on) in which it was made. Dropping it closes the socket.
+///
+/// ```
+/// use hokuchi_runtime::{Socket, block_on};
+/// use std::{io::{self, Read, Write}, os::unix::net::UnixStream};
+///
+/// let (mut client, server) = UnixStream::pair()?;
+/// server.set_nonblocking(true)?;
+/// block_on(async {
+///     let server = Socket::new(server)?;
+///     client.write_all(b"hello")?;
+///     let mut buffer = [0; 8];
+///     let count = server.read_with(|mut stream| stream.read(&mut buffer)).await?;
+///     assert_eq!(&buffer[..count], b"hello");
+///     io::Result::Ok(())
+/// })??;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+///
+/// [`UnixListener`]: std::os::unix::net::UnixListener
 #[derive(Debug)]
-struct Socket<S: AsFd> {
+pub struct Socket<S: AsFd> {
     inner: S,
     source: Rc<Source>,
     executor: Weak<Executor>,
 }
 
 impl<S: AsFd> Socket<S> {
+    /// Takes a socket that does not block. If it blocks, it stops the whole thread.
+    ///
+    /// # Panics
+    ///
+    /// It panics outside [`block_on`](crate::block_on).
     #[track_caller]
-    fn new(inner: S) -> io::Result<Self> {
+    pub fn new(inner: S) -> io::Result<Self> {
         let executor = current().expect("a socket needs a block_on on this thread");
         let source = executor.sources.borrow_mut().add();
         // From here on, a drop removes the source.
@@ -207,6 +233,17 @@ impl<S: AsFd> Socket<S> {
         };
         executor.poller().add(&socket.inner, socket.source.id)?;
         Ok(socket)
+    }
+
+    /// Returns the socket itself.
+    pub fn get_ref(&self) -> &S {
+        &self.inner
+    }
+
+    /// Reads or accepts with `operation`. While its error is [`WouldBlock`](io::ErrorKind::WouldBlock), it
+    /// waits until there is something to read, and tries again.
+    pub async fn read_with<T>(&self, operation: impl FnMut(&S) -> io::Result<T>) -> io::Result<T> {
+        self.run(|source| &source.read, operation).await
     }
 
     /// Repeats `operation` until it does not need to wait.

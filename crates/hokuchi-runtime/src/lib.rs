@@ -2,8 +2,8 @@
 //! `unsafe`, to call the operating system.
 //!
 //! [`block_on`] runs futures on one thread, and they can use [`sleep`], [`timeout`],
-//! [`TcpListener`] and [`TcpStream`]. [`Poller`] is the layer below. [`on_stop_signal`] tells a
-//! program that it should end. All of it works on Linux and macOS.
+//! [`TcpListener`], [`TcpStream`], and a [`Socket`] of another kind. [`Poller`] is the layer below.
+//! [`on_stop_signal`] tells a program that it should end. All of it works on Linux and macOS.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod executor;
@@ -18,7 +18,7 @@ mod time;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use {
     executor::{Task, block_on, spawn},
-    net::{TcpListener, TcpStream},
+    net::{Socket, TcpListener, TcpStream},
     poller::{Event, Events, Poller},
     signals::{StopSignal, on_stop_signal},
     time::{Sleep, TimedOut, Timeout, sleep, timeout},

@@ -1,0 +1,92 @@
+namespace hokuchi_unix
+
+fn hello() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/", { mut c => c.text("Hello") })?
+    app
+}
+
+/// Returns the answer to one request at a path.
+fn ask(path: str) -> str needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let client = std.sys.Unix.connect(path)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while std.sys.Net.recv_upto(client, mut answer, 4_096)? > 0 {}
+    std.text.from_utf8_lossy(answer.view_of())
+}
+
+fn is_taken(path: str) -> bool needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    match move (try bind(path)) {
+        .Ok(server) => {
+            hokuchi.Server.close(move server)
+            false
+        }
+        .Err(error) => {
+            assert error.kind == .NotFound || has_code(error, std.os.EADDRINUSE)
+            error.kind != .NotFound
+        }
+    }
+}
+
+/// Checks a server that runs at the path.
+fn check(path: str) -> bool needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let is_answered = ask(path)?.ends_with("\r\n\r\nHello")
+    // The second server leaves the first one alone.
+    is_answered && is_taken(path) && ask(path)?.ends_with("\r\n\r\nHello")
+}
+
+fn run_and_check(path: str) needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { std.sys.IoError, std.tasks.NoError } {
+    let server = bind(path)?
+    assert server.local_port() == 0
+    let handle = server.handle()
+    defer hokuchi.ServerHandle.release(move handle)
+    scope {
+        let checks = fork {
+            let result: Option<bool> = try check(path)
+            handle.stop()
+            result ?? false
+        }
+        let ended: Option<()> = try hokuchi.Server.run(move server, { => try hello() })
+        assert std.tasks.Task.join(move checks)?
+        assert ended is .Some(_)
+    }
+}
+
+test "a server answers at a Unix socket, and replaces only an unused one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
+        // The test runner makes this directory for the test, and removes it.
+        let directory = std.sys.temp_dir()
+        let path = "$directory/app.sock"
+        // The first round finds no file, and the second one the socket of the first server.
+        for _ in 0..2 {
+            run_and_check(path)?
+            assert std.sys.Fs.exists(path)?
+        }
+
+        // The queue of this listener is full after the first client.
+        let full = "$directory/full.sock"
+        let listener = std.sys.Unix.listen(full, 0)?
+        defer std.sys.Net.close_quiet(move listener)
+        let client = std.sys.Unix.connect(full)?
+        defer std.sys.Net.close_quiet(move client)
+        assert std.os.target() is .MacOs || is_taken(full)
+
+        let file = "$directory/file"
+        std.sys.Fs.write(file, std.bytes.of_str("text"))?
+        let link = "$directory/link"
+        std.sys.Fs.symlink(path, link)?
+        assert is_taken(file) && is_taken(link) && is_taken(directory)
+        assert std.sys.Fs.read_text(file)? == "text"
+        assert std.sys.Fs.read_link(link)? == path
+        assert !is_taken("$directory/missing/socket")
+        // Linux could choose an address without a file.
+        match move (try bind("")) {
+            .Ok(server) => {
+                hokuchi.Server.close(move server)
+                assert false
+            }
+            .Err(_) => {}
+        }
+    }
+}

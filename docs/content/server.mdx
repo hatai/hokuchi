@@ -47,6 +47,39 @@ The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) i
 
 `Server` does the same in two steps. After `Server::bind` (`Server.bind` in Blood), you can ask for the port, which helps in a test that lets the system choose one with port 0. `run` then answers the requests. In Blood, `run` takes the function that builds the app.
 
+## Listen at a Unix socket
+
+A reverse proxy on the same machine can reach the server through a file instead of a port. In Rust, use `Server::bind_unix`:
+
+```rust
+use hokuchi::{App, Server};
+
+let server = Server::bind_unix(App::new(), "/run/app/app.sock")?;
+server.run_until_signal()?;
+```
+
+In Blood, use `bind` of the package `hokuchi_unix`. This example also [stops on signals](#on-a-signal):
+
+```blood
+namespace unix
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
+        let server = hokuchi_unix.bind("/run/app/app.sock")?
+        hokuchi_signals.run(move server, { => try app() })?
+    }
+}
+```
+
+The package needs the capability `.Fs`, because it removes old socket files. To install it, run the [command for hokuchi](./getting-started.mdx) again with `--path=blood-unix --name=hokuchi_unix`, and add `--caps=Fs`.
+
+- The file stays when the server ends. The next server at the same path replaces it, but only if it is a socket at which no program listens. At any other file, the server does not start.
+- Do not start two servers at the same path at the same moment. Both could find the old file unused, and one of them would then get no clients.
+- On macOS, the Blood edition also takes a server that is too busy to accept anybody for one that is gone. Stop the old server there before you start a new one.
+- The `umask` of the process decides who can connect. Put the file in a directory that only the proxy and the server can enter.
+
 ## Connections
 
 - A connection stays open for the next request, unless the client or the response has the header `Connection: close`. With HTTP/1.0, it closes after each response, unless the client asks for `Connection: keep-alive`.
