@@ -2,8 +2,10 @@
 
 mod accept;
 mod app;
+mod attachment;
 mod body;
 mod byte_ranges;
+mod cache_control;
 mod conditions;
 mod content_type;
 mod context;
@@ -46,7 +48,9 @@ mod trailing_slash;
 
 pub use accept::Accept;
 pub use app::{App, AppOptions, RouteInfo};
+pub use attachment::attachment;
 pub use body::{BodyStream, BodyWriter};
+pub use cache_control::CacheControl;
 pub use conditions::Conditions;
 pub use context::Context;
 pub use cookie::{Cookie, InvalidCookie, SameSite};

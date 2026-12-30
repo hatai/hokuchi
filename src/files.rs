@@ -1,6 +1,10 @@
 use crate::{
-    BodyStream, Conditions, Context, Error, HttpDate, Method, Request, Response, Result, Status,
-    byte_ranges::find_ranges, content_type::content_type_of, safe_path,
+    BodyStream, CacheControl, Conditions, Context, Error, HttpDate, Method, Request, Response,
+    Result, Status, attachment,
+    byte_ranges::find_ranges,
+    content_type::content_type_of,
+    safe_path,
+    trailing_slash::{redirect_to, with_query},
 };
 use hokuchi_runtime::unblock;
 use std::{
@@ -24,13 +28,34 @@ const PIECE_SIZE: u64 = 65_536;
 ///
 /// let options = FileOptions {
 ///     prefix: "/assets".into(),
+///     ..FileOptions::default()
 /// };
 /// ```
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct FileOptions {
     /// The start of the path that is not a part of the file name. With `/assets`, the path `/assets/app.css`
     /// becomes the file `app.css` in the folder.
     pub prefix: String,
+    /// Whether a path that names no file gets the file `index.html` of the folder, with the status 200. A
+    /// single-page app needs that, because its own router knows the path.
+    ///
+    /// A path whose last part has a dot, such as `/app.js`, still gets the status 404. A browser could not use
+    /// a page as a script.
+    pub single_page: bool,
+    /// Returns the header `Cache-Control` for a file. It gets the path in the folder, such as `css/app.css`, or
+    /// `index.html` for `/`. Only a response with the status 200, 206 or 304 has the header.
+    pub cache: Option<fn(&str) -> CacheControl>,
+}
+
+/// A file that the response can have. The first one that exists wins.
+struct Choice {
+    path: PathBuf,
+    /// The folder that the file must not leave, also not through a symbolic link.
+    root: Option<PathBuf>,
+    /// Whether the client only gets the path with a `/` at the end, so that the links in the page work.
+    is_redirect: bool,
+    /// A header for a success.
+    header: Option<(&'static str, String)>,
 }
 
 /// What a request asks for, without the borrow of the request.
@@ -47,6 +72,7 @@ struct Query {
 
 /// An open file, and what the response says about it.
 struct Found {
+    choice: Choice,
     file: File,
     size: u64,
     modified: Option<SystemTime>,
@@ -88,8 +114,31 @@ impl<S, V: Default> Context<S, V> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub async fn file(&self, path: impl Into<PathBuf>) -> Result {
-        let path = path.into();
-        send(self.request(), self.status, move || Ok(path)).await
+        send(self.request(), self.status, vec![Choice::new(path)]).await
+    }
+
+    /// Sends the file at a path of the operating system, and the browser saves it with this name.
+    ///
+    /// It works like [`file`](Self::file), and [`attachment`] makes any name safe.
+    ///
+    /// ```
+    /// use hokuchi::{App, Method, Request};
+    /// use hokuchi_runtime::block_on;
+    ///
+    /// let mut app = App::new();
+    /// app.get("/license", async |c| c.download("LICENSE", "license.txt").await);
+    ///
+    /// let response = block_on(app.request(Request::new(Method::Get, "/license")?))?;
+    /// assert_eq!(
+    ///     response.headers.get("content-disposition"),
+    ///     Some(&b"attachment; filename=\"license.txt\""[..]),
+    /// );
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub async fn download(&self, path: impl Into<PathBuf>, name: &str) -> Result {
+        let mut choice = Choice::new(path);
+        choice.header = Some(("content-disposition", attachment(name)));
+        send(self.request(), self.status, vec![choice]).await
     }
 
     /// Sends the file in a folder that the path of the request names.
@@ -97,13 +146,16 @@ impl<S, V: Default> Context<S, V> {
     /// It works like [`file`](Self::file). [`safe_path`] turns the path into the one of the file, so no
     /// request can leave the folder. A symbolic link works only if it leads to a file in the same folder.
     ///
+    /// For a folder with a file `index.html`, a path that ends with `/` gets that file. A path without the `/`
+    /// gets a redirect to the one with it.
+    ///
     /// ```
     /// use hokuchi::{App, FileOptions, Method, Request, Status};
     /// use hokuchi_runtime::block_on;
     ///
     /// let mut app = App::new();
     /// app.get("/source/*", async |c| {
-    ///     let options = FileOptions { prefix: "/source".into() };
+    ///     let options = FileOptions { prefix: "/source".into(), ..FileOptions::default() };
     ///     c.files("src", &options).await
     /// });
     ///
@@ -114,10 +166,40 @@ impl<S, V: Default> Context<S, V> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub async fn files(&self, root: impl Into<PathBuf>, options: &FileOptions) -> Result {
-        let path = self.request().path().strip_prefix(&*options.prefix);
-        let path = path.and_then(safe_path).ok_or_else(not_found)?;
+        let path = self.request().path();
+        let name = path.strip_prefix(options.prefix.trim_end_matches('/'));
+        let is_folder = path.ends_with('/');
+        // Without a `/`, the path is that of the folder itself.
+        let name = name.map(|name| if name.is_empty() { "/" } else { name });
+        let name = name.and_then(safe_path).ok_or_else(not_found)?;
         let root = root.into();
-        send(self.request(), self.status, move || resolve(&root, &path)).await
+        let choice = |name: &str| Choice {
+            root: Some(root.clone()),
+            header: options
+                .cache
+                .map(|cache| ("cache-control", cache(name).to_string()))
+                .filter(|(_, text)| !text.is_empty()),
+            ..Choice::new(name)
+        };
+        let mut choices = Vec::new();
+        if !is_folder && !name.is_empty() {
+            choices.push(choice(&name));
+        }
+        // A redirect cannot lead to another host, because `safe_path` refuses `//host`.
+        let slash = if is_folder || name.is_empty() {
+            ""
+        } else {
+            "/"
+        };
+        choices.push(Choice {
+            is_redirect: !is_folder,
+            ..choice(&format!("{name}{slash}index.html"))
+        });
+        let last = name.trim_end_matches('/').rsplit('/').next();
+        if options.single_page && !last.unwrap_or_default().contains('.') {
+            choices.push(choice("index.html"));
+        }
+        send(self.request(), self.status, choices).await
     }
 }
 
@@ -125,12 +207,61 @@ fn not_found() -> Error {
     Error::http(Status::NOT_FOUND, "404 Not Found")
 }
 
-/// Returns the real path of a file, which is in the folder also after all symbolic links.
-fn resolve(root: &Path, path: &str) -> io::Result<PathBuf> {
-    // The system would ignore the last `/` or not.
-    if path.ends_with('/') {
-        return Err(io::ErrorKind::IsADirectory.into());
+/// Whether the client has asked for a file that cannot exist.
+fn is_missing(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound
+            | io::ErrorKind::NotADirectory
+            | io::ErrorKind::IsADirectory
+            | io::ErrorKind::InvalidFilename
+    )
+}
+
+impl Choice {
+    fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            root: None,
+            is_redirect: false,
+            header: None,
+        }
     }
+
+    fn open(self) -> io::Result<Found> {
+        let real = match &self.root {
+            Some(root) => &resolve(root, &self.path)?,
+            None => &self.path,
+        };
+        // To open a named pipe could wait forever, so this comes first.
+        if !real.metadata()?.is_file() {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
+        // Another file can have this path by now, so the rest comes from the open one.
+        let file = File::open(real)?;
+        let data = file.metadata()?;
+        Ok(Found {
+            file,
+            size: data.len(),
+            modified: data.modified().ok(),
+            choice: self,
+        })
+    }
+}
+
+/// Opens the first file that exists.
+fn open(choices: Vec<Choice>) -> io::Result<Found> {
+    for choice in choices {
+        match choice.open() {
+            Err(error) if is_missing(&error) => {}
+            result => return result,
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+/// Returns the real path of a file, which is in the folder also after all symbolic links.
+fn resolve(root: &Path, path: &Path) -> io::Result<PathBuf> {
     let real = root.join(path).canonicalize()?;
     if real.starts_with(root.canonicalize()?) {
         Ok(real)
@@ -140,11 +271,7 @@ fn resolve(root: &Path, path: &str) -> io::Result<PathBuf> {
     }
 }
 
-async fn send(
-    request: &Request,
-    status: Status,
-    path: impl FnOnce() -> io::Result<PathBuf> + Send + 'static,
-) -> Result {
+async fn send(request: &Request, status: Status, choices: Vec<Choice>) -> Result {
     // Two of these headers are an error of the client, and it then gets the whole file. Only GET knows them.
     let mut ranges = request.headers.get_all("range");
     let range = ranges.next().filter(|_| ranges.next().is_none());
@@ -161,50 +288,36 @@ async fn send(
         status,
     };
     let answer = unblock(move || {
-        let path = path()?;
-        let found = open(&path)?;
-        respond(&query, &path.to_string_lossy(), found)
+        let found = open(choices)?;
+        if found.choice.is_redirect {
+            return Ok(None);
+        }
+        respond(&query, found).map(Some)
     });
     match answer.await {
-        Ok((mut response, rest)) => {
+        Ok(Some((mut response, rest))) => {
             response.stream = rest.map(stream);
             Ok(response)
         }
-        Err(error) => Err(match error.kind() {
-            io::ErrorKind::NotFound
-            | io::ErrorKind::NotADirectory
-            | io::ErrorKind::IsADirectory
-            | io::ErrorKind::InvalidFilename => not_found(),
-            // The log tells why, because the file exists.
-            io::ErrorKind::PermissionDenied => not_found().with_cause(error),
-            _ => error.into(),
-        }),
+        Ok(None) => redirect_to(&with_query(format!("{}/", request.path()), request)),
+        Err(error) if is_missing(&error) => Err(not_found()),
+        // The log tells why, because the file may exist: the server cannot read it, or a folder of its path.
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(not_found().with_cause(error))
+        }
+        Err(error) => Err(error.into()),
     }
-}
-
-fn open(path: &Path) -> io::Result<Found> {
-    // To open a named pipe could wait forever, so this comes first.
-    if !path.metadata()?.is_file() {
-        return Err(io::ErrorKind::IsADirectory.into());
-    }
-    // Another file can have this path by now, so the rest comes from the open one.
-    let file = File::open(path)?;
-    let data = file.metadata()?;
-    Ok(Found {
-        file,
-        size: data.len(),
-        modified: data.modified().ok(),
-    })
 }
 
 /// Creates the response. The rest of a large body also comes back.
-fn respond(query: &Query, name: &str, found: Found) -> io::Result<(Response, Option<Rest>)> {
+fn respond(query: &Query, found: Found) -> io::Result<(Response, Option<Rest>)> {
     let Found {
+        choice,
         file,
         size,
         modified,
     } = found;
-    let content_type = content_type_of(name);
+    let content_type = content_type_of(&choice.path.to_string_lossy());
     let mut response = Response::with_type(content_type, String::new()).with_status(query.status);
     let mut tag = format!("{size:x}");
     let modified = modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
@@ -215,6 +328,12 @@ fn respond(query: &Query, name: &str, found: Found) -> io::Result<(Response, Opt
         if let Some(date) = seconds.and_then(|time| HttpDate::from_unix_seconds(time).ok()) {
             set(&mut response, "last-modified", &date.to_string());
         }
+    }
+    // A client must not keep the page of an error, but it must always save a download.
+    if let Some((name, value)) = &choice.header
+        && (query.status == Status::OK || *name != "cache-control")
+    {
+        set(&mut response, name, value);
     }
     let mut response = query.conditions.apply(response);
     if response.status != query.status {

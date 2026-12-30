@@ -14,7 +14,7 @@ use hokuchi::{App, FileOptions, serve};
 
 let mut app = App::new();
 app.get("/assets/*", async |c| {
-    let options = FileOptions { prefix: "/assets".into() };
+    let options = FileOptions { prefix: "/assets".into(), ..FileOptions::default() };
     c.files("public", &options).await
 });
 app.not_found(async |c| c.file("public/404.html").await);
@@ -50,11 +50,57 @@ To install the package, run the [command for hokuchi](./getting-started.mdx) aga
 - In a test, `app.request_with_files` handles a request with the files of the layer. `app.request` has no files, so the response has the status 500.
 - Middleware returns before the file is there. It sees an empty response with the status 200, also in a log line of `logger`. So the middleware for [trailing slashes](./built-in-middleware.mdx#redirect-to-the-path-with-or-without-a-slash) does not redirect the path of a missing file. The headers that it adds still reach the client, unless the response has a header with the same name.
 
+## Single-page apps and caches
+
+The build tools of a single-page app write its files to a folder such as `dist`. Many of them put a hash of the content in the names of the files in `dist/assets`. This app serves them:
+
+```rust
+use hokuchi::{App, CacheControl, FileOptions, serve};
+
+let mut app = App::new();
+app.get("*", async |c| {
+    let options = FileOptions {
+        single_page: true,
+        cache: Some(|name| {
+            if name.starts_with("assets/") {
+                CacheControl::FOREVER
+            } else {
+                CacheControl::ALWAYS_ASK
+            }
+        }),
+        ..FileOptions::default()
+    };
+    c.files("dist", &options).await
+});
+serve(app, "127.0.0.1:3000")?;
+```
+
+```blood
+namespace single_page
+
+fn cache_of(name: str) -> hokuchi.CacheControl {
+    if name.starts_with("assets/") { hokuchi.CacheControl.FOREVER } else { hokuchi.CacheControl.ALWAYS_ASK }
+}
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("*", { c => c.files("dist", hokuchi.FileOptions { single_page: true, cache: .Some({ name => cache_of(name) }) }) })?
+    app
+}
+```
+
+- With `single_page`, a path that names no file, such as `/users/1`, gets `index.html` with the status 200. A path whose last part has a dot, such as `/app.js`, still gets the status 404, because a browser could not use a page as a script. So does a path with a name that no file may have, such as `/clock/12:30`.
+- `cache` returns the header `Cache-Control` for the file with this name in the folder. `FOREVER` is for files whose name changes with their content. `ALWAYS_ASK` is for files whose name stays. `CacheControl` has a field for each part of the header, and works for every other response too.
+
+## Downloads
+
+`c.download("reports/7.pdf", "Report.pdf")` sends a file that the browser saves as `Report.pdf`. The name can come from a user: `/`, `\`, control characters and characters that change the direction of the text become `_`. For a response that is not a file, `attachment(name)` returns the value of the header `Content-Disposition`.
+
 ## Rules
 
 - **Paths.** No request can leave the folder. `..`, an encoded `/`, a `\` and names that have a special meaning on Windows get the status 404. A symbolic link works only if it leads to a file in the same folder.
 - **Hidden files.** A name that starts with a dot, such as `.env`, gets the status 404. Only `.well-known` works. This is about the name in the request: a symbolic link with another name can still lead to such a file.
-- **Only files.** `c.files` answers 404 for a folder, and does not list what is in it.
+- **Folders.** `/docs/` gets the file `docs/index.html`, and `/docs` a redirect to `/docs/`, so that the links in the page work. Without that file, the status is 404, or the client gets the page of the single-page app. No response lists what is in a folder.
 - **Your own checks.** On macOS and Windows, the names of files usually ignore upper and lower case. A middleware for `/assets/private/*` then does not see a request for `/assets/PRIVATE/a`, but `c.files` finds the file. Keep private files in another folder.
 - **`c.file`.** It sends any file that the app can read. Do not use a path from the client for it.
 - **Content types.** They depend on the ending of the name. An unknown ending gets `application/octet-stream`, so browsers save the file.

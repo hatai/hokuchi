@@ -734,8 +734,8 @@ struct FileState {
     fd: i32
     /// The parts of the file that are still missing.
     sections: Vec<FileSection>
-    /// The file that the app waits for.
-    query: Option<FileQuery>
+    /// The app waits for the first of these files that exists.
+    choices: Option<Vec<FileChoice>>
     /// Whether the connection waits for the task that reads files.
     is_waiting: bool
     /// Whether that task does not know it yet.
@@ -743,7 +743,7 @@ struct FileState {
 }
 
 fn no_file() -> FileState {
-    FileState { fd: -1, sections: [], query: .None, is_waiting: false, needs_job: false }
+    FileState { fd: -1, sections: [], choices: .None, is_waiting: false, needs_job: false }
 }
 
 fn FileState.wait(mut file: FileState) {
@@ -1021,7 +1021,7 @@ fn Connection.take_answer(mut connection: Connection, response: Response, pendin
     if response.stream is .Some(stream) && stream.is_waiting() {
         connection.upload = .Some(PendingAnswer { stream: stream, method: pending.method, framing: pending.framing, keep_alive: pending.keep_alive })
         if stream.kind == .File {
-            connection.file.query = response.file.clone()
+            connection.file.choices = response.file.clone()
             connection.file.wait()
         }
         return
@@ -1047,7 +1047,7 @@ fn Connection.take_answer(mut connection: Connection, response: Response, pendin
 /// Returns what the task that reads files must do for this connection.
 fn Connection.take_work(mut connection: Connection) -> FileWork {
     connection.file.needs_job = false
-    if std.mem.replace(mut connection.file.query, .None) is .Some(query) { return FileWork.Open(query) }
+    if std.mem.replace(mut connection.file.choices, .None) is .Some(choices) { return FileWork.Open(choices) }
     let fd = std.os.from_raw(connection.file.fd)
     connection.file.fd = -1
     let range = connection.file.sections[0].range
@@ -1058,9 +1058,9 @@ fn Connection.take_work(mut connection: Connection) -> FileWork {
 fn Connection.take_file(mut connection: Connection, move result: FileResult, app: (move Work) -> Response) needs { std.sys.Net, std.sys.Clock } {
     connection.file.is_waiting = false
     match move result {
-        .Opened(info, file) => {
+        .Opened(found, file) => {
             if move file is .Some(fd) { connection.file.fd = std.os.into_raw(move fd) }
-            if connection.upload is .Some(upload) { connection.take_answer(app(.Opened(upload.stream, .Ok(info))), upload, app) }
+            if connection.upload is .Some(upload) { connection.take_answer(app(.Opened(upload.stream, .Ok(found))), upload, app) }
             // For example, the client has this version of the file already.
             if connection.rest is .None { connection.file.close() }
         }
@@ -1172,22 +1172,23 @@ fn Connection.watch(mut connection: Connection, mut poller: std.sys.Poller, toke
 pub fn App.request_with_files<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response needs { FileSystem, std.sys.Net } {
     let (response, _) = app.answer(move request)
     // A handler for errors can send a file too.
-    while response.file is .Some(query) { response = app.finish_file(response, try read_whole(query)) }
+    while response.file is .Some(choices) { response = app.finish_file(response, try read_whole(choices)) }
     response
 }
 
-fn read_whole(query: FileQuery) -> FileInfo needs { FileSystem, std.sys.Net } fails { Error } {
-    let (info, file) = open_file(query)?
+fn read_whole(choices: [FileChoice]) -> FoundFile needs { FileSystem, std.sys.Net } fails { Error } {
+    let (found, file) = open_file(choices)?
     if move file is .Some(fd) {
         defer std.sys.Net.close_quiet(move fd)
-        info.content = read_piece(fd, 0, info.size)?
+        found.info.content = read_piece(fd, 0, found.info.size)?
     }
-    info
+    found
 }
 
 /// What the server asks the task that reads files for.
 linear enum FileWork {
-    Open(FileQuery)
+    /// Open the first of the files that exists.
+    Open(Vec<FileChoice>)
     /// Read some bytes of an open file, from a position and exactly this many.
     Read(std.os.Fd, u64, u64)
 }
@@ -1195,7 +1196,7 @@ linear enum FileWork {
 /// What the task has read.
 linear enum FileResult {
     /// A large file stays open.
-    Opened(FileInfo, Option<std.os.Fd>)
+    Opened(FoundFile, Option<std.os.Fd>)
     Piece(std.os.Fd, Vec<u8>)
     Failed(Error)
 }
@@ -1237,10 +1238,10 @@ fn read_files(jobs: std.sync.Channel<FileJob>) needs { FileSystem, std.sys.Net }
 fn FileJob.run(move job: FileJob) needs { FileSystem, std.sys.Net } {
     let FileJob { work, token, sender } = move job
     let result = match move work {
-        .Open(query) => match move (try open_file(query)) {
-            .Ok(found) => {
-                let (info, file) = move found
-                FileResult.Opened(info, move file)
+        .Open(choices) => match move (try open_file(choices)) {
+            .Ok(opened) => {
+                let (found, file) = move opened
+                FileResult.Opened(found, move file)
             }
             .Err(error) => FileResult.Failed(error)
         }

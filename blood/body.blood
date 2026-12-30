@@ -288,7 +288,7 @@ enum Work {
     /// The body of a request is complete, or it failed with this status.
     Finish(BodyStream, Option<Status>)
     /// The file for a response, or why there is none.
-    Opened(BodyStream, Result<FileInfo, Error>)
+    Opened(BodyStream, Result<FoundFile, Error>)
     /// The rest of a file cannot be read.
     Lost(Error)
     /// The client of a body is gone.

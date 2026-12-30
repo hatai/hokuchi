@@ -1260,8 +1260,10 @@ fn check_stream_end(app: (move Work) -> Response, mut event_loop: EventLoop, inb
 /// Has files whose names say how they behave. The descriptors of the large ones belong to sockets.
 layer TestFiles: FileSystem needs { std.sys.Net } {
     fn open(query: FileQuery) -> (FileInfo, Option<std.os.Fd>) fails { Error } {
-        let info = FileInfo { path: "${query.path}", size: 200_000, modified: std.time.Timestamp { ns: 1_000_000_000_000_000_005 }, content: std.bytes.of_str("small") }
-        if query.path == "missing" { fail status_error(Status.NOT_FOUND) }
+        let info = FileInfo { size: 200_000, modified: std.time.Timestamp { ns: 1_000_000_000_000_000_005 }, content: std.bytes.of_str("small") }
+        let page = if query.root == .Some("site") { "index.html" } else { "sub/index.html" }
+        let has_no_page = query.path.ends_with("index.html") && query.path != page
+        if query.path == "missing" || query.path == "sub" || has_no_page { fail status_error(Status.NOT_FOUND) }
         if query.path == "ten.txt" { info.content = std.bytes.of_str("0123456789") }
         if query.path == "empty.txt" { info.content = [] }
         if query.path == "ten.txt" || query.path == "empty.txt" { return (info, .None) }

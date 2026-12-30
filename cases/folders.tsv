@@ -1,0 +1,38 @@
+plain	/f/	200	no-cache	<p>Root</p>\n
+plain	/f	301	/f/	""
+plain	/f?a=1	301	/f/?a=1	""
+plain	/f/index.html	200	no-cache	<p>Root</p>\n
+plain	/f/sub	301	/f/sub/	""
+plain	/f/sub?	301	/f/sub/?	""
+plain	/f/s%75b	301	/f/s%75b/	""
+plain	/f/sub/	200	no-cache	<p>Hi</p>\n
+plain	/f/sub/app.css	200	immutable, max-age=31536000	body{}\n
+plain	/f/sub/app.css/	404	-	404 Not Found
+plain	/f/v1.0	301	/f/v1.0/	""
+plain	/f/v1.0/	200	-	<p>v1</p>\n
+plain	/f/plain	404	-	404 Not Found
+plain	/f/plain/	404	-	404 Not Found
+plain	/f/plain/one.css	200	-	one\n
+plain	/f/users/1	404	-	404 Not Found
+plain	/f//sub	404	-	404 Not Found
+plain	/fa	404	-	404 Not Found
+page	/f	301	/f/	""
+page	/f/	200	no-cache	<p>Root</p>\n
+page	/f/sub	301	/f/sub/	""
+page	/f/sub/app.css	200	immutable, max-age=31536000	body{}\n
+page	/f/users	200	no-cache	<p>Root</p>\n
+page	/f/users/	200	no-cache	<p>Root</p>\n
+page	/f/users/1?a=.b	200	no-cache	<p>Root</p>\n
+page	/f/a.b/users	200	no-cache	<p>Root</p>\n
+page	/f/noending/users	200	no-cache	<p>Root</p>\n
+page	/f/plain	200	no-cache	<p>Root</p>\n
+page	/f/plain/	200	no-cache	<p>Root</p>\n
+page	/f/app.js	404	-	404 Not Found
+page	/f/app.js/	404	-	404 Not Found
+page	/f/users/app.js	404	-	404 Not Found
+page	/f/users/jane.doe	404	-	404 Not Found
+page	/f/users%2F1	404	-	404 Not Found
+page	/f/..%2Fcases	404	-	404 Not Found
+page	/f/.env	404	-	404 Not Found
+page	/f/clock/12:30	404	-	404 Not Found
+page	/fa	404	-	404 Not Found

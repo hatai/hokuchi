@@ -107,10 +107,10 @@
     {
       "file": "blood/files.blood",
       "mutator": "StringLiteral",
-      "before": "let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new(\"there is no file\")) }",
-      "after": "let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new(\"\")) }",
+      "before": "let .Some(found) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new(\"there is no file\")) }",
+      "after": "let .Some(found) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new(\"\")) }",
       "reason": "open_file always sets the file before this handler runs",
-      "key": "5f77f5975e2b9ad172e894c161f22fef"
+      "key": "35964c41e81b9e79487b712cb93e555d"
     },
     {
       "file": "blood/files.blood",
@@ -118,7 +118,7 @@
       "before": "const FILE_PIECE_SIZE: u64 = 65_536",
       "after": "const FILE_PIECE_SIZE: u64 = 65537",
       "reason": "a larger piece only changes how often the server reads",
-      "key": "b0e862cf18e3811f28fbbf861f82f6c2"
+      "key": "50e1f431c0f5589ca96e3ee4617e5499"
     },
     {
       "file": "blood/headers.blood",
@@ -307,18 +307,18 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "reason": "The app gives the request its number later, and nobody reads this one.",
-      "key": "4d6cef64e370fe70f736c0560011d584"
+      "before": "FileState { fd: -1, sections: [], choices: .None, is_waiting: false, needs_job: false }",
+      "after": "FileState { fd: -2, sections: [], choices: .None, is_waiting: false, needs_job: false }",
+      "reason": "each negative number means no file",
+      "key": "31730abf839b48d3cee4ad2fcf5d0a43"
     },
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "connection.file.fd = -1",
-      "after": "connection.file.fd = -2",
-      "reason": "a server never gets descriptor 0, and each negative number means no file",
-      "key": "6c2ba6e1607902337de01816e7a8045a"
+      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "reason": "The app gives the request its number later, and nobody reads this one.",
+      "key": "4d6cef64e370fe70f736c0560011d584"
     },
     {
       "file": "blood/server.blood",
@@ -451,18 +451,18 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "priv const WRITE_SIZE: u64 = 65_536",
-      "after": "priv const WRITE_SIZE: u64 = 65537",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "f62ba1e2df8ce40186b42629a14c31b0"
+      "before": "connection.file.fd = -1",
+      "after": "connection.file.fd = -2",
+      "reason": "a server never gets descriptor 0, and each negative number means no file",
+      "key": "f35e3d6b495b00e75e09b3667cf43c0b"
     },
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "FileState { fd: -1, sections: [], query: .None, is_waiting: false, needs_job: false }",
-      "after": "FileState { fd: -2, sections: [], query: .None, is_waiting: false, needs_job: false }",
-      "reason": "each negative number means no file",
-      "key": "fb7b3d889d917338841d269a5bd259dd"
+      "before": "priv const WRITE_SIZE: u64 = 65_536",
+      "after": "priv const WRITE_SIZE: u64 = 65537",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "f62ba1e2df8ce40186b42629a14c31b0"
     }
   ]
 }

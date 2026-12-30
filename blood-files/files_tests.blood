@@ -45,6 +45,40 @@ test "shared file cases" {
     }
 }
 
+fn cache_of(name: str) -> hokuchi.CacheControl {
+    // The folder itself is no file.
+    assert !name.is_empty()
+    match name {
+        "index.html" => hokuchi.CacheControl.ALWAYS_ASK
+        "sub/index.html" => hokuchi.CacheControl.ALWAYS_ASK
+        "sub/app.css" => hokuchi.CacheControl.FOREVER
+        _ => hokuchi.CacheControl {}
+    }
+}
+
+/// Runs `cases/folders.tsv`, which the Rust tests also run. Each line has whether the app is a single page, a path,
+/// the status, the header `Location` or `Cache-Control` and the body.
+test "shared folder cases" {
+    provide { std.sys.Host, Live } {
+        let plain = hokuchi.App.with_state("", hokuchi.AppOptions {})?
+        plain.get("*", { c => c.files("../tests/files", hokuchi.FileOptions { prefix: "/f/", cache: .Some({ name => cache_of(name) }) }) })?
+        let single_page = hokuchi.App.with_state("", hokuchi.AppOptions {})?
+        single_page.get("*", { c =>
+            c.files("../tests/files", hokuchi.FileOptions { prefix: "/f/", single_page: true, cache: .Some({ name => cache_of(name) }) })
+        })?
+        for line in std.sys.Fs.read_text("../cases/folders.tsv")?.lines() {
+            let columns = line.split("\t")
+            let path = columns[1]
+            let response = if columns[0] == "page" { ask(mut single_page, .Get, path, "", "")? } else { ask(mut plain, .Get, path, "", "")? }
+            assert "${response.status.code()}" == columns[2]
+            let value = header(response, if response.status == hokuchi.Status.MOVED_PERMANENTLY { "location" } else { "cache-control" })
+            assert (if value.is_empty() { "-" } else { value }) == columns[3]
+            let expected = if columns[4] == "\"\"" { "" } else { columns[4].replace("\\n", "\n") }
+            assert std.text.from_utf8_lossy(response.body) == expected
+        }
+    }
+}
+
 test "a client with the file does not get it again" {
     provide { std.sys.Host, Live } {
         let root = std.sys.temp_dir()
@@ -79,14 +113,16 @@ test "a link cannot leave the folder" {
         std.sys.Fs.write("$root/public-not/secret", std.bytes.of_str("secret"))?
         std.sys.Fs.write("$inner/sub/a", std.bytes.of_str("a"))?
         std.sys.Fs.write("$inner/.env", std.bytes.of_str("env"))?
-        std.sys.Fs.symlink("sub/a", "$inner/link")?
+        std.sys.Fs.symlink("sub/a", "$inner/link.css")?
         std.sys.Fs.symlink("../public-not/secret", "$inner/file")?
         std.sys.Fs.symlink("../public-not", "$inner/folder")?
         std.sys.Fs.symlink("loop", "$inner/loop")?
         std.sys.Fs.symlink(inner, "$root/root")?
         for folder in [inner, "$root/root"] {
             let app = files_app(folder)?
-            assert std.text.from_utf8_lossy(ask(mut app, .Get, "/f/link", "", "")?.body) == "a"
+            let linked = ask(mut app, .Get, "/f/link.css", "", "")?
+            // The name in the path decides, not the one of the file behind the link.
+            assert std.text.from_utf8_lossy(linked.body) == "a" && header(linked, "content-type") == "text/css; charset=UTF-8"
             for path in ["/f/file", "/f/folder/secret", "/f/sub", "/f/missing", "/folder", "/long"] {
                 assert ask(mut app, .Get, path, "", "")?.status == hokuchi.Status.NOT_FOUND
             }
@@ -103,9 +139,13 @@ test "a file that the server may not read is missing for the client" {
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, Live } {
         let app = files_app("/proc/sys/vm")?
+        app.get("/page/*", { c => c.files("/proc/sys/vm", hokuchi.FileOptions { prefix: "/page", single_page: true }) })?
         app.on_error({ move error, c => c.text("has a cause: ${error.cause().is_some()}") })
-        let refused = ask(mut app, .Get, "/f/compact_memory", "", "")?
-        assert refused.status == hokuchi.Status.NOT_FOUND && refused.body == std.bytes.of_str("has a cause: true")
+        // The page of a single page app does not hide the file either.
+        for path in ["/f/compact_memory", "/page/compact_memory"] {
+            let refused = ask(mut app, .Get, path, "", "")?
+            assert refused.status == hokuchi.Status.NOT_FOUND && refused.body == std.bytes.of_str("has a cause: true")
+        }
         let missing = ask(mut app, .Get, "/f/nothing", "", "")?
         assert missing.status == hokuchi.Status.NOT_FOUND && missing.body == std.bytes.of_str("has a cause: false")
     }
