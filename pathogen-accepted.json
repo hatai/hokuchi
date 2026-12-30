@@ -170,14 +170,6 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "RangeBound",
-      "before": "for _ in 0..BACKLOG {",
-      "after": "for _ in 0..=BACKLOG {",
-      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
-      "key": "29b87791d6433bd9c6fa21b2788d1696"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "write_deadline: 0,",
       "after": "write_deadline: 1,",
@@ -195,26 +187,18 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "priv const BACKLOG: u64 = 4_096",
-      "after": "priv const BACKLOG: u64 = 4097",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "cab582d0a9db540edcef4987e2bc0a8e"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "FallbackOperator",
-      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
-      "after": "errdefer ()",
-      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
-      "key": "d0a75fea77019c18fefe3a308ed3ab35"
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 1..BACKLOG {",
+      "reason": "The exact limit does not matter. The next turn accepts the rest.",
+      "key": "a60f454885be20040606e9fe01ac5f38"
     },
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "for _ in 0..BACKLOG {",
-      "after": "for _ in 1..BACKLOG {",
-      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
-      "key": "ec838096cda3aa7be8f2b034805b871b"
+      "before": "priv const BACKLOG: u64 = 4_096",
+      "after": "priv const BACKLOG: u64 = 4097",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "cab582d0a9db540edcef4987e2bc0a8e"
     },
     {
       "file": "blood/server.blood",
@@ -231,6 +215,14 @@
       "after": "while connection.out.len() <= WRITE_SIZE {",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f9ca9754100824008e401b3247da9b59"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "RangeBound",
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 0..=BACKLOG {",
+      "reason": "The exact limit does not matter. The next turn accepts the rest.",
+      "key": "fc0f4406f7218790bc6ffdcf89fc1a90"
     }
   ]
 }

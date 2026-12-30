@@ -1,9 +1,13 @@
 namespace hello
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+fn app() -> raden.App fails { raden.InvalidPattern } {
     let app = raden.App.new()
     app.get("/", { move c => c.text("Hello, world!") })?
-    provide { std.sys.Host } {
-        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    app
+}
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }

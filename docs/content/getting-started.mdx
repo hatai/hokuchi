@@ -48,15 +48,21 @@ The two `caps` allow raden to use the clock and the network, and nothing else. R
 ```blood
 namespace hello
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+fn app() -> raden.App fails { raden.InvalidPattern } {
     let app = raden.App.new()
     app.get("/", { move c => c.text("Hello, world!") })?
     app.get("/hello/:name", { move c => c.text("Hello, ${c.param("name") ?? ""}!") })?
-    provide { std.sys.Host } {
-        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    app
+}
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
+
+The server calls `app` once for each of its [threads](./server.mdx#threads).
 
 Start the server with `blood run`.
 

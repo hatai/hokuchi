@@ -59,12 +59,16 @@ fn no_sniffing(move c: raden.Context, move next: raden.Next) -> Result<raden.Res
     }
 }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+fn app() -> raden.App fails { raden.InvalidPattern } {
     let app = raden.App.new()
     app.middleware("*", { move c, move next => no_sniffing(move c, move next) })?
     app.route("/api/books", books_app()?)?
     app.not_found({ move c => failure(move c, raden.Status.NOT_FOUND, "not found") })
-    provide { std.sys.Host } {
-        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    app
+}
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }

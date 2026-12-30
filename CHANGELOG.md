@@ -26,7 +26,7 @@ The first version. Everything below works in the Rust crate and in the Blood pac
 ### Server
 
 - An HTTP/1.1 server with keep-alive, pipelining, chunked request bodies, time limits, a limit on the size of a body, a `Date` header, and a stop that finishes the open requests first.
-- The Rust server uses several cores. The Blood server uses one core.
+- The server uses all cores in both editions.
 - The Rust edition runs on its own async runtime, `raden-runtime`, with tasks, timers and TCP. It uses epoll on Linux and kqueue on macOS.
 
 ### Known limits

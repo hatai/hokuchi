@@ -28,20 +28,24 @@ namespace hello
 
 fn hello(move c: raden.Context) -> Result<raden.Response, raden.Error> { c.text("Hello") }
 
+fn app() -> raden.App fails { raden.InvalidPattern } {
+    let app = raden.App.new()
+    app.get("/", hello)?
+    app
+}
+
 pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host } {
-        let app = raden.App.new()
-        app.get("/", hello)?
-        raden.serve(move app, std.sys.SocketAddr.localhost(3000))?
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-In `package.blood`, the `Dep` of raden needs `caps: [.Clock, .Net]`.
+The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. In `package.blood`, the `Dep` of raden needs `caps: [.Clock, .Net]`.
 
 The [hello example](https://github.com/hatai/raden/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/raden/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
 
-`Server` does the same in two steps. After `Server::bind` (`Server.bind` in Blood), you can ask for the port, which helps in a test that lets the system choose one with port 0. `run` then answers the requests.
+`Server` does the same in two steps. After `Server::bind` (`Server.bind` in Blood), you can ask for the port, which helps in a test that lets the system choose one with port 0. `run` then answers the requests. In Blood, `run` takes the function that builds the app.
 
 ## Connections
 
@@ -87,16 +91,17 @@ In Blood, `Server.run` stays on its own task, and another task calls `stop`. Giv
 ```blood
 namespace stop
 
-pub fn main() fails { std.sys.IoError } {
+fn app() -> raden.App fails { raden.InvalidPattern } { raden.App.new() }
+
+pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let server = raden.Server.bind(raden.App.new(), std.sys.SocketAddr.localhost(0))?
+        let server = raden.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
         defer raden.ServerHandle.release(move handle)
         scope {
             let stopping = fork { handle.stop() }
-            let result = try raden.Server.run(move server)
-            std.tasks.Task.join_ok(move stopping)
-            result?
+            defer std.tasks.Task.join_ok(move stopping)
+            raden.Server.run(move server, { => try app() })?
         }
     }
 }
@@ -118,8 +123,10 @@ The two editions use the processor in different ways:
 
 | | Rust | Blood |
 | --- | --- | --- |
-| Threads that answer requests | One for each core | One |
-| A handler that computes for a long time | Delays the connections of its thread | Delays all connections |
+| Threads that answer requests | One for each core | One for each core |
+| A handler that computes for a long time | Delays the connections of its thread | Delays the connections of its thread |
 | A handler that crashes | Its client gets the status 500 | Stops the program |
 
-The Blood edition uses one thread because Blood 0.0.26 cannot share an `App` between threads. To use more cores, start several processes on different ports behind a proxy.
+The threads of the Rust edition share one `App`. Blood 0.0.26 cannot share an `App` between threads, so each thread of the Blood edition builds its own when the server starts. The function that builds the app therefore runs once for each thread. If it fails, `serve` and `run` return the error.
+
+The Blood edition gives each new connection to the next thread in turn. The number of threads is `std.tasks.Tasks.width()`. The environment variable `BLOOD_THREADS` changes it.
