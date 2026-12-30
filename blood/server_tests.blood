@@ -1104,20 +1104,23 @@ fn check_first_request_time(app: App, mut event_loop: EventLoop, inbox: std.sync
     assert event_loop.time_left() is .Some(1_000_000_000)
 
     std.sys.Clock.Test.advance(std.time.millis(900))
-    std.sys.Net.send(late, HELLO.repeat(2))?
+    std.sys.Net.send(late, HELLO[..8])?
     // Empty lines can come before a request. They do not give more time.
     std.sys.Net.send(silent, "\r\n")?
     event_loop.turn(app, inbox)?
-    assert event_loop.slots[1].phase == .Closing && event_loop.slots[2].phase == .Open
-    let answer = receive_all(late)?
-    assert answer.contains("\r\nconnection: close\r\n") && answer.ends_with("\r\n\r\nHello")
-    assert answer.split("HTTP/1.1 200 OK").len() == 2
+    assert event_loop.slots[1].phase == .Open && event_loop.slots[2].phase == .Open
     assert event_loop.time_left() is .Some(100_000_000)
     std.sys.Clock.Test.advance(std.time.millis(100))
     event_loop.turn(app, inbox)?
     // The client gets the end of the data, and has the usual time to close too.
     assert event_loop.slots[2].phase == .Closing && seconds_left(mut event_loop, 2) == 2
     assert receive_all(silent)? == ""
+    // Only the first byte of a request had to come in that time.
+    std.sys.Net.send(late, "${HELLO[8..]}$HELLO")?
+    event_loop.turn(app, inbox)?
+    let answer = receive_all(late)?
+    assert answer.contains("\r\nconnection: close\r\n") && answer.ends_with("\r\n\r\nHello")
+    assert answer.split("HTTP/1.1 200 OK").len() == 2
 
     // The request of this client began before the stop, so the time for its headers counts.
     std.sys.Clock.Test.advance(std.time.seconds(24))

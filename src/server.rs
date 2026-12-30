@@ -1099,6 +1099,25 @@ mod tests {
     }
 
     #[test]
+    fn a_first_request_can_end_later_than_the_time_for_its_first_byte() -> io::Result<()> {
+        let first_request = Duration::from_millis(400);
+        let limits = TimeLimits {
+            first_request,
+            ..NO_LIMITS
+        };
+        let (address, handle, running) = start_with_handle(limits)?;
+        let mut client = connect(address)?;
+        thread::sleep(Duration::from_millis(100));
+        handle.stop();
+        client.write_all(&REQUEST[..8])?;
+        thread::sleep(first_request * 2);
+        client.write_all(&REQUEST[8..])?;
+        client.shutdown(Shutdown::Write)?;
+        assert!(io::read_to_string(client)?.ends_with("\r\n\r\nHello"));
+        running.join().expect("no panic")
+    }
+
+    #[test]
     fn a_new_client_without_a_request_does_not_delay_the_stop_for_long() -> io::Result<()> {
         let first_request = Duration::from_millis(600);
         let limits = TimeLimits {
@@ -1156,7 +1175,9 @@ mod tests {
             client.write_all(REQUEST)?;
             client.set_nonblocking(true)?;
             let mut answer = Vec::new();
+            let start = Instant::now();
             while !answer.ends_with(b"Hello") {
+                assert!(start.elapsed() < Duration::from_secs(5), "no answer");
                 sleep(Duration::from_millis(1)).await;
                 let mut part = [0; 1_000];
                 if let Ok(count) = client.read(&mut part) {

@@ -116,7 +116,7 @@ After `stop`, the server does this:
 
 A thread notices `stop` only when no handler computes there. So a handler that computes without an `await`, or any handler in Blood, delays all of this.
 
-A request that arrives on a connection that already had an answer can still get none, if the client sends it at the moment of the stop. The client then sees the end of the connection, and can send the request again on a new one. That does no harm for methods such as `GET` and `PUT`, which have the same effect when they run twice. But a `POST` can take effect twice if the server did receive it.
+A request that arrives on a connection that already had an answer can still get none, if the client sends it at the moment of the stop. The client then sees the end of the connection. Many clients send a `GET` again by themselves then, but not a `POST`.
 
 The server does not stop on signals such as SIGTERM yet.
 
