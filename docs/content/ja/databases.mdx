@@ -54,7 +54,10 @@ let state = State {
 };
 let mut app: App<State> = App::with_state(state, AppOptions::default());
 app.get("/books/:id", async |mut c| {
-    let id = c.param("id").unwrap_or_default().parse()?;
+    let Ok(id) = c.param("id").unwrap_or_default().parse() else {
+        c.status(Status::BAD_REQUEST);
+        return c.text("the id is not a number");
+    };
     let State { tokio, pool } = c.state();
     // The query runs on the thread of Tokio. The handler waits for it without blocking its own.
     match tokio.spawn(find_title(pool.clone(), id)).await?? {
