@@ -1,0 +1,67 @@
+---
+title: 形式と言語
+description: クライアントが望む形式、言語、圧縮方式で応答する方法。
+---
+
+クライアントは、受け取れるものをサーバーに伝えられます。ブラウザーは利用者の言語の HTML を求め、スクリプトは JSON を求めます。`Accept` は、これらのヘッダーを読み、用意した候補から最も合うものを選びます。
+
+```rust
+use hokuchi::{Accept, App};
+
+let mut app = App::new();
+app.get("/greeting", async |c| {
+    let types = Accept::types(c.request());
+    let mut response = match types.best(&["text/html", "application/json"]) {
+        Some("application/json") => c.json("Hello")?,
+        _ => c.html("<p>Hello</p>")?,
+    };
+    types.vary(&mut response);
+    Ok(response)
+});
+```
+
+クライアントがどの候補も受け取れない場合、`best` は `None` を返します。この例では、そのとき HTML を送ります。多くのクライアントにとって、エラーよりも、望みと違う形式のほうが役に立つためです。
+
+`vary` は、`Vary` にヘッダーの名前を加えます。これは、サーバーとクライアントの間にあるキャッシュに必要です。これがないと、JSON を求めたクライアントに、キャッシュが HTML を渡すことがあります。候補から選ぶルートでは、既定の候補を返すときも含めて、すべての応答で `vary` を呼んでください。
+
+Blood 版の `best` と `vary` も、同じように動作します。
+
+```blood
+namespace greeting
+
+pub fn greet(request: hokuchi.Request) -> hokuchi.Response {
+    let languages = hokuchi.Accept.languages(request)
+    let language = languages.best(["en", "ja"]) ?? "en"
+    let response = hokuchi.Response.text(if language == "ja" { "こんにちは" } else { "Hello" })
+    languages.vary(mut response)
+    response
+}
+```
+
+## ヘッダー
+
+| 関数 | ヘッダー | 候補の例 |
+| --- | --- | --- |
+| `Accept::types` | `Accept` | `text/html`、`application/json` |
+| `Accept::languages` | `Accept-Language` | `ja`、`en`、`en-GB` |
+| `Accept::encodings` | `Accept-Encoding` | `gzip`、`identity` |
+
+hokuchi は応答を圧縮せず、文章の翻訳もしません。クライアントが何を望むかを伝えるだけです。
+
+## 選び方
+
+両版とも [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-12.5) に従います。
+
+- クライアントは、`ja, en;q=0.8` のように、各項目に 0 から 1 の優先度を付けます。優先度が最も高い候補を選びます。0 はその候補を拒否します。
+- 優先度が同じなら、リストで先にある候補を選びます。最も使いたい候補を先頭に置いてください。
+- 候補を最も具体的に指す項目に従います。`text/html;q=0, */*` は、HTML 以外のすべてを受け取ります。
+- 規則に合わない項目は無視します。
+
+RFC が決めていない場合は、次のように扱います。
+
+| 場合 | 結果 |
+| --- | --- |
+| `Accept` や `Accept-Language` がない | すべての候補を受け取れるとみなし、先頭の候補を選ぶ |
+| `Accept-Encoding` がない | 圧縮なしを表す `identity` だけを受け取れるとみなす |
+| クライアントが `en-US` を求め、候補には `en` しかない | ヘッダーに `en` 自体の優先度がなければ、代わりに `en` を選ぶ |
+| クライアントが `application/json;charset=utf-8` を求める | `application/json; charset=UTF-8` のように、同じパラメーターを持つ候補だけが合う |

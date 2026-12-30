@@ -1,0 +1,141 @@
+accept	-	text/html|application/json	text/html
+accept		text/html|application/json	text/html
+accept	application/json	text/html|application/json	application/json
+accept	application/json	text/html	-
+accept	Application/JSON	text/html|application/json	application/json
+accept	*/*	text/html|application/json	text/html
+accept	text/*	application/json|text/plain|text/html	text/plain
+accept	TEXT/*	application/json|text/plain	text/plain
+accept	text/*	textual/plain|text	-
+accept	application/json, text/html	text/html|application/json	text/html
+accept	application/json, text/html;q=0.9	text/html|application/json	application/json
+accept	text/html;q=0.9, application/json	text/html|application/json	application/json
+accept	text/html;q=0.8|application/json;q=0.9	text/html|application/json	application/json
+accept	*/*;q=0.5, application/json;q=0.1	application/json|text/html	text/html
+accept	*/*, text/html;q=0	text/html	-
+accept	text/html;q=0, */*	text/html|text/plain	text/plain
+accept	text/*;q=0.2, text/html;q=0.1, */*;q=0.3	text/html|text/plain|image/png	image/png
+accept	text/*;q=0.2, text/html;q=0.1	text/html|text/plain	text/plain
+accept	text/html;q=0.2, text/html;q=0.7, text/plain;q=0.5	text/plain|text/html	text/html
+accept	text/html	text/html; charset=UTF-8|application/json	text/html; charset=UTF-8
+accept	application/json;charset=utf-8	application/json	-
+accept	application/json;charset=utf-8	application/json; charset=UTF-8	application/json; charset=UTF-8
+accept	text/html;level=1;q=0.3, text/html;q=0.7, text/plain;q=0.5	text/html;level=1|text/plain|text/html	text/html
+accept	text/html;level=1;q=0.3, text/html;q=0.7, text/plain;q=0.5	text/html;level=1|text/plain	text/plain
+accept	text/html;level=1;a=2;q=0.1, text/html;level=1;q=0.9, text/plain;q=0.5	text/html;level=1;a=2|text/plain	text/plain
+accept	text/html;level=1	text/html;level=2	-
+accept	text/html;level	text/html;level=1	-
+accept	a/b;text/html	text/html|a/b	-
+accept	text/html;;q=0.5;, text/plain;q=0.6	text/html|text/plain	text/plain
+accept	text/html ; Q=0.5 , text/plain	text/html|text/plain	text/plain
+accept	text/html;q=0.1;q=1;a=b, text/plain;q=0.5	text/html|text/plain	text/plain
+accept	text/html;a="b,c;q=0";q=0.1, text/plain;q=0.5	text/html;a="b,c;q=0"|text/plain	text/plain
+accept	text/html;a="b\x5c",c", text/plain;q=0.5	text/html;a="b\x5c",c"	text/html;a="b\x5c",c"
+accept	text/html;a="b\x5c\x5c", text/plain;q=0.5	text/html|text/plain	text/plain
+accept	a/b\x5c, text/html	text/html	text/html
+accept	a/b;c="text/html, text/html	text/html	-
+accept	text/html;q=1.0, text/plain	text/plain|text/html	text/plain
+accept	text/html;q=1.000	text/html	text/html
+accept	text/html;q=1.001	text/html	-
+accept	text/html;q=1.0000	text/html	-
+accept	text/html;q=0.1234	text/html	-
+accept	text/html;q=2	text/html	-
+accept	text/html;q=	text/html	-
+accept	text/html;q=.5	text/html	-
+accept	text/html;q=0.	text/html	-
+accept	text/html;q=1.	text/html	text/html
+accept	text/html;q=0.x	text/html	-
+accept	text/html;q=0.1x	text/html	-
+accept	text/html;q=0:5	text/html	-
+accept	text/html;q=-1	text/html	-
+accept	text/html;q=high, text/plain;q=0.1	text/html|text/plain	text/plain
+accept	text/html;q=0.001	text/html	text/html
+accept	text/html;q=0.012, text/plain;q=0.02	text/html|text/plain	text/plain
+accept	text/html;q=0.29, text/plain;q=0.3	text/html|text/plain	text/plain
+accept	text/html;q=0.000	text/html	-
+accept	*	text/html	-
+accept	*/html	text/html	-
+accept	,, text/html,	text/html	text/html
+accept	,	text/html	-
+accept	text/html\xff, text/plain	text/html|text/plain	text/plain
+accept	text/html;charset	text/html	-
+accept	text/html	-	-
+accept-language	-	ja|en	ja
+accept-language		ja|en	ja
+accept-language	en	ja|en	en
+accept-language	EN	ja|en	en
+accept-language	fr	ja|en	-
+accept-language	en	ja|en-US	en-US
+accept-language	en	english|e|en-	en-
+accept-language	en-US	ja|en	en
+accept-language	en-US, en;q=0.1, ja;q=0.5	en|ja	ja
+accept-language	en-US;q=0.1, en-GB;q=0.8, ja;q=0.5	ja|en	en
+accept-language	en;q=0.5, en-GB;q=0.9	en-US|en-GB	en-GB
+accept-language	en, en-GB;q=0	en-GB|en-US	en-US
+accept-language	en-GB;q=0, en;q=0.4, ja;q=0.3	en-GB|en|ja	en
+accept-language	en-US;q=0, *;q=0.5	en	en
+accept-language	en-US;q=0	en	-
+accept-language	*;q=0.1, en-US	ja|en	en
+accept-language	*	ja|en	ja
+accept-language	*, ja;q=0	ja|en	en
+accept-language	*;q=0	ja	-
+accept-language	zh-Hant-TW	zh-TW|zh|zh-Hant	zh
+accept-language	zh-Hant;q=0.4, zh;q=0.8, ja;q=0.6	zh-Hant-TW|ja	ja
+accept-language	ja,en-US;q=0.9,en;q=0.8	en|ja	ja
+accept-language	da, en-gb;q=0.8, en;q=0.7	en|en-GB	en-GB
+accept-language	e	en	-
+accept-language	en;x=1	en	-
+accept-encoding	-	gzip|identity	identity
+accept-encoding	-	gzip	-
+accept-encoding		gzip|identity	identity
+accept-encoding	gzip	br|gzip|identity	gzip
+accept-encoding	GZIP	br|gzip|identity	gzip
+accept-encoding	gzip, deflate, br	br|gzip|identity	br
+accept-encoding	gzip;q=0.5	identity|gzip	gzip
+accept-encoding	gzip;q=0	gzip|identity	identity
+accept-encoding	gzip;q=0	gzip|Identity	Identity
+accept-encoding	*	br|gzip	br
+accept-encoding	*;q=0	gzip|identity	-
+accept-encoding	*;q=0, identity;q=0.5	gzip|identity	identity
+accept-encoding	identity;q=0	gzip|identity	-
+accept-encoding	gzip;q=0.5, identity	gzip|identity	identity
+accept-encoding	gzip-x	gzip	-
+accept	text/html;q=0.7, text/html;q=0.2, text/plain;q=0.5	text/plain|text/html	text/html
+accept	text/*, text/x;q=0.1, a/b;q=0.5	text/x|a/b	a/b
+accept	text/, text*, text	text/html	-
+accept	text/html;;q=0.5	text/html	text/html
+accept	text/html;q=0x	text/html	-
+accept	text/html;q=0.-	text/html	-
+accept	text/html;q=:	text/html	-
+accept	text/html;q=0.5;level=2	text/html	text/html
+accept	text/html;level=1, text/html;q=0.1, a/b;q=0.5	text/html;level=1|a/b	text/html;level=1
+accept-language	*, en-US;q=0.1, ja;q=0.5	en|ja	en
+accept-language	en;q=0.5, en-US, ja;q=0.7	en|ja	ja
+accept-encoding	*, x;q=0.1, gzip;q=0.5	x|gzip	gzip
+accept-encoding	gzip;q=0.001	identity|gzip	gzip
+accept-encoding	br	Identity|identity	Identity
+accept-encoding	x;q=0, *;q=0.1	x	-
+accept	text/html;q=, text/*	text/html	text/html
+accept	text/html;q=0x, text/*	text/html	text/html
+accept	text/html;q=0, text/*;level=1	text/html;level=1	-
+accept	text/*;level=1, text/html;q=0	text/html;level=1	-
+accept	text/*;level=1;q=0.3, text/*;q=0.7, a/b;q=0.5	text/html;level=1|a/b	a/b
+accept-language	*;q=0.5, e;q=0	e	-
+accept-language	en-US	en|en-US	en-US
+accept-language	zh-TW;q=0.5, ja;q=0.5	zh|ja	ja
+accept-language	en-US;q=0.6, ja;q=0.5	ja|en	en
+accept-language	en-US;q=0.1, *;q=0.8, ja;q=0.5	ja|en	en
+accept-language	en-US, *;q=0	en	en
+accept-language	en-US, *;q=0	ja	-
+accept	a/b;charset="UTF-8"	a/b;charset=utf-8	a/b;charset=utf-8
+accept	a/b;charset=utf-8	a/b;charset="utf-8"	a/b;charset="utf-8"
+accept	a/b;c="d\x5ce"	a/b;c=de	a/b;c=de
+accept	a/b;c="d\x5c"e"	a/b;c="de"	-
+accept	a/b;c=d\x5ce	a/b;c=de	-
+accept	a/b;c=d	a/b;c=de	-
+accept	a/b;c=de	a/b;c=d	-
+accept	a/b;c="d	a/b;c=d	a/b;c=d
+accept	a/b;c="d\x5c	a/b;c=d	a/b;c=d
+accept	a/*;q=0.5, */*;q=0.4	a/|a/b	a/b
+accept	a/b;c="\x5cu\x5ct\x5cf";q=1, a/b;c=utf;d=1;q=0	a/b;c=utf;d=1	-
+accept	a/b;c=1;q=0.9, a/b;dd=1;q=0.2, e/f;q=0.5	a/b;c=1;dd=1|e/f	a/b;c=1;dd=1
