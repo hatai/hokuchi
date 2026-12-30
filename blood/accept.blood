@@ -145,13 +145,11 @@ fn fit_offer(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<AcceptFit> {
     // Only a media type has parameters.
     let .Some(offered) = next_part(offer, mut params_at, ';') else { return .None }
     let .Some(closeness) = closeness_of(kind, name, offered) else { return .None }
-    let is_exact = kind != .Languages || offered.len() >= name.len()
+    let is_exact = offered.len() >= name.len()
     let params: u64 = 0
     while next_part(range, mut at, ';') is .Some(param) {
         if has_prefix_ignoring_case(param, "q=") {
             let .Some(quality) = parse_quality(param[2..param.len()]) else { return .None }
-            // A client that refuses `en-US` can still accept `en`.
-            if quality == 0 && !is_exact { return .None }
             return .Some(AcceptFit { closeness: closeness, params: params, liking: AcceptLiking { quality: quality, is_exact: is_exact } })
         }
         if !param.is_empty() {

@@ -154,14 +154,12 @@ impl Kind {
         let mut offered = split(offer, b';');
         let (name, offered_name) = (parts.next()?, offered.next()?);
         let closeness = self.closeness(name, offered_name)?;
-        let is_fallback = self == Self::Languages && offered_name.len() < name.len();
+        let is_exact = offered_name.len() >= name.len();
         let mut params = 0;
         for param in parts {
             if let [b'q' | b'Q', b'=', quality @ ..] = param {
                 let quality = parse_quality(quality)?;
-                // A client that refuses `en-US` can still accept `en`.
-                let liking = (quality, !is_fallback);
-                return (liking != (0, false)).then_some((closeness, params, liking));
+                return Some((closeness, params, (quality, is_exact)));
             }
             if !param.is_empty() {
                 if !offered.clone().any(|offered| is_same_param(offered, param)) {
@@ -170,7 +168,7 @@ impl Kind {
                 params += param.len();
             }
         }
-        Some((closeness, params, (MAX_QUALITY, !is_fallback)))
+        Some((closeness, params, (MAX_QUALITY, is_exact)))
     }
 
     /// Returns the length of the text that the range and the offer share, which is 0 for `*` and for a
