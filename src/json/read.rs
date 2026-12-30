@@ -17,7 +17,27 @@ const MAX_DEPTH: usize = 128;
 /// # Ok::<(), hokuchi::InvalidJson>(())
 /// ```
 pub fn from_json<T: FromJson>(text: impl AsRef<[u8]>) -> Result<T, InvalidJson> {
-    let text = text.as_ref();
+    read_all(text.as_ref(), T::read_json)
+}
+
+/// Returns the names of the members of an object, and the text of each value.
+pub(crate) fn json_members(text: &[u8]) -> Result<Vec<(String, &[u8])>, InvalidJson> {
+    read_all(text, |reader| {
+        let mut members = Vec::new();
+        reader.object(|reader, name| {
+            let start = reader.at;
+            reader.skip()?;
+            members.push((name.to_owned(), &reader.text[start..reader.at]));
+            Ok(())
+        })?;
+        Ok(members)
+    })
+}
+
+fn read_all<'a, T>(
+    text: &'a [u8],
+    read: impl FnOnce(&mut JsonReader<'a>) -> Result<T, InvalidJson>,
+) -> Result<T, InvalidJson> {
     let mut reader = JsonReader {
         text,
         valid: match str::from_utf8(text) {
@@ -28,7 +48,7 @@ pub fn from_json<T: FromJson>(text: impl AsRef<[u8]>) -> Result<T, InvalidJson> 
         last: 0,
         depth: 0,
     };
-    let value = T::read_json(&mut reader)?;
+    let value = read(&mut reader)?;
     if reader.peek().is_some() {
         return Err(reader.unexpected("the end of the text"));
     }
@@ -66,6 +86,7 @@ pub trait FromJson: Sized {
     fn read_json(reader: &mut JsonReader<'_>) -> Result<Self, InvalidJson>;
 
     /// Returns the value of a field that an object does not have, or `None` if it must have it.
+    /// [`Input::json_as`](crate::Input::json_as) reads `null` instead.
     fn missing() -> Option<Self> {
         None
     }

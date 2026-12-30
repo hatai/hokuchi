@@ -1,6 +1,7 @@
 use crate::{
-    InvalidHeader, Request, Response, Result, Status, ToJson,
+    Error, Input, InvalidHeader, InvalidInput, Request, Response, Result, Status, ToJson,
     host::host_name,
+    input::invalid_input,
     request_id,
     router::{Param, find_param},
     server_timing::Timings,
@@ -169,8 +170,65 @@ impl<S, V: Default> Context<S, V> {
     ///
     /// It also returns the parameters of a host name, in small letters. See [`App::host`](crate::App::host).
     pub fn param(&self, name: &str) -> Option<Cow<'_, str>> {
-        let host = || host_name(&self.request.headers);
-        find_param(self.params.as_deref()?, self.request.path(), host, name)
+        param_of(&self.request, self.params.as_deref()?, name)
+    }
+
+    /// Reads the input of the request into typed values, before the handler uses it.
+    ///
+    /// `read` gets an [`Input`] for the path, the query, the headers and the body. If anything is missing or
+    /// wrong, this returns an error, so that `?` stops the handler. The client then gets the status 400 with a
+    /// [`Problem`](crate::Problem) that names every wrong value. To send something else, use
+    /// [`valid_or`](Self::valid_or).
+    ///
+    /// ```
+    /// use hokuchi::{App, Input};
+    ///
+    /// struct Search {
+    ///     category: String,
+    ///     page: Option<u32>,
+    /// }
+    ///
+    /// fn search(input: &mut Input<'_>) -> Option<Search> {
+    ///     let category = input.param("category");
+    ///     let page = input.query("page");
+    ///     Some(Search { category: category?, page: page? })
+    /// }
+    ///
+    /// let mut app = App::new();
+    /// app.get("/shop/:category", async |c| {
+    ///     let Search { category, page } = c.valid(search)?;
+    ///     c.text(format!("{category}, page {}", page.unwrap_or(1)))
+    /// });
+    /// ```
+    pub fn valid<T>(&self, read: impl FnOnce(&mut Input<'_>) -> Option<T>) -> Result<T> {
+        self.valid_or(read, |errors| invalid_input(&errors))
+    }
+
+    /// Does the same as [`valid`](Self::valid), with an error of your own for wrong input.
+    ///
+    /// The list is empty if `read` returns `None` without an [`Input::refuse`] of its own.
+    ///
+    /// ```
+    /// use hokuchi::{App, Error, Status};
+    ///
+    /// let mut app = App::new();
+    /// app.get("/posts/:id", async |c| {
+    ///     let no_post = |_| Error::http(Status::NOT_FOUND, "No such post");
+    ///     let id = c.valid_or(|input| input.param::<u32>("id"), no_post)?;
+    ///     c.text(format!("Post {id}"))
+    /// });
+    /// ```
+    pub fn valid_or<T>(
+        &self,
+        read: impl FnOnce(&mut Input<'_>) -> Option<T>,
+        error: impl FnOnce(Vec<InvalidInput>) -> Error,
+    ) -> Result<T> {
+        let mut input = Input::new(&self.request, self.params.as_deref().unwrap_or_default());
+        let value = read(&mut input);
+        match value {
+            Some(value) if input.errors.is_empty() => Ok(value),
+            _ => Err(error(input.errors)),
+        }
     }
 
     /// Sets the status of the response that [`text`](Self::text), [`html`](Self::html),
@@ -205,4 +263,13 @@ impl<S, V: Default> Context<S, V> {
     pub fn redirect(&self, location: &str) -> Result {
         Ok(Response::redirect(location)?)
     }
+}
+
+/// Returns the decoded value of a parameter of the path or of the host name.
+pub(crate) fn param_of<'a>(
+    request: &'a Request,
+    params: &[Param],
+    name: &str,
+) -> Option<Cow<'a, str>> {
+    find_param(params, request.path(), || host_name(&request.headers), name)
 }

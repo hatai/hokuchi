@@ -153,6 +153,22 @@
       "key": "856c7c8156b0d8d1310565abeb82327e"
     },
     {
+      "file": "blood/input.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let none = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 0 }",
+      "after": "let none = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 1 }",
+      "reason": "The context gets its own request back, so nothing sees this one.",
+      "key": "0d75ebff27b8eacfe77ae7c64003a9b5"
+    },
+    {
+      "file": "blood/input.blood",
+      "mutator": "StringLiteral",
+      "before": "let none = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 0 }",
+      "after": "let none = Request { method: .Get, headers: Headers.new(), body: [], target: \"pathogen was here\", path_len: 0 }",
+      "reason": "The context gets its own request back, so nothing sees this one.",
+      "key": "398569e89de2c1807f1f1c757e48a8cc"
+    },
+    {
       "file": "blood/method.blood",
       "mutator": "IntegerLiteral",
       "before": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 0, 23, 0)])",

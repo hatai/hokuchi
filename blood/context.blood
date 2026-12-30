@@ -42,13 +42,18 @@ pub fn Context.take_body<S, V>(mut context: Context<S, V>) -> Vec<u8> {
 ///
 /// It also returns the parameters of a host name, in small letters. See `App.host`.
 pub fn Context.param<S, V>(context: Context<S, V>, name: str) -> Option<str> {
-    for param in context.params {
+    param_of(context.request, context.params, name)
+}
+
+/// Returns the decoded value of a parameter of the path or of the host name.
+fn param_of(request: Request, params: [RouteParam], name: str) -> Option<str> {
+    for param in params {
         if param.is_in_host && param.name == name {
-            let host = host_name(context.request.headers)?
+            let host = host_name(request.headers)?
             return .Some("${host.split(".")[param.index]}")
         }
     }
-    find_param(context.params, context.request.path(), name)
+    find_param(params, request.path(), name)
 }
 
 /// Sets the status of the response that `text`, `html`, `json` or `json_text` creates.
