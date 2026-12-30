@@ -99,7 +99,8 @@ fn an_attempt_to_write_does_not_wait() -> io::Result<()> {
         let mut client = net::TcpStream::connect(listener.local_addr()?)?;
         let (stream, _) = listener.accept().await?;
         let mut sent = 0;
-        let pause = Duration::from_millis(20);
+        // The system can find more room for a moment after the last write, so the pause is long.
+        let pause = Duration::from_millis(300);
         while let Ok(count) = timeout(pause, stream.write(&[b'x'; 100_000])).await {
             sent += count?;
         }
