@@ -18,7 +18,7 @@ enum AcceptKind {
     Encodings,
 }
 
-/// How exactly a part of the header names an offer, the length of the parameters that it asks for, and how
+/// How exactly a part of the header names an offer, the number of parameters that it asks for, and how
 /// much the client likes the offer, in thousandths. The largest one decides, so the order of the fields
 /// matters.
 @derive(Copy, Eq, Ord)
@@ -155,7 +155,7 @@ fn fit_offer(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<AcceptFit> {
         }
         if !param.is_empty() {
             if !has_param(offer, params_at, param) { return .None }
-            params += param.len()
+            params += 1
         }
     }
     .Some(AcceptFit { closeness: closeness, params: params, liking: AcceptLiking { quality: MAX_QUALITY, is_exact: is_exact } })
@@ -170,7 +170,9 @@ fn has_param(media_type: [u8], params_at: u64, param: [u8]) -> bool {
     false
 }
 
-/// Compares two parameters. The quotes around a value make no difference, as in `charset="utf-8"`.
+/// Compares two parameters. The quotes around a value make no difference, as in `charset="utf-8"`. Upper and
+/// lower case make none either. RFC 9110 leaves that to each parameter, and a client gains nothing if a type is
+/// refused for it.
 fn is_same_param(param: [u8], other: [u8]) -> bool {
     let param_at: u64 = 0
     let other_at: u64 = 0

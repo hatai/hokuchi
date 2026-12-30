@@ -33,7 +33,7 @@ enum Kind {
     Encodings,
 }
 
-/// How exactly a part of the header names an offer, the length of the parameters that it asks for, and how
+/// How exactly a part of the header names an offer, the number of parameters that it asks for, and how
 /// much the client likes the offer, in thousandths. The largest one decides.
 type Fit = (usize, usize, Liking);
 
@@ -166,7 +166,7 @@ impl Kind {
                 if !offered.clone().any(|offered| is_same_param(offered, param)) {
                     return None;
                 }
-                params += param.len();
+                params += 1;
             }
         }
         Some((closeness, params, (MAX_QUALITY, is_exact)))
@@ -235,7 +235,9 @@ fn find_unquoted(text: &[u8], separator: u8) -> usize {
     text.len()
 }
 
-/// Compares two parameters. The quotes around a value make no difference, as in `charset="utf-8"`.
+/// Compares two parameters. The quotes around a value make no difference, as in `charset="utf-8"`. Upper and
+/// lower case make none either. RFC 9110 leaves that to each parameter, and a client gains nothing if a type is
+/// refused for it.
 fn is_same_param(param: &[u8], other: &[u8]) -> bool {
     let [param, other] =
         [param, other].map(|text| unquote(text).map(|byte| byte.to_ascii_lowercase()));

@@ -3,10 +3,18 @@
     {
       "file": "blood/accept.blood",
       "mutator": "IntegerLiteral",
+      "before": "params += 1",
+      "after": "params += 2",
+      "reason": "Only the order of the numbers matters, and every range counts in the same way.",
+      "key": "66e8aa93bab93e2b5ff41a32fbdaac53"
+    },
+    {
+      "file": "blood/accept.blood",
+      "mutator": "IntegerLiteral",
       "before": "let params: u64 = 0",
       "after": "let params: u64 = 1",
-      "reason": "Only the order of the lengths matters, and all of them start at the same number.",
-      "key": "05a5eb812b919aff9994acfee5a795b7"
+      "reason": "Only the order of the numbers matters, and every range counts in the same way.",
+      "key": "69085053b38785c7549f52042dbd707f"
     },
     {
       "file": "blood/app.blood",

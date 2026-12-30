@@ -137,3 +137,5 @@ accept	a/b;c=de	a/b;c=d	-
 accept	a/b;c="d	a/b;c=d	a/b;c=d
 accept	a/b;c="d\x5c	a/b;c=d	a/b;c=d
 accept	a/*;q=0.5, */*;q=0.4	a/|a/b	a/b
+accept	a/b;c="\x5cu\x5ct\x5cf";q=1, a/b;c=utf;d=1;q=0	a/b;c=utf;d=1	-
+accept	a/b;c=1;q=0.9, a/b;dd=1;q=0.2, e/f;q=0.5	a/b;c=1;dd=1|e/f	a/b;c=1;dd=1
