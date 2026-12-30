@@ -779,8 +779,14 @@ mod tests {
 
     #[test]
     fn a_steady_client_gets_the_whole_answer() -> io::Result<()> {
-        const SIZE: usize = 5_000_000;
-        let time = Duration::from_millis(600);
+        const SIZE: usize = 10_000_000;
+        // Within the time limit, the client has to read more than its system holds back. macOS opens the
+        // window only when a quarter of the buffer is free, which can be 1 MiB.
+        let (time, pause) = if cfg!(target_os = "macos") {
+            (Duration::from_secs(1), Duration::from_millis(20))
+        } else {
+            (Duration::from_millis(600), Duration::from_millis(50))
+        };
         let limits = TimeLimits {
             write: time,
             max_write: time,
@@ -791,12 +797,15 @@ mod tests {
         let stream = listener.accept()?.0;
         let reader = thread::spawn(move || {
             let mut buffer = vec![0; 50_000];
-            // The system of the server reports so little only after the time limit.
-            for _ in 0..30 {
+            let start = Instant::now();
+            let mut count = 0;
+            // The system of the server, unless it is macOS, reports so little only after the time limit.
+            while start.elapsed() < time * 5 / 2 {
                 client.read_exact(&mut buffer)?;
-                thread::sleep(Duration::from_millis(50));
+                count += buffer.len();
+                thread::sleep(pause);
             }
-            io::Result::Ok(30 * buffer.len() + client.read_to_end(&mut Vec::new())?)
+            io::Result::Ok(count + client.read_to_end(&mut Vec::new())?)
         });
         block_on(async {
             let stream = TcpStream::from_std(stream)?;
