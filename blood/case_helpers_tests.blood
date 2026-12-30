@@ -12,7 +12,10 @@ fn unescape(text: str) -> Vec<u8> {
     let at: u64 = 0
     while at < text.len() {
         if text.byte(at) == '\\' && text.byte(at + 1) != 'x' {
-            out.push(if text.byte(at + 1) == 'r' { '\r' } else { '\n' })
+            let name = text.byte(at + 1)
+            // The editions would read another escape, such as the `\u` of JSON, differently.
+            assert name == 'r' || name == 'n'
+            out.push(if name == 'r' { '\r' } else { '\n' })
             at += 2
         } else if text.byte(at) == '\\' {
             out.push(hex_digit(text.byte(at + 2)) * 16 + hex_digit(text.byte(at + 3)))
