@@ -108,7 +108,13 @@ fn App.keep_stream<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream:
 
 /// Returns the next piece, and adds the records of its producer to `lines`.
 fn App.next_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, mut lines: Vec<LogLine>) -> Result<Response, Error> {
-    let .Some(entry) = app.streams.remove(stream.id) else { return .Err(Error.new("the app does not know the stream")) }
+    let .Some(entry) = app.streams.remove(stream.id) else {
+        let error = Error.new("the app does not know the stream")
+        let log = RequestLog { levels: LogLevels.new(.Info), lines: [], request_id: .None }
+        log.add_stream_end(error)
+        log.lines.drain_with { move line => lines.push(move line) }
+        return .Err(error)
+    }
     if std.mem.take(mut entry.failure) is .Some(error) { return .Err(error) }
     entry.context.state = std.mem.take(mut app.state)
     entry.context.records.levels = std.mem.replace(mut app.log_levels, LogLevels.new(.Info))
@@ -118,7 +124,7 @@ fn App.next_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: 
     // Blood 0.0.26 takes the result for a view of the context, as `own` in `middleware.blood` says.
     let written: Result<(), Error> = .Ok(())
     std.mem.swap(mut written, mut result)
-    if written is .Err(error) { entry.context.log(.Error, TARGET, "response body ended early", [.Str("cause", error.stream_cause())]) }
+    if written is .Err(error) { entry.context.records.add_stream_end(error) }
     app.take_back(mut entry.context).drain_with { move line => lines.push(move line) }
     if move written is .Err(error) {
         // The client first gets what the producer wrote before the error.

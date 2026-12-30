@@ -156,10 +156,15 @@ test "the log gets the records of a stream" {
         c.log(.Debug, "others", "still off", [])
         c.text("")
     })?
+    app.get("/foreign", { _c =>
+        let response = Response.new(Status.OK)
+        response.stream = .Some(BodyStream { id: 0 })
+        .Ok(response)
+    })?
     let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(100)
     defer std.sync.Channel.release(move waiting)
     let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
-    for path in ["/cause", "/late", "/after"] {
+    for path in ["/cause", "/late", "/foreign", "/after"] {
         let request = Request.new(.Get, path.clone())?
         request.headers.set("x-request-id", "a-1")?
         let response = app.work(.Request(request), waiting, lost)
@@ -173,6 +178,7 @@ test "the log gets the records of a stream" {
         "error hokuchi response body ended early cause=\"Gone\\n: secret\" request_id=a-1",
         "info steps start request_id=a-1",
         "error hokuchi response body ended early cause=\"no luck\" request_id=a-1",
+        "error hokuchi response body ended early cause=\"the app does not know the stream\"",
         "debug steps still on request_id=a-1",
     ]
     for line in expected {
