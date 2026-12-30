@@ -11,4 +11,4 @@ mkdir -p target/release-files
 CARGO_TARGET_DIR=target cargo package --quiet --workspace --locked --no-verify
 cp "target/package/hokuchi-$version.crate" "target/package/hokuchi-runtime-$version.crate" target/release-files/
 git archive --format=tar.gz --prefix="hokuchi-blood-$version/" --add-file=LICENSE --output="target/release-files/hokuchi-blood-$version.tar.gz" HEAD:blood
-(cd target/release-files && sha256sum ./*)
+(cd target/release-files && shasum -a 256 ./*)

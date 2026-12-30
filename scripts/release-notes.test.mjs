@@ -65,6 +65,27 @@ test("accepts an install command that is one version behind", () => {
   assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
 });
 
+// 0.2.0 is broken, so the guides went back to 0.1.0, and 0.2.1 has the fix.
+const WITHDRAWN = [
+  ["CHANGELOG.md", "0.2.0 (2027-01-31)", "0.2.0 (2027-01-31, withdrawn)"],
+  ["CHANGELOG.ja.md", "0.2.0（2027-01-31）", "0.2.0（2027-01-31、取り下げ）"],
+];
+
+test("accepts the fix of a withdrawn version while the guides install the version before it", () => {
+  const { status, stderr } = run(
+    "v0.2.1",
+    ...WITHDRAWN,
+    ...GUIDES_BEHIND,
+    ["CHANGELOG.md", "## 0.2.0", "## 0.2.1 (2027-02-01)\n\nFix.\n\n## 0.2.0"],
+    ["CHANGELOG.ja.md", "## 0.2.0", "## 0.2.1（2027-02-01）\n\n修正。\n\n## 0.2.0"],
+    ["Cargo.toml", '[package]\nversion = "0.2.0"', '[package]\nversion = "0.2.1"'],
+    ["Cargo.toml", 'runtime", version = "0.2.0"', 'runtime", version = "0.2.1"'],
+    ["crates/hokuchi-runtime/Cargo.toml", "0.2.0", "0.2.1"],
+    ["blood/package.blood", "0.2.0", "0.2.1"],
+  );
+  assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
+});
+
 for (const [name, message, tag, ...edits] of [
   ["a tag of another version", /the tag is v0\.3\.0/, "v0.3.0"],
   ["a tag without the v", /the tag is 0\.2\.0/, "0.2.0"],
@@ -84,13 +105,15 @@ for (const [name, message, tag, ...edits] of [
     ["crates/hokuchi-runtime/Cargo.toml", "0.2.0", "0.2.1"]],
   ["another version in the dependency", /Cargo\.toml has the version 0\.2\.1/, undefined,
     ["Cargo.toml", 'runtime", version = "0.2.0"', 'runtime", version = "0.2.1"']],
-  ["install commands two versions behind", /content\/getting-started\.mdx installs 0\.1\.0, but CHANGELOG\.md has the newer 0\.2\.0/, undefined,
+  ["install commands two versions behind", /content\/getting-started\.mdx installs 0\.1\.0, but .* is 0\.2\.0/, undefined,
     ["CHANGELOG.md", "## 0.1.0", "## 0.1.1 (2027-01-02)\n\n## 0.1.0"], ...GUIDES_BEHIND],
   ["install commands of different versions", /install different versions/, undefined, GUIDES_BEHIND[1]],
   ["an install command without a tag", /content\/getting-started\.mdx installs no version/, undefined,
     ["docs/content/getting-started.mdx", "--tag=v0.2.0", "--branch=main"]],
-  ["an install command of a pre-release", /content\/getting-started\.mdx installs 0\.2\.0-beta\.1, .* newer 0\.1\.0/, undefined,
+  ["an install command of a pre-release", /content\/getting-started\.mdx installs 0\.2\.0-beta\.1, but .* is 0\.1\.0/, undefined,
     ["CHANGELOG.md", "## 0.2.0", "## 0.2.0-beta.1"], ["docs/content/getting-started.mdx", "0.2.0", "0.2.0-beta.1"]],
+  ["an install command of a withdrawn version", /content\/getting-started\.mdx installs 0\.2\.0, but .* is 0\.1\.0/, undefined, ...WITHDRAWN],
+  ["a version that is withdrawn in one language", /but CHANGELOG\.ja\.md lists/, undefined, WITHDRAWN[0], ...GUIDES_BEHIND],
   ["a version without a section", /no section for 0\.3\.0/, undefined,
     ["Cargo.toml", '[package]\nversion = "0.2.0"', '[package]\nversion = "0.3.0"']],
 ]) {

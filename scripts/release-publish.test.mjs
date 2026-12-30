@@ -21,7 +21,7 @@ echo "$*" >>cargo.log
 case "$1 $2" in
 "package --quiet") mkdir -p target/package && cp packed/* target/package/ ;;
 "publish --package")
-  sum=$(sha256sum "target/package/$3-0.2.0.crate" | cut -d ' ' -f 1)
+  sum=$(shasum -a 256 "target/package/$3-0.2.0.crate" | cut -d ' ' -f 1)
   printf '{"vers":"0.2.0","cksum":"%s"}\\n' "$sum" >>"index/$3"
   ;;
 esac

@@ -10,6 +10,9 @@ on:
       - scripts/release-*
       - CHANGELOG*.md
       - "**/Cargo.toml"
+      - Cargo.lock
+      - mise.toml
+      - mise.lock
       - blood/package.blood
 
 permissions:

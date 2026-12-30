@@ -22,11 +22,11 @@ function sectionsOf(file) {
   return parts.map((part) => {
     const [heading, ...lines] = part.split("\n");
     const [, version, state] = heading.match(/^(\d+\.\d+\.\d+(?:-[\w.-]+)?) ?[(（](.+)[)）]$/) ?? [];
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(state) ? state : undefined;
+    const [, date, withdrawn] = state?.match(/^(\d{4}-\d{2}-\d{2})(, withdrawn|、取り下げ)?$/) ?? [];
     if (!date && !UNRELEASED.includes(state)) {
       errors.push(`${file}: "## ${heading}" needs a version and a date, such as "## 0.1.0 (2027-01-31)"`);
     }
-    return { version, date, text: lines.join("\n").trim() };
+    return { version, date, isWithdrawn: withdrawn !== undefined, text: lines.join("\n").trim() };
   });
 }
 
@@ -40,7 +40,8 @@ for (const other of found) {
 
 const english = sectionsOf("CHANGELOG.md");
 const japanese = sectionsOf("CHANGELOG.ja.md");
-const headings = (sections) => sections.map((section) => `${section.version} (${section.date ?? UNRELEASED[0]})`).join(", ");
+const headings = (sections) =>
+  sections.map((section) => `${section.version} (${section.date ?? UNRELEASED[0]}${section.isWithdrawn ? ", withdrawn" : ""})`).join(", ");
 const readable = [...english, ...japanese].every((section) => section.version);
 if (readable && headings(english) !== headings(japanese)) {
   errors.push(`CHANGELOG.md lists ${headings(english)}, but CHANGELOG.ja.md lists ${headings(japanese)}`);
@@ -53,14 +54,14 @@ if (english[0]?.date && english[0].version !== version) {
   errors.push(`CHANGELOG.md has a date for ${english[0].version}, but the packages have the version ${version}`);
 }
 
-// The guides install a version that is no pre-release. They follow a release, so they can be one version behind.
-const installable = english.filter((section) => section.date && !section.version.includes("-")).slice(0, 2);
+// The guides install a version that is neither a pre-release nor withdrawn. They follow a release, so they can be one version behind.
+const installable = english.filter((section) => section.date && !section.isWithdrawn && !section.version.includes("-")).slice(0, 2);
 const installs = GUIDES.map((file) => readFileSync(file, "utf8").match(/--tag=v(\S+)/)?.[1] ?? "no version");
 if (installs[0] !== installs[1]) errors.push(`${GUIDES.join(" and ")} install different versions`);
 for (const [index, file] of GUIDES.entries()) {
   const installed = installs[index];
   if (!installable.some((section) => section.version === installed)) {
-    errors.push(`${file} installs ${installed}, but CHANGELOG.md has the newer ${installable[0].version}`);
+    errors.push(`${file} installs ${installed}, but the newest version in CHANGELOG.md for new users is ${installable[0].version}`);
   }
 }
 

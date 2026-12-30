@@ -56,7 +56,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:doc-examples` | That the examples of the documentation compile, and are the same in English and Japanese |
 | `mise run lint:links` | That the links between the Markdown files lead to files and headings that exist. `docs:build` checks the links of the site |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
-| `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, and that the scripts of a release work |
+| `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, and the tests of the scripts for a release |
 | `mise run lint:rust` | Clippy, that hokuchi has no dependencies, and that only `hokuchi-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -177,6 +177,6 @@ A published version stays available, so that the programs that use it still buil
    ```
 
    If the problem is in `hokuchi-runtime`, yank that crate too. `cargo yank --undo` takes a yank back.
-2. Blood: there is no yank. Blood installs only the tag that a user names, so correct the places that name it. If the guides install the broken version, open a pull request that sets the last good version in their `blood pkg add` command. Do not delete the tag or the release. Programs that use the tag could no longer install it, and GitHub never allows the same tag again.
+2. Blood: there is no yank. Blood installs only the tag that a user names, so correct the places that name it. Open a pull request that sets the last good version in the `blood pkg add` command of the guides, and adds "withdrawn" to the heading of the broken version in both changelogs: `## 0.2.0 (2027-01-31, withdrawn)`. `lint:release` then refuses guides that install it. Do not delete the tag or the release. Programs that use the tag could no longer install it, and GitHub never allows the same tag again.
 3. Edit the text of the GitHub Release. Say at the top, in English and Japanese, what is broken and which version to use. Remove the mark "Latest" if it has one.
 4. Fix the problem in a new version, and name the broken version in its changelog. For a vulnerability, also publish an advisory, as [SECURITY.md](SECURITY.md) describes.
