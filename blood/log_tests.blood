@@ -113,6 +113,16 @@ test "a handler logs with the request ID" {
     assert show_line(lines[0]) == "debug orders order created id=7 ok=true"
 }
 
+test "a mounted app follows the log of the outer one" {
+    let inner = App.with_options(AppOptions { log_levels: LogLevels.new(.Error) })?
+    inner.get("/order", { c => log_order(mut c) })?
+    let app = App.with_options(AppOptions { log_levels: LogLevels.new(.Error).part("orders", .Debug) })?
+    app.route("/in", move inner)?
+    let (_, lines) = app.answer(order_request("/in/order")?)
+    assert lines.len() == 2
+    assert show_line(lines[0]) == "debug orders order created id=7 ok=true"
+}
+
 test "stderr gets the lines" {
     provide { std.sys.Clock.Test, std.sys.Stdio.Capture, StderrLog(.Json) } {
         std.sys.Clock.Test.advance(std.time.millis(1_500))
@@ -163,9 +173,8 @@ test "a log that catches up counts the lost records at once" {
     defer std.sync.Channel.release(move waiting)
     let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     for _ in 0..2 { add_lines(waiting, lost, [LogLine { level: .Info, target: "test", message: "a record", fields: [] }]) }
-    std.sync.Channel.close(waiting)
     provide { std.sys.Clock.Fixed, std.sys.Stdio.Capture, StderrLog(.Text) } {
-        write_lines(waiting, lost)
+        assert write_line(waiting, lost, 1)
         let lines = std.sys.Stdio.Capture.stderr_text()?.lines()
         assert lines.len() == 2
         assert lines[1].ends_with(" warn hokuchi log records lost count=1")

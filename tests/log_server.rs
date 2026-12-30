@@ -153,33 +153,53 @@ fn a_record_waits_until_the_output_begins_with_it() -> io::Result<()> {
     Ok(())
 }
 
-/// An output that leaves something in its thread that takes time to end.
-struct Slow(Arc<AtomicBool>);
+/// An output that writes the rest when it is dropped.
+struct Buffered(Arc<AtomicBool>);
 
-struct SetOnDrop(Arc<AtomicBool>);
+impl LogOutput for Buffered {
+    fn write(&self, _: &LogRecord) {}
+}
 
-impl Drop for SetOnDrop {
+impl Drop for Buffered {
     fn drop(&mut self) {
         thread::sleep(Duration::from_millis(20));
         self.0.store(true, Ordering::Relaxed);
     }
 }
 
-impl LogOutput for Slow {
-    fn write(&self, _: &LogRecord) {
-        thread_local!(static END: RefCell<Option<SetOnDrop>> = const { RefCell::new(None) });
-        END.set(Some(SetOnDrop(self.0.clone())));
+#[test]
+fn the_server_ends_after_the_output_is_dropped() -> io::Result<()> {
+    let is_dropped = Arc::new(AtomicBool::new(false));
+    let server = start(Buffered(is_dropped.clone()))?;
+    server.get("/1")?;
+    server.stop()?;
+    assert!(is_dropped.load(Ordering::Relaxed));
+    Ok(())
+}
+
+struct SlowEnd;
+
+impl Drop for SlowEnd {
+    fn drop(&mut self) {
+        thread::sleep(LIMIT * 5);
     }
 }
 
-/// While the thread runs, it keeps the output, and an output can write its rest when it is dropped.
+/// An output that leaves something in its thread that takes a long time to end.
+struct Slow;
+
+impl LogOutput for Slow {
+    fn write(&self, _: &LogRecord) {
+        thread_local!(static END: RefCell<Option<SlowEnd>> = const { RefCell::new(None) });
+        END.set(Some(SlowEnd));
+    }
+}
+
 #[test]
-fn the_server_ends_after_the_thread_of_the_log() -> io::Result<()> {
-    let has_ended = Arc::new(AtomicBool::new(false));
-    let server = start(Slow(has_ended.clone()))?;
+fn a_thread_that_ends_slowly_does_not_keep_the_server() -> io::Result<()> {
+    let server = start(Slow)?;
     server.get("/1")?;
-    server.stop()?;
-    assert!(has_ended.load(Ordering::Relaxed));
+    assert!(server.stop()? < LIMIT);
     Ok(())
 }
 

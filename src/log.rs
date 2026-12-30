@@ -6,8 +6,11 @@ use std::{
     io::Write as _,
     mem,
     panic::{self, AssertUnwindSafe},
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
-    thread::{self, JoinHandle},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
+        mpsc::{self, Receiver},
+    },
+    thread,
     time::{Duration, SystemTime},
 };
 
@@ -385,7 +388,7 @@ pub(crate) struct Log {
     pub(crate) levels: LogLevels,
     output: Box<dyn LogOutput>,
     queue: Mutex<Queue>,
-    /// Tells the writer about a record or the end, and the server about the end of the writer.
+    /// Tells the writer about a record or the end.
     changed: Condvar,
 }
 
@@ -429,19 +432,23 @@ impl Log {
         }
     }
 
-    /// Starts a thread that writes the records, until [`close`](Self::close).
-    pub(crate) fn start_writer(self: &Arc<Self>) -> std::io::Result<JoinHandle<()>> {
+    /// Starts a thread that writes the records, until [`close`](Self::close) gets the result.
+    pub(crate) fn start_writer(self: &Arc<Self>) -> std::io::Result<Receiver<()>> {
+        let (running, ended) = mpsc::channel();
         let log = Arc::clone(self);
         self.queue().has_writer = true;
         let thread = thread::Builder::new().name("hokuchi-log".into());
         let result = thread.spawn(move || {
             log.write_all();
-            log.changed.notify_all();
+            // An output can write its rest when it is dropped. After the end of `running`, the server
+            // can end the program, so this thread must not keep the output until then.
+            drop(log);
+            drop(running);
         });
         if result.is_err() {
             self.queue().has_writer = false;
         }
-        result
+        result.map(|_| ended)
     }
 
     fn write_all(&self) {
@@ -484,18 +491,9 @@ impl Log {
     }
 
     /// Waits until the thread has written the records, but not longer than the limit.
-    pub(crate) fn close(&self, writer: JoinHandle<()>, limit: Duration) {
-        let mut queue = self.queue();
-        queue.is_closed = true;
+    pub(crate) fn close(&self, writer: &Receiver<()>, limit: Duration) {
+        self.queue().is_closed = true;
         self.changed.notify_all();
-        let has_writer = |queue: &mut Queue| queue.has_writer;
-        let queue = self.changed.wait_timeout_while(queue, limit, has_writer);
-        let (queue, result) = queue.unwrap_or_else(PoisonError::into_inner);
-        drop(queue);
-        if !result.timed_out() {
-            // The thread still holds the output. An output that writes the rest when it is dropped has to
-            // do that before the program ends.
-            let _ = writer.join();
-        }
+        let _ = writer.recv_timeout(limit);
     }
 }

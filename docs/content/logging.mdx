@@ -86,7 +86,7 @@ In Blood, the layer that you give to the server decides: `hokuchi.StderrLog(.Tex
 {"time":"2026-01-02T03:04:05.678Z","level":"info","target":"orders","message":"order created","fields":{"id":7,"user":"Mio K"}}
 ```
 
-In both formats, a record stays on one line. Line breaks and control codes in a value become escapes such as `\u000a`, so a client cannot fake a second record. Put what a client sends into a field, not into the message, so that tools can find it. In the text format, a message with `=` or `"` gets quotes, because it would look like fields without them.
+In both formats, a record stays on one line. Line breaks and control codes in a value become escapes such as `\n` and `\u001b`, so a client cannot fake a second record. Put what a client sends into a field, not into the message, so that tools can find it. In the text format, a message with `=` or `"` gets quotes, because it would look like fields without them.
 
 hokuchi does not hide secrets. Do not put passwords or tokens into messages or fields.
 

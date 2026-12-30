@@ -157,7 +157,7 @@
       "mutator": "ConditionalExpression",
       "before": "if !has_special(text) {",
       "after": "if false {",
-      "reason": "A text without special characters stays the same. The check only saves time: bench_log_line needs 8,206 instructions instead of 5,717 without it.",
+      "reason": "A text without special characters stays the same. The check only saves time: bench_log_line needs 5,717 instructions with it, and 8,206 without it.",
       "key": "0d08eb978b71de2b785f1dc2c98803ca"
     },
     {

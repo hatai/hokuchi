@@ -211,16 +211,20 @@ fn add_lines(waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, mov
 
 /// Gives the records to `std.Log`, until the channel is closed and empty.
 fn write_lines(waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>) needs { std.Log } {
-    let written: u64 = 0
-    while (try waiting.recv()) is .Ok(line) {
-        line.emit()
-        written += 1
-        // Records are lost after the ones that wait, so the count comes after them. While more and more
-        // arrive, the channel never gets empty, so it also comes once for each full channel.
-        if waiting.len() == 0 || written % MAX_WAITING == 0 { log_lost(lost) }
-    }
+    let number: u64 = 1
+    while write_line(waiting, lost, number) { number += 1 }
     // A thread counts a record only after it found no place, and that can be after the last check.
     log_lost(lost)
+}
+
+/// Waits for one record. Returns whether there was one.
+fn write_line(waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, number: u64) -> bool needs { std.Log } {
+    let .Ok(line) = (try waiting.recv()) else { return false }
+    line.emit()
+    // Records are lost after the ones that wait, so the count comes after them. While more and more
+    // arrive, the channel never gets empty, so it also comes once for each full channel.
+    if waiting.len() == 0 || number % MAX_WAITING == 0 { log_lost(lost) }
+    true
 }
 
 fn log_lost(lost: std.sync.Atomic<u64>) needs { std.Log } {

@@ -228,6 +228,29 @@ fn all_records_after_the_request_id_have_it() {
 }
 
 #[test]
+fn a_mounted_app_follows_the_log_of_the_outer_one() {
+    let options = |log_levels| AppOptions {
+        log_levels,
+        ..AppOptions::default()
+    };
+    let (outer_log, inner_log) = (KeptLog::default(), KeptLog::default());
+    let mut inner = App::with_options(options(LogLevels::new(LogLevel::Error)));
+    inner.log_to(inner_log.clone());
+    inner.get("/order", async |c| {
+        c.log(LogLevel::Debug, "orders", "order created", &[]);
+        c.log(LogLevel::Warn, "other", "not kept", &[]);
+        c.text("")
+    });
+    let levels = LogLevels::new(LogLevel::Error).part("orders", LogLevel::Debug);
+    let mut app = App::with_options(options(levels));
+    app.log_to(outer_log.clone());
+    app.route("/in", inner);
+    get(&app, "/in/order");
+    assert_eq!(outer_log.take(), ["debug orders order created"]);
+    assert!(inner_log.take().is_empty());
+}
+
+#[test]
 fn write_to_stderr() {
     let record = LogRecord {
         time: SystemTime::UNIX_EPOCH,

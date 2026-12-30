@@ -177,7 +177,7 @@ where
             }
             block_on(accept_all(self.listener, &places, &inboxes, &self.stop))?
         });
-        self.app.log.close(writer, LOG_TIME);
+        self.app.log.close(&writer, LOG_TIME);
         result
     }
 }
