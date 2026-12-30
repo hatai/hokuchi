@@ -13,6 +13,9 @@ workflows:
         - 'actions/deploy-pages@v5.0.1'
         - 'actions/upload-pages-artifact@v5.0.1'
         - 'jdx/mise-action@v5.8.0'
+    '.github/workflows/pullfrog.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'pullfrog/pullfrog@v0.1.213'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
         - 'jdx/mise-action@v5.8.0'
@@ -45,6 +48,11 @@ dependencies:
         commit: 'sha1-52c224d3fd1306f28093070a2459b5ad26d3fcf7'
         owner_id: 216188
         repo_id: 738284564
+    'pullfrog/pullfrog@v0.1.213':
+        ref: 'v0.1.213'
+        commit: 'sha1-0edc85e4f2a15dc8a7ef5c09f52771821b6f9745'
+        owner_id: 223181266
+        repo_id: 1032749534
     'taiki-e/create-gh-release-action@v1.12.0':
         ref: 'v1.12.0'
         commit: 'sha1-045e5c0ed9c50cc1f96de7e891a09ad3daea245f'
