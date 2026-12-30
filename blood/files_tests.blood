@@ -12,7 +12,7 @@ test "the ending of the name decides the content type" {
 
 fn file_app() -> App<(), u64> fails { InvalidPattern } {
     let app: App<(), u64> = App.with_state((), AppOptions {})?
-    app.get("/f/*", { c => c.files("root", FileOptions { prefix: "/f" }) })?
+    app.all("/f/*", { c => c.files("root", FileOptions { prefix: "/f" }) })?
     app.get("/forbidden", { c =>
         c.status(Status.FORBIDDEN)
         c.file("small.txt")
@@ -189,4 +189,62 @@ test "the log says why the rest of a file is missing" {
     let lines: Vec<LogLine> = []
     assert app.answer_work(.Lost(Error.new("the disk is gone")), mut lines).status == Status.INTERNAL_SERVER_ERROR
     assert lines.len() == 1 && lines[0].message == "response body ended early" && lines[0].fields.len() == 1
+}
+
+/// Each line has the header `Range`, and the status, the content type, the header `Content-Range` and the body that
+/// the client gets for a file with ten digits. The boundary is `B`. The Rust tests run them too.
+test "shared file range cases" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/file_ranges.tsv")?.lines() {
+            let columns = line.split("\t")
+            let response = ask_for_file(mut app, .Get, "/f/ten.txt", "range", unescape_text(columns[0])?)?
+            let boundary = "hokuchi-a-de0b6b3a7640005"
+            assert "${response.status.code()}" == columns[1]
+            assert header_of(response, "content-type").replace(boundary, "B") == columns[2]
+            assert optional_text(response.headers.get("content-range")) == columns[3]
+            assert std.text.from_utf8_lossy(response.body).replace(boundary, "B") == unescape_text(columns[4])?
+            if response.status != Status.RANGE_NOT_SATISFIABLE {
+                assert header_of(response, "content-length") == "${response.body.len()}"
+                assert header_of(response, "accept-ranges") == "bytes" && !header_of(response, "etag").is_empty()
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn optional_text(value: Option<[u8]>) -> str {
+    if value is .Some(bytes) { std.text.from_utf8_lossy(bytes) } else { "-" }
+}
+
+test "parts count only for the right version and method" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        let tag = "\"a-de0b6b3a7640005\""
+        let cases: Vec<(Method, str, Vec<(str, str)>, u16, str)> = [
+            (.Get, "/f/ten.txt", [("range", "bytes=1-2"), ("if-range", "$tag")], 206, "12"),
+            (.Get, "/f/ten.txt", [("range", "bytes=1-2"), ("if-range", "W/$tag")], 200, "0123456789"),
+            (.Get, "/f/ten.txt", [("range", "bytes=1-2"), ("if-range", "Sun, 09 Sep 2001 01:46:40 GMT")], 200, "0123456789"),
+            (.Get, "/f/ten.txt", [("range", "bytes=1-2"), ("if-range", "$tag"), ("if-range", "\"other\"")], 200, "0123456789"),
+            (.Get, "/f/ten.txt", [("range", "bytes=1-2"), ("range", "bytes=1-2")], 200, "0123456789"),
+            (.Get, "/f/ten.txt", [("if-range", "$tag")], 200, "0123456789"),
+            (.Head, "/f/ten.txt", [("range", "bytes=1-2")], 200, ""),
+            (.Post, "/f/ten.txt", [("range", "bytes=1-2")], 200, "0123456789"),
+            (.Get, "/f/ten.txt", [("range", "bytes=1-2"), ("if-none-match", "$tag")], 304, ""),
+            (.Get, "/f/empty.txt", [("range", "bytes=0-")], 200, ""),
+            (.Get, "/f/old", [("range", "bytes=1-2")], 206, "ma"),
+            (.Get, "/f/old", [("range", "bytes=1-2"), ("if-range", "")], 200, "small"),
+            (.Get, "/f/old", [("range", "bytes=0-0,2-2")], 200, "small"),
+            (.Get, "/forbidden", [("range", "bytes=1-2")], 403, "small"),
+        ]
+        for (method, path, headers, status, body) in cases {
+            let request = Request.new(method, "$path")?
+            for (name, value) in headers { request.headers.append(name, value)? }
+            let response = app.request_with_files(move request)
+            assert response.status.code() == status && std.text.from_utf8_lossy(response.body) == body
+            assert response.headers.get("accept-ranges").is_some() == (status == 200 || status == 206)
+        }
+    }
 }

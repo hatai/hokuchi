@@ -19,6 +19,13 @@ pub fn pretty_json<S: std.Storable, V: std.Storable>(mut context: Context<S, V>,
             for name in ["content-length", "content-digest", "repr-digest"] {
                 response.headers.remove(name)
             }
+            // The parts of a file are those of the old text. A weak tag keeps a client from joining them with the
+            // new one.
+            if response.headers.get("accept-ranges").is_some() {
+                response.headers.remove("accept-ranges")
+                let tag = std.text.from_utf8_lossy(response.headers.get("etag") ?? [])
+                if tag.starts_with("\"") { response.headers.set_valid("etag", "W/$tag") }
+            }
         }
     }
     .Ok(response)

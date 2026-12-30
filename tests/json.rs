@@ -447,3 +447,24 @@ fn a_part_of_a_body_gets_no_indentation() {
     let request = Request::new(Method::Get, "/?pretty").expect("a valid target");
     assert_eq!(block_on(app.request(request)).body, b"[1]");
 }
+
+#[test]
+fn a_client_cannot_join_parts_of_a_body_with_its_indented_text() {
+    let mut app = App::new();
+    app.middleware("*", pretty_json).get("/:parts", async |c| {
+        let mut response = c.json_text("[1]")?;
+        let parts = c.param("parts").unwrap_or_default();
+        let tag = if parts == "weak" { "W/\"1\"" } else { "\"1\"" };
+        response.headers.set("etag", tag)?;
+        if parts != "no" {
+            response.headers.set("accept-ranges", "bytes")?;
+        }
+        Ok(response)
+    });
+    for (path, tag) in [("/yes", "W/\"1\""), ("/weak", "W/\"1\""), ("/no", "\"1\"")] {
+        let request = Request::new(Method::Get, format!("{path}?pretty")).expect("a valid target");
+        let headers = block_on(app.request(request)).headers;
+        assert_eq!(headers.get("etag"), Some(tag.as_bytes()), "{path}");
+        assert_eq!(headers.get("accept-ranges"), None, "{path}");
+    }
+}

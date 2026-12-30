@@ -732,9 +732,8 @@ struct Connection {
 struct FileState {
     /// The file whose content is the rest of the answer. The connection owns this descriptor, unless it is -1.
     fd: i32
-    /// The part of the file that is still missing.
-    start: u64
-    end: u64
+    /// The parts of the file that are still missing.
+    sections: Vec<FileSection>
     /// The file that the app waits for.
     query: Option<FileQuery>
     /// Whether the connection waits for the task that reads files.
@@ -744,7 +743,7 @@ struct FileState {
 }
 
 fn no_file() -> FileState {
-    FileState { fd: -1, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }
+    FileState { fd: -1, sections: [], query: .None, is_waiting: false, needs_job: false }
 }
 
 fn FileState.wait(mut file: FileState) {
@@ -1036,6 +1035,7 @@ fn Connection.take_answer(mut connection: Connection, response: Response, pendin
     }
     let keep_alive = pending.keep_alive && !connection.is_last && is_read
     let encoded = response.encode_start(pending.method, keep_alive, pending.framing, http_now(), mut connection.out)
+    connection.file.sections = response.sections.clone()
     let goes_on = if encoded.rest is .Some(rest) {
         connection.add_part(response, rest, encoded.keep_alive, app)
     } else {
@@ -1050,7 +1050,8 @@ fn Connection.take_work(mut connection: Connection) -> FileWork {
     if std.mem.replace(mut connection.file.query, .None) is .Some(query) { return FileWork.Open(query) }
     let fd = std.os.from_raw(connection.file.fd)
     connection.file.fd = -1
-    FileWork.Read(move fd, connection.file.start, std.num.min(connection.file.end - connection.file.start, FILE_PIECE_SIZE))
+    let range = connection.file.sections[0].range
+    FileWork.Read(move fd, range.start, std.num.min(range.end - range.start, FILE_PIECE_SIZE))
 }
 
 /// Adds what the task has read to the answer.
@@ -1058,8 +1059,6 @@ fn Connection.take_file(mut connection: Connection, move result: FileResult, app
     connection.file.is_waiting = false
     match move result {
         .Opened(info, file) => {
-            connection.file.start = info.content.len()
-            connection.file.end = info.size
             if move file is .Some(fd) { connection.file.fd = std.os.into_raw(move fd) }
             if connection.upload is .Some(upload) { connection.take_answer(app(.Opened(upload.stream, .Ok(info))), upload, app) }
             // For example, the client has this version of the file already.
@@ -1067,7 +1066,7 @@ fn Connection.take_file(mut connection: Connection, move result: FileResult, app
         }
         .Piece(fd, piece) => {
             connection.file.fd = std.os.into_raw(move fd)
-            connection.file.start += piece.len()
+            connection.file.sections[0].range.start += piece.len()
             connection.add_content(piece)
         }
         .Failed(error) => {
@@ -1084,8 +1083,11 @@ fn Connection.add_content(mut connection: Connection, piece: [u8]) needs { std.s
     let .Some(rest) = connection.rest else { return }
     let framing = rest.framing
     let is_right = framing.write(piece, mut connection.out)
-    let is_last = connection.file.start >= connection.file.end
-    if is_right && !is_last {
+    if connection.file.sections[0].range.start == connection.file.sections[0].range.end {
+        is_right = framing.write(connection.file.sections[0].tail, mut connection.out)
+        connection.file.sections = connection.file.sections[1..].to_vec()
+    }
+    if is_right && !connection.file.sections.is_empty() {
         connection.rest = .Some(Rest { stream: rest.stream, framing: framing, keep_alive: rest.keep_alive })
         return
     }

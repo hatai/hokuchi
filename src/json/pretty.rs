@@ -36,6 +36,17 @@ where
         for name in ["content-length", "content-digest", "repr-digest"] {
             response.headers.remove(name);
         }
+        // The parts of a file are those of the old text. A weak tag keeps a client from joining them with the new
+        // one.
+        if response.headers.get("accept-ranges").is_some() {
+            response.headers.remove("accept-ranges");
+            let tag = response.headers.get("etag").unwrap_or_default();
+            if tag.starts_with(b"\"") {
+                let tag = [b"W/", tag].concat();
+                let header = response.headers.set("etag", tag);
+                header.expect("no character that a header cannot have");
+            }
+        }
     }
     Ok(response)
 }
