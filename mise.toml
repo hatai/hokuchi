@@ -147,7 +147,7 @@ run = "node scripts/fuzz-editions.mjs"
 
 [tasks."test:speed"]
 description = "Count the instructions of the benchmarks on Linux, and fail if a change needs many more than main"
-run = ["node --test scripts/bench-limit.test.mjs", "BENCH_BASE=${BENCH_BASE-origin/main} node scripts/bench-count.mjs"]
+run = ["node --test scripts/bench-limit.test.mjs scripts/bench-lines.test.mjs", "BENCH_BASE=${BENCH_BASE-origin/main} node scripts/bench-count.mjs"]
 
 [tasks."mutants:changed"]
 description = "Run the mutation tests of both editions only for the lines that differ from main"

@@ -6,6 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { commitOf, merge } from "./bench-lines.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const branch = "bench-history";
@@ -13,7 +14,6 @@ const file = "history.jsonl";
 const local = `${root}target/${file}`;
 // Merges can come faster than this counts them, and then one run counts several.
 const newest = 5;
-const kept = 500;
 
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 const linesOf = (text) => text.split("\n").filter(Boolean);
@@ -27,15 +27,8 @@ function read() {
   return { parent, lines: linesOf(git("show", `${parent}:${file}`)) };
 }
 
-/**
- * Returns the lines to keep, in the order of the commits. A commit that failed before can be counted after a
- * newer one. An older run that was started again does not know the newest commits, so they stay at the end.
- */
-function newestOf(lines) {
-  const order = linesOf(git("log", "--first-parent", "--reverse", "--format=%H"));
-  const position = (line) => order.indexOf(JSON.parse(line).commit) + 1 || order.length + 1;
-  return lines.toSorted((a, b) => position(a) - position(b)).slice(-kept);
-}
+/** Returns the commits of `main` that this checkout knows, from the oldest to the newest. */
+const commits = () => linesOf(git("log", "--first-parent", "--reverse", "--format=%H"));
 
 /**
  * Counts the newest commits that have no line yet, and writes all lines in the order of the commits.
@@ -44,17 +37,17 @@ function newestOf(lines) {
 async function countMissing(lines) {
   const { count } = await import("./bench-instructions.mjs");
   const { checkOutBase } = await import("./bench-base.mjs");
-  const known = new Set(lines.map((line) => JSON.parse(line).commit));
+  const known = new Set(lines.map(commitOf));
   const log = linesOf(git("log", "--first-parent", `--max-count=${newest}`, "--format=%H%x09%cs%x09%s"));
-  const all = [...lines];
-  const write = () => writeFileSync(local, textOf(newestOf(all)));
+  const added = [];
+  const write = () => writeFileSync(local, textOf(merge(lines, added, commits()).lines));
   mkdirSync(`${root}target`, { recursive: true });
   write();
   for (const [index, [commit, date, title]] of log.map((line) => line.split("\t")).entries()) {
     if (known.has(commit)) continue;
     try {
       const counts = Object.fromEntries([...(await count(checkOutBase(commit)))].map(([key, [value]]) => [key, value]));
-      all.push(JSON.stringify({ commit, date, title, counts }));
+      added.push(JSON.stringify({ commit, date, title, counts }));
       write();
     } catch (error) {
       // An older commit may not work with the newest tools, or has no benchmarks that can be counted.
@@ -62,7 +55,7 @@ async function countMissing(lines) {
       if (index === 0) process.exitCode = 1;
     }
   }
-  console.log(`Counted ${all.length - lines.length} commits`);
+  console.log(`Counted ${added.length} commits`);
 }
 
 /** Commits the lines through the GitHub API, which needs no clone that can push. */
@@ -83,10 +76,9 @@ if (action === "count") {
 } else if (action === "push") {
   const { parent, lines: before } = read();
   // The branch can have newer lines than the file, if an older run was started again.
-  const known = new Set(before.map((line) => JSON.parse(line).commit));
-  const added = linesOf(readFileSync(local, "utf8")).filter((line) => !known.has(JSON.parse(line).commit));
-  const names = added.map((line) => JSON.parse(line).commit.slice(0, 7));
-  if (added.length > 0) push(parent, newestOf([...before, ...added]), `bench: count ${names.join(", ")}`);
+  const { added, lines } = merge(before, linesOf(readFileSync(local, "utf8")), commits());
+  const names = added.map((line) => commitOf(line).slice(0, 7));
+  if (added.length > 0) push(parent, lines, `bench: count ${names.join(", ")}`);
   console.log(`Pushed the counts of ${added.length} commits`);
 } else {
   throw new Error("usage: node scripts/bench-history.mjs count|push");
