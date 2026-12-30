@@ -15,11 +15,11 @@ Do not open a public issue for a vulnerability. [Report it privately on GitHub](
 Include this information in the report:
 
 - The edition that is affected: Rust, Blood, or both.
-- The commit that you tested.
+- The version or the commit that you tested.
 - The steps or the code that reproduce the problem.
 - What an attacker can do with it.
 
-The two editions share a design, so one flaw can exist in both. The maintainer checks both editions for each report, and publishes an advisory when the fix is on `main`.
+The two editions share a design, so one flaw can exist in both. The maintainer checks both editions for each report, and publishes an advisory when a release has the fix.
 
 ## Security review guidelines
 

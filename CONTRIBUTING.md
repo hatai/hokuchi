@@ -139,12 +139,15 @@ A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The
 
 3. The workflow in `.github/workflows/release.yml` repeats the check, and stops if the tag is not on `main`. Then [create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) publishes the release, with the changelog in both languages. A version such as `0.2.0-beta.1` becomes a pre-release.
 
-4. Publish both crates to crates.io from the tag. You need an API token from [crates.io](https://crates.io/settings/tokens). Nobody can replace a published version.
+4. Publish both crates to crates.io from the tag. You need an API token from [crates.io](https://crates.io/settings/tokens) that expires soon. It needs the scope `publish-update`, and `publish-new` for a new crate. Nobody can replace a published version.
 
    ```sh
    git checkout v0.1.0
    cargo login
    cargo publish --workspace --locked
+   cargo logout
    ```
+
+   If only `hokuchi-runtime` gets published, run `cargo publish -p hokuchi --locked` to finish.
 
 If the workflow fails before the release exists, delete the tag on GitHub with `git push origin --delete v0.1.0` and in your clone with `git tag -d v0.1.0`. Then fix the problem in a pull request, and tag the new commit.
