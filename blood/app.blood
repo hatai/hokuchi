@@ -184,10 +184,12 @@ pub fn App.middleware<S, V>(mut app: App<S, V>, pattern: str, middleware: fn(mut
     app.middlewares.add(.None, app.full_pattern("", pattern, .None)?, Middleware { run: middleware, on_error: [], routes_before: routes_before })?
 }
 
-/// Sets the handler for errors of handlers and middleware. Its status is 500 unless it sets another.
+/// Sets the handler for errors of handlers and middleware. It starts with the status of `Error.http`, or
+/// with 500 for any other error.
 ///
-/// The request in its context has no body, because the handler that failed owned the body. An error
-/// of this handler gets the default response.
+/// The request in its context has no body, because the handler that failed owned the body. If this
+/// handler returns an error too, the client gets the response of `Error.into_response`. Without this
+/// handler, that is the answer to every error.
 pub fn App.on_error<S, V>(mut app: App<S, V>, handler: fn(move Error, mut Context<S, V>) -> Result<Response, Error>) {
     app.error_handler = [handler]
 }
@@ -313,26 +315,39 @@ pub fn App.not_found<S, V>(mut app: App<S, V>, handler: fn(mut Context<S, V>) ->
 /// Handles a request in memory, without a server.
 ///
 /// A `HEAD` request also matches the routes for `GET`. Its response has the header
-/// `content-length`, but no body. An error becomes a response with the status 500, without
-/// details, unless `on_error` sets a handler for it.
+/// `content-length`, but no body. An error becomes the response of `Error.into_response`, unless
+/// `on_error` sets a handler for it. Only the server gives the reason for it to `std.Log`.
 pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response {
+    let (response, _) = app.answer(move request)
+    response
+}
+
+/// Handles a request, and gives the reasons for its errors to the log.
+fn App.request_with_log<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response needs { std.Log } {
+    let (response, log) = app.answer(move request)
+    for line in log { std.Log.error(line) }
+    response
+}
+
+/// Returns the response, and the reasons for the errors that the client gets without them.
+fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> (Response, Vec<str>) {
     let method = request.method
     let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
     if !app.allows_host(request) {
         let refused = Response.text("400 Bad Request").with_status(Status.BAD_REQUEST)
         if method == .Head { refused.remove_body() }
-        return refused
+        return (refused, [])
     }
     // An app from `App.without_state` must be mounted in one that has a state.
     assert !app.state.is_empty()
     let next = app.find_steps(methods, request)
     let state = std.mem.take(mut app.state)
-    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK }
+    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, log: [] }
     let response = next.run(mut context)
-    let Context { state, .. } = move context
+    let Context { state, log, .. } = move context
     app.state = state
     if method == .Head { response.remove_body() }
-    response
+    (response, log)
 }
 
 /// Finds the middleware and the handler for a request.
