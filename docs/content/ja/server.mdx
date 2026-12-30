@@ -66,7 +66,7 @@ namespace unix
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text) } {
         let server = hokuchi_unix.bind("/run/app/app.sock")?
         hokuchi_signals.run(move server, { => try app() })?
     }
