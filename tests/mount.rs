@@ -3,7 +3,7 @@
 mod common;
 
 use common::{block_on, columns, wrap};
-use raden::{App, Error, Method, Request, Status};
+use hokuchi::{App, Error, Method, Request, Status};
 
 fn admin() -> App {
     let mut admin = App::new();

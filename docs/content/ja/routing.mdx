@@ -6,7 +6,7 @@ description: ルートとミドルウェアのパターンと、優先される�
 ルートはメソッドとパターンを持ちます。パターンは `/` で始まります。`*` は `/*` の省略形です。
 
 ```rust
-use raden::App;
+use hokuchi::App;
 
 let mut app = App::new();
 app.get("/posts/:id?", async |c| match c.param("id") {
@@ -19,10 +19,10 @@ app.get("/posts/:id?", async |c| match c.param("id") {
 
 `get`、`post`、`put`、`patch`、`delete`、`options`、`query` は 1 つのメソッドのルートを、`all` はすべてのメソッドのルートを追加します。`HEAD` リクエストは `GET` のルートとも一致します。
 
-`App::on` は、複数のメソッドとパターンに対してハンドラーを追加します。raden が知らないメソッドも指定できます。
+`App::on` は、複数のメソッドとパターンに対してハンドラーを追加します。hokuchi が知らないメソッドも指定できます。
 
 ```rust
-use raden::{App, Method};
+use hokuchi::{App, Method};
 
 let mut app = App::new();
 app.on([Method::Put, Method::Patch], ["/users/:id"], async |c| c.text("Changed"));
@@ -40,7 +40,7 @@ app.on([purge], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
 パスにルートがあっても、リクエストのメソッドのルートがなければ、ステータスは 404 です。ミドルウェア `method_not_allowed` は、この動作を変えます。
 
 ```rust
-use raden::{App, method_not_allowed};
+use hokuchi::{App, method_not_allowed};
 
 let mut app = App::new();
 app.middleware("*", method_not_allowed);
@@ -71,13 +71,13 @@ app.post("/users", async |c| c.text("Created"));
 
 `/:year/:month?/:day?` のように、省略可能なパラメーターを末尾に複数並べられます。省略可能なパラメーターの後に置けるのは、別の省略可能なパラメーターだけです。
 
-raden は、パスを分割した後でパーセント符号化を復号します。そのため、`/posts/a%2Fb` は `/posts/:id` と一致し、`id` は `a/b` になります。
+hokuchi は、パスを分割した後でパーセント符号化を復号します。そのため、`/posts/a%2Fb` は `/posts/:id` と一致し、`id` は `a/b` になります。
 
 無効なパターンのルートを追加すると、Rust 版ではプログラムが停止します。Blood 版では、呼び出しが `InvalidPattern` で失敗します。
 
 ## 式
 
-波かっこの中に式を書くと、パラメーターの値を制限できます。式は、パーセント符号化を復号した後のセグメント全体と一致する必要があります。一致しなければ、raden は次のルートを試します。
+波かっこの中に式を書くと、パラメーターの値を制限できます。式は、パーセント符号化を復号した後のセグメント全体と一致する必要があります。一致しなければ、hokuchi は次のルートを試します。
 
 構文は、JavaScript の正規表現の一部です。
 
@@ -100,7 +100,7 @@ raden は、パスを分割した後でパーセント符号化を復号しま�
 - 先読み、後読み、後方参照、`\b`、`a+?` のような最短一致の繰り返しはありません。
 - `.` は改行にも一致します。
 
-raden は、ルートを追加するときに式を表に変換します。照合は 1 文字につき 1 ステップで進むので、どのようなリクエストでも遅くなりません。`[a-z]{500}` のように、大きな表が必要な式はエラーになります。
+hokuchi は、ルートを追加するときに式を表に変換します。照合は 1 文字につき 1 ステップで進むので、どのようなリクエストでも遅くなりません。`[a-z]{500}` のように、大きな表が必要な式はエラーになります。
 
 ## 優先されるルート
 
@@ -120,7 +120,7 @@ raden は、ルートを追加するときに式を表に変換します。照�
 `App::route` は、別のアプリのルートとミドルウェアを、あるパスの下に追加します。大きなアプリを、部分ごとの関数に分けて書けます。
 
 ```rust
-use raden::App;
+use hokuchi::App;
 
 let mut users = App::new();
 users.get("/", async |c| c.text("All users"));
@@ -141,7 +141,7 @@ app.route("/api/users", users);
 `App::with_options` は、設定を変えたアプリを作ります。Blood 版では `App.with_options` で、ベースパスが無効なら失敗します。
 
 ```rust
-use raden::{App, AppOptions};
+use hokuchi::{App, AppOptions};
 
 let mut app = App::with_options(AppOptions {
     strict: false,
@@ -166,7 +166,7 @@ app.get("/users", async |c| c.text("All users"));
 `App::host` は、別のアプリのルートとミドルウェアを、特定のホスト名に対して追加します。
 
 ```rust
-use raden::{App, AppOptions};
+use hokuchi::{App, AppOptions};
 
 let mut shop = App::new();
 shop.get("/", async |c| {
@@ -189,7 +189,7 @@ app.get("/", async |c| c.text("All shops"));
 | パラメーター | `:tenant.example.com` | `red.example.com` | `example.com`、`a.red.example.com` |
 | `*` | `*.example.com` | `red.example.com` | `example.com`、`a.red.example.com` |
 
-raden は、大文字と小文字、およびポート番号を区別せずにホスト名を比較します。パラメーターの値は小文字になります。ここでもルートを追加した順が優先されるため、ホスト名ごとのアプリは、すべてのホスト向けのルートより先に追加してください。
+hokuchi は、大文字と小文字、およびポート番号を区別せずにホスト名を比較します。パラメーターの値は小文字になります。ここでもルートを追加した順が優先されるため、ホスト名ごとのアプリは、すべてのホスト向けのルートより先に追加してください。
 
 **`Host` ヘッダーはクライアントが自由に決められます。** クライアントは、あなたのものではない名前も送れます。ホスト名でクライアントが誰かを判断しないでください。また、検証せずにホスト名からリンクを作らないでください。パスワードを再設定するメールのリンクがその例です。オプション `allowed_hosts` は、ミドルウェアより先にこの検証をします。このとき、ホスト名のないリクエストにもステータス 400 を返します。ポートは検証しないため、ヘッダーのポートはクライアントが自由に決められます。
 
@@ -198,7 +198,7 @@ raden は、大文字と小文字、およびポート番号を区別せずに�
 `App::routes` は、マウントしたアプリのものも含めて、すべてのルートとミドルウェアを照合する順に返します。次の例は一覧を出力します。
 
 ```rust
-use raden::{App, Method};
+use hokuchi::{App, Method};
 
 let mut users = App::new();
 users.get("/:id", async |c| c.text("One user"));

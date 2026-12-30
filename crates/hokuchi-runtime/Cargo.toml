@@ -1,10 +1,10 @@
 [package]
-name = "raden-runtime"
+name = "hokuchi-runtime"
 version = "0.1.0"
 edition = "2024"
-description = "The async runtime of the raden web framework"
+description = "The async runtime of the hokuchi web framework"
 license = "MIT"
-repository = "https://github.com/hatai/raden"
+repository = "https://github.com/hatai/hokuchi"
 publish = false
 
 # The only crate that may use `unsafe`, so it does not use the lints of the workspace.

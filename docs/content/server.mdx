@@ -14,7 +14,7 @@ Do not open the server to the internet yet. It has no TLS, and it accepts any nu
 In Rust:
 
 ```rust
-use raden::{App, serve};
+use hokuchi::{App, serve};
 
 let mut app = App::new();
 app.get("/", async |c| c.text("Hello"));
@@ -26,24 +26,24 @@ In Blood:
 ```blood
 namespace hello
 
-fn hello(move c: raden.Context) -> Result<raden.Response, raden.Error> { c.text("Hello") }
+fn hello(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> { c.text("Hello") }
 
-fn app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.get("/", hello)?
     app
 }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. In `package.blood`, the `Dep` of raden needs `caps: [.Clock, .Net]`.
+The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net]`.
 
-The [hello example](https://github.com/hatai/raden/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/raden/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
+The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/hokuchi/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
 
 `Server` does the same in two steps. After `Server::bind` (`Server.bind` in Blood), you can ask for the port, which helps in a test that lets the system choose one with port 0. `run` then answers the requests. In Blood, `run` takes the function that builds the app.
 
@@ -76,7 +76,7 @@ A `ServerHandle` stops the server from another thread, for example at the end of
 In Rust:
 
 ```rust
-use raden::{App, Server};
+use hokuchi::{App, Server};
 use std::thread;
 
 let server = Server::bind(App::new(), "127.0.0.1:0")?;
@@ -91,17 +91,17 @@ In Blood, `Server.run` stays on its own task, and another task calls `stop`. Giv
 ```blood
 namespace stop
 
-fn app() -> raden.App fails { raden.InvalidPattern } { raden.App.new() }
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let server = raden.Server.bind(std.sys.SocketAddr.localhost(0))?
+        let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
-        defer raden.ServerHandle.release(move handle)
+        defer hokuchi.ServerHandle.release(move handle)
         scope {
             let stopping = fork { handle.stop() }
             defer std.tasks.Task.join_ok(move stopping)
-            raden.Server.run(move server, { => try app() })?
+            hokuchi.Server.run(move server, { => try app() })?
         }
     }
 }

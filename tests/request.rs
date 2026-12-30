@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, unescape};
-use raden::{InvalidTarget, Method, Request};
+use hokuchi::{InvalidTarget, Method, Request};
 use std::borrow::Cow;
 
 /// Each line has a method, a target, the path or the error, and the raw query. `-` means none.

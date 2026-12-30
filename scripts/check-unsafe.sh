@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fails when a crate other than raden-runtime can use unsafe code.
+# Fails when a crate other than hokuchi-runtime can use unsafe code.
 # The lints of the workspace forbid it, so every other crate must use those lints.
 set -eu
 cd "$(dirname "$0")/.."
@@ -11,7 +11,7 @@ fi
 
 status=0
 for manifest in Cargo.toml crates/*/Cargo.toml; do
-	[ "$manifest" = crates/raden-runtime/Cargo.toml ] && continue
+	[ "$manifest" = crates/hokuchi-runtime/Cargo.toml ] && continue
 	if ! grep -A1 -x '\[lints\]' "$manifest" | grep -qx 'workspace = true'; then
 		echo "$manifest: add [lints] with workspace = true, so that unsafe code is refused" >&2
 		status=1

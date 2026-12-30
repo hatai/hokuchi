@@ -1,6 +1,6 @@
 //! Reads `cases/app_routes.tsv`, which the Blood tests also read.
 
-use raden::{App, AppOptions, Context, Method, Next, Result};
+use hokuchi::{App, AppOptions, Context, Method, Next, Result};
 
 async fn pass(c: Context, next: Next) -> Result {
     Ok(next.run(c).await)

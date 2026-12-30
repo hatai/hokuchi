@@ -98,7 +98,7 @@ impl Next {
 /// still runs, so it can answer first, such as one for CORS that answers a preflight request.
 ///
 /// ```
-/// use raden::{App, method_not_allowed};
+/// use hokuchi::{App, method_not_allowed};
 ///
 /// let mut app = App::new();
 /// app.middleware("*", method_not_allowed);

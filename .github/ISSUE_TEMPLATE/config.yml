@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security report / 脆弱性の報告
-    url: https://github.com/hatai/raden/security/advisories/new
+    url: https://github.com/hatai/hokuchi/security/advisories/new
     about: Report a vulnerability privately. / 脆弱性を非公開で報告する。

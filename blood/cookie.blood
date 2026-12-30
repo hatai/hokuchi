@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// A cookie for `Response.set_cookie`.
 ///

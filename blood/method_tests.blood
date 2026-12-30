@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/method.tsv`, which the Rust tests also run.
 /// Each line has a name, and `ok`, `custom` or the error.

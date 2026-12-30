@@ -3,14 +3,14 @@ title: JSON
 description: Read and write JSON as values or as your own types.
 ---
 
-raden reads and writes JSON in both editions. The Blood edition uses `std.json`, and the Rust edition has its own code, because the Rust standard library has no JSON. Both accept and refuse the same texts.
+hokuchi reads and writes JSON in both editions. The Blood edition uses `std.json`, and the Rust edition has its own code, because the Rust standard library has no JSON. Both accept and refuse the same texts.
 
 ## Your own types
 
 In Rust, list the fields of a struct with `json_object!`. In Blood, derive `std.Json`.
 
 ```rust
-use raden::{from_json, json_object, to_json};
+use hokuchi::{from_json, json_object, to_json};
 
 struct User {
     id: u32,
@@ -55,7 +55,7 @@ For an enum in Rust, implement `ToJson` and `FromJson` by hand. Their documentat
 `json` of a request reads the body into a type, and `json` of a context sends a value.
 
 ```rust
-use raden::{App, Status, json_object, pretty_json};
+use hokuchi::{App, Status, json_object, pretty_json};
 
 struct User {
     name: String,
@@ -85,22 +85,22 @@ struct User {
     name: str
 }
 
-fn create_user(move c: raden.Context) -> Result<raden.Response, raden.Error> {
+fn create_user(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
     match (try c.request().json<User>()) {
         .Ok(user) => {
-            c.status(raden.Status.CREATED)
+            c.status(hokuchi.Status.CREATED)
             c.json(user)
         }
         .Err(error) => {
-            c.status(raden.Status.BAD_REQUEST)
+            c.status(hokuchi.Status.BAD_REQUEST)
             c.text("Wrong JSON at byte ${error.offset()}")
         }
     }
 }
 
-pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
-    app.middleware("*", raden.pretty_json)?
+pub fn users_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", hokuchi.pretty_json)?
     app.post("/users", create_user)?
     app
 }
@@ -117,7 +117,7 @@ pub fn users_app() -> raden.App fails { raden.InvalidPattern } {
 `Json` holds any JSON value in Rust. In Blood, that type is `std.json.Value`.
 
 ```rust
-use raden::Json;
+use hokuchi::Json;
 
 let order = Json::parse(r#"{"id": 7, "items": ["pearl"]}"#)?;
 assert_eq!(order.get("id").and_then(Json::as_u64), Some(7));
@@ -128,7 +128,7 @@ println!("{order:#}"); // with line breaks and indentation
 
 ## Rules
 
-Both editions follow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259). The RFC leaves some cases open, and raden decides them like this:
+Both editions follow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259). The RFC leaves some cases open, and hokuchi decides them like this:
 
 | Case | Result |
 | --- | --- |
@@ -141,8 +141,8 @@ Both editions follow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259). The RFC
 
 ## Why Rust has no derive
 
-A derive macro in Rust needs a crate of its own with `proc-macro = true`. Every user of raden would have to compile that crate, and it would have to parse Rust code without the usual crates `syn` and `quote`, because raden has no dependencies.
+A derive macro in Rust needs a crate of its own with `proc-macro = true`. Every user of hokuchi would have to compile that crate, and it would have to parse Rust code without the usual crates `syn` and `quote`, because hokuchi has no dependencies.
 
-`json_object!` is an ordinary macro inside raden, so it needs neither. You write the names of the fields twice, but the compiler reports a field that is missing from the list. Blood has a derive in `std`, so the Blood edition uses that.
+`json_object!` is an ordinary macro inside hokuchi, so it needs neither. You write the names of the fields twice, but the compiler reports a field that is missing from the list. Blood has a derive in `std`, so the Blood edition uses that.
 
-Traits that build a `Json` value first would be simpler to implement by hand. raden reads the text directly into the struct instead, because that needs fewer allocations.
+Traits that build a `Json` value first would be simpler to implement by hand. hokuchi reads the text directly into the struct instead, because that needs fewer allocations.

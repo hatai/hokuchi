@@ -6,8 +6,8 @@ process.chdir(new URL("..", import.meta.url).pathname);
 
 const VERSIONS = [
   ["Cargo.toml", /^version = "(.+)"$/m],
-  ["Cargo.toml", /^raden-runtime = .*\bversion = "([^"]+)"/m],
-  ["crates/raden-runtime/Cargo.toml", /^version = "(.+)"$/m],
+  ["Cargo.toml", /^hokuchi-runtime = .*\bversion = "([^"]+)"/m],
+  ["crates/hokuchi-runtime/Cargo.toml", /^version = "(.+)"$/m],
   ["blood/package.blood", /^ *version: "(.+)"$/m],
 ];
 const UNRELEASED = ["not released yet", "未リリース"];

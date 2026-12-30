@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Reads headers with a `|` between them. `-` means none.
 fn case_headers(text: str) -> Headers fails { InvalidHeader } {

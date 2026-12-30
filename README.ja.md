@@ -1,11 +1,11 @@
-# raden
+# hokuchi
 
-[English](README.md) | [ドキュメント](https://hatai.github.io/raden/ja)
+[English](README.md) | [ドキュメント](https://hatai.github.io/hokuchi/ja)
 
-raden（螺鈿）は、Rust と [Blood](https://github.com/anomalyco/blood) の両方で書かれた、依存ゼロの Web フレームワークです。API は [Hono](https://hono.dev) を手本にしています。
+hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) の両方で書かれた、依存ゼロの Web フレームワークです。API は [Hono](https://hono.dev) を手本にしています。
 
 > [!WARNING]
-> raden は開発を始めたばかりです。サーバーはまだ TLS に対応しておらず、接続数の制限もないため、インターネットに公開しないでください。
+> hokuchi は開発を始めたばかりです。サーバーはまだ TLS に対応しておらず、接続数の制限もないため、インターネットに公開しないでください。
 
 ## 現在の状態
 
@@ -30,7 +30,7 @@ raden（螺鈿）は、Rust と [Blood](https://github.com/anomalyco/blood) の�
 | JSON の値と、自分の型での JSON の読み書き | 動作する | `std.json` |
 | JSON のリクエストとレスポンス、字下げ付きの出力 | 動作する | 動作する |
 
-v1.0 までの計画は[マイルストーン](https://github.com/hatai/raden/milestones)にあります。
+v1.0 までの計画は[マイルストーン](https://github.com/hatai/hokuchi/milestones)にあります。
 
 ## 設計
 
@@ -46,14 +46,14 @@ v1.0 までの計画は[マイルストーン](https://github.com/hatai/raden/mi
 2. Blood で書き直し、実行速度を最適化する。
 3. Blood 版で得た改善を Rust に戻す。
 
-Blood のコードは削除せず、Blood 版として残します。各段階の詳細は[開発フロー](https://hatai.github.io/raden/ja/development-flow)を参照してください。
+Blood のコードは削除せず、Blood 版として残します。各段階の詳細は[開発フロー](https://hatai.github.io/hokuchi/ja/development-flow)を参照してください。
 
 ## リポジトリの構成
 
 | パス | 内容 |
 | --- | --- |
 | `src/` | Rust のクレート |
-| `crates/raden-runtime/` | Rust 版の非同期ランタイム。`unsafe` を使う唯一のクレート |
+| `crates/hokuchi-runtime/` | Rust 版の非同期ランタイム。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
 | `examples/` | 動くアプリの例。どれも Rust 版と Blood 版がある |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |

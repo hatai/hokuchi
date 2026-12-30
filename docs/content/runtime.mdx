@@ -3,12 +3,12 @@ title: Runtime
 description: How the async runtime of the Rust edition uses threads, and why.
 ---
 
-The Rust edition has its own async runtime, the crate `raden-runtime`. The Blood edition has none. Each thread of its server handles its connections in one loop.
+The Rust edition has its own async runtime, the crate `hokuchi-runtime`. The Blood edition has none. Each thread of its server handles its connections in one loop.
 
 The [server](./server.mdx) uses this runtime, so an app needs no code for it. The runtime has tasks, timers and TCP sockets.
 
 :::note
-A handler of an app cannot await these parts yet. Its future must be `Send`, and the futures of the runtime are not. [Issue 134](https://github.com/hatai/raden/issues/134) decides how this will change.
+A handler of an app cannot await these parts yet. Its future must be `Send`, and the futures of the runtime are not. [Issue 134](https://github.com/hatai/hokuchi/issues/134) decides how this will change.
 :::
 
 ## A task stays on its thread
@@ -16,7 +16,7 @@ A handler of an app cannot await these parts yet. Its future must be `Send`, and
 `block_on` runs a future on the current thread, together with all tasks that this future starts with `spawn`. A task never moves to another thread. To use several cores, a program starts several threads, and each one calls `block_on`.
 
 ```rust
-use raden_runtime::{block_on, spawn};
+use hokuchi_runtime::{block_on, spawn};
 
 let sum = block_on(async {
     let first = spawn(async { 1 });
@@ -44,7 +44,7 @@ The cost is that one thread can be busy while another is idle. A handler that co
 `sleep` waits for a duration. `timeout` stops a future that takes too long, and drops it:
 
 ```rust
-use raden_runtime::{TimedOut, block_on, sleep, timeout};
+use hokuchi_runtime::{TimedOut, block_on, sleep, timeout};
 use std::time::Duration;
 
 let slow = sleep(Duration::from_secs(60));
@@ -59,7 +59,7 @@ Both start to count when you call them, not at the first `await`. A timer never 
 `TcpListener` and `TcpStream` wait without blocking the thread. This program sends back everything that it receives. When `accept` fails, it waits before it tries again, because the next call can fail at once too, for example when the process has no free file descriptor:
 
 ```rust
-use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn};
+use hokuchi_runtime::{TcpListener, TcpStream, block_on, sleep, spawn};
 use std::{io, time::Duration};
 
 async fn serve() -> io::Result<()> {

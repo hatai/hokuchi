@@ -1,7 +1,7 @@
 //! Tests the poller with real sockets.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use raden_runtime::{Event, Events, Poller};
+use hokuchi_runtime::{Event, Events, Poller};
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},

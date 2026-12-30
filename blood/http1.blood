@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// How many empty lines can come before a request. Some old clients send one after a body. Without a
 /// limit, a client could keep a connection busy without a request.
@@ -79,7 +79,7 @@ pub enum InvalidMessage {
     Syntax,
     /// The version is not HTTP/1.
     Version,
-    /// The method has more than 23 characters, or it is `CONNECT`, which raden does not support.
+    /// The method has more than 23 characters, or it is `CONNECT`, which hokuchi does not support.
     Method,
     /// The body has a transfer coding other than `chunked`.
     Coding,

@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Decodes `%XX`, and `+` as a space where a form encodes it so.
 ///

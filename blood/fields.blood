@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// The names and values that a query string or a form sends, in its order. A name can occur twice.
 @derive(Eq)

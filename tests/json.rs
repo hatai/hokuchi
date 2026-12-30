@@ -3,7 +3,7 @@
 mod common;
 
 use common::{RANDOM_CASES, Random, block_on, columns, random_inputs, unescape, write_cases};
-use raden::{
+use hokuchi::{
     App, FromJson, Json, Method, Request, Response, Status, ToJson, from_json, json_object,
     pretty_json, to_json,
 };

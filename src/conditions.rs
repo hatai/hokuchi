@@ -15,7 +15,7 @@ const BODY_HEADERS: [&[u8]; 5] = [
 /// RFC 9110, section 13. An invalid date is ignored.
 ///
 /// ```
-/// use raden::{Conditions, Method, Request, Response, Status};
+/// use hokuchi::{Conditions, Method, Request, Response, Status};
 ///
 /// let mut request = Request::new(Method::Get, "/")?;
 /// request.headers.append("if-none-match", r#""v7", "v8""#)?;
@@ -69,7 +69,7 @@ impl Conditions {
     /// ignored.
     ///
     /// ```
-    /// use raden::{Conditions, Method, Request, Status};
+    /// use hokuchi::{Conditions, Method, Request, Status};
     ///
     /// let mut request = Request::new(Method::Put, "/notes/1")?;
     /// request.headers.append("if-match", r#""v7""#)?;

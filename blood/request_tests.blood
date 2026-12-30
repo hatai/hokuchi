@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/request_targets.tsv`, which the Rust tests also run.
 /// Each line has a method, a target, the path or the error, and the raw query. `-` means none.

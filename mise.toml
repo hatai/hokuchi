@@ -77,7 +77,7 @@ description = "Check that the versions of both editions and the changelogs match
 run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs"]
 
 [tasks."lint:rust"]
-description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in raden-runtime"
+description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in hokuchi-runtime"
 run = [
   "cargo clippy --workspace --all-targets --locked -- -D warnings",
   "sh scripts/check-zero-deps.sh",

@@ -1,13 +1,13 @@
 namespace hello
 
-fn app() -> raden.App fails { raden.InvalidPattern } {
-    let app = raden.App.new()
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
     app.get("/", { move c => c.text("Hello, world!") })?
     app
 }
 
-pub fn main() fails { raden.InvalidPattern, std.sys.IoError } {
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        raden.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }

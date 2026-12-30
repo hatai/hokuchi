@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, escape, headers};
-use raden::{Conditions, HttpDate, Method, Request, Response, Status};
+use hokuchi::{Conditions, HttpDate, Method, Request, Response, Status};
 
 fn request(method: &str, header_lines: &str) -> Request {
     let method: Method = method.parse().expect("a method");

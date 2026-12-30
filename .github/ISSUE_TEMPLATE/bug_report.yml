@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Do not report vulnerabilities here. Follow the [security policy](https://github.com/hatai/raden/security/policy).
-        脆弱性はここに書かず、[セキュリティポリシー](https://github.com/hatai/raden/security/policy)に従ってください。
+        Do not report vulnerabilities here. Follow the [security policy](https://github.com/hatai/hokuchi/security/policy).
+        脆弱性はここに書かず、[セキュリティポリシー](https://github.com/hatai/hokuchi/security/policy)に従ってください。
   - type: dropdown
     id: edition
     attributes:
@@ -36,9 +36,9 @@ body:
     id: environment
     attributes:
       label: Environment / 環境
-      description: raden commit, OS, and compiler version. / raden のコミット、OS、コンパイラのバージョン
+      description: hokuchi commit, OS, and compiler version. / hokuchi のコミット、OS、コンパイラのバージョン
       placeholder: |
-        raden: <commit>
+        hokuchi: <commit>
         OS: Ubuntu 24.04
         rustc --version / blood --version:
     validations:

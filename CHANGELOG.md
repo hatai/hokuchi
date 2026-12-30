@@ -2,7 +2,7 @@
 
 [日本語](CHANGELOG.ja.md)
 
-raden follows [Semantic Versioning](https://semver.org). Before v1.0, a minor version can change the API. Both editions have the same version.
+hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor version can change the API. Both editions have the same version.
 
 ## 0.1.0 (not released yet)
 
@@ -27,10 +27,10 @@ The first version. Everything below works in the Rust crate and in the Blood pac
 
 - An HTTP/1.1 server with keep-alive, pipelining, chunked request bodies, time limits, a limit on the size of a body, a `Date` header, and a stop that finishes the open requests first.
 - The server uses all cores in both editions.
-- The Rust edition runs on its own async runtime, `raden-runtime`, with tasks, timers and TCP. It uses epoll on Linux and kqueue on macOS.
+- The Rust edition runs on its own async runtime, `hokuchi-runtime`, with tasks, timers and TCP. It uses epoll on Linux and kqueue on macOS.
 
 ### Known limits
 
 - The server has no TLS, no HTTP/2, and no limit on the number of connections. Do not open it to the internet.
 - Windows does not work yet.
-- A handler in Rust cannot await the timers and sockets of `raden-runtime` yet.
+- A handler in Rust cannot await the timers and sockets of `hokuchi-runtime` yet.

@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// A time in whole seconds, as headers such as `Last-Modified` have it.
 @derive(Copy, Eq, Hash, Ord)

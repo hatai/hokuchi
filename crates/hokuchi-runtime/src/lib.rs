@@ -1,4 +1,4 @@
-//! The async runtime of raden. It has no dependencies, and it is the only crate of raden that uses
+//! The async runtime of hokuchi. It has no dependencies, and it is the only crate of hokuchi that uses
 //! `unsafe`, to call the operating system.
 //!
 //! [`block_on`] runs futures on one thread, and they can use [`sleep`], [`timeout`],
