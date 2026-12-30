@@ -4,7 +4,7 @@
 
 hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor version can change the API. Both editions have the same version.
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-30)
 
 The first version. Everything below works in the Rust crate and in the Blood package, unless the text names one edition.
 

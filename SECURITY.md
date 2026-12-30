@@ -4,7 +4,7 @@
 
 ## Supported versions
 
-hokuchi has no release yet. Security fixes go to the `main` branch only.
+Only the latest version gets security fixes. They go to the `main` branch, and the next release has them.
 
 Do not use hokuchi in production. The Blood language is also pre-alpha.
 
