@@ -40,11 +40,15 @@ function run(tag, ...edits) {
   }
 }
 
+const GUIDES_BEHIND = [
+  ["docs/content/getting-started.mdx", "0.2.0", "0.1.0"],
+  ["docs/content/ja/getting-started.mdx", "0.2.0", "0.1.0"],
+];
+
 const UNDATED = [
   ["CHANGELOG.md", "0.2.0 (2027-01-31)", "0.2.0 (not released yet)"],
   ["CHANGELOG.ja.md", "0.2.0（2027-01-31）", "0.2.0（未リリース）"],
-  ["docs/content/getting-started.mdx", "0.2.0", "0.1.0"],
-  ["docs/content/ja/getting-started.mdx", "0.2.0", "0.1.0"],
+  ...GUIDES_BEHIND,
 ];
 
 test("writes the newest section in both languages", () => {
@@ -59,7 +63,7 @@ test("accepts an unfinished version only without a tag, and writes no notes", ()
 });
 
 test("accepts an install command that is one version behind", () => {
-  const { status, stderr } = run("v0.2.0", ["docs/content/getting-started.mdx", "0.2.0", "0.1.0"]);
+  const { status, stderr } = run("v0.2.0", ...GUIDES_BEHIND);
   assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
 });
 
@@ -82,8 +86,9 @@ for (const [name, message, tag, ...edits] of [
     ["crates/hokuchi-runtime/Cargo.toml", "0.2.0", "0.2.1"]],
   ["another version in the dependency", /Cargo\.toml has the version 0\.2\.1/, undefined,
     ["Cargo.toml", 'runtime", version = "0.2.0"', 'runtime", version = "0.2.1"']],
-  ["an install command two versions behind", /ja\/getting-started\.mdx installs 0\.0\.9, but CHANGELOG\.md has the newer 0\.2\.0/, undefined,
-    ["docs/content/ja/getting-started.mdx", "0.2.0", "0.0.9"]],
+  ["install commands two versions behind", /content\/getting-started\.mdx installs 0\.1\.0, but CHANGELOG\.md has the newer 0\.2\.0/, undefined,
+    ["CHANGELOG.md", "## 0.1.0", "## 0.1.1 (2027-01-02)\n\n## 0.1.0"], ...GUIDES_BEHIND],
+  ["install commands of different versions", /install different versions/, undefined, GUIDES_BEHIND[1]],
   ["an install command without a tag", /content\/getting-started\.mdx installs no version/, undefined,
     ["docs/content/getting-started.mdx", "--tag=v0.2.0", "--branch=main"]],
   ["an install command of a pre-release", /content\/getting-started\.mdx installs 0\.2\.0-beta\.1, .* newer 0\.1\.0/, undefined,

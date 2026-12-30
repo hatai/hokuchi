@@ -54,8 +54,10 @@ if (english[0]?.date && english[0].version !== version) {
 
 // The guides install a version that is no pre-release. They follow a release, so they can be one version behind.
 const installable = english.filter((section) => section.date && !section.version.includes("-")).slice(0, 2);
-for (const file of installable.length > 0 ? GUIDES : []) {
-  const installed = readFileSync(file, "utf8").match(/--tag=v(\S+)/)?.[1] ?? "no version";
+const installs = GUIDES.map((file) => readFileSync(file, "utf8").match(/--tag=v(\S+)/)?.[1] ?? "no version");
+if (installs[0] !== installs[1]) errors.push(`${GUIDES.join(" and ")} install different versions`);
+for (const [index, file] of GUIDES.entries()) {
+  const installed = installs[index];
   if (!installable.some((section) => section.version === installed)) {
     errors.push(`${file} installs ${installed}, but CHANGELOG.md has the newer ${installable[0].version}`);
   }
