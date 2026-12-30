@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// An HTTP request.
 @derive(Eq)
@@ -68,6 +68,11 @@ pub fn Request.query_all(request: Request, name: str) -> Vec<str> {
         values.push(value)
     }
     values
+}
+
+/// Reads the body as JSON, whatever the header `content-type` says.
+pub fn Request.json<T: std.Json>(request: Request) -> T fails { std.json.Bad } {
+    std.json.decode_bytes<T>(request.body)?
 }
 
 /// Finds the next value of `name` from the byte `at`, and moves `at` behind it.

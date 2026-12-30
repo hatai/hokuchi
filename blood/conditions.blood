@@ -1,0 +1,154 @@
+namespace hokuchi
+
+/// The conditions that a client sends, so that it gets or changes a resource only in some versions.
+///
+/// They are the headers `If-Match`, `If-None-Match`, `If-Modified-Since` and `If-Unmodified-Since` of
+/// RFC 9110, section 13. An invalid date is ignored.
+@derive(Eq)
+pub struct Conditions {
+    /// Whether the method only reads, as `GET` and `HEAD` do.
+    priv is_read: bool
+    priv if_match: Option<Vec<u8>>
+    priv if_none_match: Option<Vec<u8>>
+    priv if_modified_since: Option<HttpDate>
+    priv if_unmodified_since: Option<HttpDate>
+}
+
+const BODY_HEADERS: [str; 5] = ["content-encoding", "content-language", "content-length", "content-range", "content-type"]
+
+/// Reads the conditions of a request. `OPTIONS`, `CONNECT` and `TRACE` have none.
+pub fn Conditions.of(request: Request) -> Conditions {
+    // These neither read nor change the resource, so RFC 9110 has no conditions for them.
+    let is_ignored = request.method == .Connect || request.method == .Options || request.method == .Trace
+    if is_ignored { read_conditions(request.method, Headers.new()) } else { read_conditions(request.method, request.headers) }
+}
+
+fn read_conditions(method: Method, headers: Headers) -> Conditions {
+    Conditions {
+        is_read: method == .Get || method == .Head,
+        if_match: joined_values(headers, "if-match"),
+        if_none_match: joined_values(headers, "if-none-match"),
+        if_modified_since: single_date(headers, "if-modified-since"),
+        if_unmodified_since: single_date(headers, "if-unmodified-since"),
+    }
+}
+
+fn joined_values(headers: Headers, name: [u8]) -> Option<Vec<u8>> {
+    let values = headers.get_all(name)
+    if values.is_empty() { return .None }
+    let joined: Vec<u8> = []
+    for i in 0..values.len() {
+        if i > 0 { joined.push(',') }
+        joined.push_bytes(values[i])
+    }
+    .Some(joined)
+}
+
+fn single_date(headers: Headers, name: [u8]) -> Option<HttpDate> {
+    let values = headers.get_all(name)
+    if values.len() != 1 { return .None }
+    (try HttpDate.parse(values[0])).ok()
+}
+
+/// Checks the conditions against the current version of a resource, before a handler changes it.
+///
+/// `.None` allows the request. Otherwise the handler changes nothing and answers with the status, which
+/// is 412, or 304 if a `GET` or `HEAD` request has the current version already.
+///
+/// The `etag` is the value of the header, with its quotes, such as `"v8"` or `W/"v8"`. It is `.None` for
+/// a resource without a tag. If the resource does not exist, call `check_missing` instead. Without a
+/// date, the conditions with a date are ignored.
+pub fn Conditions.check(conditions: Conditions, etag: Option<[u8]>, last_modified: Option<HttpDate>) -> Option<Status> {
+    // The order is that of RFC 9110, section 13.2.2.
+    let is_wrong_version = match conditions.if_match {
+        .Some(tags) => !matches_etag(tags, etag, true)
+        .None => is_newer(last_modified, conditions.if_unmodified_since) == .Some(true)
+    }
+    if is_wrong_version { return .Some(Status.PRECONDITION_FAILED) }
+    let is_known_version = match conditions.if_none_match {
+        .Some(tags) => matches_etag(tags, etag, false)
+        .None => conditions.is_read && is_newer(last_modified, conditions.if_modified_since) == .Some(false)
+    }
+    if !is_known_version { return .None }
+    .Some(if conditions.is_read { Status.NOT_MODIFIED } else { Status.PRECONDITION_FAILED })
+}
+
+/// Checks the conditions for a resource that does not exist yet, before a handler creates it.
+///
+/// Only `If-Match` can fail then. With `If-None-Match: *`, a client asks to create the resource but not
+/// to replace it.
+pub fn Conditions.check_missing(conditions: Conditions) -> Option<Status> {
+    if conditions.if_match.is_some() { .Some(Status.PRECONDITION_FAILED) } else { .None }
+}
+
+/// Answers with 304 or 412 instead, if the conditions ask for it.
+///
+/// The headers `ETag` and `Last-Modified` of the response tell the version. The response stays as it is
+/// if its status is not 2xx. It also does if the method is not `GET` or `HEAD`, because the change is
+/// already done. Call `check` before the change instead.
+///
+/// A response with the status 304 has no body and none of the headers `Content-Type`,
+/// `Content-Length`, `Content-Encoding`, `Content-Language` and `Content-Range`. It has a
+/// `Last-Modified` only if it has no `ETag`. A response with the status 412 is a new one, so that caches
+/// do not store it like the original.
+pub fn Conditions.apply(conditions: Conditions, move response: Response) -> Response {
+    let code = response.status.code()
+    if !conditions.is_read || code < 200 || code > 299 { return response }
+    let etag = response.headers.get("etag")
+    let last_modified = single_date(response.headers, "last-modified")
+    let .Some(status) = conditions.check(etag, last_modified) else { return response }
+    if status != Status.NOT_MODIFIED { return Response.text("412 Precondition Failed").with_status(status) }
+
+    let answer = Response.new(status)
+    for i in 0..response.headers.len() {
+        let name = response.headers.name_at(i)
+        let is_dropped = describes_body(name) || (name == b"last-modified" && etag.is_some())
+        if !is_dropped { answer.headers.push_valid(name, response.headers.value_at(i)) }
+    }
+    answer
+}
+
+/// Returns whether a header describes a body, which a response with the status 304 does not have.
+fn describes_body(name: [u8]) -> bool {
+    for header in BODY_HEADERS {
+        let expected: [u8] = header
+        if name == expected { return true }
+    }
+    false
+}
+
+/// Returns whether the first date is later. It is `.None` if one of them is missing.
+fn is_newer(date: Option<HttpDate>, than: Option<HttpDate>) -> Option<bool> {
+    let .Some(first) = date else { return .None }
+    let .Some(second) = than else { return .None }
+    .Some(first.unix_seconds() > second.unix_seconds())
+}
+
+/// Returns whether the list has the tag, or is `*`. In a strong comparison, a weak tag never matches.
+fn matches_etag(list: [u8], etag: Option<[u8]>, is_strong: bool) -> bool {
+    if list == b"*" { return true }
+    let .Some(wanted) = etag else { return false }
+    if is_strong && is_weak_etag(wanted) { return false }
+    let opaque = opaque_tag(wanted)
+    // A tag can have a comma, so the quotes tell where it ends.
+    let at: u64 = 0
+    loop {
+        while at < list.len() && (list[at] == ',' || is_blank(list[at])) { at += 1 }
+        let is_weak = is_weak_etag(list[at..list.len()])
+        let start = if is_weak { at + 2 } else { at }
+        if start >= list.len() || list[start] != '"' { return false }
+        let end = std.bytes.find_byte(list, start + 1, list.len(), '"')
+        if end == list.len() { return false }
+        if list[start..end + 1] == opaque && !(is_strong && is_weak) { return true }
+        at = end + 1
+    }
+}
+
+/// A weak tag stays the same when only details change.
+fn is_weak_etag(etag: [u8]) -> bool {
+    has_prefix(etag, "W/")
+}
+
+fn opaque_tag(etag: [u8]) -> [u8] {
+    if is_weak_etag(etag) { etag[2..etag.len()] } else { etag }
+}

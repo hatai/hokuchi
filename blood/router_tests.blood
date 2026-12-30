@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/routes.tsv`, which the Rust tests also run.
 /// Each line has routes, a request, the index of the route that wins, and its parameters.
@@ -87,10 +87,28 @@ test "shared route pattern cases" {
                 "Param" => .Some(.Param)
                 "DuplicateParam" => .Some(.DuplicateParam)
                 "Optional" => .Some(.Optional)
+                "Expression" => .Some(.Expression)
                 "Character" => .Some(.Character)
                 _ => .None
             }
             assert result.err() == expected
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/expressions.tsv`, which the Rust tests also run.
+/// Each line has the expression of a parameter, a path segment, and whether they match.
+test "shared expression cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/expressions.tsv")?.lines() {
+            let columns = line.split("\t")
+            let router: Router<u64> = Router.new()
+            router.add(.None, "/:x{${columns[0]}}", 0)?
+            let is_match = router.find(.Get, "/${columns[1]}").is_some()
+            assert (if is_match { "yes" } else { "no" }) == columns[2]
             count += 1
         }
         assert count > 0

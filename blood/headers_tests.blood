@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/header_fields.tsv`, which the Rust tests also run.
 /// Each line has a name, a value, and the stored header or the error.

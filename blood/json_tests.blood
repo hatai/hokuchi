@@ -1,6 +1,6 @@
-/// raden adds no JSON types to Blood, because `std.json` has them. These tests check that it behaves
+/// hokuchi adds no JSON types to Blood, because `std.json` has them. These tests check that it behaves
 /// like the parser of the Rust edition.
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/json_values.tsv`, which the Rust tests also run.
 /// Each line has a text, and its value or the offset of the error.
@@ -74,8 +74,195 @@ test "shared json number cases" {
     }
 }
 
+/// Runs `cases/json_encodings.tsv`, which the Rust tests also run.
+/// Each line has a text, the same value without spaces, and the value with indentation.
+test "shared json encoding cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_encodings.tsv")?.lines() {
+            let columns = line.split("\t")
+            let value = std.json.Value.parse_bytes(unescape(columns[0]))?
+            assert value.encode() == unescape_text(columns[1])?
+            assert std.json.encode_pretty(value) == unescape_text(columns[2])?
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/json_floats.tsv`, which the Rust tests also run.
+/// Each line has the bits of an `f64`, and its JSON.
+test "shared json float cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_floats.tsv")?.lines() {
+            let columns = line.split("\t")
+            let bits: u64 = 0
+            for i in 0..16 { bits = bits * 16 + hex_digit(columns[0].byte(i)).to_u64() }
+            assert std.json.Value.from_f64(std.f64.from_bits(bits)).encode() == columns[1]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// The type of `cases/json_objects.tsv`.
+@derive(std.Json)
+struct JsonUser {
+    id: u32
+    name: str
+    admin: bool
+    score: Option<f64>
+    tags: Vec<str>
+    home: Option<JsonHome>
+    extra: Option<std.json.Value>
+}
+
+@derive(std.Json)
+struct JsonHome {
+    zip: str
+    @std.Json(rename: "cityName")
+    city: Option<str>
+}
+
+/// Runs `cases/json_objects.tsv`, which the Rust tests also run.
+/// Each line has a text, and the same user written again, or the field and the offset of the error.
+test "shared json object cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_objects.tsv")?.lines() {
+            let columns = line.split("\t")
+            let text = unescape(columns[0])
+            let found = match (try std.json.decode_bytes<JsonUser>(text)) {
+                .Ok(user) => std.json.encode(user)
+                // The offset can be the one of blanks before the error, unlike in the Rust edition.
+                .Err(error) => "error ${error.path() ?? "-"} ${std.json.skip_ws(text, error.offset())}"
+            }
+            assert found == unescape_text(columns[1])?
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
 test "the last value of a name counts" {
     let value = std.json.Value.parse("{\"a\": 1, \"a\": 2}")?
     let .Some(found) = value.get_view("a") else { fail std.NotFound {} }
     assert found.as_i64() == .Some(2)
+}
+
+fn json_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
+    app.post("/user", { move c =>
+        match (try c.request().json<JsonUser>()) {
+            .Ok(user) => {
+                c.status(Status.CREATED)
+                c.json(user)
+            }
+            .Err(error) => {
+                c.status(Status.BAD_REQUEST)
+                c.text(error.path() ?? "-")
+            }
+        }
+    })?
+    app.post("/value", { move c =>
+        match (try c.request().json<std.json.Value>()) {
+            .Ok(value) => c.json(value)
+            .Err(_) => .Err(Error.new("invalid JSON"))
+        }
+    })?
+    app.post("/text", { move c => c.json_text(std.text.from_utf8_lossy(c.take_body())) })?
+    app.post("/type", { move c =>
+        let response = Response.new(Status.OK)
+        if (try response.headers.set("content-type", c.request().query("is") ?? "")).is_err() {
+            return .Err(Error.new("invalid type"))
+        }
+        response.body = c.take_body()
+        .Ok(response)
+    })?
+    app.post("/none", { move c =>
+        let response = Response.new(Status.OK)
+        response.body = c.take_body()
+        .Ok(response)
+    })?
+    app
+}
+
+/// Runs `cases/json_bodies.tsv`, which the Rust tests also run.
+/// Each line has a request, its body, and the status, the content type and the body of the response.
+test "shared json body cases" {
+    let app = json_app()?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/json_bodies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Post, "${columns[0].split(" ")[1]}")?
+            request.body = unescape(columns[1])
+            let response = app.request(move request)
+            assert "${response.status.code()}" == columns[2]
+            let content_type = if response.headers.get("content-type") is .Some(found) { found.to_vec() } else { [] }
+            assert content_type == unescape(columns[3])
+            assert response.body == unescape(columns[4])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// The text has `items` zeros and a string of `letters` in 128 arrays, and `blanks` after them.
+fn nested_json(items: u64, letters: u64, blanks: u64) -> Vec<u8> {
+    let text = std.bytes.Bytes.new()
+    for _ in 0..128 { text.push_byte('[') }
+    text.push_byte('"')
+    for _ in 0..letters { text.push_byte('a') }
+    text.push_byte('"')
+    for _ in 0..items { text.push_str(",0") }
+    for _ in 0..128 { text.push_byte(']') }
+    for _ in 0..blanks { text.push_byte(' ') }
+    text.into_vec()
+}
+
+test "a body that would become much longer is not indented" {
+    let app = json_app()?
+    let request = Request.new(.Post, "/text?pretty")?
+    request.body = nested_json(300, 26, 537)
+    let limit = request.body.len() * 32 + 65_536
+    assert app.request(move request).body.len() == limit
+    let too_long = Request.new(.Post, "/text?pretty")?
+    too_long.body = nested_json(300, 27, 536)
+    assert app.request(move too_long).body == nested_json(300, 27, 536)
+}
+
+test "a body with indentation loses the headers of the old one" {
+    let app = App.new()
+    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
+    app.get("/", { move c =>
+        let .Ok(response) = c.json_text("[1]") else { return .Err(Error.new("no response")) }
+        if (try response.headers.set("content-length", "3")).is_err() { return .Err(Error.new("no length")) }
+        for name in ["content-digest", "repr-digest", "etag"] {
+            if (try response.headers.set(name, "old")).is_err() { return .Err(Error.new("no header")) }
+        }
+        .Ok(response)
+    })?
+    let compact = app.request(Request.new(.Head, "/")?)
+    assert compact.headers.get("content-length") == .Some(b"3")
+    assert compact.headers.get("content-digest") == .Some(b"old")
+    assert compact.headers.get("repr-digest") == .Some(b"old")
+    let pretty = app.request(Request.new(.Head, "/?pretty")?)
+    assert pretty.headers.get("content-length") == .Some(b"7")
+    assert pretty.headers.get("content-digest") == .None
+    assert pretty.headers.get("repr-digest") == .None
+    assert pretty.headers.get("etag") == .Some(b"old")
+}
+
+test "a part of a body gets no indentation" {
+    let app = App.new()
+    app.middleware("*", { move c, move next => pretty_json(move c, move next) })?
+    app.get("/", { move c =>
+        let .Ok(response) = c.json_text("[1]") else { return .Err(Error.new("no response")) }
+        if (try response.headers.set("content-range", "bytes 0-2/3")).is_err() { return .Err(Error.new("no range")) }
+        .Ok(response)
+    })?
+    assert app.request(Request.new(.Get, "/?pretty")?).body == b"[1]"
 }

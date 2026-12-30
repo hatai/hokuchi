@@ -1,4 +1,4 @@
-use crate::{Context, Error, Request, Response, Result, Status, router::Param};
+use crate::{Context, Error, Method, Request, Response, Result, Status, router::Param};
 use std::{fmt, pin::Pin, sync::Arc};
 
 pub(crate) type BoxFuture = Pin<Box<dyn Future<Output = Result> + Send>>;
@@ -15,6 +15,8 @@ pub struct Next {
     pub(crate) handler: Step<HandlerFn>,
     /// The status that the handler starts with, if the middleware must not choose it.
     pub(crate) status: Option<Status>,
+    /// The methods of the routes for the path, if none of them has the method of the request.
+    pub(crate) allowed: Vec<Method>,
     /// The request without its body, for error handlers. The handler of the route owns the rest.
     pub(crate) request: Option<Arc<Request>>,
 }
@@ -87,6 +89,39 @@ impl Next {
             }
         }
     }
+}
+
+/// A middleware that tells the client which methods a path has.
+///
+/// It replaces the 404 for a path that has routes, but none for the method. A request with `OPTIONS`
+/// gets the status 204, and any other one gets 405. Both have the header `allow`. All other middleware
+/// still runs, so it can answer first, such as one for CORS that answers a preflight request.
+///
+/// ```
+/// use hokuchi::{App, method_not_allowed};
+///
+/// let mut app = App::new();
+/// app.middleware("*", method_not_allowed);
+/// app.get("/users", async |c| c.text("All users"));
+/// ```
+pub async fn method_not_allowed(c: Context, mut next: Next) -> Result {
+    if !next.allowed.is_empty() {
+        let mut allow: Vec<_> = next.allowed.iter().map(Method::as_str).collect();
+        if allow.contains(&"GET") && !allow.contains(&"HEAD") {
+            allow.push("HEAD");
+        }
+        if !allow.contains(&"OPTIONS") {
+            allow.push("OPTIONS");
+        }
+        let mut response = if c.request().method == Method::Options {
+            Response::new(Status::NO_CONTENT)
+        } else {
+            Response::text("405 Method Not Allowed").with_status(Status::METHOD_NOT_ALLOWED)
+        };
+        response.headers.set("allow", allow.join(", "))?;
+        next.handler.run = Arc::new(move |_| Box::pin(std::future::ready(Ok(response.clone()))));
+    }
+    Ok(next.run(c).await)
 }
 
 /// Turns the error of a handler or of a middleware into a response.

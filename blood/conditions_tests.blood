@@ -1,0 +1,62 @@
+namespace hokuchi
+
+/// Reads headers with a `|` between them. `-` means none.
+fn case_headers(text: str) -> Headers fails { InvalidHeader } {
+    let headers = Headers.new()
+    for header in text.split("|") {
+        if header == "-" { continue }
+        let bytes: [u8] = header
+        let colon = std.bytes.find_byte(bytes, 0, bytes.len(), ':')
+        headers.append(bytes[0..colon], unescape(header[colon + 2..header.len()]))?
+    }
+    headers
+}
+
+/// Runs `cases/conditions.tsv`, which the Rust tests also run.
+/// Each line has a method, the request headers, the tag and the date of the resource, and the status.
+/// `-` means none. The tag `missing` means that the resource does not exist.
+test "shared condition cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/conditions.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(Method.parse(columns[0])?, "/")?
+            request.headers = case_headers(columns[1])?
+            let conditions = Conditions.of(request)
+            let last_modified: Option<HttpDate> = if columns[3] == "-" { .None } else { .Some(HttpDate.parse(columns[3])?) }
+            let etag: Option<[u8]> = if columns[2] == "-" { .None } else { .Some(columns[2]) }
+            let found = if columns[2] == "missing" { conditions.check_missing() } else { conditions.check(etag, last_modified) }
+            let text = match found {
+                .Some(status) => "${status.code()}"
+                .None => "-"
+            }
+            assert text == columns[4]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/conditional_responses.tsv`, which the Rust tests also run.
+/// Each line has a method, the request headers, the status and the headers of a response with the body
+/// `body`, and the status, the headers and the body of the answer.
+test "shared conditional response cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/conditional_responses.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(Method.parse(columns[0])?, "/")?
+            request.headers = case_headers(columns[1])?
+            let response = Response.new(Status.new(std.num.parse_u64(columns[2])?.to_u16())?)
+            response.headers = case_headers(columns[3])?
+            response.body = b"body".to_vec()
+
+            let found = Conditions.of(request).apply(move response)
+            assert "${found.status.code()}" == columns[4]
+            assert found.headers == case_headers(columns[5])?
+            assert found.body == unescape(columns[6])
+            count += 1
+        }
+        assert count > 0
+    }
+}

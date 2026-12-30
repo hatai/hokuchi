@@ -1,0 +1,2 @@
+{url}/	Hello, world!
+--output /dev/null --write-out %{http_code} {url}/missing	404

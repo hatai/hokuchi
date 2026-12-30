@@ -1,0 +1,122 @@
+GET	-	"a"	Sun, 06 Nov 1994 08:49:37 GMT	-
+PUT	-	"a"	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	-	-	-	-
+PUT	-	missing	-	-
+GET	if-none-match: "a"	"a"	-	304
+GET	if-none-match: "a"	"b"	-	-
+GET	if-none-match: "a", "b"	"b"	-	304
+GET	if-none-match: "b","a"	"a"	-	304
+GET	if-none-match: *	"a"	-	304
+GET	if-none-match: *	-	-	304
+GET	if-none-match: "a"	-	-	-
+GET	if-none-match: W/"a"	"a"	-	304
+GET	if-none-match: "a"	W/"a"	-	304
+GET	if-none-match: W/"a"	W/"a"	-	304
+GET	if-none-match: W/"b", W/"a"	"a"	-	304
+GET	if-none-match: w/"a"	"a"	-	-
+GET	if-none-match: a	"a"	-	-
+GET	if-none-match: "a"	a	-	-
+GET	if-none-match: a	a	-	-
+GET	if-none-match: "a	"a	-	-
+GET	if-none-match: \x22\x22	""	-	304
+GET	if-none-match: "	"	-	-
+GET	if-none-match: "a,b"	"a,b"	-	304
+GET	if-none-match: "a,b"	"b"	-	-
+GET	if-none-match: "x", b","a"	"a"	-	-
+GET	if-none-match: , ,"b" ,\x09"a"	"a"	-	304
+GET	if-none-match: "b""a"	"a"	-	304
+GET	if-none-match: "A"	"a"	-	-
+GET	if-none-match: *, "a"	"a"	-	-
+GET	if-none-match: *, "b"	"a"	-	-
+GET	if-none-match: \x22\x22	"a"	-	-
+GET	if-none-match: "a"	""	-	-
+GET	if-none-match: W/	"a"	-	-
+GET	if-none-match: W/	W/	-	-
+GET	if-none-match: "b", W/a, "a"	"a"	-	-
+GET	if-none-match: "ab"	"a"	-	-
+GET	if-none-match: "a"	"ab"	-	-
+GET	if-none-match: \x22\xe8\x22	"b"	-	-
+GET	if-none-match: "b", *	"a"	-	-
+GET	if-none-match: "b"|if-none-match: "a"	"a"	-	304
+GET	if-none-match: "b"|if-none-match: "c"	"a"	-	-
+GET	if-none-match: *|if-none-match: "a"	"c"	-	-
+GET	if-none-match: "b|if-none-match: "	"b"	-	-
+HEAD	if-none-match: "a"	"a"	-	304
+PUT	if-none-match: "a"	"a"	-	412
+PUT	if-none-match: *	-	-	412
+DELETE	if-none-match: "b"	"a"	-	-
+OPTIONS	if-none-match: "a"	"a"	-	-
+OPTIONS	if-match: "a"	missing	-	-
+OPTIONS	if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+CONNECT	if-none-match: "a"	"a"	-	-
+CONNECT	if-match: "a"	missing	-	-
+CONNECT	if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+TRACE	if-none-match: "a"	"a"	-	-
+TRACE	if-match: "a"	missing	-	-
+TRACE	if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+PUT	if-none-match: *	missing	-	-
+PUT	if-none-match: "a"	missing	-	-
+PUT	if-match: "a"	"a"	-	-
+GET	if-match: "a"	"a"	-	-
+PUT	if-match: "a"	"b"	-	412
+GET	if-match: "a"	"b"	-	412
+PUT	if-match: "b", "a"	"a"	-	-
+GET	if-match: "b", "a"	"a"	-	-
+PUT	if-match: *	"a"	-	-
+GET	if-match: *	"a"	-	-
+PUT	if-match: *	-	-	-
+GET	if-match: *	-	-	-
+PUT	if-match: "a"	-	-	412
+GET	if-match: "a"	-	-	412
+PUT	if-match: W/"a"	"a"	-	412
+GET	if-match: W/"a"	"a"	-	412
+PUT	if-match: "a"	W/"a"	-	412
+GET	if-match: "a"	W/"a"	-	412
+PUT	if-match: W/"a"	W/"a"	-	412
+GET	if-match: W/"a"	W/"a"	-	412
+PUT	if-match: W/"a", "a"	"a"	-	-
+GET	if-match: W/"a", "a"	"a"	-	-
+PUT	if-match: a	"a"	-	412
+GET	if-match: a	"a"	-	412
+PUT	if-match: "a"	missing	-	412
+GET	if-match: "a"	missing	-	412
+PUT	if-match: *	missing	-	412
+GET	if-match: *	missing	-	412
+PUT	if-match: "b"|if-match: "a"	"a"	-	-
+PUT	if-match: "b"|if-match: "c"	"a"	-	412
+GET	if-modified-since: Sun, 06 Nov 1994 08:49:36 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+HEAD	if-modified-since: Sun, 06 Nov 1994 08:49:36 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	-
+POST	if-modified-since: Sun, 06 Nov 1994 08:49:36 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	304
+HEAD	if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	304
+POST	if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-modified-since: Sun, 06 Nov 1994 08:49:38 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	304
+HEAD	if-modified-since: Sun, 06 Nov 1994 08:49:38 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	304
+POST	if-modified-since: Sun, 06 Nov 1994 08:49:38 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	412
+PUT	if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	412
+GET	if-unmodified-since: Sun, 06 Nov 1994 08:49:37 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+PUT	if-unmodified-since: Sun, 06 Nov 1994 08:49:37 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-unmodified-since: Sun, 06 Nov 1994 08:49:38 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+PUT	if-unmodified-since: Sun, 06 Nov 1994 08:49:38 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-modified-since: Sunday, 06-Nov-94 08:49:37 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	304
+GET	if-modified-since: yesterday	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT	"a"	-	-
+GET	if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT|if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT	-	Sun, 06 Nov 1994 08:49:36 GMT	-
+GET	if-modified-since: Sun, 06 Nov 1994 08:49:36 GMT|if-modified-since: Sun, 06 Nov 1994 08:49:36 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-unmodified-since: yesterday	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-unmodified-since: Sun, 06 Nov 1994 08:49:37 GMT	"a"	-	-
+GET	if-unmodified-since: Sun, 06 Nov 1994 08:49:37 GMT|if-unmodified-since: Sun, 06 Nov 1994 08:49:37 GMT	-	Sun, 06 Nov 1994 08:49:36 GMT	-
+GET	if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT|if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	-
+PUT	if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT	missing	-	-
+GET	if-none-match: "b"|if-modified-since: Sun, 06 Nov 1994 08:49:38 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	-
+GET	if-none-match: "a"|if-modified-since: Sun, 06 Nov 1994 08:49:36 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	304
+GET	if-none-match: b|if-modified-since: Sun, 06 Nov 1994 08:49:38 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	-
+PUT	if-match: "a"|if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	-
+PUT	if-match: "b"|if-unmodified-since: Sun, 06 Nov 1994 08:49:38 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	412
+GET	if-match: "a"|if-none-match: "a"	"a"	-	304
+PUT	if-match: "a"|if-none-match: "a"	"a"	-	412
+GET	if-match: "b"|if-none-match: "a"	"a"	-	412
+GET	if-unmodified-since: Sun, 06 Nov 1994 08:49:36 GMT|if-none-match: "a"	"a"	Sun, 06 Nov 1994 08:49:37 GMT	412
+GET	if-unmodified-since: Sun, 06 Nov 1994 08:49:37 GMT|if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT	-	Sun, 06 Nov 1994 08:49:37 GMT	304
+GET	if-match: "a"|if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT	"a"	Sun, 06 Nov 1994 08:49:37 GMT	304

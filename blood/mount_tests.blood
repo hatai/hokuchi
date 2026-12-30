@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 fn admin_app() -> App fails { InvalidPattern } {
     let admin = App.new()
@@ -47,6 +47,8 @@ fn mounted_app() -> App fails { InvalidPattern } {
     let posts = App.new()
     posts.get("/posts/fail", { move _ => .Err(Error.new("post")) })?
     posts.get("/posts/:id", { move c => c.text("${c.param("person") ?? ""} ${c.param("id") ?? ""}") })?
+    let teams = App.new()
+    teams.get("/members/:id{[0-9]+}", { move c => c.text("${c.param("team") ?? ""} ${c.param("id") ?? ""}") })?
     let root = App.new()
     root.get("/", { move c => c.text("home") })?
     root.get("/root", { move c => c.text("root") })?
@@ -58,6 +60,7 @@ fn mounted_app() -> App fails { InvalidPattern } {
     app.get("/api/late", { move c => c.text("late") })?
     app.get("/apiary", { move c => c.text("apiary") })?
     app.route("/people/:person", posts)?
+    app.route("/teams/:team{[a-z]+}", teams)?
     app.route("/", root)?
     app.route("/bare", bare_app()?)?
     app.get("/fail", { move _ => .Err(Error.new("app")) })?
@@ -90,6 +93,7 @@ test "a failed mount changes nothing" {
     let app = App.new()
     assert (try app.route("api", App.new())) == .Err(InvalidPattern.Start)
     assert (try app.route("/files/*", App.new())) == .Err(InvalidPattern.Prefix)
+    assert (try app.route("/:id{[}", App.new())) == .Err(InvalidPattern.Expression)
 
     let posts = App.new()
     posts.get("/ok", { move c => c.text("ok") })?

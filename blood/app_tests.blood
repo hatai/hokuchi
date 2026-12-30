@@ -1,12 +1,12 @@
-namespace raden
+namespace hokuchi
 
-fn example_app() -> App fails { InvalidPattern } {
+fn example_app() -> App fails { InvalidPattern, InvalidMethod } {
     let app = App.new()
     app.get("/", { move c => c.text("home") })?
     app.get("/users/:id", { move c => c.text("user ${c.param("id").unwrap_or("")}") })?
     app.post("/users/:id", { move c =>
         c.status(Status.CREATED)
-        c.json("{\"id\":42}")
+        c.json_text("{\"id\":42}")
     })?
     app.put("/users/:id", { move c => c.html("<p>put</p>") })?
     app.patch("/users/:id", { move c => c.text("patch") })?
@@ -17,12 +17,12 @@ fn example_app() -> App fails { InvalidPattern } {
     app.get("/fail", { move _ => .Err(Error.new("secret")) })?
     app.get("/old", { move c => c.redirect("/") })?
     app.get("/bad-redirect", { move c => c.redirect("/\r\n") })?
-    app.on(.Some(.Head), "/head", { move c =>
+    app.on([.Head], ["/head"], { move c =>
         c.status(Status.ACCEPTED)
         c.text("head")
     })?
     app.get("/head", { move c => c.text("get") })?
-    app.on(.Some(.Head), "/length", { move _ =>
+    app.on([.Head], ["/length"], { move _ =>
         let response = Response.text("")
         match (try response.headers.set("content-length", "12345")) {
             .Ok(_) => .Ok(response)
@@ -41,6 +41,10 @@ fn example_app() -> App fails { InvalidPattern } {
     app.get("/files/a", { move c => c.text("get") })?
     app.get("/late/a", { move c => c.text("get") })?
     app.all("/late/*", { move c => c.text("fallback") })?
+    app.query("/find", { move c => c.text("${std.text.from_utf8_lossy(c.take_body())}found") })?
+    app.on([.Put, Method.parse("PURGE")?, .Head], ["/cache", "/cache/:key"], { move c =>
+        c.text("${c.request().method.as_str()} ${c.param("key") ?? "-"}")
+    })?
     app
 }
 
@@ -145,4 +149,11 @@ test "a request without an error handler is not copied" {
     let request = Request.new(.Get, "/a/path/that/is/longer/than/a/short/string")?
     request.headers.set("x-test", "a value that is longer than a short string")?
     assert answer_request(app, move request).status == Status.OK
+}
+
+test "an invalid pattern in a list adds no route" {
+    let app = App.new()
+    let result = try app.on([.Get, .Put], ["/a", "b"], { move c => c.text("") })
+    assert result.err() == .Some(InvalidPattern.Start)
+    assert app.routes().is_empty()
 }

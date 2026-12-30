@@ -1,5 +1,5 @@
 use crate::{
-    Headers, Method,
+    FromJson, Headers, InvalidJson, Method, from_json,
     percent::{decode, decodes_to},
 };
 use std::{borrow::Cow, error::Error, fmt};
@@ -7,12 +7,12 @@ use std::{borrow::Cow, error::Error, fmt};
 /// An HTTP request.
 ///
 /// ```
-/// use raden::{Method, Request};
+/// use hokuchi::{Method, Request};
 ///
 /// let request = Request::new(Method::Get, "/search?q=mother+of%20pearl")?;
 /// assert_eq!(request.path(), "/search");
 /// assert_eq!(request.query("q").as_deref(), Some("mother of pearl"));
-/// # Ok::<(), raden::InvalidTarget>(())
+/// # Ok::<(), hokuchi::InvalidTarget>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Request {
@@ -97,6 +97,30 @@ impl Request {
             .map(|field| field.split_once('=').unwrap_or((field, "")))
             .filter(move |(key, _)| decodes_to(key, name, true))
             .map(|(_, value)| decode(value, true))
+    }
+
+    /// Reads the body as JSON, whatever the header `content-type` says.
+    ///
+    /// ```
+    /// use hokuchi::{App, Status, json_object};
+    ///
+    /// struct User {
+    ///     name: String,
+    /// }
+    ///
+    /// json_object!(User { name });
+    ///
+    /// let mut app = App::new();
+    /// app.post("/users", async |mut c| match c.request().json::<User>() {
+    ///     Ok(user) => c.json(&user),
+    ///     Err(error) => {
+    ///         c.status(Status::BAD_REQUEST);
+    ///         c.text(error.to_string())
+    ///     }
+    /// });
+    /// ```
+    pub fn json<T: FromJson>(&self) -> Result<T, InvalidJson> {
+        from_json(&self.body)
     }
 }
 

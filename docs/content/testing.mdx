@@ -1,0 +1,78 @@
+---
+title: Testing
+description: How to test an app without a server.
+---
+
+`App::request` answers a request in memory. A test needs no port and no network, and it runs the same middleware, handlers, and error handlers as the server.
+
+## In Rust
+
+`request` is async, so a test runs it with `block_on` of the runtime. Add the runtime for tests:
+
+```sh
+cargo add --dev hokuchi-runtime --git https://github.com/hatai/hokuchi
+```
+
+Create the app in a function of its own, so that `main` and the tests can both use it. The last part of this example belongs in a function with `#[test]`:
+
+```rust
+use hokuchi::{App, Method, Request, Status};
+use hokuchi_runtime::block_on;
+
+fn create_app() -> App {
+    let mut app = App::new();
+    app.post("/echo", async |mut c| {
+        let body = String::from_utf8(c.take_body())?;
+        c.text(body)
+    });
+    app
+}
+
+let mut request = Request::new(Method::Post, "/echo")?;
+request.headers.set("content-type", "text/plain")?;
+request.body = b"Hello".to_vec();
+
+let response = block_on(create_app().request(request))?;
+assert_eq!(response.status, Status::OK);
+assert_eq!(response.body, b"Hello");
+```
+
+## In Blood
+
+```blood
+namespace echo
+
+fn echo(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let body = std.text.from_utf8_lossy(c.take_body())
+    c.text(body)
+}
+
+fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.post("/echo", { move c => echo(move c) })?
+    app
+}
+
+test "echo returns the body" {
+    let app = create_app()?
+    let request = hokuchi.Request.new(.Post, "/echo")?
+    request.headers.set("content-type", "text/plain")?
+    request.body = std.bytes.of_str("Hello")
+
+    let response = app.request(move request)
+    assert response.status == hokuchi.Status.OK
+    assert std.text.from_utf8_lossy(response.body) == "Hello"
+}
+```
+
+Run it with `blood test`.
+
+## What such a test does not cover
+
+`request` starts after the server has read a request, and ends before the server sends the response. So it does not check these parts:
+
+- the limits for the size and the time of a request
+- headers that only the server adds, such as `date` and `connection`
+- a handler that panics, which the server in Rust answers with the status 500
+
+To test them, [start a server](./server.mdx#stop-a-server) on port 0, which lets the system choose a free port, and stop it at the end of the test.

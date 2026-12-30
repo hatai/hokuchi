@@ -1,0 +1,71 @@
+namespace hokuchi
+
+fn options_app(strict: bool, base_path: str) -> App fails { InvalidPattern } {
+    let admin = App.new()
+    admin.middleware("*", { move c, move next => wrap("n", next.run(move c)) })?
+    admin.get("/", { move c => c.text("admin") })?
+    admin.get("/users/", { move c => c.text("users") })?
+
+    // The outer app decides whether the `/` at the end of these paths counts.
+    let inner = App.with_options(AppOptions { strict: !strict })?
+    inner.get("/a", { move c => c.text("a") })?
+    inner.get("/b/", { move c => c.text("b") })?
+
+    let app = App.with_options(AppOptions { strict: strict, base_path: "$base_path" })?
+    app.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
+    app.post("/", { move c => c.text("home") })?
+    app.get("/hello", { move c => c.text("hello") })?
+    app.get("/slash/", { move c => c.text("slash") })?
+    app.get("/tenant", { move c => c.text(c.param("tenant") ?? "") })?
+    app.get("/posts/:id?", { move c => c.text("post ${c.param("id") ?? "-"}") })?
+    app.get("/files/*/", { move c => c.text("file") })?
+    app.get("/number/:id{[0-9]+}?", { move c => c.text("number ${c.param("id") ?? "-"}") })?
+    app.route("/admin", admin)?
+    app.route("/inner", inner)?
+    app.get("/:page{[0-9]+}?", { move c => c.text("page ${c.param("page") ?? "-"}") })?
+    app
+}
+
+/// Runs `cases/app_options.tsv`, which the Rust tests also run.
+/// Each line has the options, a request, the status, and the body.
+test "shared app option cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/app_options.tsv")?.lines() {
+            let columns = line.split("\t")
+            let app = match columns[0] {
+                "strict" => options_app(true, "")?
+                "loose" => options_app(false, "")?
+                "base" => options_app(true, "/api")?
+                _ => options_app(false, "/:tenant/")?
+            }
+            let parts = columns[1].split(" ")
+            let response = app.request(Request.new(Method.parse(parts[0])?, parts[1].clone())?)
+            assert "${response.status.code()}" == columns[2]
+            assert std.text.from_utf8_lossy(response.body) == columns[3]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "the default options change nothing" {
+    let options = AppOptions {}
+    assert options.strict
+    assert options.base_path == ""
+}
+
+test "a handler sees the whole path" {
+    let app = App.with_options(AppOptions { strict: false, base_path: "/api" })?
+    app.get("/hello", { move c => c.text("${c.request().path()}") })?
+    assert app.request(Request.new(.Get, "/api/hello/")?).body == std.bytes.of_str("/api/hello/")
+}
+
+test "an invalid base path or pattern fails" {
+    assert (try App.with_options(AppOptions { base_path: "api" })).err() == .Some(InvalidPattern.Start)
+    assert (try App.with_options(AppOptions { base_path: "/api/*" })).err() == .Some(InvalidPattern.Prefix)
+    let app = App.with_options(AppOptions { base_path: "/:id" })?
+    assert (try app.get("hello", { move c => c.text("") })) == .Err(InvalidPattern.Start)
+    assert (try app.get("/posts/:id", { move c => c.text("") })) == .Err(InvalidPattern.DuplicateParam)
+    assert (try app.middleware("hello", { move c, move next => .Ok(next.run(move c)) })) == .Err(InvalidPattern.Start)
+}

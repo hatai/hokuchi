@@ -1,11 +1,15 @@
-namespace raden
+namespace hokuchi
 
 /// Decodes `%XX`, and `+` as a space where a form encodes it so.
 ///
 /// An incomplete code stays as it is, and invalid UTF-8 becomes U+FFFD.
 fn decode(encoded: str, plus_is_space: bool) -> str {
     if !is_encoded(encoded, plus_is_space) { return "$encoded" }
-    let text: [u8] = encoded
+    std.text.from_utf8_lossy(decode_bytes(encoded, plus_is_space))
+}
+
+/// Decodes like `decode`, without a check for UTF-8.
+fn decode_bytes(text: [u8], plus_is_space: bool) -> Vec<u8> {
     let decoded: Vec<u8> = Vec.with_capacity(text.len())
     let at: u64 = 0
     while at < text.len() {
@@ -20,7 +24,7 @@ fn decode(encoded: str, plus_is_space: bool) -> str {
             decoded.push(byte)
         }
     }
-    std.text.from_utf8_lossy(decoded)
+    decoded
 }
 
 /// Compares the decoded text. Most texts are not encoded, so they compare without a copy.

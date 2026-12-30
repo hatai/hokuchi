@@ -24,6 +24,7 @@ GET open	401	-	-	HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n	open
 GET open	403	-	-	HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n	open
 GET open	405	-	-	HTTP/1.1 405 Method Not Allowed\r\ncontent-length: 0\r\n\r\n	open
 GET open	409	-	-	HTTP/1.1 409 Conflict\r\ncontent-length: 0\r\n\r\n	open
+GET open	412	-	-	HTTP/1.1 412 Precondition Failed\r\ncontent-length: 0\r\n\r\n	open
 GET open	413	-	-	HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\n\r\n	open
 GET open	414	-	-	HTTP/1.1 414 URI Too Long\r\ncontent-length: 0\r\n\r\n	open
 GET open	422	-	-	HTTP/1.1 422 Unprocessable Content\r\ncontent-length: 0\r\n\r\n	open
@@ -36,3 +37,6 @@ GET open	505	-	-	HTTP/1.1 505 HTTP Version Not Supported\r\ncontent-length: 0\r\
 GET open	100	connection: upgrade;upgrade: x	-	HTTP/1.1 100 \r\nupgrade: x\r\nconnection: close\r\n\r\n	close
 HEAD open	200	content-length: 9;content-length: 10	-	HTTP/1.1 200 OK\r\n\r\n	open
 GET open	304	content-length: abc	-	HTTP/1.1 304 Not Modified\r\n\r\n	open
+GET open dated	200	x: 1	hi	HTTP/1.1 200 OK\r\nx: 1\r\ndate: Sun, 06 Nov 1994 08:49:37 GMT\r\ncontent-length: 2\r\n\r\nhi	open
+GET open dated	200	Date: then	-	HTTP/1.1 200 OK\r\ndate: then\r\ncontent-length: 0\r\n\r\n	open
+HEAD close dated	304	-	-	HTTP/1.1 304 Not Modified\r\ndate: Sun, 06 Nov 1994 08:49:37 GMT\r\nconnection: close\r\n\r\n	close

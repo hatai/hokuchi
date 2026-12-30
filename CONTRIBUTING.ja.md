@@ -1,4 +1,4 @@
-# raden へのコントリビューション
+# hokuchi へのコントリビューション
 
 [English](CONTRIBUTING.md)
 
@@ -53,22 +53,27 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
 | `mise run lint:tasks` | ファイルに書かれた mise のタスクがすべて存在することと、`mise bootstrap --dry-run` が動くこと |
 | `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
-| `mise run lint:doc-examples` | ドキュメントの Rust のコード例がコンパイルでき、英語版と日本語版で同じであること |
+| `mise run lint:doc-examples` | ドキュメントのコード例がコンパイルでき、英語版と日本語版で同じであること |
+| `mise run lint:links` | Markdown ファイル間のリンク先のファイルと見出しが存在すること。サイトのリンクは `docs:build` が検査します |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
-| `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `raden-runtime` だけであることの確認 |
+| `mise run lint:release` | 両版のバージョンが同じであることと、日英の変更履歴にあるバージョンと日付が一致すること |
+| `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `hokuchi-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | `blood/` と `cases/` の行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
+| `mise run format:blood` | Blood のファイルとテストケースの行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
 | `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、リリースビルドでの再テスト、mutation test |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
-| `mise run test:fuzz` | ランダムなリクエストと JSON に対する両版の答えの一致 |
+| `mise run test:examples` | `examples/` のアプリのビルドと、`cases.tsv` に対する両版の答え。ポート 3000 を使う |
+| `mise run test:fuzz` | ランダムなリクエスト、ルート、ホスト名、JSON、フォームに対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
 
 `test:fuzz` が違いを見つけたら、修正する前に、その入力を `cases/` に追加してください。`FUZZ_SEED=2 mise run test:fuzz` とすると、別のリクエストを試せます。
 
-`mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。
+`mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。`mise run bench 5 cookie` とすると、名前に `cookie` を含むベンチマークだけを 5 回測ります。`BENCH_BASE=origin/main mise run bench` は、代わりに各版を `main` と比較し、変更で遅くなった処理を見つけます。プログラムの配置が変わるだけでも結果は 10% ほど動くため、小さな差は、名前で絞った実行でも確かめてください。
+
+`mise run bench:load` は、両方の版のサーバーを起動し、64 本の接続からリクエストを送ります。1 秒あたりのリクエスト数と、応答までの時間を表示します。Linux ではサーバーとクライアントに別々の CPU を割り当てるので、先にほかのプログラムを終了してください。`mise run bench:load 3 10` とすると、サーバーごとに 10 秒の測定を 3 回行います。
 
 `test:rust` と `test:blood` は、JUnit 形式のレポートも `target/` に書き出します。CI はこれを [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview) に送り、同じコードで成功したり失敗したりするテストを見つけます。
 
@@ -103,7 +108,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 ## コードを変更する
 
 1. 機能の追加や API の変更をする場合は、先に Issue を作成します。
-2. `src/` に Rust で変更を書きます。OS を呼び出すコードは `crates/raden-runtime/` に書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
+2. `src/` に Rust で変更を書きます。OS を呼び出すコードは `crates/hokuchi-runtime/` に書きます。テストケースは `cases/` に置き、`tests/` のテストから読み込みます。
 3. `blood/` に Blood で移植し、同じテストケースを読み込みます。
 4. Blood 版からより良い設計が見つかったら、Rust に戻します。
 5. 新しい部分を追加した場合は、README の状態の表を更新します。
@@ -115,3 +120,23 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 - どちらの版にも依存を追加しないでください。Rust の `dev-dependencies` を追加する場合は、理由を Pull Request に書いてください。
 - 変更によって速くなったと主張する場合は、ベンチマークとその結果を含めてください。
 - 英語版と日本語版のドキュメントは同時に更新してください。英語版が原文です。
+
+## バージョンをリリースする
+
+タグを付けると、[GitHub Release](https://github.com/hatai/hokuchi/releases) が作られます。パッケージのレジストリへの公開は、まだ行いません。
+
+1. リリースを準備する Pull Request を作成します。
+   - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
+   - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
+   - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
+2. マージされたら、`main` のコミットにタグを付けて push します。
+
+   ```sh
+   git fetch origin main
+   git tag v0.1.0 origin/main
+   git push origin v0.1.0
+   ```
+
+3. `.github/workflows/release.yml` のワークフローが同じ検査をもう一度行い、タグが `main` にない場合も停止します。その後、[create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) が、日英の変更履歴を本文にしたリリースを公開します。`0.2.0-beta.1` のようなバージョンは、プレリリースになります。
+
+リリースが作られる前にワークフローが失敗した場合は、GitHub のタグを `git push origin --delete v0.1.0` で、手元のタグを `git tag -d v0.1.0` で削除します。その後、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。

@@ -1,0 +1,132 @@
+---
+title: Server
+description: How to serve an app over HTTP/1.1, and what the server does not do yet.
+---
+
+`serve` answers requests with an `App`. It works on Linux and macOS.
+
+:::warning
+Do not open the server to the internet yet. It has no TLS, and it accepts any number of connections.
+:::
+
+## Start a server
+
+In Rust:
+
+```rust
+use hokuchi::{App, serve};
+
+let mut app = App::new();
+app.get("/", async |c| c.text("Hello"));
+serve(app, "127.0.0.1:3000")?;
+```
+
+In Blood:
+
+```blood
+namespace hello
+
+fn hello(move c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> { c.text("Hello") }
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/", hello)?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net]`.
+
+The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/hokuchi/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
+
+`Server` does the same in two steps. After `Server::bind` (`Server.bind` in Blood), you can ask for the port, which helps in a test that lets the system choose one with port 0. `run` then answers the requests. In Blood, `run` takes the function that builds the app.
+
+## Connections
+
+- A connection stays open for the next request, unless the client or the response has the header `Connection: close`. With HTTP/1.0, it closes after each response, unless the client asks for `Connection: keep-alive`.
+- A client can send several requests without waiting for the answers. They come back in the same order.
+- The server refuses a request that it cannot read, for example with the status 400 or 413, and then closes the connection.
+- The server adds the header `Date` with the current time to a response that has none.
+- A handler gets the whole body at once. The server accepts bodies of up to 2 MiB.
+
+## Time limits
+
+The server closes a connection whose client is too slow. The other clients do not wait for a slow one.
+
+| The server waits for | At most | Then |
+| --- | --- | --- |
+| The first byte of the next request | 60 seconds | It closes the connection |
+| All headers of a request, from their first byte | 30 seconds | It answers with the status 408 and closes the connection |
+| The next part of a body | 30 seconds, and less for a client that sends under 1000 bytes per second | It answers with the status 408 and closes the connection |
+| The client to take an answer | 60 seconds, and 1 second more for each 1000 bytes that the client takes, but never more than 10 minutes without a sign of progress | It closes the connection |
+| The client to close too, after the last answer | 2 seconds | It closes the connection |
+
+So a client that reads more than 1000 bytes per second all the time gets the whole answer, however large it is. The 10 minutes are for the buffers of the two systems: they can hide for minutes that a slow client reads. If they move more than 600 kB at once, a client that reads hardly more than 1000 bytes per second can still lose its connection. The server cannot tell a slow client from one that has stopped reading, so that one can also keep its connection for up to 10 minutes. You cannot change these times yet. A handler has no time limit.
+
+## Stop a server
+
+A `ServerHandle` stops the server from another thread, for example at the end of a test.
+
+In Rust:
+
+```rust
+use hokuchi::{App, Server};
+use std::thread;
+
+let server = Server::bind(App::new(), "127.0.0.1:0")?;
+let handle = server.handle();
+let running = thread::spawn(|| server.run());
+handle.stop();
+running.join().expect("no panic")?;
+```
+
+In Blood, `Server.run` stays on its own task, and another task calls `stop`. Give the handle back with `release`:
+
+```blood
+namespace stop
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
+        let handle = server.handle()
+        defer hokuchi.ServerHandle.release(move handle)
+        scope {
+            let stopping = fork { handle.stop() }
+            defer std.tasks.Task.join_ok(move stopping)
+            hokuchi.Server.run(move server, { => try app() })?
+        }
+    }
+}
+```
+
+After `stop`, the server does this:
+
+1. It accepts no more connections, and ends the ones without a request.
+2. It finishes each request that it receives or answers at that moment, and ends the connection after that answer. It does not answer requests that the client sent behind it.
+3. `run` returns when no connection is left. After 30 seconds, it closes the remaining connections.
+
+A thread notices `stop` only when no handler computes there. So a handler that computes without an `await`, or any handler in Blood, delays all of this.
+
+The server does not stop on signals such as SIGTERM yet.
+
+## Threads
+
+The two editions use the processor in different ways:
+
+| | Rust | Blood |
+| --- | --- | --- |
+| Threads that answer requests | One for each core | One for each core |
+| A handler that computes for a long time | Delays the connections of its thread | Delays the connections of its thread |
+| A handler that crashes | Its client gets the status 500 | Stops the program |
+
+The threads of the Rust edition share one `App`. Blood 0.0.26 cannot share an `App` between threads, so each thread of the Blood edition builds its own when the server starts. The function that builds the app therefore runs once for each thread. If it fails, `serve` and `run` return the error.
+
+The Blood edition gives each new connection to the next thread in turn. The number of threads is `std.tasks.Tasks.width()`. The environment variable `BLOOD_THREADS` changes it. These threads come from the same pool as the other tasks of your program. If tasks that compute without a pause use the whole pool, the server does not answer until one of them ends.

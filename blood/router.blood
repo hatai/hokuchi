@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Finds the handler for a method and a path.
 ///
@@ -8,23 +8,42 @@ namespace raden
 ///
 /// Parameters at the end can be optional, such as `/posts/:id?`. The route then also matches the path
 /// without their segments. A parameter without a segment has no value.
+///
+/// A parameter can have an expression in braces, such as `/posts/:id{[0-9]+}`. The route then matches
+/// only if the expression matches the whole decoded segment. The syntax is a part of the regular
+/// expressions of JavaScript, and the time for a match is linear in the length of the segment.
 pub struct Router<T> {
     /// A tree of the segments of all patterns. The first node is the root.
     priv nodes: Vec<RouteNode>
     priv routes: Vec<Route<T>>
+    /// Every method of a route, once.
+    priv methods: Vec<Method>
+    /// Whether a `/` at the end of a path counts.
+    priv strict: bool
 }
 
 struct Route<T> {
     method: Option<Method>
     pattern: str
+    /// Only requests for this host match, if there is one.
+    host: Option<HostPattern>
     params: Vec<RouteParam>
+    expressions: Vec<RouteExpression>
     handler: T
+}
+
+/// The expression of a parameter.
+struct RouteExpression {
+    expression: Expression
+    /// The position of its segment in the path.
+    segment: u64
 }
 
 struct RouteParam {
     name: str
-    /// The position of its segment in the path.
-    segment: u64
+    /// The position of its segment in the path, or of its label in the host name.
+    index: u64
+    is_in_host: bool
 }
 
 struct RouteNode {
@@ -36,6 +55,19 @@ struct RouteNode {
     ends: Vec<RouteEnd>
     /// The routes whose pattern continues with a `*` at the end.
     tails: Vec<RouteEnd>
+}
+
+/// A segment of a pattern.
+enum Segment {
+    Text(str),
+    Any,
+    Param(RouteSegment),
+}
+
+struct RouteSegment {
+    name: str
+    expression: Option<Expression>
+    is_optional: bool
 }
 
 @derive(Copy)
@@ -70,43 +102,75 @@ pub enum InvalidPattern {
     DuplicateParam,
     /// An optional parameter comes before a segment that is not optional.
     Optional,
+    /// hokuchi does not support the expression of a parameter, or it is too large.
+    Expression,
     /// A segment has a `*` beside other text, or a `?` or a `#`.
     Character,
     /// The path for a mounted app ends with a `*`.
     Prefix,
+    /// A host name has a port, or a label that is not text, `:name` or `*`.
+    Host,
+    /// An app for a host name contains another app for a host name.
+    NestedHost,
 }
 
 /// Creates a router without routes.
 pub fn Router.new<T>() -> Router<T> {
-    Router { nodes: [new_node()], routes: [] }
+    Router { nodes: [new_node()], routes: [], methods: [], strict: true }
 }
 
 /// Adds a route for one method, or for every method with `None`.
 ///
 /// The pattern `*` is short for `/*`. An error changes nothing.
 pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str, move handler: T) fails { InvalidPattern } {
-    let full = if pattern == "*" { "/*" } else { pattern }
-    let segments = full.split("/")
-    let params = parse_params(segments)?
-    let route = router.routes.len()
-    let has_tail = segments[segments.len() - 1] == "*"
-    let end = if has_tail { segments.len() - 1 } else { segments.len() }
+    router.add_for_host(method, pattern, .None, move handler)?
+}
 
+/// Adds a route that only requests for a host match.
+fn Router.add_for_host<T>(mut router: Router<T>, method: Option<Method>, pattern: str, move host: Option<HostPattern>, move handler: T) fails { InvalidPattern } {
+    let full = if pattern == "*" { "/*" } else { pattern }
+    let segments = parse_pattern(full)?
+    let has_tail = segments[segments.len() - 1] is .Any
+    // Without `strict`, the search never sees a `/` at the end of the path.
+    let ignores_slash = !router.strict && segments.len() > 1 && full.ends_with("/")
+    let count = if has_tail || ignores_slash { segments.len() - 1 } else { segments.len() }
+
+    let route = router.routes.len()
+    let params: Vec<RouteParam> = []
+    let expressions: Vec<RouteExpression> = []
     let node: u64 = 0
-    for i in 1..end {
-        if segments[i].ends_with("?") {
-            // The shortest path is `/`, which is one empty segment.
-            let last = if node == 0 { router.next_node(node, "") } else { node }
-            router.nodes[last].ends.push(RouteEnd { method: method, route: route })
+    for i in 0..count {
+        match segments[i] {
+            .Text(text) => { node = router.text_node(node, text) }
+            .Any => { node = router.any_node(node) }
+            .Param(param) => {
+                if param.is_optional {
+                    // The shortest path is `/`, which is one empty segment.
+                    let last = if node == 0 { router.text_node(node, "") } else { node }
+                    router.nodes[last].ends.push(RouteEnd { method: method, route: route })
+                }
+                params.push(RouteParam { name: "${param.name}", index: i + 1, is_in_host: false })
+                if param.expression is .Some(expression) {
+                    expressions.push(RouteExpression { expression: expression.clone(), segment: i + 1 })
+                }
+                node = router.any_node(node)
+            }
         }
-        node = router.next_node(node, segments[i])
     }
     if has_tail {
         router.nodes[node].tails.push(RouteEnd { method: method, route: route })
     } else {
         router.nodes[node].ends.push(RouteEnd { method: method, route: route })
     }
-    router.routes.push(Route { method: method, pattern: "$full", params: params, handler: handler })
+    if host is .Some(known) {
+        for i in 0..known.labels.len() {
+            if known.labels[i] is .Param(name) { params.push(RouteParam { name: "$name", index: i, is_in_host: true }) }
+        }
+    }
+    if method is .Some(known) {
+        if !router.methods.contains(known) { router.methods.push(known) }
+    }
+    router.routes.push(Route { method: method, pattern: "$full", host: host, params: params, expressions: expressions, handler: handler })
 }
 
 /// Returns the first route that matches.
@@ -114,7 +178,7 @@ pub fn Router.add<T>(mut router: Router<T>, method: Option<Method>, pattern: str
 /// The path is the one that the client sent. Each segment is decoded after the path is split, so
 /// `%2F` never separates segments.
 pub fn Router.find<T>(router: Router<T>, method: Method, path: str) -> Option<RouteMatch<T>> from { router, path } {
-    if router.find_route([method, method], path) is .Some(index) {
+    if router.find_route([method, method], path, Headers.new()) is .Some(index) {
         return .Some(RouteMatch { handler: router.routes[index].handler, params: router.routes[index].params, path: path })
     }
     .None
@@ -123,29 +187,65 @@ pub fn Router.find<T>(router: Router<T>, method: Method, path: str) -> Option<Ro
 /// Returns every route that matches, in the order in which they were added.
 pub fn Router.find_all<T>(router: Router<T>, method: Method, path: str) -> Vec<RouteMatch<T>> from { router, path } {
     let matches: Vec<RouteMatch<T>> = []
-    for index in router.find_routes([method, method], path) {
+    for index in router.find_routes([method, method], path, Headers.new()) {
         matches.push(RouteMatch { handler: router.routes[index].handler, params: router.routes[index].params, path: path })
     }
     matches
 }
 
 /// Returns the index of the first route that matches one of the methods.
-fn Router.find_route<T>(router: Router<T>, methods: [Method; 2], path: str) -> Option<u64> {
+fn Router.find_route<T>(router: Router<T>, methods: [Method; 2], path: str, headers: Headers) -> Option<u64> {
     let best = router.routes.len()
     router.visit_matches(methods, path, { route => best = std.num.min(best, route) })
-    if best == router.routes.len() { .None } else { .Some(best) }
+    if best == router.routes.len() { return .None }
+    if router.accepts(best, path, headers) { return .Some(best) }
+    router.find_accepted(methods, path, headers)
+}
+
+/// Finds the first route again, because the expressions or the host of the best one do not match.
+@cold
+fn Router.find_accepted<T>(router: Router<T>, methods: [Method; 2], path: str, headers: Headers) -> Option<u64> {
+    router.find_routes(methods, path, headers).get_cloned(0)
+}
+
+/// Returns the methods of the routes that match a path, in the order in which the router got each one.
+fn Router.find_methods<T>(router: Router<T>, path: str, headers: Headers) -> Vec<Method> {
+    let found: Vec<Method> = []
+    for method in router.methods {
+        if router.find_route([method, method], path, headers).is_some() { found.push(method) }
+    }
+    found
 }
 
 /// Returns the indexes of all routes that match one of the methods, in order.
-fn Router.find_routes<T>(router: Router<T>, methods: [Method; 2], path: str) -> Vec<u64> {
+fn Router.find_routes<T>(router: Router<T>, methods: [Method; 2], path: str, headers: Headers) -> Vec<u64> {
     let found: Vec<u64> = []
     router.visit_matches(methods, path, { route => found.push(route) })
+    found.retain { route => router.accepts(route, path, headers) }
     found.sort()
     found
 }
 
-/// Visits every route that matches one of the methods, in no particular order.
+/// Checks the host and the expressions of a route whose segments match the path.
+fn Router.accepts<T>(router: Router<T>, index: u64, path: str, headers: Headers) -> bool {
+    if router.routes[index].host is .Some(pattern) {
+        if !pattern.matches(headers) { return false }
+    }
+    for next in router.routes[index].expressions {
+        let value = param_at(path, next.segment) ?? ""
+        if !value.is_empty() && !next.expression.matches(value) { return false }
+    }
+    true
+}
+
+/// Visits every route that matches one of the methods, in no particular order. It ignores the
+/// expressions of parameters.
 fn Router.visit_matches<T>(router: Router<T>, methods: [Method; 2], path: str, visit: u64 -> ()) {
+    if !router.strict && path.len() > 1 && path.ends_with("/") {
+        // Decoding a path without percent codes changes nothing.
+        router.search(0, methods, path[0..path.len() - 1], true, 0, visit)
+        return
+    }
     router.search(0, methods, path, is_encoded(path, false), 0, visit)
 }
 
@@ -193,17 +293,21 @@ fn visit_ends(ends: [RouteEnd], methods: [Method; 2], visit: u64 -> ()) {
     }
 }
 
-/// Returns the node for the next segment of a pattern, and creates it if it is missing.
-fn Router.next_node<T>(mut router: Router<T>, node: u64, segment: str) -> u64 {
+/// Returns the next node for a text in a pattern, and creates it if it is missing.
+fn Router.text_node<T>(mut router: Router<T>, node: u64, segment: str) -> u64 {
+    let text = decode(segment, false)
+    if router.nodes[node].next_text(text) is .Some(next) { return next }
     let new = router.nodes.len()
-    if segment == "*" || segment.starts_with(":") {
-        if router.nodes[node].any is .Some(next) { return next }
-        router.nodes[node].any = .Some(new)
-    } else {
-        let text = decode(segment, false)
-        if router.nodes[node].next_text(text) is .Some(next) { return next }
-        router.nodes[node].texts.push(RouteText { text: std.bytes.of_str(text), node: new })
-    }
+    router.nodes[node].texts.push(RouteText { text: std.bytes.of_str(text), node: new })
+    router.nodes.push(new_node())
+    new
+}
+
+/// Returns the next node for any text, and creates it if it is missing.
+fn Router.any_node<T>(mut router: Router<T>, node: u64) -> u64 {
+    if router.nodes[node].any is .Some(next) { return next }
+    let new = router.nodes.len()
+    router.nodes[node].any = .Some(new)
     router.nodes.push(new_node())
     new
 }
@@ -223,43 +327,61 @@ pub fn RouteMatch.param<T>(found: RouteMatch<T>, name: str) -> Option<str> {
 /// Returns the decoded value of a parameter in a path that matched its route.
 fn find_param(params: [RouteParam], path: str, name: str) -> Option<str> {
     for param in params {
-        if param.name == name {
-            let start: u64 = 0
-            for _ in 0..param.segment {
-                start = std.bytes.find_byte(path, start, path.len(), '/') + 1
-                // An optional parameter has no segment, or the empty one of the path `/`.
-                if start >= path.len() { return .None }
-            }
-            let end = std.bytes.find_byte(path, start, path.len(), '/')
-            return .Some(decode(path[start..end], false))
-        }
+        if param.name == name { return param_at(path, param.index) }
     }
     .None
 }
 
-/// Checks the segments of a pattern and returns its parameters.
-fn parse_params(segments: [str]) -> Vec<RouteParam> fails { InvalidPattern } {
-    if segments.len() < 2 || !segments[0].is_empty() { fail InvalidPattern.Start }
-    let params: Vec<RouteParam> = []
-    let after_optional = false
-    for i in 1..segments.len() {
-        let text = segments[i]
-        let optional = text.ends_with("?")
-        if after_optional && !optional { fail InvalidPattern.Optional }
-        after_optional = optional
-        if text.starts_with(":") {
-            let end = if optional { text.len() - 1 } else { text.len() }
-            let name = text[1..end]
-            if name.is_empty() || !is_param_name(name) { fail InvalidPattern.Param }
-            for param in params {
-                if param.name == name { fail InvalidPattern.DuplicateParam }
-            }
-            params.push(RouteParam { name: "$name", segment: i })
-        } else if text != "*" && (text.contains("*") || text.contains("?") || text.contains("#")) {
-            fail InvalidPattern.Character
-        }
+/// Returns the decoded segment of a parameter. It is missing for an optional parameter without a value.
+fn param_at(path: str, index: u64) -> Option<str> {
+    let start: u64 = 0
+    for _ in 0..index {
+        start = std.num.min(std.bytes.find_byte(path, start, path.len(), '/') + 1, path.len())
     }
-    params
+    let end = std.bytes.find_byte(path, start, path.len(), '/')
+    // A path that ends with a `/` has an empty segment there.
+    if start == end { return .None }
+    .Some(decode(path[start..end], false))
+}
+
+/// Splits a pattern into its segments.
+fn parse_pattern(pattern: str) -> Vec<Segment> fails { InvalidPattern } {
+    let texts = pattern.split("/")
+    if !pattern.starts_with("/") { fail InvalidPattern.Start }
+    let segments: Vec<Segment> = []
+    let names: Vec<str> = []
+    let after_optional = false
+    for i in 1..texts.len() {
+        let segment = parse_segment(texts[i])?
+        let is_optional = if segment is .Param(param) { param.is_optional } else { false }
+        if after_optional && !is_optional { fail InvalidPattern.Optional }
+        after_optional = is_optional
+        if segment is .Param(param) {
+            if names.contains(param.name) { fail InvalidPattern.DuplicateParam }
+            names.push("${param.name}")
+        }
+        segments.push(segment)
+    }
+    segments
+}
+
+fn parse_segment(text: str) -> Segment fails { InvalidPattern } {
+    if text == "*" { return .Any }
+    if !text.starts_with(":") {
+        if text.contains("*") || text.contains("?") || text.contains("#") { fail InvalidPattern.Character }
+        return .Text("$text")
+    }
+    let is_optional = text.ends_with("?")
+    let end = if is_optional { text.len() - 1 } else { text.len() }
+    let brace = std.bytes.find_byte(text, 1, end, '{')
+    let name = text[1..brace]
+    if name.is_empty() || !is_param_name(name) { fail InvalidPattern.Param }
+    let expression: Option<Expression> = .None
+    if brace < end {
+        if text.byte(end - 1) != '}' { fail InvalidPattern.Expression }
+        expression = .Some(Expression.parse(text[brace + 1..end - 1]) catch { _ => fail InvalidPattern.Expression })
+    }
+    .Param(RouteSegment { name: "$name", expression: expression, is_optional: is_optional })
 }
 
 fn is_param_name(name: [u8]) -> bool {

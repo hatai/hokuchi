@@ -1,0 +1,153 @@
+namespace hokuchi
+
+/// A time in whole seconds, as headers such as `Last-Modified` have it.
+@derive(Copy, Eq, Hash, Ord)
+pub struct HttpDate {
+    priv seconds: i64
+}
+
+/// The error for a text that is not an HTTP date, and for a year of more than four digits.
+@derive(Copy, Eq)
+pub struct InvalidDate {}
+
+/// The first second of the year 0 and the last one of the year 9999.
+const FIRST_SECOND: i64 = -62_167_219_200
+const LAST_SECOND: i64 = 253_402_300_799
+
+const SECONDS_PER_DAY: i64 = 86_400
+
+/// Creates a date from the seconds since 1970-01-01, which are negative before it.
+///
+/// The year must be from 0 to 9999, because the format has four digits for it.
+pub fn HttpDate.from_unix_seconds(seconds: i64) -> HttpDate fails { InvalidDate } {
+    if seconds < FIRST_SECOND || seconds > LAST_SECOND { fail InvalidDate {} }
+    HttpDate { seconds: seconds }
+}
+
+/// Returns the seconds since 1970-01-01, which are negative before it.
+pub fn HttpDate.unix_seconds(date: HttpDate) -> i64 {
+    date.seconds
+}
+
+/// Parses a date in one of the three formats of RFC 9110, section 5.6.7.
+///
+/// They are `Sun, 06 Nov 1994 08:49:37 GMT`, and the old formats `Sunday, 06-Nov-94 08:49:37 GMT`
+/// and `Sun Nov  6 08:49:37 1994`.
+///
+/// A year of two digits is from 1970 to 2069. RFC 9110 moves this range with the current year, but
+/// parsing does not read the clock.
+///
+/// A wrong day of the week is an error, and so is a leap second.
+pub fn HttpDate.parse(text: [u8]) -> HttpDate fails { InvalidDate } {
+    // `read_date` does not check the text. A mistake there gives a date with another text, so the
+    // comparison at the end finds it.
+    if text.len() == 29 {
+        let date = read_date(text, 5, 8, read_number(text[12..16]), 17)?
+        return date.if_written_as(date.to_bytes(), text)?
+    }
+    if text.len() == 24 {
+        let date = read_date(text, 8, 4, read_number(text[20..24]), 11)?
+        return date.if_written_as(date.to_asctime(text[8]), text)?
+    }
+    let day = std.bytes.find_byte(text, 0, text.len(), ',') + 2
+    if text.len() != day + 22 { fail InvalidDate {} }
+    let year = read_number(text[day + 7..day + 9])
+    let date = read_date(text, day, day + 3, if year < 70 { year + 2000 } else { year + 1900 }, day + 10)?
+    date.if_written_as(date.to_rfc850(), text)?
+}
+
+fn HttpDate.if_written_as(date: HttpDate, expected: [u8], text: [u8]) -> HttpDate fails { InvalidDate } {
+    if text != expected { fail InvalidDate {} }
+    date
+}
+
+/// Reads the parts at these positions as if each one were valid.
+fn read_date(text: [u8], day: u64, month: u64, year: i64, time: u64) -> HttpDate fails { InvalidDate } {
+    let days = std.time.days_from_civil(read_civil(year, text[month..month + 3], read_number(text[day..day + 2]))?)
+    let hour = read_number(text[time..time + 2])
+    let minute = read_number(text[time + 3..time + 5])
+    let second = read_number(text[time + 6..time + 8])
+    HttpDate.from_unix_seconds(days * SECONDS_PER_DAY + hour * 3600 + minute * 60 + second)?
+}
+
+fn read_civil(year: i64, name: [u8], day: i64) -> std.time.Date fails { InvalidDate } {
+    let .Some(valid_day) = std.time.Day.check(day.to_u8()) else { fail InvalidDate {} }
+    for number in 1..=12 {
+        let month = std.time.Month(number.to_u8())
+        let short: [u8] = std.time.month_short(month)
+        if name != short { continue }
+        return std.time.date(year.to_i32(), month, valid_day) catch { _ => fail InvalidDate {} }
+    }
+    fail InvalidDate {}
+}
+
+/// The low four bits of a digit are its value. Those of a space are 0.
+fn read_number(digits: [u8]) -> i64 {
+    let number: i64 = 0
+    for digit in digits { number = number * 10 + (digit & 15).to_i64() }
+    number
+}
+
+/// Returns the date in the format that RFC 9110 asks every sender to use.
+pub fn HttpDate.to_str(date: HttpDate) -> str {
+    std.text.from_utf8_lossy(date.to_bytes())
+}
+
+fn HttpDate.to_bytes(date: HttpDate) -> Vec<u8> {
+    let text: Vec<u8> = Vec.with_capacity(29)
+    date.write(mut text)
+    text
+}
+
+/// Adds the format of `to_str` to the end of a text.
+fn HttpDate.write(date: HttpDate, mut text: Vec<u8>) {
+    let days = std.i64.div_floor(date.seconds, SECONDS_PER_DAY)
+    let civil = std.time.civil_from_days(days)
+    let time = (date.seconds - days * SECONDS_PER_DAY).to_i32()
+    text.push_bytes(std.time.weekday_short(std.time.weekday(civil)))
+    text.push_bytes(", ")
+    push_two_digits(mut text, civil.day.to_i32())
+    text.push(' ')
+    text.push_bytes(std.time.month_short(civil.month))
+    text.push(' ')
+    push_two_digits(mut text, civil.year / 100)
+    push_two_digits(mut text, civil.year % 100)
+    text.push(' ')
+    push_two_digits(mut text, time / 3600)
+    text.push(':')
+    push_two_digits(mut text, time / 60 % 60)
+    text.push(':')
+    push_two_digits(mut text, time % 60)
+    text.push_bytes(" GMT")
+}
+
+fn push_two_digits(mut text: Vec<u8>, number: i32) {
+    text.push('0' + (number / 10).to_u8())
+    text.push('0' + (number % 10).to_u8())
+}
+
+fn HttpDate.to_rfc850(date: HttpDate) -> Vec<u8> {
+    let text = date.to_bytes()
+    let days = std.i64.div_floor(date.seconds, SECONDS_PER_DAY)
+    let old = std.bytes.of_str(std.time.weekday_long(std.time.weekday(std.time.civil_from_days(days))))
+    old.push_bytes(", ")
+    old.push_bytes(text[5..7])
+    old.push('-')
+    old.push_bytes(text[8..11])
+    old.push('-')
+    old.push_bytes(text[14..16])
+    old.push_bytes(text[16..29])
+    old
+}
+
+/// A day before the 10th can have a zero or a space in front.
+fn HttpDate.to_asctime(date: HttpDate, padding: u8) -> Vec<u8> {
+    let text = date.to_bytes()
+    if padding == ' ' { text[5] = ' ' }
+    let old = text[0..3].to_vec()
+    old.push_bytes(text[7..11])
+    old.push_bytes(text[4..7])
+    old.push_bytes(text[16..25])
+    old.push_bytes(text[11..16])
+    old
+}

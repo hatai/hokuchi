@@ -1,10 +1,10 @@
-use crate::{Headers, InvalidHeader};
+use crate::{Headers, InvalidHeader, ToJson, to_json};
 use std::{error::Error, fmt};
 
 /// An HTTP response.
 ///
 /// ```
-/// use raden::{Response, Status};
+/// use hokuchi::{Response, Status};
 ///
 /// let response = Response::text("Not here").with_status(Status::NOT_FOUND);
 /// assert_eq!(response.status.code(), 404);
@@ -41,8 +41,16 @@ impl Response {
         Self::with_type("text/html; charset=UTF-8", body.into())
     }
 
-    /// Creates a JSON response with the status 200. The body must be JSON already.
-    pub fn json(body: impl Into<String>) -> Self {
+    /// Creates a JSON response with the status 200 from a value.
+    ///
+    /// A string becomes a JSON string. For a text that is JSON already, use
+    /// [`json_text`](Self::json_text).
+    pub fn json(value: &(impl ToJson + ?Sized)) -> Self {
+        Self::json_text(to_json(value))
+    }
+
+    /// Creates a JSON response with the status 200 from a text that is JSON already.
+    pub fn json_text(body: impl Into<String>) -> Self {
         Self::with_type("application/json", body.into())
     }
 
@@ -108,7 +116,9 @@ impl Status {
     pub const FORBIDDEN: Self = Self(403);
     pub const NOT_FOUND: Self = Self(404);
     pub const METHOD_NOT_ALLOWED: Self = Self(405);
+    pub const REQUEST_TIMEOUT: Self = Self(408);
     pub const CONFLICT: Self = Self(409);
+    pub const PRECONDITION_FAILED: Self = Self(412);
     pub const CONTENT_TOO_LARGE: Self = Self(413);
     pub const URI_TOO_LONG: Self = Self(414);
     pub const UNPROCESSABLE_CONTENT: Self = Self(422);
@@ -153,7 +163,9 @@ impl Status {
             Self::FORBIDDEN => "Forbidden",
             Self::NOT_FOUND => "Not Found",
             Self::METHOD_NOT_ALLOWED => "Method Not Allowed",
+            Self::REQUEST_TIMEOUT => "Request Timeout",
             Self::CONFLICT => "Conflict",
+            Self::PRECONDITION_FAILED => "Precondition Failed",
             Self::CONTENT_TOO_LARGE => "Content Too Large",
             Self::URI_TOO_LONG => "URI Too Long",
             Self::UNPROCESSABLE_CONTENT => "Unprocessable Content",

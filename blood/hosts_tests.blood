@@ -1,0 +1,125 @@
+namespace hokuchi
+
+fn hosts_app(allowed_hosts: [str]) -> App fails { InvalidPattern } {
+    let admin = App.new()
+    admin.middleware("*", { move c, move next => wrap("n", next.run(move c)) })?
+    admin.get("/", { move c => c.text("admin") })?
+    admin.get("/:id", { move c => c.text("admin ${c.param("id") ?? ""}") })?
+    admin.get("/items/:id", { move c => c.text("admin ${c.param("id") ?? ""}") })?
+
+    let shop = App.new()
+    shop.get("/", { move c => c.text("shop ${c.param("tenant") ?? ""}") })?
+    shop.get("/items/:id", { move c => c.text("${c.param("tenant") ?? ""} ${c.param("id") ?? ""}") })?
+
+    let any = App.new()
+    any.get("/", { move c => c.text("any") })?
+    let local = App.new()
+    local.get("/", { move c => c.text("local") })?
+    let mapped = App.new()
+    mapped.get("/", { move c => c.text("mapped") })?
+    let inner = App.new()
+    inner.get("/", { move c => c.text("nested") })?
+    let nested = App.new()
+    nested.host("nested.test", inner)?
+
+    let app = App.with_options(AppOptions { allowed_hosts: allowed_hosts.to_vec() })?
+    app.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
+    app.host("admin.Example.com", admin)?
+    app.host(":tenant.example.com", shop)?
+    app.host("*.*.test", any)?
+    app.host("[::1]", local)?
+    app.host("[::ffff:1.2.3.4]", mapped)?
+    app.route("/nested", nested)?
+    app.get("/", { move c => c.text("all") })?
+    app.get("/items/:id", { move c => c.text("item ${c.param("id") ?? ""}") })?
+    app
+}
+
+/// Runs `cases/hosts.tsv`, which the Rust tests also run.
+/// Each line has the app, the header `Host`, a path, the status, and the body. `-` means no header.
+test "shared host cases" {
+    let open = hosts_app([])?
+    let limited = hosts_app(["example.com", "*.example.com", "[::1]"])?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/hosts.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, columns[2].clone())?
+            if columns[1] != "-" { request.headers.set("host", unescape(columns[1]))? }
+            let response = if columns[0] == "open" { open.request(move request) } else { limited.request(move request) }
+            assert "${response.status.code()}" == columns[3]
+            assert std.text.from_utf8_lossy(response.body) == columns[4]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/host_patterns.tsv`, which the Rust tests also run.
+/// Each line has a host name, and the error for an app with the route `/:id`, or `ok`.
+test "shared host pattern cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/host_patterns.tsv")?.lines() {
+            let columns = line.split("\t")
+            let other = App.new()
+            other.get("/:id", { move c => c.text("") })?
+            let host = if columns[0] == "\"\"" { "" } else { columns[0] }
+            let expected: Option<InvalidPattern> = match columns[1] {
+                "Host" => .Some(.Host)
+                "DuplicateParam" => .Some(.DuplicateParam)
+                _ => .None
+            }
+            let app = App.new()
+            assert (try app.host(host, other)).err() == expected
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "an invalid host changes nothing" {
+    let inner = App.new()
+    let nested = App.new()
+    nested.get("/", { move c => c.text("") })?
+    inner.host("b.test", nested)?
+    let app = App.new()
+    assert (try app.host("a.test", inner)) == .Err(InvalidPattern.NestedHost)
+
+    let other = App.new()
+    other.get("/", { move c => c.text("") })?
+    other.middleware("/:id", { move c, move next => .Ok(next.run(move c)) })?
+    assert (try app.host(":id.test", other)) == .Err(InvalidPattern.DuplicateParam)
+    assert app.routes().is_empty()
+    assert (try App.with_options(AppOptions { allowed_hosts: ["example.com:80"] })).err() == .Some(InvalidPattern.Host)
+}
+
+test "a refused head request has no body" {
+    let app = hosts_app(["example.com"])?
+    let response = app.request(Request.new(.Head, "/")?)
+    assert response.body.is_empty()
+    assert header_or_none(response, "content-length") == "15"
+}
+
+test "the list of routes has the hosts" {
+    let other = App.new()
+    other.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
+    other.get("/", { move c => c.text("") })?
+    let app = App.new()
+    let local = App.new()
+    local.get("/", { move c => c.text("") })?
+    app.host(":a.test", other)?
+    app.host("[::A]", local)?
+    app.get("/", { move c => c.text("") })?
+    let hosts: Vec<str> = []
+    for route in app.routes() { hosts.push("${route.host ?? "-"}") }
+    assert hosts == [":a.test", ":a.test", "[::A]", "-"]
+}
+
+test "a host can have an empty name" {
+    for host in [":80", ".", ".:80"] {
+        let headers = Headers.new()
+        headers.set("host", host)?
+        assert host_name(headers) == .Some("")
+    }
+}

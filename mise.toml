@@ -38,7 +38,14 @@ run = "arbitre --strict-exit"
 
 [tasks."lint:actions-lock"]
 description = "Compare .github/workflows/actions.lock with the workflows and GitHub"
-run = "gh-actions-lock --verify"
+# A cloud container cannot make the lock file, so the log of CI shows the change that is missing.
+run = """
+gh-actions-lock --verify && exit
+if [ -n "${CI:-}" ]; then
+  gh-actions-lock && git diff -- .github/workflows/actions.lock
+fi
+exit 1
+"""
 
 [tasks."lint:skills"]
 description = "Check the layout of the agent skills"
@@ -53,16 +60,24 @@ description = "Compare the public names and the shared test cases of the two edi
 run = "node scripts/check-editions.mjs"
 
 [tasks."lint:doc-examples"]
-description = "Compile the Rust examples of the documentation, and compare them between the languages"
+description = "Compile the examples of the documentation, and compare them between the languages"
 run = "node scripts/check-doc-examples.mjs"
+
+[tasks."lint:links"]
+description = "Check that the links between the Markdown files lead to files and headings that exist"
+run = "node scripts/check-links.mjs"
 
 [tasks."lint:conflicts"]
 description = "Refuse the markers of an unresolved merge conflict"
 # "hk util check-merge-conflict" finds nothing once the merge is committed.
 run = "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'"
 
+[tasks."lint:release"]
+description = "Check that the versions of both editions and the changelogs match, and test that check"
+run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs"]
+
 [tasks."lint:rust"]
-description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in raden-runtime"
+description = "Run Clippy, refuse runtime dependencies, and keep unsafe code in hokuchi-runtime"
 run = [
   "cargo clippy --workspace --all-targets --locked -- -D warnings",
   "sh scripts/check-zero-deps.sh",
@@ -70,9 +85,17 @@ run = [
 ]
 
 [tasks."lint:blood"]
-description = "Type-check and lint the Blood package"
+description = "Type-check and lint the Blood package, lint the examples, and refuse calls of dbg"
 dir = "blood"
-run = ["blood check", "blood lint"]
+run = [
+  "blood check",
+  "blood lint",
+  "for example in ../examples/*/; do (cd $example && blood lint) || exit 1; done",
+  # "blood lint" accepts dbg, which is only for debugging.
+  "! git grep -nE --untracked '(^|[^[:alnum:]_])dbg *[(]' -- ':/*.blood'",
+  # Only the server does I/O. The rest stays pure, so that it needs no capabilities.
+  "! grep -l 'std\\.sys\\.' $(ls *.blood | grep -vE '^server\\.blood$|_tests\\.blood$')",
+]
 
 [tasks."format:rust"]
 description = "Check the Rust formatting"
@@ -81,10 +104,10 @@ run = "cargo fmt --all --check"
 # Blood 0.0.26 has no formatter ("blood fmt" is not implemented).
 # Replace these whitespace checks when it ships.
 [tasks."format:blood"]
-description = "Check the whitespace of the Blood files and the shared test cases"
+description = "Check the whitespace of the Blood files and the test cases"
 run = [
-  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'cases/*.tsv' | xargs -0 hk util trailing-whitespace",
-  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'cases/*.tsv' | xargs -0 hk util end-of-file-fixer",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'examples/*.blood' '*.tsv' | xargs -0 hk util trailing-whitespace",
+  "git ls-files -z --cached --others --exclude-standard 'blood/*.blood' 'examples/*.blood' '*.tsv' | xargs -0 hk util end-of-file-fixer",
 ]
 
 [tasks."test:rust"]
@@ -108,14 +131,22 @@ run = [
 description = "Run the Blood tests, then the mutation tests"
 run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
+[tasks."test:examples"]
+description = "Run the example apps of both editions and check their answers"
+run = "node scripts/check-examples.mjs"
+
 [tasks."test:fuzz"]
-description = "Give random requests and JSON texts to both editions and compare the answers"
+description = "Give random requests, routes, host names, JSON texts and forms to both editions and compare the answers"
 run = "sh scripts/fuzz-editions.sh"
 
 [tasks."mutants:changed"]
 description = "Run the mutation tests of both editions only for the lines that differ from main"
 env = { MUTANTS_SINCE = "origin/main" }
 run = ["sh scripts/mutants.sh rust", "sh scripts/mutants.sh blood"]
+
+[tasks."release:notes"]
+description = "Check that a tag such as v0.1.0 is ready, and write the text of its GitHub Release to target/release-notes.md"
+run = "node scripts/release-notes.mjs"
 
 [tasks."plan:check"]
 description = "Check the milestones, labels, and dependencies of the issues on GitHub"
@@ -124,6 +155,10 @@ run = "node scripts/check-plan.mjs"
 [tasks.bench]
 description = "Compare the speed of the Rust and Blood editions"
 run = "node scripts/bench.mjs"
+
+[tasks."bench:load"]
+description = "Compare the speed of the servers of both editions under load"
+run = "node scripts/bench-load.mjs"
 
 [tasks."docs:install"]
 description = "Install the packages of the documentation site"

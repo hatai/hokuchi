@@ -1,0 +1,60 @@
+namespace hokuchi
+
+fn allow_app(name: str) -> App fails { InvalidPattern, InvalidMethod } {
+    let items = App.new()
+    if name == "only" { items.middleware("*", method_not_allowed)? }
+    items.get("/items", { move c => c.text("items") })?
+    let admin = App.new()
+    admin.delete("/posts", { move c => c.text("deleted") })?
+
+    let app = App.new()
+    if name == "allow" {
+        app.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
+        app.middleware("*", method_not_allowed)?
+        app.middleware("*", { move c, move next =>
+            if c.request().headers.get("access-control-request-method").is_some() { return c.text("preflight") }
+            .Ok(next.run(move c))
+        })?
+    }
+    app.get("/posts", { move c => c.text("posts") })?
+    let purge = Method.parse("PURGE")?
+    app.on([.Put, purge], ["/users/:id{[0-9]+}"], { move c => c.text("user") })?
+    app.on([.Head, .Put], ["/both"], { move c => c.text("both") })?
+    app.on([.Get, .Head], ["/head"], { move c => c.text("head") })?
+    app.on([.Options, .Delete], ["/own"], { move c => c.text("own") })?
+    app.all("/all", { move c => c.text("all") })?
+    app.route("/api", items)?
+    app.host("admin.test", admin)?
+    app
+}
+
+/// Runs `cases/allow.tsv`, which the Rust tests also run.
+/// Each line has the app, a request, one of its headers, the status, the header `allow`, and the body.
+/// `-` means none.
+test "shared allow cases" {
+    let plain = allow_app("plain")?
+    let allowing = allow_app("allow")?
+    let only = allow_app("only")?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/allow.tsv")?.lines() {
+            let columns = line.split("\t")
+            let target = columns[1].split(" ")
+            let request = Request.new(Method.parse(target[0])?, target[1].clone())?
+            if columns[2] != "-" {
+                let header = columns[2].split(": ")
+                request.headers.set(header[0], header[1])?
+            }
+            let response = match columns[0] {
+                "plain" => plain.request(move request)
+                "allow" => allowing.request(move request)
+                _ => only.request(move request)
+            }
+            assert "${response.status.code()}" == columns[3]
+            assert std.text.from_utf8_lossy(response.headers.get("allow") ?? "-") == columns[4]
+            assert std.text.from_utf8_lossy(response.body) == columns[5]
+            count += 1
+        }
+        assert count > 0
+    }
+}

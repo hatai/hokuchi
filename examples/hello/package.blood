@@ -1,0 +1,6 @@
+/// Answers `http://localhost:3000/` with a greeting. Run it with `blood run` in this directory.
+Package {
+    name: "hello"
+    entry: "hello.main"
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net] }]
+}

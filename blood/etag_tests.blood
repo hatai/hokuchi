@@ -1,0 +1,67 @@
+namespace hokuchi
+
+/// Runs `cases/etags.tsv`, which the Rust tests also run.
+/// Each line has a body and its tag.
+test "shared etag cases" {
+    provide { std.sys.Host } {
+        let app = App.new()
+        app.middleware("*", etag)?
+        app.get("/", { move c =>
+            let response = Response.new(Status.OK)
+            response.body = c.take_body()
+            .Ok(response)
+        })?
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/etags.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "/")?
+            request.body = unescape(columns[0])
+            let response = app.request(move request)
+            assert std.text.from_utf8_slice(response.headers.get("etag") ?? "-")? == columns[1]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn etag_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.middleware("*", etag)?
+    app.get("/", { move c => c.text("home") })?
+    app.post("/", { move c => c.text("posted") })?
+    app.get("/tagged", { move _ =>
+        let response = Response.text("tagged")
+        response.headers.push_valid("etag", "\"v1\"")
+        .Ok(response)
+    })?
+    app.get("/created", { move c =>
+        c.status(Status.CREATED)
+        c.text("created")
+    })?
+    app.get("/empty", { move c => c.text("") })?
+    app.get("/failing", { move _ => .Err(Error.new("secret")) })?
+    app
+}
+
+/// Runs `cases/etag_app.tsv`, which the Rust tests also run.
+/// Each line has a request, a header, and the status, the tag and the body of the response.
+/// `-` means none.
+test "shared etag app cases" {
+    provide { std.sys.Host } {
+        let app = etag_app()?
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/etag_app.tsv")?.lines() {
+            let columns = line.split("\t")
+            let parts = columns[0].split(" ")
+            let request = Request.new(Method.parse(parts[0])?, parts[1].clone())?
+            request.headers = case_headers(columns[1])?
+            let response = app.request(move request)
+            assert "${response.status.code()}" == columns[2]
+            assert std.text.from_utf8_slice(response.headers.get("etag") ?? "-")? == columns[3]
+            assert response.headers.get_all("etag").len() <= 1
+            assert response.body == unescape(columns[4])
+            count += 1
+        }
+        assert count > 0
+    }
+}

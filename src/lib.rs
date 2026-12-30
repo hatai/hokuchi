@@ -1,10 +1,17 @@
 //! A zero-dependency web framework, written in both Rust and Blood.
 
 mod app;
+mod conditions;
 mod context;
+mod cookie;
 mod error;
+mod etag;
+mod expression;
+mod fields;
 mod headers;
+mod host;
 mod http1;
+mod http_date;
 mod json;
 mod method;
 mod middleware;
@@ -12,15 +19,27 @@ mod percent;
 mod request;
 mod response;
 mod router;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod server;
 
-pub use app::App;
+pub use app::{App, AppOptions, RouteInfo};
+pub use conditions::Conditions;
 pub use context::Context;
+pub use cookie::{Cookie, InvalidCookie, SameSite};
 pub use error::{Error, Result};
+pub use etag::etag;
+pub use fields::{FieldLimits, Fields, InvalidFields};
 pub use headers::{Headers, InvalidHeader};
+pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
-pub use json::{InvalidJson, Json, JsonNumber};
-pub use method::{Method, UnknownMethod};
-pub use middleware::Next;
+pub use json::{
+    FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
+    pretty_json, to_json, write_json_object,
+};
+pub use method::{CustomMethod, InvalidMethod, Method};
+pub use middleware::{Next, method_not_allowed};
 pub use request::{InvalidTarget, Request};
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use server::{Server, ServerHandle, serve};

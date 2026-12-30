@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// The rest of the work for a request: the middleware that was added later, and the handler.
 ///
@@ -7,6 +7,10 @@ pub struct Next {
     /// The middleware in reverse order, so that the next one is at the end.
     priv middleware: Vec<MiddlewareStep>
     priv handler: HandlerStep
+    /// The methods of the routes for the path, if none of them has the method of the request.
+    priv allowed: Vec<Method>
+    /// Whether the answer is a list of the allowed methods instead of the one of the handler.
+    priv refuses_method: bool = false
     /// The request without its body, for error handlers. The handler of the route owns the rest.
     priv request: Option<Request>
 }
@@ -59,6 +63,7 @@ pub fn Next.run(move next: Next, move context: Context) -> Response {
         }
     }
 
+    if rest.refuses_method { return refuse_method(current.request.method, rest.allowed) }
     let handler = rest.handler
     let run = handler.run
     let on_error = new_on_error(handler.on_error, rest.request, handler.params)
@@ -68,6 +73,32 @@ pub fn Next.run(move next: Next, move context: Context) -> Response {
         .Ok(response) => response
         .Err(error) => respond_to(move error, move on_error)
     }
+}
+
+/// A middleware that tells the client which methods a path has.
+///
+/// It replaces the 404 for a path that has routes, but none for the method. A request with `OPTIONS`
+/// gets the status 204, and any other one gets 405. Both have the header `allow`. All other middleware
+/// still runs, so it can answer first, such as one for CORS that answers a preflight request.
+pub fn method_not_allowed(move c: Context, move next: Next) -> Result<Response, Error> {
+    let rest = move next
+    rest.refuses_method = !rest.allowed.is_empty()
+    .Ok(rest.run(move c))
+}
+
+/// Tells the client which methods the path has.
+fn refuse_method(method: Method, allowed: [Method]) -> Response {
+    let names: Vec<str> = []
+    for known in allowed { names.push(known.as_str()) }
+    if names.contains("GET") && !names.contains("HEAD") { names.push("HEAD") }
+    if !names.contains("OPTIONS") { names.push("OPTIONS") }
+    let response = if method == .Options {
+        Response.new(Status.NO_CONTENT)
+    } else {
+        Response.text("405 Method Not Allowed").with_status(Status.METHOD_NOT_ALLOWED)
+    }
+    response.headers.push_valid("allow", std.text.join(names, ", "))
+    response
 }
 
 /// Turns the error of a handler or of a middleware into a response.

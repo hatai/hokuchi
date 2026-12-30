@@ -26,12 +26,18 @@ local lint = new Mapping<String, Step> {
         exclude = vendored
         check = "mise run lint:tasks"
     }
+    // Without a glob, because a link can lead to any file.
+    ["links"] { check = "mise run lint:links" }
+    ["release"] {
+        glob = List("CHANGELOG*.md", "**/Cargo.toml", "blood/package.blood", "scripts/release-notes*.mjs")
+        check = "mise run lint:release"
+    }
     ["editions"] {
         glob = List("src/**", "blood/**/*.blood", "tests/**", "cases/**")
         check = "mise run lint:editions"
     }
     ["doc-examples"] {
-        glob = List("docs/content/**", "src/**", "crates/**/*.rs")
+        glob = List("docs/content/**", "src/**", "crates/**/*.rs", "blood/**/*.blood")
         check = "mise run lint:doc-examples"
     }
     ["rust"] {
@@ -40,7 +46,7 @@ local lint = new Mapping<String, Step> {
         check = "mise run lint:rust"
     }
     ["blood"] {
-        glob = List("blood/**/*.blood")
+        glob = List("blood/**/*.blood", "examples/**/*.blood")
         depends = List("trailing-whitespace", "newlines")
         check = "mise run lint:blood"
     }

@@ -8,13 +8,16 @@ Look for these problems first:
 
 - One edition behaves differently from the other. `src/` is Rust and `blood/` is Blood. A commit can change only one edition, because the port can come later. Report a commit that claims to port a change but changes the behavior.
 - Code panics, reads out of bounds, or loops without a limit on bytes from the network.
+- Middleware replaces the body but keeps a header that describes the old one, such as `content-length` or `content-digest`. An `etag` is wrong only if one URL can have both bodies.
 - A test case is missing for new behavior. Shared cases are in `cases/*.tsv`.
-- `unsafe` code in `crates/raden-runtime` has no `SAFETY` comment, or its comment is wrong.
+- A test expects a connection or data right after the other side sent it. It can arrive a moment later, as on macOS, so the test has to wait or try again.
+- `unsafe` code in `crates/hokuchi-runtime` has no `SAFETY` comment, or its comment is wrong.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.
 - An English document changes and its Japanese version does not, or the reverse.
 
 Do not ask for these changes:
 
 - A new dependency. Both editions use only their standard library.
-- Compatibility code. raden has no release yet.
+- Proof that a function of the Blood `std` exists or has the right signature. CI compiles every Blood file, so a wrong call cannot reach `main`.
+- Compatibility code. hokuchi has no release yet.
 - Changes to `.agents/skills/` and `.claude/skills/`. They hold third-party files.

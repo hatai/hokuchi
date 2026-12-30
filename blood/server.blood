@@ -1,0 +1,760 @@
+namespace hokuchi
+
+/// How many bytes one read takes from a connection.
+priv const READ_SIZE: u64 = 8_192
+/// Answers to several requests go out together, up to about this size.
+priv const WRITE_SIZE: u64 = 65_536
+/// How many connections the server accepts before the others get their turn.
+priv const ACCEPT_BUDGET: u64 = 128
+/// How many nanoseconds the server waits for the first byte of the next request.
+priv const IDLE_TIME: u64 = 60_000_000_000
+/// How many nanoseconds a client has for the headers of a request, from their first byte to their
+/// last one.
+priv const HEADER_TIME: u64 = 30_000_000_000
+/// How many nanoseconds the server waits for the next part of a body.
+priv const BODY_TIME: u64 = 30_000_000_000
+/// How many nanoseconds each byte of a body or an answer gives a client. So a client that sends or
+/// takes less than 1000 bytes per second for a long time is too slow, although it never stops.
+priv const BYTE_TIME: u64 = 1_000_000
+/// How many nanoseconds a client has for an answer, before the bytes that it takes give it more time.
+priv const WRITE_TIME: u64 = 60_000_000_000
+/// The most nanoseconds that a client can have left for an answer. The systems of both sides hold data
+/// back, so the server sees nothing for a while and then a large part at once, although the client
+/// reads all the time. This is enough for parts of 600 kB. It is also the longest time that a client
+/// that stops reading can keep its connection, because the server cannot tell the two apart.
+priv const MAX_WRITE_TIME: u64 = 600_000_000_000
+/// How many nanoseconds a closing connection waits for the client to close too.
+priv const CLOSE_TIME: u64 = 2_000_000_000
+/// How many nanoseconds a server that stops waits for the requests that it still answers.
+priv const STOP_TIME: u64 = 30_000_000_000
+/// How many nanoseconds the server waits after it failed to accept a connection. The usual reason is
+/// that no file descriptor is free, and then the next attempt would fail at once too.
+priv const ACCEPT_PAUSE: u64 = 100_000_000
+/// How many clients can wait until the server accepts them.
+priv const BACKLOG: u64 = 4_096
+
+/// Serves an app over HTTP/1.1 at an address. It returns only when it cannot start.
+///
+/// It is a short form of `Server.bind` and `Server.run`.
+pub fn serve(build: () -> Result<App, InvalidPattern>, address: std.sys.SocketAddr) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, InvalidPattern } {
+    let server = Server.bind(address)?
+    Server.run(move server, build)?
+}
+
+/// An HTTP/1.1 server for an `App`. It works on Linux and macOS.
+///
+/// It closes a connection whose client is too slow, or sends no request for a minute.
+pub struct Server {
+    priv listener: std.os.Fd
+    priv port: u16
+    priv poller: std.sys.Poller
+    priv handle: ServerHandle
+}
+
+/// Stops a `Server` from another thread. `Server.handle` returns it. Give it back with
+/// `release`.
+pub struct ServerHandle {
+    priv waker: std.sys.Waker
+}
+
+/// Lets the server finish the requests that it receives or answers now, and then ends `Server.run`. It
+/// does not wait for that.
+///
+/// The server takes no new connections, and ends the ones without a request at once. After 30 seconds,
+/// it closes the others too. A thread notices the stop only when no handler runs there, so a handler
+/// delays the end.
+pub fn ServerHandle.stop(handle: ServerHandle) {
+    handle.waker.wake()
+}
+
+/// Returns another handle of the same server.
+pub fn ServerHandle.share(handle: ServerHandle) -> ServerHandle {
+    ServerHandle { waker: handle.waker.share() }
+}
+
+/// Gives the handle back. The server goes on.
+pub fn ServerHandle.release(move handle: ServerHandle) {
+    let ServerHandle { waker } = move handle
+    std.sys.Waker.release(move waker)
+}
+
+/// Starts to listen. With port 0, the system chooses a free port. Clients can connect from now on,
+/// but they get answers only from `run`.
+pub fn Server.bind(address: std.sys.SocketAddr) -> Server needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: BACKLOG.to_i32() })?
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let port = std.sys.Net.local_port(listener)?
+    let poller = std.sys.Poll.open()?
+    errdefer std.sys.Poll.close(mut poller) ?? ()
+    let handle = ServerHandle { waker: poller.waker(stop_token())? }
+    Server { listener: move listener, port: port, poller: move poller, handle: move handle }
+}
+
+/// Returns a handle that stops the server. It also works before `run`.
+pub fn Server.handle(server: Server) -> ServerHandle {
+    server.handle.share()
+}
+
+/// Returns the port that it listens on.
+pub fn Server.local_port(server: Server) -> u16 {
+    server.port
+}
+
+/// Answers requests, with one thread for each core. It returns after `ServerHandle.stop`, or when it
+/// cannot go on.
+///
+/// Blood cannot share an `App` between threads, so each thread calls `build` to get its own. The threads
+/// come from the layer `std.tasks.PoolTasks`. A layer without real threads makes the server wait forever,
+/// and so do other tasks that compute without a pause on every thread of the pool.
+///
+/// The connections are divided evenly between the threads that have started. Each one stays on its
+/// thread, so a handler that computes for a long time delays the other connections of that thread.
+pub fn Server.run(move server: Server, build: () -> Result<App, InvalidPattern>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, InvalidPattern } {
+    let Server { listener, poller, handle, .. } = move server
+    defer ServerHandle.release(move handle)
+    let acceptor = Acceptor.new(move listener, move poller)
+    let count = std.tasks.Tasks.width()
+    let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
+    let accepted: Result<(), std.sys.IoError> = .Ok(())
+    let served: Result<(), ServeError> = .Ok(())
+    scope {
+        let tasks: Vec<std.tasks.Task<(), ServeError>> = Vec.new_linear()
+        for _ in 0..count {
+            tasks.push_linear(fork {
+                // The others cannot go on without this thread.
+                defer handle.stop()
+                serve_inbox(build, starts)?
+            })
+        }
+        accepted = try Acceptor.accept_all(move acceptor, starts)
+        // Some threads can start only now. They end at once.
+        std.sync.Channel.close(starts)
+        while move starts.try_recv() is .Ok(start) { release_start(move start) }
+        tasks.drain_with { move task =>
+            let end = std.tasks.Task.join(move task)
+            if served is .Ok(_) { served = end }
+        }
+    }
+    std.sync.Channel.close_drain(move starts) { move start => release_start(move start) }
+    match served {
+        .Ok(_) => {}
+        .Err(.Io(error)) => fail error
+        .Err(.Pattern(error)) => fail error
+    }
+    accepted?
+}
+
+/// Why a thread of the server ended.
+enum ServeError {
+    Io(std.sys.IoError)
+    Pattern(InvalidPattern)
+}
+
+/// Gives each new connection to the next thread, until the server stops.
+///
+/// If the threads accepted the connections themselves, the first one that wakes would take most of them.
+struct Acceptor {
+    poller: std.sys.Poller
+    /// The acceptor owns this descriptor, unless it has stopped.
+    listener: i32
+    events: Vec<std.sys.PollEvent>
+    /// How many connections it has given away.
+    given: u64
+    /// When it accepts connections again after a failure.
+    paused_until: Option<u64>
+}
+
+/// The way from the acceptor to a thread that answers requests.
+linear struct Peer {
+    inbox: std.sync.Sink<std.os.Fd>
+    waker: std.sys.Waker
+}
+
+/// Gives a connection to the thread. If the thread has ended, it closes the connection.
+fn Peer.give(peer: Peer, move fd: std.os.Fd) needs { std.sys.Net } {
+    match move peer.inbox.try_send(move fd) {
+        .Ok(_) => peer.waker.wake()
+        .Err(.Full { item }) => std.sys.Net.close_quiet(move item)
+        .Err(.Closed { item }) => std.sys.Net.close_quiet(move item)
+    }
+}
+
+/// Tells the thread that no more connections come.
+fn Peer.release(move peer: Peer) {
+    let Peer { inbox, waker } = move peer
+    std.sync.Sink.release(move inbox)
+    waker.wake()
+    std.sys.Waker.release(move waker)
+}
+
+fn Acceptor.new(move listener: std.os.Fd, move poller: std.sys.Poller) -> Acceptor {
+    Acceptor { poller: move poller, listener: std.os.into_raw(move listener), events: [], given: 0, paused_until: .None }
+}
+
+/// Accepts connections until the server stops. At the end, the threads get the connections that are
+/// already there, and then finish.
+///
+/// It starts with the first thread that is ready. The others get connections as soon as they are ready
+/// too, so a thread that finds no place in the pool does not keep the server from answering.
+fn Acceptor.accept_all(move acceptor: Acceptor, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    defer acceptor.close()
+    let peers: Vec<Peer> = Vec.new_linear()
+    defer peers.drain_with { move peer => Peer.release(move peer) }
+    // A thread that could not start reports its error itself.
+    let .Ok(start) = move (try starts.recv()) else { return }
+    if move start is .Some(peer) { peers.push_linear(move peer) } else { return }
+    acceptor.watch_listener()?
+    while acceptor.turn(starts, mut peers)? {}
+    acceptor.accept_rest(peers.view_linear())
+}
+
+/// Waits until there is something to do, and does it. It returns `false` when the server stops.
+fn Acceptor.turn(mut acceptor: Acceptor, starts: std.sync.Channel<Option<Peer>>, mut peers: Vec<Peer>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let time_left = acceptor.time_left()
+    let count = std.sys.Poll.wait(mut acceptor.poller, mut acceptor.events, time_left)?
+    while move starts.try_recv() is .Ok(start) {
+        // After a thread that could not start, its task stops the server.
+        if move start is .Some(peer) { peers.push_linear(move peer) }
+    }
+    for i in 0..count {
+        if acceptor.events[i].token == stop_token() { return false }
+        acceptor.accept(peers.view_linear())?
+    }
+    if acceptor.paused_until is .Some(time) && time <= std.sys.Clock.now() {
+        acceptor.paused_until = .None
+        acceptor.watch_listener()?
+    }
+    true
+}
+
+/// Returns the time in nanoseconds until it accepts connections again after a failure.
+fn Acceptor.time_left(acceptor: Acceptor) -> Option<u64> needs { std.sys.Clock } {
+    match acceptor.paused_until {
+        .Some(time) => .Some(time.saturating_sub(std.sys.Clock.now()))
+        .None => .None
+    }
+}
+
+fn Acceptor.give(mut acceptor: Acceptor, peers: [Peer], move fd: std.os.Fd) needs { std.sys.Net } {
+    peers[acceptor.given % peers.len()].give(move fd)
+    acceptor.given += 1
+}
+
+fn Acceptor.watch_listener(mut acceptor: Acceptor) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let listener = std.os.from_raw(acceptor.listener)
+    defer { let _ = std.os.into_raw(move listener) }
+    std.sys.Poll.register_fd(mut acceptor.poller, listener.borrow(), arrival_token(), std.sys.Interest.of(.Readable))?
+}
+
+/// Takes connections that wait at the listener.
+fn Acceptor.accept(mut acceptor: Acceptor, peers: [Peer]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let listener = std.os.from_raw(acceptor.listener)
+    defer { let _ = std.os.into_raw(move listener) }
+    for _ in 0..ACCEPT_BUDGET {
+        match move (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(fd) => acceptor.give(peers, move fd)
+            .Err(error) => {
+                if error.kind != .WouldBlock {
+                    acceptor.paused_until = .Some(std.sys.Clock.now() + ACCEPT_PAUSE)
+                    std.sys.Poll.deregister_fd(mut acceptor.poller, listener.borrow())?
+                }
+                return
+            }
+        }
+    }
+}
+
+/// Takes all connections that wait at the listener. An error can concern only one of them. While the
+/// system has no descriptor left, the rest of them stay without an answer.
+fn Acceptor.accept_rest(mut acceptor: Acceptor, peers: [Peer]) needs { std.sys.Net } {
+    let listener = std.os.from_raw(acceptor.listener)
+    defer { let _ = std.os.into_raw(move listener) }
+    for _ in 0..BACKLOG {
+        match move (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(fd) => acceptor.give(peers, move fd)
+            .Err(error) => if error.kind == .WouldBlock { return }
+        }
+    }
+}
+
+/// Stops to listen.
+fn Acceptor.close(mut acceptor: Acceptor) needs { std.sys.Net, std.sys.Poll } {
+    std.sys.Net.close_quiet(std.os.from_raw(acceptor.listener))
+    std.sys.Poll.close(mut acceptor.poller) ?? ()
+}
+
+/// Answers the requests of the connections that the acceptor gives to this thread.
+fn serve_inbox(build: () -> Result<App, InvalidPattern>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ServeError } {
+    // The acceptor waits for each thread, also for one that cannot start.
+    defer send_start(starts, .None)
+    let app = match move build() {
+        .Ok(app) => app
+        .Err(error) => fail ServeError.Pattern(error)
+    }
+    run_event_loop(app, starts) catch { error => fail ServeError.Io(error) }
+}
+
+fn run_event_loop(app: App, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let event_loop = EventLoop.new(std.sys.Poll.open()?)
+    defer event_loop.close()
+    let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) }
+    let waker = event_loop.poller.waker(arrival_token())?
+    send_start(starts, .Some(Peer { inbox: inbox.sink(), waker: move waker }))
+    while !event_loop.is_over() { event_loop.turn(app, inbox)? }
+}
+
+fn send_start(starts: std.sync.Channel<Option<Peer>>, move start: Option<Peer>) {
+    match move starts.send(move start) {
+        .Ok(_) => {}
+        .Err(.Full { item }) => release_start(move item)
+        .Err(.Closed { item }) => release_start(move item)
+    }
+}
+
+fn release_start(move start: Option<Peer>) {
+    if move start is .Some(peer) { Peer.release(move peer) }
+}
+
+/// The connections of a thread. It serves all of them, and never waits for a single one.
+struct EventLoop {
+    poller: std.sys.Poller
+    events: Vec<std.sys.PollEvent>
+    buffer: std.bytes.Bytes
+    /// A slot keeps its place when its connection closes, and then holds another one.
+    slots: Vec<Connection>
+    /// The slots without a connection.
+    free: Vec<u64>
+    /// The times when the server looks at a slot, the next one first. A deadline that moves back leaves
+    /// its timer here, and the server only then sets the next one.
+    timers: std.BinaryHeap<std.Reverse<Timer>>
+    /// When a server that stops closes the remaining connections.
+    stop_deadline: Option<u64>
+}
+
+/// The order of the fields gives the order of the timers.
+@derive(Copy, Eq, Ord)
+struct Timer {
+    time: u64
+    index: u64
+}
+
+fn EventLoop.new(move poller: std.sys.Poller) -> EventLoop {
+    EventLoop {
+        poller: move poller,
+        events: [],
+        buffer: std.bytes.Bytes.with_capacity(READ_SIZE),
+        slots: [],
+        free: [],
+        timers: std.BinaryHeap.new(),
+        stop_deadline: .None,
+    }
+}
+
+/// The token of the listener, and of the inbox of a thread. The token of a connection is its slot, with
+/// its generation above it.
+fn arrival_token() -> std.sys.Token {
+    std.sys.Token { raw: std.u64.MAX }
+}
+
+/// The token of the event that stops the server.
+fn stop_token() -> std.sys.Token {
+    std.sys.Token { raw: std.u64.MAX - 1 }
+}
+
+/// Returns whether the server has stopped and has nothing more to do.
+fn EventLoop.is_over(event_loop: EventLoop) -> bool needs { std.sys.Clock } {
+    match event_loop.stop_deadline {
+        .Some(time) => event_loop.free.len() == event_loop.slots.len() || time <= std.sys.Clock.now()
+        .None => false
+    }
+}
+
+/// Closes the connections without a request, and lets the others end after their next answer.
+fn EventLoop.stop(mut event_loop: EventLoop, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    event_loop.stop_deadline = .Some(std.sys.Clock.now() + STOP_TIME)
+    for index in 0..event_loop.slots.len() {
+        // The handlers for the first clients can take all of the time.
+        if event_loop.is_over() { return }
+        if event_loop.slots[index].phase != .Closed {
+            event_loop.slots[index].is_last = true
+            event_loop.advance(event_loop.token(index), app)
+        }
+    }
+}
+
+/// Closes everything.
+fn EventLoop.close(mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll } {
+    for index in 0..event_loop.slots.len() {
+        if event_loop.slots[index].phase != .Closed { event_loop.close_connection(index) }
+    }
+    std.sys.Poll.close(mut event_loop.poller) ?? ()
+}
+
+/// Waits until there is something to do, and does it.
+fn EventLoop.turn(mut event_loop: EventLoop, app: App, inbox: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let time_left = event_loop.time_left()
+    let count = std.sys.Poll.wait(mut event_loop.poller, mut event_loop.events, time_left)?
+    for i in 0..count {
+        let token = event_loop.events[i].token
+        if token == arrival_token() {
+            event_loop.receive(app, inbox)
+        } else {
+            event_loop.advance(token.raw, app)
+        }
+    }
+    let now = std.sys.Clock.now()
+    while event_loop.timers.peek_cloned() is .Some(first) && first.value.time <= now {
+        let _ = event_loop.timers.pop()
+        event_loop.end_timer(first.value, app)
+    }
+}
+
+/// Takes the connections that wait for this thread, and stops after the last one. More can come at the
+/// same time. They wait for the next turn, so that new clients cannot keep the thread from the others.
+fn EventLoop.receive(mut event_loop: EventLoop, app: App, inbox: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    // Behind the last connection, the inbox tells whether it is closed.
+    for _ in 0..=inbox.len() {
+        match move inbox.try_recv() {
+            .Ok(fd) => event_loop.add(move fd)
+            .Err(.Empty) => {}
+            .Err(.Closed) => { if event_loop.stop_deadline is .None { event_loop.stop(app) } }
+        }
+    }
+}
+
+/// Returns the time in nanoseconds until something ends without an event.
+fn EventLoop.time_left(event_loop: EventLoop) -> Option<u64> needs { std.sys.Clock } {
+    let time_left: Option<u64> = .None
+    if event_loop.timers.peek_cloned() is .Some(first) {
+        time_left = .Some(first.value.time.saturating_sub(std.sys.Clock.now()))
+    }
+    if event_loop.stop_deadline is .Some(time) {
+        let rest = time.saturating_sub(std.sys.Clock.now())
+        time_left = .Some(std.num.min(rest, time_left ?? rest))
+    }
+    time_left
+}
+
+fn EventLoop.add(mut event_loop: EventLoop, move fd: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let index = event_loop.free.pop() ?? event_loop.slots.len()
+    if index == event_loop.slots.len() { event_loop.slots.push(new_connection(0)) }
+    let token = std.sys.Token { raw: event_loop.token(index) }
+    let is_added = try std.sys.Poll.register_fd(mut event_loop.poller, fd.borrow(), token, std.sys.Interest.of(.Readable))
+    if is_added is .Err(_) {
+        event_loop.free.push(index)
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+    event_loop.slots[index].fd = std.os.into_raw(move fd)
+    event_loop.slots[index].phase = .Open
+    event_loop.set_deadline(index)
+}
+
+/// Returns the token of the connection in a slot.
+fn EventLoop.token(event_loop: EventLoop, index: u64) -> u64 {
+    event_loop.slots[index].generation << 32 | index
+}
+
+/// Returns the slot of a connection, or `None` if the connection is closed.
+fn EventLoop.find(event_loop: EventLoop, token: u64) -> Option<u64> {
+    let index = token & 0xffff_ffff
+    if event_loop.slots[index].generation == token >> 32 { .Some(index) } else { .None }
+}
+
+/// Goes on with the connection of an event, as far as it can without waiting.
+fn EventLoop.advance(mut event_loop: EventLoop, token: u64, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if event_loop.find(token) is .Some(index) {
+        let is_alive = event_loop.slots[index].advance(app, mut event_loop.buffer)
+        event_loop.go_on(index, is_alive, app)
+    }
+}
+
+/// Lets a connection wait for its next event, or closes it.
+fn EventLoop.go_on(mut event_loop: EventLoop, index: u64, is_alive: bool, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let has_written = event_loop.slots[index].waits_to_write
+    let is_needed = has_written || !event_loop.slots[index].is_unneeded()
+    let goes_on = is_alive && (is_needed || event_loop.slots[index].end())
+    if goes_on && event_loop.slots[index].watch(mut event_loop.poller, event_loop.token(index)) {
+        event_loop.set_deadline(index)
+        // The server did not read while it wrote, so a request can have arrived.
+        if event_loop.slots[index].is_unneeded() { event_loop.advance(event_loop.token(index), app) }
+    } else {
+        event_loop.close_connection(index)
+    }
+}
+
+/// Decides how long a connection can wait, and makes sure that a timer ends by then.
+fn EventLoop.set_deadline(mut event_loop: EventLoop, index: u64) needs { std.sys.Clock } {
+    let deadline = event_loop.slots[index].next_deadline(std.sys.Clock.now())
+    if deadline < (event_loop.slots[index].timer ?? std.u64.MAX) {
+        event_loop.slots[index].timer = .Some(deadline)
+        event_loop.timers.push(std.Reverse.new(Timer { time: deadline, index: index }))
+    }
+}
+
+/// Ends the connection of a timer, unless its deadline has moved. Then it gets the next timer.
+fn EventLoop.end_timer(mut event_loop: EventLoop, timer: Timer, app: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let index = timer.index
+    // An earlier timer has replaced this one.
+    if event_loop.slots[index].timer != .Some(timer.time) { return }
+    event_loop.slots[index].timer = .None
+    if event_loop.slots[index].phase == .Closed { return }
+    let now = std.sys.Clock.now()
+    let deadline = event_loop.slots[index].next_deadline(now)
+    while deadline <= now {
+        // While a handler computed, the server did not look for data, so it looks before it gives up.
+        if !event_loop.slots[index].advance(app, mut event_loop.buffer) { return event_loop.close_connection(index) }
+        let next = event_loop.slots[index].next_deadline(now)
+        // Long headers need several reads, which do not move their deadline.
+        let has_more = event_loop.buffer.len() != 0 && event_loop.slots[index].is_receiving()
+        if next == deadline && !has_more { return event_loop.go_on(index, event_loop.slots[index].refuse_slow_request(app), app) }
+        deadline = next
+    }
+    event_loop.go_on(index, true, app)
+}
+
+fn EventLoop.close_connection(mut event_loop: EventLoop, index: u64) needs { std.sys.Net, std.sys.Poll } {
+    let fd = std.os.from_raw(event_loop.slots[index].fd)
+    std.sys.Poll.deregister_fd(mut event_loop.poller, fd.borrow()) ?? ()
+    std.sys.Net.close_quiet(move fd)
+    let timer = event_loop.slots[index].timer
+    event_loop.slots[index] = new_connection((event_loop.slots[index].generation + 1) & 0x7fff_ffff)
+    event_loop.slots[index].timer = timer
+    event_loop.free.push(index)
+}
+
+struct Connection {
+    /// How many connections have left this slot. A late event of an old one does not reach the new one.
+    generation: u64
+    /// The connection owns this descriptor, unless it is closed.
+    fd: i32
+    parser: RequestParser
+    /// The bytes for the client. The first `sent` of them are gone.
+    out: Vec<u8>
+    sent: u64
+    phase: Phase
+    /// Whether the poller watches for writing, not for reading.
+    waits_to_write: bool
+    /// Whether the server stops, so that the next answer is the last one.
+    is_last: bool
+    deadlines: Deadlines
+    /// Whether the client has not taken all of `out` yet, although the server has begun to send it.
+    is_sending: bool
+    /// When the client must have taken `out`. It stays with the connection, because the systems can still
+    /// hold a large part of the last answer when the next one begins.
+    write_deadline: u64
+    /// When the next timer of the slot ends. The next connection of the slot takes it over.
+    timer: Option<u64>
+}
+
+/// The times when the server stops to wait. The ones for reading start when the request before them has
+/// its answer.
+@derive(Copy)
+struct Deadlines {
+    idle: Option<u64>
+    header: Option<u64>
+    body: Option<u64>
+    close: Option<u64>
+}
+
+fn no_deadlines() -> Deadlines {
+    Deadlines { idle: .None, header: .None, body: .None, close: .None }
+}
+
+@derive(Copy, Eq)
+enum Phase {
+    Closed
+    Open
+    /// The last answer is in `out`.
+    Ending
+    /// The client has the last answer. If the server closed while the client still sends, the system of
+    /// the client would drop what the client has not read. So the server first reads that data.
+    Closing
+}
+
+fn new_connection(generation: u64) -> Connection {
+    Connection {
+        generation: generation,
+        fd: -1,
+        parser: RequestParser.new(Limits.new()),
+        out: [],
+        sent: 0,
+        phase: .Closed,
+        waits_to_write: false,
+        is_last: false,
+        deadlines: no_deadlines(),
+        is_sending: false,
+        write_deadline: 0,
+        timer: .None,
+    }
+}
+
+/// Reads, answers and writes. It returns `false` when the connection is over.
+fn Connection.advance(mut connection: Connection, app: App, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
+    if connection.out.len() == 0 {
+        buffer.clear()
+        match connection.receive(mut buffer) {
+            .Ok(0) => return false
+            .Ok(count) => {
+                if connection.deadlines.body is .Some(time) {
+                    connection.deadlines.body = .Some(extend(time, count, std.sys.Clock.now()))
+                }
+            }
+            .Err(error) => return error.kind == .WouldBlock
+        }
+        // Nobody reads this data, so it must not collect in the parser.
+        if connection.phase == .Closing { return true }
+        connection.parser.push(buffer.view_of())
+    }
+    connection.respond(app)
+}
+
+/// Answers and writes. It returns `false` when the connection is over.
+fn Connection.respond(mut connection: Connection, app: App) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let needs_data = false
+    while !needs_data {
+        needs_data = connection.phase == .Open && connection.answer(app)
+        match (try connection.send()) {
+            .Ok(_) => {}
+            .Err(error) => return error.kind == .WouldBlock
+        }
+        if connection.phase == .Ending { return connection.end() }
+    }
+    true
+}
+
+/// Returns whether the server stops and the client waits for nothing.
+fn Connection.is_unneeded(connection: Connection) -> bool {
+    connection.is_last && connection.phase == .Open && connection.out.len() == 0 && connection.parser.is_idle()
+}
+
+/// Returns when the connection ends if nothing happens until then.
+fn Connection.next_deadline(mut connection: Connection, now: u64) -> u64 {
+    if connection.phase == .Closing { return start_deadline(mut connection.deadlines.close, now + CLOSE_TIME) }
+    if connection.out.len() != 0 { return connection.write_deadline }
+    if connection.parser.is_idle() {
+        // Empty lines can come before a request. They do not give more time.
+        connection.deadlines.header = .None
+        return start_deadline(mut connection.deadlines.idle, now + IDLE_TIME)
+    }
+    if connection.parser.is_before_body() { return start_deadline(mut connection.deadlines.header, now + HEADER_TIME) }
+    let latest = now + BODY_TIME
+    let deadline = std.num.min(latest, connection.deadlines.body ?? latest)
+    connection.deadlines.body = .Some(deadline)
+    deadline
+}
+
+/// Gives a client more time for the bytes that it has sent or taken.
+fn extend(deadline: u64, count: u64, now: u64) -> u64 {
+    // The deadline can have passed while a handler computed and nobody looked at the connection.
+    std.num.max(deadline, now) + count * BYTE_TIME
+}
+
+/// Returns the deadline, and sets it first if it has not started.
+fn start_deadline(mut deadline: Option<u64>, time: u64) -> u64 {
+    let started = deadline ?? time
+    deadline = .Some(started)
+    started
+}
+
+/// Returns whether a part of a request is there, and the server waits for the rest.
+fn Connection.is_receiving(connection: Connection) -> bool {
+    connection.phase == .Open && connection.out.len() == 0 && !connection.parser.is_idle()
+}
+
+/// Tells a client whose request takes too long that the server gives up. It returns `false` when there
+/// is nobody to tell.
+fn Connection.refuse_slow_request(mut connection: Connection, app: App) -> bool needs { std.sys.Net, std.sys.Clock } {
+    if !connection.is_receiving() { return false }
+    connection.refuse(Status.REQUEST_TIMEOUT)
+    connection.respond(app)
+}
+
+/// Returns the time for the header `date`, or `None` if the clock of the system is far off.
+fn http_now() -> Option<HttpDate> needs { std.sys.Clock } {
+    let date: Option<HttpDate> = try HttpDate.from_unix_seconds(std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000_000))
+    date
+}
+
+/// Adds the last answer, for a request that the app does not get.
+fn Connection.refuse(mut connection: Connection, status: Status) needs { std.sys.Clock } {
+    let response = Response.text("${status.code()} ${status.reason()}").with_status(status)
+    let _ = response.encode(.Get, false, http_now(), mut connection.out)
+    connection.phase = .Ending
+}
+
+/// Answers the requests that are complete. It returns whether it needs more data. Otherwise it stopped
+/// to send the answers, and there can be more requests.
+fn Connection.answer(mut connection: Connection, app: App) -> bool needs { std.sys.Clock } {
+    while connection.out.len() < WRITE_SIZE {
+        match move (try connection.parser.parse()) {
+            .Ok(.Some(message)) => {
+                let Message { request, keep_alive } = move message
+                connection.deadlines = no_deadlines()
+                let method = request.method
+                let response = app.request(move request)
+                if !response.encode(method, keep_alive && !connection.is_last, http_now(), mut connection.out) {
+                    connection.phase = .Ending
+                    break
+                }
+            }
+            .Ok(.None) => {
+                if connection.parser.take_continue() { connection.out.push_bytes("HTTP/1.1 100 Continue\r\n\r\n") }
+                return true
+            }
+            .Err(error) => {
+                connection.refuse(error.status())
+                break
+            }
+        }
+    }
+    false
+}
+
+fn Connection.receive(connection: Connection, mut buffer: std.bytes.Bytes) -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
+    let fd = std.os.from_raw(connection.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    try std.sys.Net.recv_upto(fd, mut buffer, READ_SIZE)
+}
+
+/// Sends the rest of `out`. It fails with `WouldBlock` while the client is slower.
+fn Connection.send(mut connection: Connection) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    if !connection.is_sending {
+        connection.is_sending = true
+        connection.write_deadline = std.num.max(connection.write_deadline, std.sys.Clock.now() + WRITE_TIME)
+    }
+    let fd = std.os.from_raw(connection.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    while connection.sent < connection.out.len() {
+        let count = std.sys.Net.send_vectored2(fd, connection.out[connection.sent..], [])?
+        connection.sent += count
+        let now = std.sys.Clock.now()
+        connection.write_deadline = std.num.min(extend(connection.write_deadline, count, now), now + MAX_WRITE_TIME)
+    }
+    connection.is_sending = false
+    connection.sent = 0
+    connection.out.clear()
+    // A large answer does not keep its memory.
+    if connection.out.cap() > WRITE_SIZE { connection.out = [] }
+}
+
+/// Tells the client that no more answers come. It returns `false` if the client is gone.
+fn Connection.end(mut connection: Connection) -> bool needs { std.sys.Net } {
+    connection.phase = .Closing
+    let fd = std.os.from_raw(connection.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    (try std.sys.Net.shutdown_write(fd)) is .Ok(_)
+}
+
+/// Tells the poller what the connection waits for. It returns `false` if that is impossible.
+fn Connection.watch(mut connection: Connection, mut poller: std.sys.Poller, token: u64) -> bool needs { std.sys.Poll } {
+    let waits_to_write = connection.out.len() != 0
+    if waits_to_write == connection.waits_to_write { return true }
+    connection.waits_to_write = waits_to_write
+    let interest = std.sys.Interest.of(if waits_to_write { .Writable } else { .Readable })
+    let fd = std.os.from_raw(connection.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    (try std.sys.Poll.modify_fd(mut poller, fd.borrow(), std.sys.Token { raw: token }, interest)) is .Ok(_)
+}

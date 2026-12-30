@@ -1,8 +1,12 @@
 use crate::{
-    Headers, Method, Request, Response, Status,
+    Headers, HttpDate, Method, Request, Response, Status,
     headers::{is_name, is_value},
 };
 use std::{error::Error, fmt, mem, ops::Range};
+
+/// How many empty lines can come before a request. Some old clients send one after a body. Without a
+/// limit, a client could keep a connection busy without a request.
+const MAX_EMPTY_LINES: usize = 16;
 
 /// Turns the bytes of an HTTP/1.1 connection into requests, without I/O.
 ///
@@ -10,7 +14,7 @@ use std::{error::Error, fmt, mem, ops::Range};
 /// in front could read such a message differently (request smuggling).
 ///
 /// ```
-/// use raden::{Limits, RequestParser};
+/// use hokuchi::{Limits, RequestParser};
 ///
 /// let mut parser = RequestParser::new(Limits::default());
 /// parser.push(b"GET / HTTP/1.1\r\nHost: exam");
@@ -20,7 +24,7 @@ use std::{error::Error, fmt, mem, ops::Range};
 /// let message = parser.parse()?.expect("a whole request");
 /// assert_eq!(message.request.path(), "/");
 /// assert!(message.keep_alive);
-/// # Ok::<(), raden::InvalidMessage>(())
+/// # Ok::<(), hokuchi::InvalidMessage>(())
 /// ```
 #[derive(Debug)]
 pub struct RequestParser {
@@ -38,6 +42,8 @@ pub struct RequestParser {
     authority: Option<String>,
     /// The bytes of the header lines, trailer lines and chunk extensions of this message.
     header_bytes: usize,
+    /// The number of empty lines before this message.
+    empty_lines: usize,
     expects_continue: bool,
 }
 
@@ -98,6 +104,7 @@ impl RequestParser {
             version: Version::Http11,
             authority: None,
             header_bytes: 0,
+            empty_lines: 0,
             expects_continue: false,
         }
     }
@@ -133,6 +140,11 @@ impl RequestParser {
             || self.state == State::RequestLine && self.start == self.buffer.len()
     }
 
+    /// Returns whether the headers of the next request are not complete yet.
+    pub(crate) fn is_before_body(&self) -> bool {
+        matches!(self.state, State::RequestLine | State::Headers)
+    }
+
     /// Returns `true` once for a request whose client waits for the status 100 before it sends the
     /// body. Call it when [`parse`](Self::parse) returns `None`.
     pub fn take_continue(&mut self) -> bool {
@@ -147,8 +159,13 @@ impl RequestParser {
                     let Some(line) = self.line(limit, InvalidMessage::RequestLineTooLong)? else {
                         return Ok(None);
                     };
-                    // Some old clients send an empty line after a body.
-                    if !line.is_empty() {
+                    if line.is_empty() {
+                        self.empty_lines += 1;
+                        if self.empty_lines > MAX_EMPTY_LINES {
+                            return Err(InvalidMessage::Syntax);
+                        }
+                    } else {
+                        self.empty_lines = 0;
                         self.read_request_line(line)?;
                         self.state = State::Headers;
                     }
@@ -503,7 +520,7 @@ pub enum InvalidMessage {
     Syntax,
     /// The version is not HTTP/1.
     Version,
-    /// The method is unknown, or it is `CONNECT`, which raden does not support.
+    /// The method has more than 23 characters, or it is `CONNECT`, which hokuchi does not support.
     Method,
     /// The body has a transfer coding other than `chunked`.
     Coding,
@@ -534,7 +551,7 @@ impl fmt::Display for InvalidMessage {
         f.write_str(match self {
             Self::Syntax => "invalid or ambiguous HTTP message",
             Self::Version => "unsupported HTTP version",
-            Self::Method => "unknown HTTP method",
+            Self::Method => "unsupported HTTP method",
             Self::Coding => "unsupported transfer coding",
             Self::RequestLineTooLong => "the request line is too long",
             Self::HeadersTooLarge => "the headers are too large",
@@ -552,7 +569,16 @@ impl Response {
     /// `content-length`, `transfer-encoding` and `connection` are written so that they fit the message.
     /// A `connection: close` in the response closes the connection, like a status below 200, because the
     /// client would take the next response for the final one.
-    pub fn encode(&self, method: Method, keep_alive: bool, out: &mut Vec<u8>) -> bool {
+    ///
+    /// `date` is the value for the header `date`, unless the response has one. RFC 9110, section 6.6.1,
+    /// asks every server with a clock to send it.
+    pub fn encode(
+        &self,
+        method: Method,
+        keep_alive: bool,
+        date: Option<HttpDate>,
+        out: &mut Vec<u8>,
+    ) -> bool {
         let is_final = self.status.code() >= 200;
         let keep_alive = keep_alive && is_final && !has_token(&self.headers, "connection", "close");
         let can_have_length = is_final && self.status != Status::NO_CONTENT;
@@ -568,6 +594,11 @@ impl Response {
             if !matches!(name, "connection" | "content-length" | "transfer-encoding") {
                 write_header(out, name, value);
             }
+        }
+        if let Some(date) = date
+            && self.headers.get("date").is_none()
+        {
+            write_header(out, "date", &date.to_bytes());
         }
         if has_body {
             let length = self.body.len().to_string();

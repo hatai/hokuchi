@@ -5,14 +5,14 @@ use std::{error::Error, fmt};
 /// Names compare without case and are stored in lower case. One name can have several values.
 ///
 /// ```
-/// use raden::Headers;
+/// use hokuchi::Headers;
 ///
 /// let mut headers = Headers::new();
 /// headers.append("Set-Cookie", "a=1")?;
 /// headers.append("Set-Cookie", "b=2")?;
 /// assert_eq!(headers.get("set-cookie"), Some(&b"a=1"[..]));
 /// assert_eq!(headers.get_all("set-cookie").count(), 2);
-/// # Ok::<(), raden::InvalidHeader>(())
+/// # Ok::<(), hokuchi::InvalidHeader>(())
 /// ```
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct Headers {
@@ -114,6 +114,17 @@ impl Headers {
         let mut next = Self::new();
         for span in self.spans.iter().filter(|span| !self.has_name(span, name)) {
             next.copy_from(self, span);
+        }
+        *self = next;
+    }
+
+    /// Keeps only the headers whose name in lower case passes the test.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&[u8]) -> bool) {
+        let mut next = Self::new();
+        for span in &self.spans {
+            if keep(&self.bytes[span.start..span.name_end]) {
+                next.copy_from(self, span);
+            }
         }
         *self = next;
     }

@@ -1,6 +1,54 @@
 {
   "accepted": [
     {
+      "file": "blood/app.blood",
+      "mutator": "LogicalOperand",
+      "before": "let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {",
+      "after": "let allowed: Vec<Method> = if found.is_none() {",
+      "reason": "Without middleware nothing reads the list, so the check only saves the search.",
+      "key": "79b881ac0bfe0bf35be817cf0d3dda54"
+    },
+    {
+      "file": "blood/cookie.blood",
+      "mutator": "EqualityOperator",
+      "before": "while from < header.len() {",
+      "after": "while from <= header.len() {",
+      "reason": "At the end of the header, one more round finds only an empty pair, which has no name.",
+      "key": "1dfd90e1cb0710ff2cfff1d42102f83a"
+    },
+    {
+      "file": "blood/cookie.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const COOKIE_BYTES: u64 = 128",
+      "after": "const COOKIE_BYTES: u64 = 129",
+      "reason": "The first reservation is a guess at a typical size. One byte more changes no result and no allocation count.",
+      "key": "f7f4e5afa381bdb96112edfa4158c7a4"
+    },
+    {
+      "file": "blood/etag.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let tag: Vec<u8> = Vec.with_capacity(40)",
+      "after": "let tag: Vec<u8> = Vec.with_capacity(41)",
+      "reason": "A tag has at most 35 bytes, so one byte more reserved changes no result and no allocation count.",
+      "key": "81827020f7daeaeb74caa7a71254c236"
+    },
+    {
+      "file": "blood/fields.blood",
+      "mutator": "ConditionalExpression",
+      "before": "if is_encoded(text, true) {",
+      "after": "if true {",
+      "reason": "A plain text decodes to itself. The check only saves time: bench_request_query_fields takes about half as long again without it.",
+      "key": "13c709eb28fa2098fe16d9191c733288"
+    },
+    {
+      "file": "blood/fields.blood",
+      "mutator": "EqualityOperator",
+      "before": "while at < text.len() {",
+      "after": "while at <= text.len() {",
+      "reason": "At the end of the text, one more round finds only an empty field, which is skipped.",
+      "key": "6d74506967168762b55c3212e3f16720"
+    },
+    {
       "file": "blood/headers.blood",
       "mutator": "IntegerLiteral",
       "before": "const FIRST_BYTES: u64 = 512",
@@ -23,14 +71,6 @@
       "after": "invalid = invalid | (if (byte < 32 && byte != '\\t') || byte == 127 { 2 } else { 0 })",
       "reason": "is_value only compares the mask with 0, so any other bit means invalid too.",
       "key": "e84d821fd0601cde43989688549979c7"
-    },
-    {
-      "file": "blood/http1.blood",
-      "mutator": "IntegerLiteral",
-      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
-      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
-      "reason": "An empty buffer only grows later.",
-      "key": "3c2a23a499fbc2018c866c2d1f6b94b2"
     },
     {
       "file": "blood/http1.blood",
@@ -62,7 +102,15 @@
       "before": "is_old: false,",
       "after": "is_old: true,",
       "reason": "Each request line sets this before the first use.",
-      "key": "ef851c23207009f9f601160e7a3079d4"
+      "key": "98e2f433eaf6914c8b5cb6f31e6b55d1"
+    },
+    {
+      "file": "blood/http1.blood",
+      "mutator": "IntegerLiteral",
+      "before": "buffer: std.bytes.Bytes.with_capacity(0),",
+      "after": "buffer: std.bytes.Bytes.with_capacity(1),",
+      "reason": "An empty buffer only grows later.",
+      "key": "d94ed0b287b20a31ea9b4b578969e1aa"
     },
     {
       "file": "blood/http1.blood",
@@ -71,6 +119,22 @@
       "after": "let request = Request { method: .Get, headers: Headers.new(), body: [], target: \"\", path_len: 1 }",
       "reason": "The first request line replaces this placeholder.",
       "key": "f64c126a4004f1a773ba6f7d7092a783"
+    },
+    {
+      "file": "blood/http_date.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let text: Vec<u8> = Vec.with_capacity(29)",
+      "after": "let text: Vec<u8> = Vec.with_capacity(30)",
+      "reason": "The text always has 29 bytes, so one byte more reserved changes no result and no allocation count.",
+      "key": "856c7c8156b0d8d1310565abeb82327e"
+    },
+    {
+      "file": "blood/method.blood",
+      "mutator": "IntegerLiteral",
+      "before": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 0, 23, 0)])",
+      "after": ".Custom(name) => std.text.from_utf8_lossy(name.bytes[0..std.bytes.find_byte(name.bytes, 1, 23, 0)])",
+      "reason": "A method name is never empty, so its first byte is never the zero after it.",
+      "key": "6ac8b8d7f2082da6d12294dc2ee07c45"
     },
     {
       "file": "blood/request.blood",
@@ -95,6 +159,78 @@
       "after": "let path_len = std.bytes.find_byte(target, 1, target.len(), '?')",
       "reason": "A valid target starts with / or is *, so the first byte is never a question mark.",
       "key": "bdb08db334f06a3ab2870562a6d91529"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "std.sys.Token { raw: std.u64.MAX - 1 }",
+      "after": "std.sys.Token { raw: std.u64.MAX - 2 }",
+      "reason": "Every number that no connection can have works as the token.",
+      "key": "06c21652b8e3ff52e64f2dda71535b45"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "FallbackOperator",
+      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
+      "after": "errdefer ()",
+      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
+      "key": "28c2753ab3b4570bb913f04e1c110120"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "write_deadline: 0,",
+      "after": "write_deadline: 1,",
+      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
+      "key": "3dd9d809f49acbb00f5c218a90f96b55"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const READ_SIZE: u64 = 8_192",
+      "after": "priv const READ_SIZE: u64 = 8193",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "6cf0f931d057e46ea209ba587f8d8213"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 1..BACKLOG {",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
+      "key": "a60f454885be20040606e9fe01ac5f38"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const BACKLOG: u64 = 4_096",
+      "after": "priv const BACKLOG: u64 = 4097",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "cab582d0a9db540edcef4987e2bc0a8e"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const WRITE_SIZE: u64 = 65_536",
+      "after": "priv const WRITE_SIZE: u64 = 65537",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "f62ba1e2df8ce40186b42629a14c31b0"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "while connection.out.len() < WRITE_SIZE {",
+      "after": "while connection.out.len() <= WRITE_SIZE {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "f9ca9754100824008e401b3247da9b59"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "RangeBound",
+      "before": "for _ in 0..BACKLOG {",
+      "after": "for _ in 0..=BACKLOG {",
+      "reason": "The limit only keeps new clients from delaying the stop forever, so its exact value does not matter.",
+      "key": "fc0f4406f7218790bc6ffdcf89fc1a90"
     }
   ]
 }

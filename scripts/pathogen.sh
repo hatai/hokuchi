@@ -16,4 +16,13 @@ if [ ! -x "$dir/pathogen" ]; then
 	(cd "$dir" && blood build pathogen_cli.main --release -o pathogen)
 fi
 
+# A target can also start with `blood/`, like the paths in the reports of Pathogen.
+for argument; do
+	shift
+	case $argument in
+	blood/*.blood | blood/*.blood:*) set -- "$@" "${argument#blood/}" ;;
+	*) set -- "$@" "$argument" ;;
+	esac
+done
+
 exec "$dir/pathogen" "$@"

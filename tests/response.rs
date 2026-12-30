@@ -3,7 +3,7 @@
 mod common;
 
 use common::{columns, unescape};
-use raden::{InvalidHeader, InvalidStatus, Response, Status};
+use hokuchi::{InvalidHeader, InvalidStatus, Response, Status};
 
 /// Each line has a helper, its input, the status or the error, the header, and the body.
 /// `-` means none.
@@ -15,7 +15,7 @@ fn shared_response_cases() {
         let response = match helper {
             "text" => Response::text(input),
             "html" => Response::html(input),
-            "json" => Response::json(input),
+            "json" => Response::json_text(input),
             "redirect" => match Response::redirect(&input) {
                 Ok(response) => response,
                 Err(error) => {
@@ -71,7 +71,9 @@ fn shared_status_name_cases() {
             "FORBIDDEN" => Status::FORBIDDEN,
             "NOT_FOUND" => Status::NOT_FOUND,
             "METHOD_NOT_ALLOWED" => Status::METHOD_NOT_ALLOWED,
+            "REQUEST_TIMEOUT" => Status::REQUEST_TIMEOUT,
             "CONFLICT" => Status::CONFLICT,
+            "PRECONDITION_FAILED" => Status::PRECONDITION_FAILED,
             "CONTENT_TOO_LARGE" => Status::CONTENT_TOO_LARGE,
             "UNPROCESSABLE_CONTENT" => Status::UNPROCESSABLE_CONTENT,
             "TOO_MANY_REQUESTS" => Status::TOO_MANY_REQUESTS,

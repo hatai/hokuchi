@@ -1,0 +1,105 @@
+namespace hokuchi
+
+/// A pattern for host names, such as `:tenant.example.com`.
+///
+/// Each label is text, `:name` for a parameter, or `*` for any label. An IPv6 address in brackets is
+/// one text.
+struct HostPattern {
+    pattern: str
+    /// Its labels in small letters.
+    labels: Vec<HostLabel>
+}
+
+enum HostLabel {
+    Text(str),
+    Any,
+    Param(str),
+}
+
+fn HostPattern.parse(pattern: str) -> HostPattern fails { InvalidPattern } {
+    if is_address(pattern) { return HostPattern { pattern: "$pattern", labels: [.Text(lower_case(pattern))] } }
+    let labels: Vec<HostLabel> = []
+    let has_duplicate = false
+    for label in pattern.split(".") {
+        if label.starts_with(":") {
+            let name = label[1..label.len()]
+            if name.is_empty() || !is_param_name(name) { fail InvalidPattern.Host }
+            for other in labels {
+                if other is .Param(known) && known == name { has_duplicate = true }
+            }
+            labels.push(.Param("$name"))
+        } else if label == "*" {
+            labels.push(.Any)
+        } else {
+            if !is_label(label) { fail InvalidPattern.Host }
+            labels.push(.Text(lower_case(label)))
+        }
+    }
+    if has_duplicate { fail InvalidPattern.DuplicateParam }
+    HostPattern { pattern: "$pattern", labels: labels }
+}
+
+/// Returns whether the pattern matches the host that the client sent.
+fn HostPattern.matches(host: HostPattern, headers: Headers) -> bool {
+    let .Some(name) = host_name(headers) else { return false }
+    // An IPv6 address can have a `.`, but it is one label.
+    if name.starts_with("[") { return host.labels[0] is .Text(address) && name == address }
+    let labels = name.split(".")
+    if labels.len() != host.labels.len() { return false }
+    for i in 0..labels.len() {
+        let is_match = match host.labels[i] {
+            .Text(text) => text == labels[i]
+            _ => is_label(labels[i])
+        }
+        if !is_match { return false }
+    }
+    true
+}
+
+/// Returns the host name that the client sent in small letters, without the port and without the `.`
+/// at the end of a full name. The client controls it.
+fn host_name(headers: Headers) -> Option<str> {
+    let .Some(value) = headers.get("host") else { return .None }
+    let .Ok(host) = (try std.text.from_utf8_slice(value)) else { return .None }
+    let end = host.len()
+    for i in 0..host.len() {
+        let byte = host.byte(i)
+        // The port is a `:` and only digits after it.
+        if byte == ':' { end = i } else if byte < '0' || byte > '9' { end = host.len() }
+    }
+    if end > 0 && host.byte(end - 1) == '.' { end -= 1 }
+    .Some(lower_case(host[0..end]))
+}
+
+fn is_label(label: str) -> bool {
+    // A slice of a `str` traps inside a character that is not ASCII, and a slice of bytes does not.
+    let bytes: [u8] = label
+    for i in 0..bytes.len() {
+        if bytes[i] != '-' && !is_param_name(bytes[i..i + 1]) { return false }
+    }
+    !label.is_empty()
+}
+
+fn is_address(host: str) -> bool {
+    if host.len() < 3 || !host.starts_with("[") || !host.ends_with("]") { return false }
+    for i in 1..host.len() - 1 {
+        let valid = match host.byte(i) {
+            x if x >= '0' && x <= ':' => true
+            x if x >= 'a' && x <= 'f' => true
+            x if x >= 'A' && x <= 'F' => true
+            '.' => true
+            _ => false
+        }
+        if !valid { return false }
+    }
+    true
+}
+
+/// Unlike the result of `std.text.ascii_lower_str`, this one does not borrow the text.
+fn lower_case(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    for i in 0..bytes.len() {
+        if bytes[i] >= 'A' && bytes[i] <= 'Z' { bytes[i] = bytes[i] + 32 }
+    }
+    std.text.from_utf8_lossy(bytes)
+}

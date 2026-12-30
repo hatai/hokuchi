@@ -1,0 +1,1182 @@
+/// Tests the server through real connections.
+namespace hokuchi
+
+fn hello_handler(move c: Context) -> Result<Response, Error> { c.text("Hello") }
+fn echo_handler(move c: Context) -> Result<Response, Error> {
+    let body = c.take_body()
+    c.text(std.text.from_utf8_lossy(body))
+}
+fn fail_handler(move _c: Context) -> Result<Response, Error> { .Err(Error.new("no reason")) }
+fn last_handler(move c: Context) -> Result<Response, Error> {
+    let response = c.text("Bye")?
+    response.headers.set("connection", "close") ?? ()
+    .Ok(response)
+}
+fn large_handler(move c: Context) -> Result<Response, Error> { c.text("x".repeat(3_000_000)) }
+
+fn test_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.get("/", hello_handler)?
+    app.post("/echo", echo_handler)?
+    app.get("/fail", fail_handler)?
+    app.get("/last", last_handler)?
+    app.get("/large", large_handler)?
+    app
+}
+
+/// Sends the request in parts of this size, and returns everything that the server answers.
+fn exchange(port: u16, request: [u8], size: u64) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    let at: u64 = 0
+    while at < request.len() {
+        let end = std.num.min(at + size, request.len())
+        // The server can close the connection before the end of the request.
+        if (try std.sys.Net.send(client, request[at..end])) is .Err(_) { break }
+        at = end
+    }
+    std.sys.Net.shutdown_write(client) ?? ()
+    receive_all(client)?
+}
+
+fn connect(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
+}
+
+/// Returns everything until the server ends its data.
+fn receive_all(client: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while std.sys.Net.recv_upto(client, mut answer, 65536)? > 0 {}
+    std.text.from_utf8_lossy(answer.view_of())
+}
+
+/// Returns an answer with `{date}` instead of each date that is about now.
+fn hide_dates(answer: str) -> str needs { std.sys.Clock } fails { InvalidDate } {
+    let parts = answer.split("\r\ndate: ")
+    let hidden = "${parts[0]}"
+    for part in parts[1..] {
+        let date = HttpDate.parse(part[..29])?
+        let age = std.sys.Clock.wall().ns / 1_000_000_000 - date.unix_seconds()
+        assert age >= 0 && age < 10
+        hidden = "$hidden\r\ndate: {date}${part[29..]}"
+    }
+    hidden
+}
+
+fn check_exchanges(port: u16, cases: str) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, InvalidDate } {
+    let count: u64 = 0
+    for line in cases.lines() {
+        let columns = line.split("\t")
+        let request = unescape(columns[0])
+        let expected = std.text.from_utf8_lossy(unescape(columns[1]))
+        assert hide_dates(exchange(port, request, 1_000_000)?)? == expected
+        assert hide_dates(exchange(port, request, 1)?)? == expected
+        count += 1
+    }
+    assert count > 0
+}
+
+fn check_curl(port: u16, cases: str) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero, InvalidDate } {
+    let count: u64 = 0
+    for line in cases.lines() {
+        let columns = line.split("\t")
+        let command = std.sys.command("curl")
+        command.args = ["--silent", "--show-error", "--max-time", "5"]
+        for argument in columns[0].replace("{url}", "http://127.0.0.1:$port").split(" ") { command.args.push("$argument") }
+        let output = std.sys.Process.run(command)?
+        assert hide_dates(output.stdout)? == std.text.from_utf8_lossy(unescape(columns[1]))
+        count += 1
+    }
+    assert count > 0
+}
+
+fn check_status_100(port: u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n")?
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while answer.len() < 25 { assert std.sys.Net.recv_upto(client, mut answer, 25)? > 0 }
+    assert std.text.from_utf8_lossy(answer.view_of()) == "HTTP/1.1 100 Continue\r\n\r\n"
+    std.sys.Net.send(client, "hi")?
+    std.sys.Net.shutdown_write(client)?
+    let rest = receive_all(client)?
+    assert rest.starts_with("HTTP/1.1 200 OK\r\n")
+    assert rest.ends_with("\r\n\r\nhi")
+}
+
+fn check_refused_upload(port: u16) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 9000000\r\n\r\n")?
+    let part = "x".repeat(10_000)
+    for _ in 0..100 {
+        std.sys.Net.send(client, part)?
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    std.sys.Net.shutdown_write(client)?
+    let answer = receive_all(client)?
+    assert answer.starts_with("HTTP/1.1 413 Content Too Large\r\n")
+    assert answer.ends_with("\r\n\r\n413 Content Too Large")
+}
+
+/// Connects a client that stops in the middle of its request.
+fn connect_slow(port: u16, start: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = connect(port)?
+    errdefer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, start)?
+    client
+}
+
+/// The client reads slower than the server writes, and other clients get answers meanwhile.
+fn check_slow_reader(port: u16) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    let request = "GET /large HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"
+    std.sys.Net.send(client, request.repeat(3))?
+    std.sys.Net.shutdown_write(client)?
+    std.sys.Clock.sleep(std.time.millis(100))
+    assert exchange(port, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 100)?.ends_with("Hello")
+    let answers = receive_all(client)?.split("HTTP/1.1 200 OK\r\n")
+    assert answers.len() == 7
+    for i in 1..7 {
+        let body = answers[i].split("\r\n\r\n")[1]
+        assert body.len() == (if i % 2 == 1 { 3_000_000 } else { 5 })
+    }
+}
+
+fn check_client_that_never_closes(port: u16) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET /last HTTP/1.1\r\nHost: a\r\n\r\n")?
+    assert receive_all(client)?.ends_with("\r\nconnection: close\r\n\r\nBye")
+    // The end of reading comes at once, but the server closes both directions only later.
+    std.sys.Net.send(client, "x")?
+    std.sys.Clock.sleep(std.time.millis(2500))
+    let is_closed = false
+    for _ in 0..100 {
+        std.sys.Clock.sleep(std.time.millis(1))
+        if (try std.sys.Net.send(client, "x")) is .Err(_) { is_closed = true }
+    }
+    assert is_closed
+}
+
+fn check_clients(port: u16, exchanges: str, curl: str) needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero, InvalidDate } {
+    // The slow clients stay until the end, and the others do not notice them.
+    let slow_header = connect_slow(port, "GET / HT")?
+    defer std.sys.Net.close_quiet(move slow_header)
+    let slow_body = connect_slow(port, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nx")?
+    defer std.sys.Net.close_quiet(move slow_body)
+    let slow_reader = connect_slow(port, LARGE)?
+    defer std.sys.Net.close_quiet(move slow_reader)
+    check_exchanges(port, exchanges)?
+    check_curl(port, curl)?
+    check_status_100(port)?
+    check_refused_upload(port)?
+    check_slow_reader(port)?
+    check_client_that_never_closes(port)?
+}
+
+/// Runs a server for the test app, and returns whether it ended without an error.
+fn try_run(move server: Server) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let result: Option<()> = try Server.run(move server, { => try test_app() })
+    result is .Some(_)
+}
+
+test "a server answers its clients until it stops" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let exchanges = std.sys.Fs.read_text("../cases/server_exchanges.tsv")?
+        let curl = std.sys.Fs.read_text("../cases/curl.tsv")?
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_clients(port, exchanges, curl)
+                handle.stop()
+                result is .Some(_)
+            }
+            let result = try_run(move server)
+            assert std.tasks.Task.join(move checks)?
+            assert result
+        }
+    }
+}
+
+test "the header date has the time of the clock" {
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        let seconds = std.sys.Clock.wall().ns / 1_000_000_000
+        assert http_now() == .Some(HttpDate.from_unix_seconds(seconds)?)
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert http_now() == .Some(HttpDate.from_unix_seconds(seconds + 1)?)
+    }
+}
+
+fn has_io_error(address: std.sys.SocketAddr) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { InvalidPattern } {
+    try {
+        serve({ => try test_app() }, address)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true
+        _ => ?
+    }
+}
+
+fn has_pattern_error(build: () -> Result<App, InvalidPattern>) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, InvalidPattern } {
+    try {
+        serve(build, std.sys.SocketAddr.localhost(0))?
+        false
+    } catch {
+        InvalidPattern.Start => true
+        _ => ?
+    }
+}
+
+fn invalid_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.get("no slash", hello_handler)?
+    app
+}
+
+fn build_slowly(steps: std.sync.Atomic<u64>) -> Result<App, InvalidPattern> {
+    while steps.fetch_add(1, .AcqRel) < 20_000_000 {}
+    try test_app()
+}
+
+test "a used address is an error" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let address = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
+        assert has_io_error(address)?
+    }
+}
+
+test "an app that nobody can build is an error" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert has_pattern_error({ => try invalid_app() })?
+        // One thread fails at once, and the others start only after the server has given up.
+        let calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+        assert has_pattern_error() { if calls.fetch_add(1, .AcqRel) == 0 { try invalid_app() } else { build_slowly(calls) } }?
+    }
+}
+
+/// Counts calls of the system, and makes some of them fail.
+struct Probe {
+    accepts: std.sync.Atomic<i64>
+    polls: std.sync.Atomic<i64>
+    closes: std.sync.Atomic<i64>
+    sends: std.sync.Atomic<i64>
+    deregisters: std.sync.Atomic<i64>
+    /// How many of the next calls fail.
+    failing_accepts: std.sync.Atomic<i64>
+    receive_fails: std.sync.Atomic<bool>
+    /// Each time that the server receives data, 40 seconds pass, like in a handler that computes.
+    receive_is_slow: std.sync.Atomic<bool>
+    /// The system takes no data from the server.
+    send_blocks: std.sync.Atomic<bool>
+    /// How many bytes the system still takes from the server.
+    send_room: std.sync.Atomic<i64>
+    wait_fails: std.sync.Atomic<bool>
+    register_fails: std.sync.Atomic<bool>
+    modify_fails: std.sync.Atomic<bool>
+}
+
+fn broken() -> std.sys.IoError { std.sys.IoError { kind: .Other { code: std.os.EMFILE }, path: "" } }
+
+layer ProbedNet(probe: Probe): std.sys.Net needs { std.sys.Net, std.sys.Clock.TestControl } {
+    fn accept_nonblocking(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+        let _ = probe.accepts.fetch_add(1, .AcqRel)
+        if probe.failing_accepts.load(.Acquire) > 0 {
+            let _ = probe.failing_accepts.fetch_sub(1, .AcqRel)
+            fail broken()
+        }
+        std.sys.Net.accept_nonblocking(listener)?
+    }
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
+        if probe.receive_fails.load(.Acquire) { fail broken() }
+        if probe.receive_is_slow.load(.Acquire) { std.sys.Clock.Test.advance(std.time.seconds(40)) }
+        std.sys.Net.recv_upto(fd, mut into, max_bytes)?
+    }
+    fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } {
+        let _ = probe.sends.fetch_add(1, .AcqRel)
+        let room = probe.send_room.load(.Acquire).to_u64()
+        if probe.send_blocks.load(.Acquire) || room == 0 { fail std.sys.IoError { kind: .WouldBlock, path: "" } }
+        let count = std.sys.Net.send_vectored2(fd, a[..std.num.min(room, a.len())], b)?
+        let _ = probe.send_room.fetch_sub(count.to_i64(), .AcqRel)
+        count
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        let _ = probe.closes.fetch_add(1, .AcqRel)
+        std.sys.Net.close(move fd)?
+    }
+    ..
+}
+
+layer ProbedPoll(probe: Probe): std.sys.Poll needs { std.sys.Poll } {
+    fn open() -> std.sys.Poller fails { std.sys.IoError } {
+        let _ = probe.polls.fetch_add(1, .AcqRel)
+        std.sys.Poll.open()?
+    }
+    fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        if probe.register_fails.load(.Acquire) { fail broken() }
+        std.sys.Poll.register(mut p, fd, token, interest)?
+    }
+    fn modify(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        if probe.modify_fails.load(.Acquire) { fail broken() }
+        std.sys.Poll.modify(mut p, fd, token, interest)?
+    }
+    fn deregister(mut p: std.sys.Poller, fd: i32) fails { std.sys.IoError } {
+        let _ = probe.deregisters.fetch_add(1, .AcqRel)
+        std.sys.Poll.deregister(mut p, fd)?
+    }
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        if probe.wait_fails.load(.Acquire) { fail broken() }
+        std.sys.Poll.wait(mut p, mut out, timeout_ns)?
+    }
+    fn close(mut p: std.sys.Poller) fails { std.sys.IoError } {
+        let _ = probe.closes.fetch_add(1, .AcqRel)
+        std.sys.Poll.close(mut p)?
+    }
+    ..
+}
+
+fn new_probe() -> Probe {
+    Probe {
+        accepts: std.sync.Atomic.new(0),
+        polls: std.sync.Atomic.new(0),
+        closes: std.sync.Atomic.new(0),
+        sends: std.sync.Atomic.new(0),
+        deregisters: std.sync.Atomic.new(0),
+        failing_accepts: std.sync.Atomic.new(0),
+        receive_fails: std.sync.Atomic.new(false),
+        receive_is_slow: std.sync.Atomic.new(false),
+        send_blocks: std.sync.Atomic.new(false),
+        send_room: std.sync.Atomic.new(std.i64.MAX),
+        wait_fails: std.sync.Atomic.new(false),
+        register_fails: std.sync.Atomic.new(false),
+        modify_fails: std.sync.Atomic.new(false),
+    }
+}
+
+const HELLO: str = "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+const LAST: str = "GET /last HTTP/1.1\r\nHost: a\r\n\r\n"
+const LARGE: str = "GET /large HTTP/1.1\r\nHost: a\r\n\r\n"
+
+
+/// Runs one of the checks that drive an event loop turn by turn. The clock stands still until the
+/// check moves it.
+fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    provide { std.sys.Clock.Test, ProbedNet(probe), ProbedPoll(probe) } {
+        let app = test_app() ?? App.new()
+        let event_loop = EventLoop.new(std.sys.Poll.open()?)
+        defer event_loop.close()
+        let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) }
+        let peer = Peer { inbox: inbox.sink(), waker: event_loop.poller.waker(arrival_token())? }
+        defer Peer.release(move peer)
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        match check {
+            0 => check_reused_slot(app, mut event_loop, inbox, peer, probe)?
+            1 => check_closing(app, mut event_loop, inbox, peer, probe)?
+            2 => check_slow_client(app, mut event_loop, inbox, peer, probe)?
+            3 => check_blocked_answers(app, mut event_loop, inbox, peer, probe)?
+            4 => check_idle_time(app, mut event_loop, inbox, peer, probe)?
+            5 => check_header_time(app, mut event_loop, inbox, peer, probe)?
+            6 => check_body_time(app, mut event_loop, inbox, peer, probe)?
+            7 => check_write_time(app, mut event_loop, inbox, peer, probe)?
+            8 => check_empty_lines(app, mut event_loop, inbox, peer, probe)?
+            9 => check_long_handler(app, mut event_loop, inbox, peer, probe)?
+            10 => check_timers(app, mut event_loop, inbox, peer, probe)?
+            11 => check_broken_connections(app, mut event_loop, inbox, peer, probe)?
+            12 => check_stop(app, mut event_loop, inbox, peer, probe)?
+            13 => check_stop_while_writing(app, mut event_loop, inbox, peer, probe)?
+            14 => check_stop_with_slow_handlers(app, mut event_loop, inbox, peer, probe)?
+            15 => check_write_time_of_next_answer(app, mut event_loop, inbox, peer, probe)?
+            16 => check_many_arrivals(app, mut event_loop, inbox, peer)?
+            17 => check_crowd(app, mut event_loop, inbox, peer)?
+            _ => check_stop_time(app, mut event_loop, inbox, peer)?
+        }
+    }
+}
+
+/// Connects a client, and gives its connection to the event loop, like the acceptor does.
+fn connect_to(peer: Peer) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let client = connect(std.sys.Net.local_port(listener)?)?
+    errdefer std.sys.Net.close_quiet(move client)
+    let stream = std.sys.Net.accept(listener)?
+    std.sys.Net.set_nonblocking(stream, true) ?? ()
+    peer.give(move stream)
+    client
+}
+
+/// Connects a client, and lets the event loop take it.
+fn join(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) -> std.os.Fd needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let client = connect_to(peer)?
+    errdefer std.sys.Net.close_quiet(move client)
+    event_loop.turn(app, inbox)?
+    client
+}
+
+/// Each time that a thread takes a connection, the next one of the crowd comes.
+layer CrowdedPoll(crowd: std.sync.Channel<std.os.Fd>, inbox: std.sync.Channel<std.os.Fd>): std.sys.Poll needs { std.sys.Poll, std.sys.Net } {
+    fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        if move crowd.try_recv() is .Ok(next) {
+            match move inbox.try_send(move next) {
+                .Ok(_) => {}
+                .Err(.Full { item }) => std.sys.Net.close_quiet(move item)
+                .Err(.Closed { item }) => std.sys.Net.close_quiet(move item)
+            }
+        }
+        std.sys.Poll.register(mut p, fd, token, interest)?
+    }
+    ..
+}
+
+/// New clients come as fast as the thread takes them. It leaves the rest for its next turn.
+fn check_crowd(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let crowd: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move crowd) { move fd => std.sys.Net.close_quiet(move fd) }
+    let entrance = Peer { inbox: crowd.sink(), waker: event_loop.poller.waker(arrival_token())? }
+    defer Peer.release(move entrance)
+    let clients: Vec<i32> = []
+    defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
+    for _ in 0..5 { clients.push(std.os.into_raw(connect_to(entrance)?)) }
+    clients.push(std.os.into_raw(connect_to(peer)?))
+    provide { CrowdedPoll(crowd, inbox) } {
+        event_loop.receive(app, inbox)
+        assert event_loop.slots.len() == 2 && inbox.len() == 1
+        event_loop.receive(app, inbox)
+        assert event_loop.slots.len() == 4 && inbox.len() == 1
+    }
+}
+
+/// Many clients come at once, and then the server stops. The time to stop begins in the same turn.
+fn check_many_arrivals(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let clients: Vec<i32> = []
+    defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
+    for _ in 0..130 { clients.push(std.os.into_raw(connect_to(peer)?)) }
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots.len() == 130 && event_loop.stop_deadline is .None
+    for _ in 0..130 { clients.push(std.os.into_raw(connect_to(peer)?)) }
+    std.sync.Channel.close(inbox)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots.len() == 260 && event_loop.stop_deadline is .Some(_)
+}
+
+/// Connects a client that sends a request, and leaves without reading the answer.
+fn visit(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, request: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, request)?
+    event_loop.turn(app, inbox)?
+}
+
+fn check_first_client(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let first = join(app, mut event_loop, inbox, peer)?
+    assert event_loop.slots.len() == 1 && event_loop.slots[0].phase == .Open
+    defer std.sys.Net.close_quiet(move first)
+    std.sys.Net.send(first, HELLO)?
+    event_loop.turn(app, inbox)?
+    let answer = std.bytes.Bytes.with_capacity(0)
+    let _ = std.sys.Net.recv_upto(first, mut answer, 1_000)?
+    assert std.text.from_utf8_lossy(answer.view_of()).ends_with("Hello")
+    assert event_loop.slots[0].phase == .Open && event_loop.time_left() is .Some(60_000_000_000)
+}
+
+fn check_reused_slot(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    assert event_loop.time_left() is .None
+    check_first_client(app, mut event_loop, inbox, peer, probe)?
+    let closes = probe.closes.load(.Acquire)
+    event_loop.turn(app, inbox)?
+    assert probe.closes.load(.Acquire) == closes + 1 && probe.deregisters.load(.Acquire) == 1
+    assert event_loop.slots[0].phase == .Closed && event_loop.slots[0].fd == -1 && event_loop.free == [0]
+
+    let second = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move second)
+    let third = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move third)
+    assert event_loop.slots.len() == 2 && event_loop.free.len() == 0
+    assert event_loop.slots[0].phase == .Open && event_loop.slots[1].phase == .Open
+    // The first connection had token 0. The one that has its slot now does not get its late events.
+    assert event_loop.find(0) is .None
+    assert event_loop.find(1 << 32) is .Some(0) && event_loop.find(1) is .Some(1)
+    std.sys.Net.send(second, LAST)?
+    event_loop.advance(0, app)
+    assert event_loop.slots[0].phase == .Open
+
+    let closes = probe.closes.load(.Acquire)
+    event_loop.close()
+    // Two connections and the poller.
+    assert probe.closes.load(.Acquire) == closes + 3 && probe.deregisters.load(.Acquire) == 3
+    event_loop.close()
+    assert event_loop.free.len() == 2
+}
+
+fn check_closing(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, LAST)?
+    event_loop.turn(app, inbox)?
+    // The end of the data comes at once, although the server still reads.
+    assert receive_all(client)?.ends_with("Bye")
+    assert event_loop.slots[0].phase == .Closing
+    assert event_loop.time_left() is .Some(2_000_000_000)
+    std.sys.Clock.Test.advance(std.time.seconds(1))
+    std.sys.Net.send(client, HELLO)?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closing && event_loop.slots[0].out.len() == 0
+    // Only the first request is in the parser.
+    assert event_loop.slots[0].parser.buffer.len() == LAST.len()
+    assert event_loop.time_left() is .Some(1_000_000_000)
+
+    // This client closes in time, and another one takes its slot.
+    visit(app, mut event_loop, inbox, peer, LAST)?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[1].phase == .Closed
+    let next = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move next)
+    assert event_loop.slots.len() == 2
+
+    std.sys.Clock.Test.advance(std.time.seconds(1))
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closed && event_loop.time_left() is .Some(1_000_000_000)
+    std.sys.Clock.Test.advance(std.time.seconds(2))
+    assert event_loop.time_left() is .Some(0)
+    event_loop.turn(app, inbox)?
+    // The next timer is the old one of the first slot.
+    assert event_loop.slots[1].phase == .Open && event_loop.time_left() is .Some(56_000_000_000)
+}
+
+fn check_slow_client(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, LARGE.repeat(5))?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Open && event_loop.slots[0].waits_to_write
+    // While it waits to write, it does not read.
+    std.sys.Net.send(client, HELLO)?
+    probe.receive_fails.store(true, .Release)
+    event_loop.advance(0, app)
+    assert event_loop.slots[0].phase == .Open
+    probe.receive_fails.store(false, .Release)
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while event_loop.slots[0].waits_to_write {
+        let _ = std.sys.Net.recv_upto(client, mut answer, 1_000_000)?
+        event_loop.advance(0, app)
+    }
+    // A small answer leaves its memory for the next one, but a large one does not.
+    assert event_loop.slots[0].out.cap() == 0
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].out.cap() > 0
+}
+
+fn check_blocked_answers(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, HELLO)?
+    probe.send_blocks.store(true, .Release)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].waits_to_write
+    probe.send_blocks.store(false, .Release)
+    event_loop.turn(app, inbox)?
+    assert !event_loop.slots[0].waits_to_write
+    // Now it waits for data again, and nothing else wakes the server.
+    assert std.sys.Poll.wait(mut event_loop.poller, mut event_loop.events, .Some(0))? == 0
+
+    // The server ignores what follows the last request, also when it has to wait before it sends.
+    std.sys.Net.send(client, LAST)?
+    std.sys.Net.send(client, HELLO)?
+    probe.send_blocks.store(true, .Release)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Ending
+    probe.send_blocks.store(false, .Release)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closing
+    let answers = receive_all(client)?
+    assert answers.ends_with("Bye") && answers.split("HTTP/1.1 200 OK").len() == 3
+}
+
+fn check_broken_connections(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    probe.register_fails.store(true, .Release)
+    let refused = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move refused)
+    probe.register_fails.store(false, .Release)
+    assert receive_all(refused)? == "" && event_loop.free == [0]
+
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    assert event_loop.slots.len() == 1 && event_loop.slots[0].phase == .Open
+    // An event without data changes nothing, and needs no call of the poller.
+    probe.modify_fails.store(true, .Release)
+    event_loop.advance(0, app)
+    assert event_loop.slots[0].phase == .Open
+    probe.modify_fails.store(false, .Release)
+    probe.receive_fails.store(true, .Release)
+    event_loop.advance(0, app)
+    assert event_loop.slots[0].phase == .Closed
+    probe.receive_fails.store(false, .Release)
+
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, LARGE.repeat(5))?
+    probe.modify_fails.store(true, .Release)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closed
+    probe.modify_fails.store(false, .Release)
+
+    // A client that leaves before the end of its answer resets the connection.
+    visit(app, mut event_loop, inbox, peer, LARGE.repeat(5))?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closed && event_loop.slots[0].generation == 3
+}
+
+/// Returns how many seconds a connection still has, by its own deadline.
+fn seconds_left(mut event_loop: EventLoop, index: u64) -> u64 needs { std.sys.Clock } {
+    (deadline(mut event_loop, index) - std.sys.Clock.now()) / 1_000_000_000
+}
+
+fn deadline(mut event_loop: EventLoop, index: u64) -> u64 needs { std.sys.Clock } {
+    event_loop.slots[index].next_deadline(std.sys.Clock.now())
+}
+
+fn check_idle_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    assert event_loop.time_left() is .Some(60_000_000_000)
+    std.sys.Clock.Test.advance(std.time.seconds(59))
+    std.sys.Net.send(client, HELLO)?
+    event_loop.turn(app, inbox)?
+    assert seconds_left(mut event_loop, 0) == 60
+    // The old timer still ends, but not the connection.
+    std.sys.Clock.Test.advance(std.time.seconds(1))
+    assert event_loop.time_left() is .Some(0)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Open && event_loop.time_left() is .Some(59_000_000_000)
+    std.sys.Clock.Test.advance(std.time.seconds(59))
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closed
+    assert receive_all(client)?.ends_with("\r\n\r\nHello")
+}
+
+/// The server gives up, tells the client, and waits for it to close.
+fn check_refusal(mut event_loop: EventLoop, client: std.os.Fd) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    assert event_loop.slots[0].phase == .Closing && seconds_left(mut event_loop, 0) == 2
+    assert event_loop.time_left() is .Some(2_000_000_000)
+    let answer = receive_all(client)?.split("HTTP/1.1 ")
+    let last = answer[answer.len() - 1]
+    assert last.starts_with("408 Request Timeout\r\n") && last.contains("\r\nconnection: close\r\n")
+    assert last.ends_with("\r\n\r\n408 Request Timeout")
+}
+
+fn check_empty_lines(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    // They give no more time, also when they come in two parts.
+    for part in ["\r\n", "\r", "\n"] {
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        std.sys.Net.send(client, part)?
+        event_loop.turn(app, inbox)?
+        assert seconds_left(mut event_loop, 0) == (if part == "\r\n" { 50 } else { 30 })
+    }
+    assert deadline(mut event_loop, 0) == 70_000_000_000
+    std.sys.Clock.Test.advance(std.time.seconds(25))
+    std.sys.Net.send(client, "G")?
+    event_loop.turn(app, inbox)?
+    assert seconds_left(mut event_loop, 0) == 30
+}
+
+fn check_header_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "G")?
+    event_loop.turn(app, inbox)?
+    assert seconds_left(mut event_loop, 0) == 30
+    std.sys.Clock.Test.advance(std.time.seconds(10))
+    // The next request gets the whole time again.
+    std.sys.Net.send(client, HELLO[1..])?
+    std.sys.Net.send(client, "GET / HT")?
+    event_loop.turn(app, inbox)?
+    assert seconds_left(mut event_loop, 0) == 30
+    // More data does not give more time.
+    std.sys.Clock.Test.advance(std.time.seconds(20))
+    std.sys.Net.send(client, "TP/1.1\r\nHost: a\r\n")?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Open && seconds_left(mut event_loop, 0) == 10
+    std.sys.Clock.Test.advance(std.time.seconds(10))
+    event_loop.turn(app, inbox)?
+    check_refusal(mut event_loop, client)?
+}
+
+/// Data that comes while a handler computes counts, although the server sees it only after the deadline.
+fn check_long_handler(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "G")?
+    event_loop.turn(app, inbox)?
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    std.sys.Net.send(client, HELLO[1..])?
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Open && seconds_left(mut event_loop, 0) == 60
+    let answer = std.bytes.Bytes.with_capacity(0)
+    let _ = std.sys.Net.recv_upto(client, mut answer, 1_000)?
+    assert std.text.from_utf8_lossy(answer.view_of()).ends_with("Hello")
+
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 50000\r\n\r\n")?
+    event_loop.turn(app, inbox)?
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    std.sys.Net.send(client, "x".repeat(20_000))?
+    end_timers(app, mut event_loop)
+    // The time that the data gives starts now, and not at the deadline.
+    assert event_loop.slots[0].phase == .Open && seconds_left(mut event_loop, 0) == 8
+    event_loop.turn(app, inbox)?
+    event_loop.turn(app, inbox)?
+    std.sys.Clock.Test.advance(std.time.seconds(20))
+    std.sys.Net.send(client, "x")?
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Open && event_loop.time_left() is .Some(1_000_000)
+    std.sys.Clock.Test.advance(std.time.millis(1))
+    end_timers(app, mut event_loop)
+    check_refusal(mut event_loop, client)?
+
+    let slow = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move slow)
+    std.sys.Net.send(slow, "GET /large HTTP/1.1\r\n")?
+    event_loop.turn(app, inbox)?
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    std.sys.Net.send(slow, "Host: a\r\nA: ${"x".repeat(20_000)}\r\n\r\n")?
+    probe.send_blocks.store(true, .Release)
+    end_timers(app, mut event_loop)
+    probe.send_blocks.store(false, .Release)
+    // The time for the next request does not start before the client has the answer.
+    assert event_loop.slots[1].waits_to_write && event_loop.slots[1].deadlines.idle is .None
+    assert seconds_left(mut event_loop, 1) == 60
+
+    // A client that has left gets no answer.
+    let gone = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move gone)
+    std.sys.Net.send(gone, "G")?
+    event_loop.turn(app, inbox)?
+    std.sys.Net.shutdown_write(gone)?
+    std.sys.Clock.Test.advance(std.time.seconds(40))
+    let sends = probe.sends.load(.Acquire)
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Closed && probe.sends.load(.Acquire) == sends
+}
+
+/// Ends the timers that are due, as if the server had not looked for events since then.
+fn end_timers(app: App, mut event_loop: EventLoop) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    while event_loop.timers.peek_cloned() is .Some(first) && first.value.time <= std.sys.Clock.now() {
+        let _ = event_loop.timers.pop()
+        event_loop.end_timer(first.value, app)
+    }
+}
+
+fn check_body_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 50000\r\n\r\n")?
+    event_loop.turn(app, inbox)?
+    std.sys.Clock.Test.advance(std.time.seconds(20))
+    // Each byte gives a millisecond, up to the whole time.
+    std.sys.Net.send(client, "x")?
+    event_loop.turn(app, inbox)?
+    assert deadline(mut event_loop, 0) == 40_001_000_000
+    std.sys.Net.send(client, "x".repeat(5_000))?
+    event_loop.turn(app, inbox)?
+    assert deadline(mut event_loop, 0) == 45_001_000_000
+    // An event without data gives no time.
+    event_loop.advance(0, app)
+    assert deadline(mut event_loop, 0) == 45_001_000_000
+    for _ in 0..2 {
+        std.sys.Net.send(client, "x".repeat(8_000))?
+        event_loop.turn(app, inbox)?
+    }
+    assert seconds_left(mut event_loop, 0) == 30
+    std.sys.Clock.Test.advance(std.time.seconds(30))
+    event_loop.turn(app, inbox)?
+    check_refusal(mut event_loop, client)?
+    // It says so only once.
+    let sends = probe.sends.load(.Acquire)
+    std.sys.Clock.Test.advance(std.time.seconds(2))
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closed && probe.sends.load(.Acquire) == sends
+}
+
+fn check_write_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    probe.send_room.store(0, .Release)
+    std.sys.Net.send(client, LARGE)?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].waits_to_write && deadline(mut event_loop, 0) == 70_000_000_000
+    std.sys.Clock.Test.advance(std.time.seconds(20))
+    // An event without room for more data gives no time.
+    event_loop.advance(0, app)
+    assert deadline(mut event_loop, 0) == 70_000_000_000
+    // Each byte gives a millisecond, up to ten minutes.
+    probe.send_room.store(1, .Release)
+    event_loop.advance(0, app)
+    assert deadline(mut event_loop, 0) == 70_001_000_000
+    probe.send_room.store(5_000, .Release)
+    event_loop.advance(0, app)
+    assert deadline(mut event_loop, 0) == 75_001_000_000
+    probe.send_room.store(600_000, .Release)
+    event_loop.advance(0, app)
+    assert deadline(mut event_loop, 0) == 630_000_000_000
+
+    // Before the server gives up, it looks for room that the system has not reported.
+    std.sys.Clock.Test.advance(std.time.seconds(600))
+    probe.send_room.store(2_000, .Release)
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Open && deadline(mut event_loop, 0) == 632_000_000_000
+    std.sys.Clock.Test.advance(std.time.seconds(2))
+    end_timers(app, mut event_loop)
+    assert event_loop.slots[0].phase == .Closed
+}
+
+/// The systems can still hold a large answer when the next one begins.
+fn check_write_time_of_next_answer(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, LARGE)?
+    event_loop.turn(app, inbox)?
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while event_loop.slots[0].waits_to_write {
+        let _ = std.sys.Net.recv_upto(client, mut answer, 1_000_000)?
+        event_loop.advance(0, app)
+    }
+    // The time that the large answer gave is still there after 100 seconds, but not after 550.
+    let left: Vec<u64> = [500, 60]
+    for i in 0..2 {
+        std.sys.Clock.Test.advance(std.time.seconds(if i == 0 { 100 } else { 450 }))
+        probe.send_room.store(0, .Release)
+        std.sys.Net.send(client, HELLO)?
+        event_loop.advance(0, app)
+        assert event_loop.slots[0].waits_to_write && seconds_left(mut event_loop, 0) == left[i]
+        probe.send_room.store(1_000_000, .Release)
+        event_loop.advance(0, app)
+        assert !event_loop.slots[0].waits_to_write
+    }
+}
+
+fn check_timers(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    // Many requests need only one timer for the waiting, and one for the headers.
+    for _ in 0..10 {
+        std.sys.Net.send(client, "G")?
+        event_loop.turn(app, inbox)?
+        std.sys.Net.send(client, HELLO[1..])?
+        event_loop.turn(app, inbox)?
+    }
+    assert event_loop.timers.len() == 2 && event_loop.slots[0].timer is .Some(40_000_000_000)
+    event_loop.close_connection(0)
+    std.sys.Clock.Test.advance(std.time.seconds(5))
+    let next = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move next)
+    // The next connection takes over the timer of the slot.
+    assert event_loop.slots.len() == 1 && event_loop.timers.len() == 2
+    std.sys.Clock.Test.advance(std.time.seconds(25))
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].timer is .Some(75_000_000_000) && event_loop.timers.len() == 2
+    // The timer of the first connection has no meaning any more.
+    std.sys.Clock.Test.advance(std.time.seconds(30))
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Open && event_loop.timers.len() == 1
+    event_loop.close_connection(0)
+    std.sys.Clock.Test.advance(std.time.seconds(5))
+    event_loop.turn(app, inbox)?
+    assert event_loop.timers.len() == 0 && event_loop.slots[0].timer is .None
+    assert event_loop.free == [0]
+}
+
+fn check_stop(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let idle = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move idle)
+    let sending = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move sending)
+    std.sys.Net.send(sending, "GET / HT")?
+    event_loop.turn(app, inbox)?
+    let reading = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move reading)
+    std.sys.Net.send(reading, LARGE)?
+    probe.send_blocks.store(true, .Release)
+    event_loop.turn(app, inbox)?
+    assert !event_loop.is_over() && event_loop.slots[2].waits_to_write
+    // This client has sent its request, but the server has not accepted it yet.
+    let waiting = connect_to(peer)?
+    defer std.sys.Net.close_quiet(move waiting)
+    std.sys.Net.send(waiting, HELLO.repeat(2))?
+
+    std.sync.Channel.close(inbox)
+    event_loop.turn(app, inbox)?
+    assert !event_loop.is_over()
+    // The system takes no data yet, so both answers are still on their way.
+    assert event_loop.slots[2].phase == .Open && event_loop.slots[3].phase == .Ending
+    probe.send_blocks.store(false, .Release)
+    event_loop.advance(3, app)
+    assert event_loop.slots[3].phase == .Closing
+    assert receive_all(idle)? == ""
+    let answer = receive_all(waiting)?
+    assert answer.contains("\r\nconnection: close\r\n") && answer.ends_with("\r\n\r\nHello")
+    assert answer.split("HTTP/1.1 200 OK").len() == 2
+    // A late event of the inbox changes nothing.
+    std.sys.Clock.Test.advance(std.time.seconds(1))
+    event_loop.receive(app, inbox)
+    assert event_loop.stop_deadline is .Some(40_000_000_000)
+
+    std.sys.Net.send(sending, "TP/1.1\r\nHost: a\r\n\r\n")?
+    event_loop.advance(1, app)
+    assert event_loop.slots[1].phase == .Closing
+    let answer = receive_all(sending)?
+    assert answer.contains("\r\nconnection: close\r\n") && answer.ends_with("\r\n\r\nHello")
+    // The large answer began before the stop. The connection closes after it.
+    let large = std.bytes.Bytes.with_capacity(0)
+    while event_loop.slots[2].phase == .Open {
+        event_loop.advance(2, app)
+        let _ = std.sys.Net.recv_upto(reading, mut large, 1_000_000)?
+    }
+    assert large.len() + receive_all(reading)?.len() > 3_000_000
+    std.sys.Net.shutdown_write(idle)?
+    std.sys.Net.shutdown_write(sending)?
+    std.sys.Net.shutdown_write(reading)?
+    std.sys.Net.shutdown_write(waiting)?
+    while !event_loop.is_over() { event_loop.turn(app, inbox)? }
+    assert std.sys.Clock.now() == 11_000_000_000 && event_loop.free.len() == 4
+    // Only the poller is left.
+    let closes = probe.closes.load(.Acquire)
+    event_loop.close()
+    assert probe.closes.load(.Acquire) == closes + 1
+}
+
+/// A client sends its next request while the server still sends an answer. The server does not read then,
+/// but it answers both requests before it closes the connection.
+fn check_stop_while_writing(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    // A client that has left. The stop does not close its slot again.
+    std.sys.Net.close_quiet(join(app, mut event_loop, inbox, peer)?)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots.len() == 2 && event_loop.free.len() == 1
+    probe.send_blocks.store(true, .Release)
+    std.sys.Net.send(client, HELLO)?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].waits_to_write
+    std.sys.Net.send(client, HELLO)?
+    event_loop.stop(app)
+    assert event_loop.slots[0].phase == .Open
+    probe.send_blocks.store(false, .Release)
+    event_loop.advance(0, app)
+    assert event_loop.slots[0].phase == .Closing
+    let answers = receive_all(client)?
+    assert answers.split("HTTP/1.1 200 OK").len() == 3 && answers.split("connection: close").len() == 2
+
+    // Without another request, the connection closes at once.
+    assert event_loop.free.len() == 1
+    std.sys.Net.shutdown_write(client)?
+    event_loop.turn(app, inbox)?
+    assert event_loop.is_over()
+}
+
+/// The handlers for the first clients can take all of the time that the server has to stop.
+fn check_stop_with_slow_handlers(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let first = connect_to(peer)?
+    defer std.sys.Net.close_quiet(move first)
+    std.sys.Net.send(first, HELLO)?
+    let second = connect_to(peer)?
+    defer std.sys.Net.close_quiet(move second)
+    std.sys.Net.send(second, HELLO)?
+    probe.receive_is_slow.store(true, .Release)
+    std.sync.Channel.close(inbox)
+    event_loop.receive(app, inbox)
+    assert event_loop.slots[0].phase == .Closing && event_loop.slots[1].phase == .Open && event_loop.is_over()
+}
+
+fn check_stop_time(app: App, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 50000\r\n\r\n")?
+    event_loop.turn(app, inbox)?
+    std.sys.Clock.Test.advance(std.time.seconds(10))
+    let late = connect_to(peer)?
+    defer std.sys.Net.close_quiet(move late)
+    std.sync.Channel.close(inbox)
+    event_loop.turn(app, inbox)?
+    assert event_loop.stop_deadline is .Some(50_000_000_000)
+    // The late client has sent nothing, so the server waits only for its end.
+    assert event_loop.time_left() is .Some(2_000_000_000)
+    std.sys.Net.shutdown_write(late)?
+    event_loop.turn(app, inbox)?
+    // The timer of the late client is still there.
+    std.sys.Clock.Test.advance(std.time.seconds(2))
+    event_loop.turn(app, inbox)?
+    // The time for the body ends first, and then the one for the stop.
+    assert event_loop.time_left() is .Some(18_000_000_000)
+    std.sys.Clock.Test.advance(std.time.seconds(5))
+    for _ in 0..2 {
+        std.sys.Net.send(client, "x".repeat(8_000))?
+        event_loop.turn(app, inbox)?
+    }
+    std.sys.Clock.Test.advance(std.time.seconds(13))
+    event_loop.turn(app, inbox)?
+    assert !event_loop.is_over() && event_loop.time_left() is .Some(10_000_000_000)
+    std.sys.Clock.Test.advance(std.time.seconds(10))
+    assert event_loop.is_over() && event_loop.slots[0].phase == .Open
+}
+
+/// Connects clients, and waits until the system has put them all at the listener.
+fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    for _ in 0..count { clients.push(std.os.into_raw(connect(port)?)) }
+    // The clock of the test does not move, so a poller without descriptors waits here.
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut poller, mut events, .Some(10_000_000))?
+}
+
+fn count_waiting(inboxes: [std.sync.Channel<std.os.Fd>]) -> [u64; 2] { [inboxes[0].len(), inboxes[1].len()] }
+
+/// Tests an acceptor with two inboxes. Nobody takes the connections from them.
+fn run_acceptor(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    provide { std.sys.Clock.Test, ProbedNet(probe), ProbedPoll(probe) } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let Server { listener, port, poller, handle } = move server
+        defer ServerHandle.release(move handle)
+        let acceptor = Acceptor.new(move listener, move poller)
+        let inboxes: Vec<std.sync.Channel<std.os.Fd>> = Vec.new_linear()
+        defer inboxes.drain_with { move inbox => std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) } }
+        let poller = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut poller) ?? ()
+        let peers: Vec<Peer> = Vec.new_linear()
+        defer peers.drain_with { move peer => Peer.release(move peer) }
+        for _ in 0..2 {
+            inboxes.push_linear(std.sync.Channel.unbounded())
+            peers.push_linear(Peer { inbox: inboxes.view_linear()[peers.len_linear()].sink(), waker: poller.waker(arrival_token())? })
+        }
+        if check == 0 {
+            defer acceptor.close()
+            acceptor.watch_listener()?
+            check_acceptor(mut acceptor, port, inboxes.view_linear(), mut peers, mut poller, probe)?
+        } else {
+            handle.stop()
+            let all = std.mem.replace(mut peers, Vec.new_linear())
+            check_accept_all(move acceptor, port, inboxes.view_linear(), move all, check, probe)?
+        }
+    }
+}
+
+fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], mut peers: Vec<Peer>, mut poller: std.sys.Poller, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    std.sys.Clock.Test.advance(std.time.seconds(10))
+    let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move starts) { move start => release_start(move start) }
+    let clients: Vec<i32> = []
+    defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
+    // The second thread starts later than the first one, and a third one cannot start.
+    if move (try peers.pop_linear()) is .Ok(late) { send_start(starts, .Some(move late)) }
+    send_start(starts, .None)
+    connect_all(mut clients, 3, port)?
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [2, 1]
+    // One for each client, one that finds nobody.
+    assert probe.accepts.load(.Acquire) == 4
+    // The threads wake up.
+    let events: Vec<std.sys.PollEvent> = []
+    assert std.sys.Poll.wait(mut poller, mut events, .Some(0))? == 1 && events[0].token == arrival_token()
+
+    // A stop does not wait for many clients that come at once.
+    connect_all(mut clients, 130, port)?
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [66, 65]
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 66]
+
+    // After an error, it waits before it tries again.
+    let accepts = probe.accepts.load(.Acquire)
+    probe.failing_accepts.store(1_000, .Release)
+    connect_all(mut clients, 1, port)?
+    assert acceptor.turn(starts, mut peers)? && acceptor.time_left() is .Some(100_000_000)
+    assert acceptor.turn(starts, mut peers)? && probe.accepts.load(.Acquire) == accepts + 1
+    probe.failing_accepts.store(0, .Release)
+    std.sys.Clock.Test.advance(std.time.millis(100))
+    assert acceptor.turn(starts, mut peers)? && acceptor.time_left() is .None && count_waiting(inboxes) == [67, 66]
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 67]
+
+    // A thread that has ended gets no connection.
+    std.sync.Channel.close(inboxes[0])
+    connect_all(mut clients, 1, port)?
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 67]
+    let refused = std.os.from_raw(clients.pop() ?? -1)
+    defer std.sys.Net.close_quiet(move refused)
+    assert receive_all(refused)? == ""
+    connect_all(mut clients, 1, port)?
+    assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 68]
+
+    // The last clients get their answers too. One of them is gone before the server accepts it.
+    connect_all(mut clients, 200, port)?
+    let accepts = probe.accepts.load(.Acquire)
+    probe.failing_accepts.store(1, .Release)
+    acceptor.accept_rest(peers.view_linear())
+    assert count_waiting(inboxes) == [67, 168] && probe.accepts.load(.Acquire) == accepts + 202
+}
+
+/// The server stops before it has accepted anything. The clients that are already there get to the threads,
+/// unless no thread could start (check 2). A thread that has not started yet gets none (check 3).
+fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], move peers: Vec<Peer>, check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move starts) { move start => release_start(move start) }
+    if check == 2 { send_start(starts, .None) }
+    if check == 3 && move (try peers.pop_linear()) is .Ok(late) { Peer.release(move late) }
+    peers.drain_with { move peer => send_start(starts, .Some(move peer)) }
+    let clients: Vec<i32> = []
+    defer { for i in 0..clients.len() { std.sys.Net.close_quiet(std.os.from_raw(clients[i])) } }
+    connect_all(mut clients, 200, port)?
+    let closes = probe.closes.load(.Acquire)
+    Acceptor.accept_all(move acceptor, starts)?
+    assert count_waiting(inboxes) == (if check == 1 { [100, 100] } else if check == 2 { [0, 0] } else { [200, 0] })
+    // The listener and the poller.
+    assert probe.closes.load(.Acquire) == closes + 2
+    match move (try connect(port)) {
+        .Ok(client) => {
+            std.sys.Net.close_quiet(move client)
+            assert false
+        }
+        .Err(_) => {}
+    }
+}
+
+test "the acceptor shares the connections evenly" {
+    provide { std.sys.Host } {
+        for check in 0..4 { run_acceptor(check, new_probe())? }
+    }
+}
+
+/// Runs a server that stops at once, and returns how many threads it had.
+fn count_threads(probe: Probe) -> u64 needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, InvalidPattern } {
+    provide { ProbedPoll(probe) } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        server.handle.stop()
+        Server.run(move server, { => try test_app() })?
+    }
+    // The acceptor has a poller too.
+    probe.polls.load(.Acquire).to_u64() - 1
+}
+
+test "a server has a thread for each core" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert count_threads(new_probe())? == std.tasks.Tasks.width() }
+}
+
+fn run_with_broken_poller(probe: Probe) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { InvalidPattern } {
+    probe.wait_fails.store(true, .Release)
+    provide { ProbedPoll(probe) } { has_io_error(std.sys.SocketAddr.localhost(0))? }
+}
+
+test "a server that cannot wait returns the error" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert run_with_broken_poller(new_probe())? }
+}
+
+test "the event loop takes one step after another" {
+    provide { std.sys.Host } {
+        for check in 0..19 { run_stepped(check, new_probe())? }
+    }
+}

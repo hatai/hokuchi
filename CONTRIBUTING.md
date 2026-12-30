@@ -1,4 +1,4 @@
-# Contributing to raden
+# Contributing to hokuchi
 
 [日本語](CONTRIBUTING.ja.md)
 
@@ -53,22 +53,27 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:skills` | That the agent skills, their symlinks, and `skills-lock.json` match |
 | `mise run lint:tasks` | That the files name only mise tasks that exist, and that `mise bootstrap --dry-run` works |
 | `mise run lint:editions` | That both editions have the same public names and read the same test cases |
-| `mise run lint:doc-examples` | That the Rust examples of the documentation compile, and are the same in English and Japanese |
+| `mise run lint:doc-examples` | That the examples of the documentation compile, and are the same in English and Japanese |
+| `mise run lint:links` | That the links between the Markdown files lead to files and headings that exist. `docs:build` checks the links of the site |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
-| `mise run lint:rust` | Clippy, that raden has no dependencies, and that only `raden-runtime` can use `unsafe` |
+| `mise run lint:release` | That both editions have the same version, and that both changelogs list the same versions and dates |
+| `mise run lint:rust` | Clippy, that hokuchi has no dependencies, and that only `hokuchi-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
-| `mise run format:blood` | Trailing whitespace and final newlines in `blood/` and `cases/`, because Blood has no formatter yet |
+| `mise run format:blood` | Trailing whitespace and final newlines in the Blood files and the test cases, because Blood has no formatter yet |
 | `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, the tests again in a release build, and the mutation tests |
 | `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
-| `mise run test:fuzz` | That both editions give the same answer to random requests and JSON texts |
+| `mise run test:examples` | That the apps in `examples/` build, and that both editions give the answers in their `cases.tsv`. They use port 3000 |
+| `mise run test:fuzz` | That both editions give the same answer to random requests, routes, host names, JSON texts and forms |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
 
 If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. `FUZZ_SEED=2 mise run test:fuzz` tries other requests.
 
-`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine.
+`mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine. `mise run bench 5 cookie` runs only the benchmarks with `cookie` in their name, five times. `BENCH_BASE=origin/main mise run bench` compares each edition with `main` instead, to find what a change made slower. Another layout of the program alone can move a result by about 10%, so also run it with a filter before you trust a small difference.
+
+`mise run bench:load` starts the server of each edition, and sends requests over 64 connections. It reports the requests per second and the time for an answer. On Linux, the server and the client get CPUs of their own, so close other programs first. `mise run bench:load 3 10` does three runs of ten seconds for each server.
 
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 
@@ -103,7 +108,7 @@ A condition that only skips work often survives, because the result stays the sa
 ## Change the code
 
 1. Open an issue first if you want to add a feature or change the API.
-2. Write the change in Rust in `src/`, or in `crates/raden-runtime/` if it calls the operating system. Put its test cases in `cases/`, and read them from a test in `tests/`.
+2. Write the change in Rust in `src/`, or in `crates/hokuchi-runtime/` if it calls the operating system. Put its test cases in `cases/`, and read them from a test in `tests/`.
 3. Port the change to Blood in `blood/`, and read the same test cases.
 4. If the Blood version leads to a better design, bring it back to Rust.
 5. Update the status table in the README if the change adds a part.
@@ -115,3 +120,23 @@ Three rules apply to every change:
 - Do not add a dependency to either edition. Rust `dev-dependencies` need a reason in the pull request.
 - Include the benchmark and its results when you claim that a change is faster.
 - Update the English and the Japanese version of a document together. The English version is the source.
+
+## Release a version
+
+A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The workflow does not publish to a package registry yet.
+
+1. Open a pull request that prepares the release:
+   - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
+   - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
+   - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
+2. After the merge, tag the commit on `main` and push the tag:
+
+   ```sh
+   git fetch origin main
+   git tag v0.1.0 origin/main
+   git push origin v0.1.0
+   ```
+
+3. The workflow in `.github/workflows/release.yml` repeats the check, and stops if the tag is not on `main`. Then [create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) publishes the release, with the changelog in both languages. A version such as `0.2.0-beta.1` becomes a pre-release.
+
+If the workflow fails before the release exists, delete the tag on GitHub with `git push origin --delete v0.1.0` and in your clone with `git tag -d v0.1.0`. Then fix the problem in a pull request, and tag the new commit.

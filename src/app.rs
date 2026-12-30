@@ -1,7 +1,8 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
+    host::HostPattern,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
-    router::parse_params,
+    router::{Route, Segment, parse_pattern},
 };
 use std::{fmt, sync::Arc};
 
@@ -11,7 +12,7 @@ use std::{fmt, sync::Arc};
 /// patterns and for the route that wins when several match.
 ///
 /// ```
-/// use raden::{App, Method, Request};
+/// use hokuchi::{App, Method, Request};
 /// use std::sync::{Arc, Mutex};
 ///
 /// let mut app = App::new();
@@ -34,7 +35,7 @@ use std::{fmt, sync::Arc};
 /// # let run = std::pin::pin!(async {
 /// let response = app.request(Request::new(Method::Get, "/users/42")?).await;
 /// assert_eq!(response.body, b"User 42");
-/// # Ok::<(), raden::InvalidTarget>(()) });
+/// # Ok::<(), hokuchi::InvalidTarget>(()) });
 /// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
 /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
 /// ```
@@ -43,6 +44,70 @@ pub struct App {
     middleware: Router<Middleware>,
     not_found: HandlerFn,
     on_error: Option<ErrorFn>,
+    base_path: String,
+    allowed_hosts: Vec<HostPattern>,
+}
+
+/// The settings of an [`App`].
+///
+/// ```
+/// use hokuchi::{App, AppOptions};
+///
+/// let mut app = App::with_options(AppOptions {
+///     strict: false,
+///     base_path: "/api".into(),
+///     ..AppOptions::default()
+/// });
+/// // Answers `/api/users` and `/api/users/`.
+/// app.get("/users", async |c| c.text("All users"));
+/// ```
+#[derive(Clone, Debug)]
+pub struct AppOptions {
+    /// Whether `/hello` and `/hello/` are different paths, both in patterns and in requests. The
+    /// default is `true`. An app that is mounted in another one follows the other one.
+    pub strict: bool,
+    /// The path in front of all patterns of the app, such as `/api`. It can have parameters. The
+    /// default is empty.
+    pub base_path: String,
+    /// The host names that the app answers, such as `example.com` or `*.example.com`. They have the
+    /// syntax of [`App::host`]. A request for another host, or without one, gets the status 400
+    /// before any middleware runs. The default is empty, which allows all hosts. An app that is
+    /// mounted in another one follows the other one.
+    pub allowed_hosts: Vec<String>,
+}
+
+impl Default for AppOptions {
+    fn default() -> Self {
+        Self {
+            strict: true,
+            base_path: String::new(),
+            allowed_hosts: Vec::new(),
+        }
+    }
+}
+
+/// A route or a middleware of an [`App`], from [`App::routes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteInfo<'a> {
+    /// `None` means every method. A middleware always has `None`.
+    pub method: Option<Method>,
+    /// The pattern of the host name from [`App::host`].
+    pub host: Option<&'a str>,
+    /// The whole pattern, with the base path and the prefix of a mounted app.
+    pub pattern: &'a str,
+    /// Whether it is a middleware.
+    pub is_middleware: bool,
+}
+
+impl<'a> RouteInfo<'a> {
+    fn new<T>(route: &'a Route<T>) -> Self {
+        Self {
+            method: route.method,
+            host: route.host.as_ref().map(|host| host.pattern.as_str()),
+            pattern: &route.pattern,
+            is_middleware: false,
+        }
+    }
 }
 
 struct Handler {
@@ -62,34 +127,75 @@ struct Middleware {
 impl App {
     /// Creates an app without routes.
     pub fn new() -> Self {
-        Self {
+        Self::with_options(AppOptions::default())
+    }
+
+    /// Creates an app without routes, with other settings than the default ones.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the base path is invalid or ends with a `*`, or if a host name is invalid.
+    pub fn with_options(options: AppOptions) -> Self {
+        check(&options.base_path, join(&options.base_path, "/"));
+        let hosts = options.allowed_hosts.iter();
+        let allowed_hosts = hosts
+            .map(|host| check(host, HostPattern::new(host)))
+            .collect();
+        let mut app = Self {
             router: Router::new(),
             middleware: Router::new(),
             not_found: boxed(async |c| c.text("404 Not Found")),
             on_error: None,
-        }
+            base_path: options.base_path,
+            allowed_hosts,
+        };
+        app.router.strict = options.strict;
+        app.middleware.strict = options.strict;
+        app
     }
 
-    /// Adds a handler for one method, or for every method with `None`.
+    /// Adds a handler for several methods and patterns.
+    ///
+    /// ```
+    /// use hokuchi::{App, Method};
+    ///
+    /// let mut app = App::new();
+    /// app.on([Method::Put, Method::Patch], ["/users/:id"], async |c| c.text("Changed"));
+    /// app.on(["PURGE".parse()?], ["/cache", "/cache/:key"], async |c| c.text("Purged"));
+    /// # Ok::<(), hokuchi::InvalidMethod>(())
+    /// ```
     ///
     /// # Panics
     ///
-    /// Panics if the pattern is invalid. The other methods that add a handler do the same.
-    pub fn on<F, R>(
+    /// Panics if a pattern is invalid. The other methods that add a handler do the same.
+    pub fn on<'a, F, R>(
         &mut self,
-        method: impl Into<Option<Method>>,
-        pattern: &str,
+        methods: impl IntoIterator<Item = Method>,
+        patterns: impl IntoIterator<Item = &'a str>,
         handler: F,
     ) -> &mut Self
     where
         F: Fn(Context) -> R + Send + Sync + 'static,
         R: Future<Output = Result> + Send + 'static,
     {
-        let handler = Handler {
-            run: boxed(handler),
-            on_error: None,
-        };
-        check(pattern, self.router.add(method, pattern, handler));
+        let methods: Vec<_> = methods.into_iter().map(Some).collect();
+        let patterns: Vec<_> = patterns.into_iter().collect();
+        self.add(&methods, &patterns, boxed(handler))
+    }
+
+    fn add(&mut self, methods: &[Option<Method>], patterns: &[&str], run: HandlerFn) -> &mut Self {
+        // Checks everything first, so that a panic adds no route.
+        let full = |pattern: &&str| self.full_pattern("", pattern, None);
+        let patterns: Vec<_> = patterns.iter().map(full).collect();
+        for pattern in &patterns {
+            for method in methods {
+                let handler = Handler {
+                    run: Arc::clone(&run),
+                    on_error: None,
+                };
+                check(pattern, self.router.add(*method, pattern, handler));
+            }
+        }
         self
     }
 
@@ -100,12 +206,12 @@ impl App {
     /// the routes that are added after it, and for requests without a route.
     ///
     /// ```
-    /// use raden::{App, Status};
+    /// use hokuchi::{App, Status};
     ///
     /// let mut app = App::new();
     /// app.middleware("*", async |c, next| {
     ///     let mut response = next.run(c).await;
-    ///     response.headers.set("x-powered-by", "raden")?;
+    ///     response.headers.set("x-powered-by", "hokuchi")?;
     ///     Ok(response)
     /// });
     /// app.middleware("/admin/*", async |mut c, next| {
@@ -121,10 +227,10 @@ impl App {
     /// Middleware with settings clones them for each request:
     ///
     /// ```
-    /// use raden::App;
+    /// use hokuchi::App;
     /// use std::sync::Arc;
     ///
-    /// let server: Arc<str> = "raden".into();
+    /// let server: Arc<str> = "hokuchi".into();
     /// let mut app = App::new();
     /// app.middleware("*", move |c, next| {
     ///     let server = Arc::clone(&server);
@@ -149,7 +255,8 @@ impl App {
             on_error: None,
             routes_before: self.router.len(),
         };
-        check(pattern, self.middleware.add(None, pattern, middleware));
+        let pattern = self.full_pattern("", pattern, None);
+        check(&pattern, self.middleware.add(None, &pattern, middleware));
         self
     }
 
@@ -170,7 +277,7 @@ impl App {
     /// error of this handler gets the default response.
     ///
     /// ```
-    /// use raden::{App, Status};
+    /// use hokuchi::{App, Status};
     ///
     /// let mut app = App::new();
     /// app.on_error(async |error, mut c| {
@@ -201,7 +308,7 @@ impl App {
     /// requests without a route is not used.
     ///
     /// ```
-    /// use raden::App;
+    /// use hokuchi::App;
     ///
     /// let mut users = App::new();
     /// users.get("/", async |c| c.text("All users"));
@@ -216,31 +323,127 @@ impl App {
     /// Panics if the prefix is invalid or ends with a `*`, or if a pattern repeats the name of a
     /// parameter in it.
     pub fn route(&mut self, prefix: &str, app: App) -> &mut Self {
+        check(prefix, join(prefix, "/"));
+        self.mount(prefix, None, app)
+    }
+
+    /// Adds the routes and the middleware of another app for the requests to a host name.
+    ///
+    /// Each label of the name is text, `:name` for a parameter, or `*` for any label. Upper case and
+    /// the port in the request have no meaning. Everything else is like [`route`](Self::route) with
+    /// the prefix `/`, so a route that was added to this app before wins.
+    ///
+    /// The client controls the header `Host`. Do not trust it as a proof of anything, and list the
+    /// names that you serve in [`AppOptions::allowed_hosts`].
+    ///
+    /// ```
+    /// use hokuchi::App;
+    ///
+    /// let mut tenant = App::new();
+    /// tenant.get("/", async |c| {
+    ///     c.text(format!("Shop of {}", c.param("tenant").unwrap_or_default()))
+    /// });
+    ///
+    /// let mut app = App::new();
+    /// app.host(":tenant.example.com", tenant);
+    /// app.get("/", async |c| c.text("All shops"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the host name is invalid, if a pattern repeats the name of a parameter in it, or if
+    /// the other app has routes for a host name itself.
+    pub fn host(&mut self, name: &str, app: App) -> &mut Self {
+        let host = check(name, HostPattern::new(name));
+        if app.routes().iter().any(|route| route.host.is_some()) {
+            check(name, Err(InvalidPattern::NestedHost))
+        }
+        self.mount("", Some(host), app)
+    }
+
+    fn mount(&mut self, prefix: &str, host: Option<HostPattern>, app: App) -> &mut Self {
         // Checks everything first, so that a panic leaves no route without its middleware.
-        let join = |pattern: &str| join(prefix, pattern);
-        check(prefix, join("/").map(drop));
-        let joined = |pattern: &str| check(&format!("{prefix}{pattern}"), join(pattern));
         let mut routes = app.router.into_routes();
         for route in &mut routes {
-            route.pattern = joined(&route.pattern);
+            route.host = route.host.take().or_else(|| host.clone());
+            route.pattern = self.full_pattern(prefix, &route.pattern, route.host.as_ref());
             add_outer(&mut route.handler.on_error, &app.on_error);
         }
         let mut middleware = app.middleware.into_routes();
         for route in &mut middleware {
-            route.pattern = joined(&route.pattern);
+            route.host = route.host.take().or_else(|| host.clone());
+            route.pattern = self.full_pattern(prefix, &route.pattern, route.host.as_ref());
             add_outer(&mut route.handler.on_error, &app.on_error);
             route.handler.routes_before += self.router.len();
         }
 
         for route in routes {
-            let added = self.router.add(route.method, &route.pattern, route.handler);
+            let Route { method, host, .. } = route;
+            let added = self
+                .router
+                .add_for_host(method, &route.pattern, host, route.handler);
             check(&route.pattern, added);
         }
         for route in middleware {
-            let added = self.middleware.add(None, &route.pattern, route.handler);
+            let added =
+                self.middleware
+                    .add_for_host(None, &route.pattern, route.host, route.handler);
             check(&route.pattern, added);
         }
         self
+    }
+
+    /// Returns all routes and middleware, also those of mounted apps, in matching order.
+    ///
+    /// The first route that matches wins. A middleware runs for the routes after it.
+    ///
+    /// ```
+    /// use hokuchi::{App, Method};
+    ///
+    /// let mut app = App::new();
+    /// app.middleware("*", async |c, next| Ok(next.run(c).await));
+    /// app.get("/users/:id", async |c| c.text("One user"));
+    ///
+    /// let mut lines = Vec::new();
+    /// for route in app.routes() {
+    ///     let method = route.method.as_ref().map_or("ALL", Method::as_str);
+    ///     let note = if route.is_middleware { " (middleware)" } else { "" };
+    ///     lines.push(format!("{method} {}{note}", route.pattern));
+    /// }
+    /// assert_eq!(lines, ["ALL /* (middleware)", "GET /users/:id"]);
+    /// ```
+    pub fn routes(&self) -> Vec<RouteInfo<'_>> {
+        let routes = self.router.routes();
+        let mut all = Vec::new();
+        let mut start = 0;
+        for next in self.middleware.routes() {
+            let end = next.handler.routes_before;
+            all.extend(routes[start..end].iter().map(RouteInfo::new));
+            all.push(RouteInfo {
+                is_middleware: true,
+                ..RouteInfo::new(next)
+            });
+            start = end;
+        }
+        all.extend(routes[start..].iter().map(RouteInfo::new));
+        all
+    }
+
+    /// Puts the base path and the prefix of a mounted app in front of a pattern.
+    fn full_pattern(&self, prefix: &str, pattern: &str, host: Option<&HostPattern>) -> String {
+        let base = &self.base_path;
+        let joined = join(prefix, pattern).and_then(|pattern| join(base, &pattern));
+        let checked = joined.and_then(|joined| {
+            for segment in parse_pattern(&joined)? {
+                if let Segment::Param { name, .. } = segment
+                    && host.is_some_and(|host| host.params().any(|(other, _)| other == name))
+                {
+                    return Err(InvalidPattern::DuplicateParam);
+                }
+            }
+            Ok(joined)
+        });
+        check(&format!("{base}{prefix}{pattern}"), checked)
     }
 
     /// Handles a request in memory, without a server.
@@ -250,12 +453,21 @@ impl App {
     /// details, unless [`on_error`](Self::on_error) sets a handler for it.
     pub async fn request(&self, request: Request) -> Response {
         let method = request.method;
-        let (next, context) = self.prepare(request);
-        let mut response = next.run(context).await;
+        let mut response = if self.allows_host(&request) {
+            let (next, context) = self.prepare(request);
+            next.run(context).await
+        } else {
+            Response::text("400 Bad Request").with_status(Status::BAD_REQUEST)
+        };
         if method == Method::Head {
             remove_body(&mut response);
         }
         response
+    }
+
+    fn allows_host(&self, request: &Request) -> bool {
+        let mut hosts = self.allowed_hosts.iter();
+        self.allowed_hosts.is_empty() || hosts.any(|host| host.matches(&request.headers))
     }
 
     /// Finds the middleware and the handler for a request.
@@ -264,7 +476,9 @@ impl App {
             Method::Head => [Method::Head, Method::Get],
             method => [method; 2],
         };
-        let found = self.router.find_route(methods, request.path());
+        let found = self
+            .router
+            .find_route(methods, request.path(), Some(&request.headers));
         let (handler, status) = match found.map(|index| self.router.route(index)) {
             Some(route) => {
                 let handler = Step {
@@ -285,7 +499,9 @@ impl App {
         };
 
         let mut middleware = Vec::new();
-        let indexes = self.middleware.find_routes(methods, request.path());
+        let indexes = self
+            .middleware
+            .find_routes(methods, request.path(), Some(&request.headers));
         for index in indexes.into_iter().rev() {
             let route = self.middleware.route(index);
             if found.is_none_or(|found| route.handler.routes_before <= found) {
@@ -300,10 +516,17 @@ impl App {
         let handles_errors = steps.any(|on_error| on_error.iter().next().is_some())
             || handler.on_error.iter().next().is_some();
         let head = handles_errors.then(|| Arc::new(request.head()));
+        // Only a middleware can use these, so the other requests do not pay for the search.
+        let allowed = if status.is_some() && !middleware.is_empty() {
+            self.router.find_methods(request.path(), &request.headers)
+        } else {
+            Vec::new()
+        };
         let next = Next {
             middleware,
             handler,
             status,
+            allowed,
             request: head,
         };
         (next, Context::new(request, None, Status::OK))
@@ -328,7 +551,7 @@ macro_rules! methods {
                     F: Fn(Context) -> R + Send + Sync + 'static,
                     R: Future<Output = Result> + Send + 'static,
                 {
-                    self.on($method, pattern, handler)
+                    self.add(&[$method], &[pattern], boxed(handler))
                 }
             )*
         }
@@ -336,12 +559,13 @@ macro_rules! methods {
 }
 
 methods! {
-    get Method::Get, "Adds a handler for `GET`.";
-    post Method::Post, "Adds a handler for `POST`.";
-    put Method::Put, "Adds a handler for `PUT`.";
-    delete Method::Delete, "Adds a handler for `DELETE`.";
-    options Method::Options, "Adds a handler for `OPTIONS`.";
-    patch Method::Patch, "Adds a handler for `PATCH`.";
+    get Some(Method::Get), "Adds a handler for `GET`.";
+    post Some(Method::Post), "Adds a handler for `POST`.";
+    put Some(Method::Put), "Adds a handler for `PUT`.";
+    delete Some(Method::Delete), "Adds a handler for `DELETE`.";
+    options Some(Method::Options), "Adds a handler for `OPTIONS`.";
+    patch Some(Method::Patch), "Adds a handler for `PATCH`.";
+    query Some(Method::Query), "Adds a handler for `QUERY`.";
     all None, "Adds a handler for every method.";
 }
 
@@ -378,17 +602,20 @@ fn check<T>(pattern: &str, result: std::result::Result<T, InvalidPattern>) -> T 
     }
 }
 
-/// Puts the prefix of a mounted app in front of a pattern. Only `/` itself ends with a `/` there.
+/// Puts a prefix in front of a pattern. Only `/` itself ends with a `/` there.
 fn join(prefix: &str, pattern: &str) -> std::result::Result<String, InvalidPattern> {
     let start = prefix.strip_suffix('/').unwrap_or(prefix);
     if start.ends_with("/*") {
         return Err(InvalidPattern::Prefix);
     }
+    // A pattern without a `/` at the start would become a part of the last segment of the prefix.
+    let pattern = if pattern == "*" { "/*" } else { pattern };
+    parse_pattern(pattern)?;
     let joined = match pattern {
         "/" if !start.is_empty() => start.to_owned(),
         pattern => format!("{start}{pattern}"),
     };
-    parse_params(&joined)?;
+    parse_pattern(&joined)?;
     Ok(joined)
 }
 

@@ -1,21 +1,27 @@
 ---
-title: raden
+title: hokuchi
 description: A zero-dependency web framework for Rust and Blood.
 ---
 
-raden (螺鈿, "mother-of-pearl inlay") is a web framework with two editions: a Rust crate and a [Blood](https://github.com/anomalyco/blood) package. Its API takes after [Hono](https://hono.dev).
+hokuchi (火口, "tinder") is a web framework with two editions: a Rust crate and a [Blood](https://github.com/anomalyco/blood) package. Its API takes after [Hono](https://hono.dev).
 
 :::warning
-raden is at the start of its development. It cannot serve a request yet. The [status table](https://github.com/hatai/raden#status) lists what works.
+hokuchi is at the start of its development. Its server has no TLS and no limit on the number of connections yet, so do not open it to the internet. The [status table](https://github.com/hatai/hokuchi#status) lists what works.
 :::
 
 ## No dependencies
 
-The Rust edition uses only the Rust standard library, and the Blood edition uses only `std`. raden therefore brings its own async runtime. [Tokio](https://tokio.rs) is a reference for its design.
+The Rust edition uses only the Rust standard library, and the Blood edition uses only `std`. hokuchi therefore brings its own async runtime. [Tokio](https://tokio.rs) is a reference for its design.
 
 ## Next steps
 
+- [Getting started](./getting-started.mdx) leads from an empty folder to the first response.
 - [Routing](./routing.mdx) lists the patterns of routes, and explains which route wins.
+- [Middleware and errors](./middleware.mdx) shows how to run code around handlers, and how to answer errors.
+- [JSON](./json.mdx) shows how to read and write JSON, also with your own types.
+- [Testing](./testing.mdx) shows how to test an app without a server.
+- [Server](./server.mdx) shows how to serve an app.
 - [Runtime](./runtime.mdx) explains how the Rust edition uses threads.
-- [Development flow](./development-flow.mdx) explains why raden exists in two languages.
-- [Contributing](https://github.com/hatai/raden/blob/main/CONTRIBUTING.md) shows how to set up your machine and run the checks.
+- [Benchmarks](./benchmarks.mdx) shows how fast the servers are, and where hokuchi is slower.
+- [Development flow](./development-flow.mdx) explains why hokuchi exists in two languages.
+- [Contributing](https://github.com/hatai/hokuchi/blob/main/CONTRIBUTING.md) shows how to set up your machine and run the checks.

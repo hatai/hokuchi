@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const api = async (path) =>
-  JSON.parse((await run("gh", ["api", `repos/hatai/raden/${path}`], { maxBuffer: 1 << 28 })).stdout);
+  JSON.parse((await run("gh", ["api", `repos/hatai/hokuchi/${path}`], { maxBuffer: 1 << 28 })).stdout);
 const labels = ["core", "runtime", "client", "release"];
 
 const plan = new Map();

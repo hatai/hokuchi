@@ -1,0 +1,71 @@
+Sun, 06 Nov 1994 08:49:37 GMT	784111777
+Sunday, 06-Nov-94 08:49:37 GMT	784111777
+Sun Nov  6 08:49:37 1994	784111777
+Sun Nov 06 08:49:37 1994	784111777
+Wed Nov 16 08:49:37 1994	784975777
+Thursday, 01-Jan-70 00:00:00 GMT	0
+Tuesday, 31-Dec-69 23:59:59 GMT	3155759999
+Friday, 31-Dec-99 23:59:59 GMT	946684799
+Saturday, 01-Jan-00 00:00:00 GMT	946684800
+Monday, 05-Jan-26 00:00:00 GMT	1767571200
+Wednesday, 07-Jan-26 00:00:00 GMT	1767744000
+Tue, 29 Feb 2000 00:00:00 GMT	951782400
+Thu, 29 Feb 2024 12:00:00 GMT	1709208000
+Thu Feb 29 12:00:00 2024	1709208000
+Thursday, 29-Feb-24 12:00:00 GMT	1709208000
+Wed, 31 Dec 1969 23:59:59 GMT	-1
+Sat, 01 Jan 0000 00:00:00 GMT	-62167219200
+Sat Jan  1 00:00:00 0000	-62167219200
+Fri, 31 Dec 9999 23:59:59 GMT	253402300799
+Thu, 01 Mar 1900 00:00:00 GMT	-2203891200
+Thu, 29 Feb 1900 00:00:00 GMT	InvalidDate
+Mon, 29 Feb 2100 00:00:00 GMT	InvalidDate
+Sun, 29 Feb 2026 00:00:00 GMT	InvalidDate
+Fri, 30 Feb 2024 00:00:00 GMT	InvalidDate
+Fri, 31 Apr 2026 00:00:00 GMT	InvalidDate
+Fri, 32 Jan 2026 00:00:00 GMT	InvalidDate
+Sat, 00 Nov 2026 00:00:00 GMT	InvalidDate
+Sunday, 29-Feb-26 00:00:00 GMT	InvalidDate
+Sun Feb 29 00:00:00 2026	InvalidDate
+Mon, 06 Nov 1994 08:49:37 GMT	InvalidDate
+Monday, 06-Nov-94 08:49:37 GMT	InvalidDate
+Mon Nov  6 08:49:37 1994	InvalidDate
+Sun, 06 Nov 1994 24:00:00 GMT	InvalidDate
+Mon, 07 Nov 1994 24:00:00 GMT	InvalidDate
+Sun, 06 Nov 1994 08:60:00 GMT	InvalidDate
+Sun, 06 Nov 1994 08:49:60 GMT	InvalidDate
+Thu, 31 Dec 1998 23:59:60 GMT	InvalidDate
+Sun, 06 Nov 1994 08:49:37 UTC	InvalidDate
+Sun, 06 Nov 1994 08:49:37 gmt	InvalidDate
+Sun, 06 Nov 1994 08:49:37	InvalidDate
+Sun, 06 Nov 1994 08:49:3	InvalidDate
+Sun, 06 Nov 1994 08:49:37 GMT 	InvalidDate
+ Sun, 06 Nov 1994 08:49:37 GMT	InvalidDate
+sun, 06 Nov 1994 08:49:37 GMT	InvalidDate
+Sun, 06 NOV 1994 08:49:37 GMT	InvalidDate
+Sun, 06 Foo 1994 08:49:37 GMT	InvalidDate
+Sun, 6 Nov 1994 08:49:37 GMT	InvalidDate
+Sun, 06-Nov-1994 08:49:37 GMT	InvalidDate
+Sun, 06 Nov 1994 08.49.37 GMT	InvalidDate
+Sun, 06 Nov 19:4 08:49:37 GMT	InvalidDate
+Sun, 0/ Nov 1994 08:49:37 GMT	InvalidDate
+Sun, \xff\xff Nov \xff\xff\xff\xff \xff\xff:\xff\xff:\xff\xff GMT	InvalidDate
+Sun, 06 Nov \x00\x00\x00\x00 08:49:37 GMT	InvalidDate
+Sun, 06-Nov-94 08:49:37 GMT	InvalidDate
+Sunday, 06-Nov-1994 08:49:37 GMT	InvalidDate
+Sunday, 06 Nov 94 08:49:37 GMT	InvalidDate
+Sunday, 06-Nov-94 08:49:37	InvalidDate
+Sunday, 06-Nov-94 08:49:3	InvalidDate
+Sunday 06-Nov-94 08:49:37 GMT	InvalidDate
+Sunday,	InvalidDate
+Sunday, 6-Nov-94 08:49:37 GMT	InvalidDate
+Sun Nov 6 08:49:37 1994	InvalidDate
+Sun Nov  6 08:49:37 1994 GMT	InvalidDate
+Sun Nov  6 08:49:37 94	InvalidDate
+Sun Nov	InvalidDate
+Sun Nov  6 08:49	InvalidDate
+Sun,	InvalidDate
+0	InvalidDate
+-1	InvalidDate
+""	InvalidDate
+1994-11-06T08:49:37Z	InvalidDate

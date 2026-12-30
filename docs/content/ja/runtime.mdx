@@ -3,10 +3,12 @@ title: ランタイム
 description: Rust 版の非同期ランタイムのスレッドの使い方と、その理由。
 ---
 
-Rust 版は、独自の非同期ランタイムを `raden-runtime` という crate に持っています。Blood 版は、代わりに `std.tasks` を使います。
+Rust 版は、独自の非同期ランタイムを `hokuchi-runtime` という crate に持っています。Blood 版にランタイムはなく、サーバーの各スレッドが、自分の接続を 1 つのループで処理します。
 
-:::warning
-ランタイムには、タスク、タイマー、TCP ソケットがあります。このランタイムを使う HTTP サーバーは、まだありません。
+[サーバー](./server.mdx)がこのランタイムを使うため、アプリ側にランタイムのコードは必要ありません。ランタイムには、タスク、タイマー、TCP ソケットがあります。
+
+:::note
+アプリのハンドラーの中では、まだこれらを await できません。ハンドラーの future は `Send` でなければなりませんが、ランタイムの future は `Send` ではないためです。どう変えるかは [issue 134](https://github.com/hatai/hokuchi/issues/134) で決めます。
 :::
 
 ## タスクは同じスレッドで動き続ける
@@ -14,7 +16,7 @@ Rust 版は、独自の非同期ランタイムを `raden-runtime` という cra
 `block_on` は、渡された future と、その future が `spawn` で始めたすべてのタスクを、現在のスレッドで実行します。タスクが別のスレッドに移ることはありません。複数のコアを使うには、スレッドを複数作り、それぞれで `block_on` を呼び出します。
 
 ```rust
-use raden_runtime::{block_on, spawn};
+use hokuchi_runtime::{block_on, spawn};
 
 let sum = block_on(async {
     let first = spawn(async { 1 });
@@ -42,7 +44,7 @@ let sum = block_on(async {
 `sleep` は、指定した時間だけ待ちます。`timeout` は、時間がかかりすぎる future を止めて破棄します。
 
 ```rust
-use raden_runtime::{TimedOut, block_on, sleep, timeout};
+use hokuchi_runtime::{TimedOut, block_on, sleep, timeout};
 use std::time::Duration;
 
 let slow = sleep(Duration::from_secs(60));
@@ -57,7 +59,7 @@ assert_eq!(result, Err(TimedOut));
 `TcpListener` と `TcpStream` は、スレッドを止めずに待ちます。次のプログラムは、受け取ったデータをすべてそのまま送り返します。`accept` が失敗したときは、少し待ってからやり直します。空いているファイルディスクリプターがない場合などは、すぐに呼び出しても再び失敗するためです。
 
 ```rust
-use raden_runtime::{TcpListener, TcpStream, block_on, sleep, spawn};
+use hokuchi_runtime::{TcpListener, TcpStream, block_on, sleep, spawn};
 use std::{io, time::Duration};
 
 async fn serve() -> io::Result<()> {

@@ -1,4 +1,4 @@
-namespace raden
+namespace hokuchi
 
 /// Runs `cases/responses.tsv`, which the Rust tests also run.
 /// Each line has a helper, its input, the status or the error, the header, and the body.
@@ -13,7 +13,7 @@ test "shared response cases" {
                 match columns[0] {
                     "text" => Response.text(move input)
                     "html" => Response.html(move input)
-                    "json" => Response.json(move input)
+                    "json" => Response.json_text(move input)
                     "redirect" => Response.redirect(input)?
                     _ => Response.new(Status.NOT_IMPLEMENTED)
                 }
@@ -82,6 +82,8 @@ test "shared status name cases" {
                 "NOT_FOUND" => Status.NOT_FOUND
                 "METHOD_NOT_ALLOWED" => Status.METHOD_NOT_ALLOWED
                 "CONFLICT" => Status.CONFLICT
+                "REQUEST_TIMEOUT" => Status.REQUEST_TIMEOUT
+                "PRECONDITION_FAILED" => Status.PRECONDITION_FAILED
                 "CONTENT_TOO_LARGE" => Status.CONTENT_TOO_LARGE
                 "UNPROCESSABLE_CONTENT" => Status.UNPROCESSABLE_CONTENT
                 "TOO_MANY_REQUESTS" => Status.TOO_MANY_REQUESTS

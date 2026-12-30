@@ -3,7 +3,7 @@
 mod common;
 
 use common::{block_on, columns};
-use raden::{App, Error, Method, Request, Response, Status};
+use hokuchi::{App, Error, Method, Request, Response, Status};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -17,7 +17,7 @@ fn example_app() -> App {
         })
         .post("/users/:id", async |mut c| {
             c.status(Status::CREATED);
-            c.json(r#"{"id":42}"#)
+            c.json_text(r#"{"id":42}"#)
         })
         .put("/users/:id", async |c| c.html("<p>put</p>"))
         .patch("/users/:id", async |c| c.text("patch"))
@@ -30,12 +30,12 @@ fn example_app() -> App {
         .get("/fail", async |_| Err(Error::new("secret")))
         .get("/old", async |c| c.redirect("/"))
         .get("/bad-redirect", async |c| c.redirect("/\r\n"))
-        .on(Method::Head, "/head", async |mut c| {
+        .on([Method::Head], ["/head"], async |mut c| {
             c.status(Status::ACCEPTED);
             c.text("head")
         })
         .get("/head", async |c| c.text("get"))
-        .on(Method::Head, "/length", async |c| {
+        .on([Method::Head], ["/length"], async |c| {
             let mut response = c.text("")?;
             response.headers.set("content-length", "12345")?;
             Ok(response)
@@ -51,8 +51,28 @@ fn example_app() -> App {
         .all("/files/*", async |c| c.text("all"))
         .get("/files/a", async |c| c.text("get"))
         .get("/late/a", async |c| c.text("get"))
-        .all("/late/*", async |c| c.text("fallback"));
+        .all("/late/*", async |c| c.text("fallback"))
+        .query("/find", async |mut c| {
+            let body = String::from_utf8(c.take_body())?;
+            c.text(body + "found")
+        })
+        .on(
+            [Method::Put, purge(), Method::Head],
+            ["/cache", "/cache/:key"],
+            async |c| {
+                let method = c.request().method;
+                c.text(format!(
+                    "{} {}",
+                    method.as_str(),
+                    c.param("key").unwrap_or("-".into())
+                ))
+            },
+        );
     app
+}
+
+fn purge() -> Method {
+    "PURGE".parse().expect("a method")
 }
 
 fn send(app: &App, method: Method, target: &str) -> Response {
@@ -165,4 +185,16 @@ fn an_app_and_its_requests_can_move_between_threads() {
     check(app.request(Request::new(Method::Get, "/").expect("a valid target")));
     assert!(format!("{app:?}").starts_with("App"));
     check(app);
+}
+
+#[test]
+fn an_invalid_pattern_in_a_list_adds_no_route() {
+    let mut app = App::new();
+    let add = std::panic::AssertUnwindSafe(|| {
+        app.on([Method::Get, Method::Put], ["/a", "b"], async |c| {
+            c.text("")
+        });
+    });
+    assert!(std::panic::catch_unwind(add).is_err());
+    assert_eq!(app.routes(), []);
 }

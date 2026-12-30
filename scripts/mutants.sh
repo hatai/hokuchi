@@ -8,6 +8,8 @@ since=${MUTANTS_SINCE:-}
 
 case ${1:-} in
 rust)
+	# With a shared target directory, a later build can take the code of a mutant for the real one.
+	unset CARGO_TARGET_DIR
 	# cargo-mutants skips a file that it cannot find, for example because of #[cfg_attr(path)], and
 	# only prints a warning.
 	mkdir -p target
@@ -18,7 +20,7 @@ rust)
 		exit 1
 	fi
 
-	set -- --workspace --test-tool nextest --output target
+	set -- --workspace --test-tool nextest --profile mutants --output target
 	if [ -n "$since" ]; then
 		base=$(git merge-base "$since" HEAD)
 		# cargo-mutants needs the a/ and b/ prefixes, which a Git setting can remove.
@@ -33,7 +35,13 @@ rust)
 	exec cargo mutants "$@" -- --locked
 	;;
 blood)
-	exec sh scripts/pathogen.sh --break 100 ${since:+--since "$since"}
+	[ -n "$since" ] || exec sh scripts/pathogen.sh --break 100
+	sh scripts/pathogen.sh --break 100 --since "$since"
+	# Pathogen forgets an accepted mutant when the code around it changes, also when its own line stays the
+	# same. So this tests these lines again, or only a push to main would notice it.
+	lines=$(node scripts/accepted-lines.mjs "$(git merge-base "$since" HEAD)")
+	# shellcheck disable=SC2086 # Each line of the list is an argument.
+	[ -z "$lines" ] || exec sh scripts/pathogen.sh --break 100 $lines
 	;;
 *)
 	echo 'usage: mutants.sh rust|blood' >&2

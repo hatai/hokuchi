@@ -1,0 +1,515 @@
+//! The benchmarks of the Rust edition. `blood/bench_tests.blood` has the same ones for Blood.
+//!
+//! `scripts/bench.mjs` runs both and compares them. This program prints one line for each
+//! benchmark: its name, a tab, and the median time of one iteration in nanoseconds. An argument
+//! selects the benchmarks whose name contains it.
+
+use hokuchi::{
+    App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request,
+    RequestParser, Response, Router, SameSite, Status, etag,
+};
+use std::{
+    hint::black_box,
+    pin::pin,
+    task::{Context, Poll, Waker},
+    time::{Duration, Instant},
+};
+
+const SAMPLES: usize = 5;
+const MIN_SAMPLE: Duration = Duration::from_millis(20);
+
+const BROWSER_REQUEST: &[u8] = b"GET /search?q=blood HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: ja,en-US;q=0.9,en;q=0.8\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nCookie: session=0123456789abcdef0123456789abcdef\r\nReferer: https://example.com/\r\n\r\n";
+
+const JSON_BODY: &str = r#"{"id": 48213, "title": "Mother of pearl", "draft": false, "score": 4.75, "author": {"id": 77, "name": "Hanako", "email": "hanako@example.com"}, "tags": ["craft", "lacquer", "inlay"], "summary": "How a thin layer of shell gets its colors.\nThe answer is \"interference\".", "comments": [{"id": 1, "text": "Beautiful, and well explained.", "likes": 12}, {"id": 2, "text": "螺鈿 is my favorite.", "likes": 3}], "next": null}"#;
+
+struct Article {
+    id: u64,
+    title: String,
+    draft: bool,
+    score: f64,
+    author: Author,
+    tags: Vec<String>,
+    summary: String,
+    comments: Vec<Comment>,
+    next: Option<u64>,
+}
+
+struct Author {
+    id: u64,
+    name: String,
+    email: String,
+}
+
+struct Comment {
+    id: u64,
+    text: String,
+    likes: u32,
+}
+
+hokuchi::json_object!(Article {
+    id,
+    title,
+    draft,
+    score,
+    author,
+    tags,
+    summary,
+    comments,
+    next
+});
+hokuchi::json_object!(Author { id, name, email });
+hokuchi::json_object!(Comment { id, text, likes });
+
+fn main() {
+    bench("method_parse", |iterations| {
+        let names = ["GET", "POST", "DELETE", "BREW"];
+        let mut known = 0u64;
+        for i in 0..iterations {
+            if names[black_box((i % 4) as usize)].parse::<Method>().is_ok() {
+                known = known.wrapping_add(1);
+            }
+        }
+        known
+    });
+
+    // Builds the headers of a typical browser request.
+    bench("headers_append", |iterations| {
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(black_box(&request_headers()).len() as u64);
+        }
+        total
+    });
+
+    // Looks up the last header, then one that is missing.
+    bench("headers_get", |iterations| {
+        let headers = request_headers();
+        let names = ["Cookie", "Authorization"];
+        let mut found = 0u64;
+        for i in 0..iterations {
+            if headers.get(names[black_box((i % 2) as usize)]).is_some() {
+                found = found.wrapping_add(1);
+            }
+        }
+        found
+    });
+
+    // Parses the body of a typical API request.
+    bench("json_parse", |iterations| {
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(Json::Object(members)) = Json::parse(black_box(JSON_BODY)) {
+                total = total.wrapping_add(members.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Writes the same body.
+    bench("json_encode", |iterations| {
+        let value = Json::parse(JSON_BODY).expect("valid JSON");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(black_box(&value).to_string().len() as u64);
+        }
+        total
+    });
+
+    // Reads the same body into structs.
+    bench("json_read_struct", |iterations| {
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(article) = hokuchi::from_json::<Article>(black_box(JSON_BODY)) {
+                total = total.wrapping_add(black_box(&article).comments.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Writes the same structs.
+    bench("json_write_struct", |iterations| {
+        let article: Article = hokuchi::from_json(JSON_BODY).expect("valid JSON");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(hokuchi::to_json(black_box(&article)).len() as u64);
+        }
+        total
+    });
+
+    // Finds routes without parameters.
+    bench("router_static", |iterations| {
+        let router = github_router();
+        let paths = ["/user", "/search/users"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(*found.handler);
+            }
+        }
+        total
+    });
+
+    // Finds routes with parameters, and reads the last one.
+    bench("router_param", |iterations| {
+        let router = github_router();
+        let paths = [
+            "/repos/hatai/hokuchi/issues/42",
+            "/repos/hatai/hokuchi/pulls/7",
+        ];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(
+                    *found.handler + found.param("number").map_or(0, |value| value.len() as u64),
+                );
+            }
+        }
+        total
+    });
+
+    // Looks for paths without a route.
+    bench("router_missing", |iterations| {
+        let router = github_router();
+        let paths = ["/repos/hatai/hokuchi/wiki", "/favicon.ico"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(found) = router.find(Method::Get, paths[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(*found.handler);
+            }
+        }
+        total
+    });
+
+    // Runs a handler that reads a parameter.
+    bench("app_request", |iterations| {
+        let mut app = App::new();
+        app.get("/users/:id", async |c| {
+            c.text(c.param("id").unwrap_or_default())
+        });
+        let paths = ["/users/42", "/users/7"];
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let path = paths[black_box((i % 2) as usize)];
+            if let Ok(request) = Request::new(Method::Get, path) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
+    // Runs a handler behind two middlewares, of which one changes the response.
+    bench("app_middleware", |iterations| {
+        let mut app = App::new();
+        app.middleware("*", async |c, next| {
+            let mut response = next.run(c).await;
+            response.headers.set("x-frame-options", "DENY")?;
+            Ok(response)
+        });
+        app.middleware("/users/*", async |c, next| Ok(next.run(c).await));
+        app.get("/users/:id", async |c| {
+            c.text(c.param("id").unwrap_or_default())
+        });
+        let paths = ["/users/42", "/users/7"];
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let path = paths[black_box((i % 2) as usize)];
+            if let Ok(request) = Request::new(Method::Get, path) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
+    // Sends the body of a typical API response with indentation.
+    bench("pretty_json", |iterations| {
+        let mut app = App::new();
+        app.middleware("*", hokuchi::pretty_json)
+            .get("/article", async |c| c.json_text(JSON_BODY));
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(request) = Request::new(Method::Get, black_box("/article?pretty")) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
+    // Parses the request of a browser.
+    bench("http1_parse", |iterations| {
+        let mut parser = RequestParser::new(Limits::default());
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            parser.push(black_box(BROWSER_REQUEST));
+            if let Ok(Some(message)) = parser.parse() {
+                total = total.wrapping_add(message.request.headers.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Turns a response with four headers into bytes.
+    bench("http1_encode", |iterations| {
+        let mut response = Response::text("Hello");
+        for (name, value) in [
+            ("cache-control", "no-cache"),
+            ("x-content-type-options", "nosniff"),
+            ("etag", "33a64df551425fcc55e4d42a148795d9f25f89d4"),
+        ] {
+            response.headers.append(name, value).expect("valid");
+        }
+        let date = HttpDate::from_unix_seconds(784_111_777).ok();
+        let mut out = Vec::new();
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            out.clear();
+            response.encode(Method::Get, black_box(true), black_box(date), &mut out);
+            total = total.wrapping_add(out.len() as u64);
+        }
+        total
+    });
+
+    // Looks up the last cookie, then one that is missing.
+    bench("cookie_get", |iterations| {
+        let mut request = Request::new(Method::Get, "/").expect("a valid target");
+        let cookies = "theme=dark; lang=ja; _ga=GA1.1.1234567890.1234567890; session=0123456789abcdef0123456789abcdef";
+        request.headers.append("cookie", cookies).expect("valid");
+        let names = ["session", "missing"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(value) = request.cookie(names[black_box((i % 2) as usize)]) {
+                total = total.wrapping_add(value.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Answers 304, because the second tag of the client is the current one.
+    bench("conditions_not_modified", |iterations| {
+        let mut request = Request::new(Method::Get, "/").expect("a valid target");
+        let tags = r#""5f1d3b2c-1a0", "5f1d3b2c-1a4""#;
+        request
+            .headers
+            .append("if-none-match", tags)
+            .expect("valid");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut response = Response::html("<p>Hello</p>");
+            let tag = response.headers.append("etag", r#""5f1d3b2c-1a4""#);
+            tag.expect("a valid header");
+            let response = Conditions::of(black_box(&request)).apply(response);
+            total = total.wrapping_add(u64::from(black_box(&response).status.code()));
+        }
+        total
+    });
+
+    // Hashes a body of 10 KiB in the middleware.
+    bench("etag_middleware", |iterations| {
+        let mut app = App::new();
+        app.middleware("*", etag);
+        app.get("/", async |c| c.text("0123456789abcdef".repeat(640)));
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(request) = Request::new(Method::Get, black_box("/")) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.headers.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
+    // Adds a session cookie to a response.
+    bench("cookie_set", |iterations| {
+        let mut cookie = Cookie::new("session", "0123456789abcdef0123456789abcdef");
+        cookie.max_age = Some(3600);
+        cookie.secure = true;
+        cookie.http_only = true;
+        cookie.same_site = Some(SameSite::Lax);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut response = Response::new(Status::OK);
+            if response.set_cookie(black_box(&cookie)).is_ok() {
+                total = total.wrapping_add(black_box(&response).headers.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Writes a date in the preferred format.
+    bench("http_date_format", |iterations| {
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Ok(date) = HttpDate::from_unix_seconds(black_box(784_111_777 + i as i64)) {
+                total = total.wrapping_add(black_box(&date.to_string()).len() as u64);
+            }
+        }
+        total
+    });
+
+    // Parses a date in the preferred format, then the other two formats.
+    bench("http_date_parse", |iterations| {
+        let texts = [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+        ];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Ok(date) = HttpDate::parse(texts[black_box((i % 3) as usize)]) {
+                total = total.wrapping_add(date.unix_seconds() as u64);
+            }
+        }
+        total
+    });
+
+    // Creates a request with a query.
+    bench("request_new", |iterations| {
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let target = TARGETS[black_box((i % 2) as usize)];
+            if let Ok(request) = Request::new(Method::Get, target) {
+                total = total.wrapping_add(black_box(&request).path().len() as u64);
+            }
+        }
+        total
+    });
+
+    // Looks up a plain parameter, an encoded one, and one that is missing.
+    bench("request_query", |iterations| {
+        let request = Request::new(Method::Get, TARGETS[0]).expect("a valid target");
+        let names = ["page", "q", "missing"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if let Some(value) = request.query(names[black_box((i % 3) as usize)]) {
+                total = total.wrapping_add(value.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Reads a query string with 4 fields, one of them encoded.
+    bench("request_query_fields", |iterations| {
+        let request = Request::new(Method::Get, TARGETS[0]).expect("a valid target");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(fields) = black_box(&request).query_fields(FieldLimits::default()) {
+                total = total.wrapping_add(black_box(&fields).len() as u64);
+            }
+        }
+        total
+    });
+
+    // Creates a short text response.
+    bench("response_text", |iterations| {
+        let bodies = ["Hello, World!", "Not Found"];
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let response = Response::text(bodies[black_box((i % 2) as usize)]);
+            total = total.wrapping_add(black_box(&response).body.len() as u64);
+        }
+        total
+    });
+}
+
+const TARGETS: [&str; 2] = [
+    "/api/v1/articles/2026/12/search?q=mother+of%20pearl&page=3&sort=newest&lang=en",
+    "/api/v1/articles/2026/12/29/how-to-write-a-web-framework?utm_source=feed",
+];
+
+fn github_router() -> Router<u64> {
+    let mut router = Router::new();
+    for (index, (method, pattern)) in ROUTES.into_iter().enumerate() {
+        router
+            .add(method, pattern, index as u64)
+            .expect("a valid pattern");
+    }
+    router
+}
+
+/// A part of the GitHub API.
+const ROUTES: [(Method, &str); 22] = [
+    (Method::Get, "/"),
+    (Method::Get, "/user"),
+    (Method::Get, "/users/:user"),
+    (Method::Get, "/users/:user/repos"),
+    (Method::Get, "/users/:user/followers"),
+    (Method::Get, "/repos/:owner/:repo"),
+    (Method::Patch, "/repos/:owner/:repo"),
+    (Method::Delete, "/repos/:owner/:repo"),
+    (Method::Get, "/repos/:owner/:repo/branches"),
+    (Method::Get, "/repos/:owner/:repo/branches/:branch"),
+    (Method::Get, "/repos/:owner/:repo/commits"),
+    (Method::Get, "/repos/:owner/:repo/commits/:sha"),
+    (Method::Get, "/repos/:owner/:repo/issues"),
+    (Method::Post, "/repos/:owner/:repo/issues"),
+    (Method::Get, "/repos/:owner/:repo/issues/:number"),
+    (Method::Get, "/repos/:owner/:repo/issues/:number/comments"),
+    (Method::Get, "/repos/:owner/:repo/pulls"),
+    (Method::Get, "/repos/:owner/:repo/pulls/:number"),
+    (Method::Get, "/search/code"),
+    (Method::Get, "/search/repositories"),
+    (Method::Get, "/search/users"),
+    (Method::Get, "/static/*"),
+];
+
+fn request_headers() -> Headers {
+    let mut headers = Headers::new();
+    for (name, value) in [
+        ("Host", "example.com"),
+        (
+            "User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+        ),
+        (
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        ),
+        ("Accept-Language", "en-US,en;q=0.5"),
+        ("Accept-Encoding", "gzip, deflate, br, zstd"),
+        ("Connection", "keep-alive"),
+        ("Cache-Control", "no-cache"),
+        ("Cookie", "session=0123456789abcdef0123456789abcdef"),
+    ] {
+        headers.append(name, value).expect("a valid header");
+    }
+    headers
+}
+
+fn bench(name: &str, run: impl Fn(u64) -> u64) {
+    // `cargo bench` adds the option `--bench`.
+    let mut filters = std::env::args().skip(1).filter(|arg| !arg.starts_with('-'));
+    if filters.any(|filter| !name.contains(&filter)) {
+        return;
+    }
+
+    let time = |iterations| {
+        let start = Instant::now();
+        black_box(run(black_box(iterations)));
+        start.elapsed()
+    };
+
+    let mut iterations = 1;
+    while time(iterations) < MIN_SAMPLE {
+        iterations *= 2;
+    }
+
+    let mut samples: Vec<f64> = (0..SAMPLES)
+        .map(|_| time(iterations).as_nanos() as f64 / iterations as f64)
+        .collect();
+    samples.sort_by(f64::total_cmp);
+    println!("{name}\t{}", samples[SAMPLES / 2]);
+}

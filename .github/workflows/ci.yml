@@ -34,7 +34,7 @@ jobs:
           clean: false
       - id: dynamic-ci
         name: Trunk Dynamic CI
-        uses: trunk-io/dynamic-ci@v0.1.16
+        uses: trunk-io/dynamic-ci@v1
         with:
           token: ${{ secrets.TRUNK_API_KEY }}
           job-keys: check
@@ -45,7 +45,8 @@ jobs:
     needs: dynamic-ci
     if: ${{ !cancelled() && needs.dynamic-ci.outputs.check != 'false' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
+    # The merge queue tests a pull request together with those before it, so it has more lines to mutate.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     strategy:
       fail-fast: false
       # Trunk can leave out rows only if the rows are JSON.
@@ -56,14 +57,17 @@ jobs:
           {"task": "lint:skills", "tools": "node"},
           {"task": "lint:tasks", "tools": "node"},
           {"task": "lint:editions", "tools": "node"},
-          {"task": "lint:doc-examples", "tools": "node rust mr-boxington"},
+          {"task": "lint:doc-examples", "tools": "node rust mr-boxington blood"},
+          {"task": "lint:links", "tools": "node"},
           {"task": "lint:conflicts", "tools": "node"},
+          {"task": "lint:release", "tools": "node"},
           {"task": "lint:rust", "tools": "rust mr-boxington"},
           {"task": "lint:blood", "tools": "blood"},
           {"task": "format:rust", "tools": "rust mr-boxington"},
           {"task": "format:blood", "tools": "hk"},
           {"task": "test:rust", "tools": "rust mr-boxington cargo-nextest cargo:cargo-mutants github:taiki-e/cargo-llvm-cov node"},
           {"task": "test:blood", "tools": "blood node"},
+          {"task": "test:examples", "tools": "blood node rust mr-boxington"},
           {"task": "test:fuzz", "tools": "blood rust mr-boxington"}
         ]}') }}
     steps:

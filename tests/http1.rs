@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::{columns, escape, unescape, write_random_cases};
-use raden::{InvalidMessage, Limits, Message, RequestParser, Response, Status};
+use common::{columns, escape, random_inputs, unescape, write_cases};
+use hokuchi::{HttpDate, InvalidMessage, Limits, Message, RequestParser, Response, Status};
 
 fn new_parser() -> RequestParser {
     let mut limits = Limits::default();
@@ -88,12 +88,15 @@ fn shared_http1_request_cases() {
 }
 
 /// Each line has the method and the connection, the status, the headers, the body, the bytes, and
-/// the connection after the response.
+/// the connection after the response. With the word `dated`, the server has a clock.
 #[test]
 fn shared_http1_response_cases() {
     for line in include_str!("../cases/http1_responses.tsv").lines() {
         let [request, status, headers, body, expected, connection] = columns(line);
-        let (method, keep_alive) = request.split_once(' ').expect("a method and a connection");
+        let request: Vec<_> = request.split(' ').collect();
+        let date = request
+            .get(2)
+            .map(|_| HttpDate::from_unix_seconds(784_111_777).expect("a date"));
         let status = Status::new(status.parse().expect("a number")).expect("a status");
         let mut response = Response::new(status);
         for header in headers.split(';').filter(|header| *header != "-") {
@@ -107,8 +110,8 @@ fn shared_http1_response_cases() {
             response.body = body.into();
         }
         let mut out = b"before".to_vec();
-        let method = method.parse().expect("a method");
-        let is_open = response.encode(method, keep_alive == "open", &mut out);
+        let method = request[0].parse().expect("a method");
+        let is_open = response.encode(method, request[1] == "open", date, &mut out);
         let expected = [b"before".to_vec(), unescape(expected)].concat();
         assert_eq!(
             String::from_utf8_lossy(&out),
@@ -205,10 +208,11 @@ fn write_random_request_cases() {
         b"Transfer-Encoding: chunked\r\n",
     ];
     let cases = include_str!("../cases/http1_requests.tsv").lines();
-    let inputs = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
-    write_random_cases("http1_requests.tsv", inputs, &PARTS, |input| {
-        let expected = describe([input]);
-        assert_eq!(describe(input.chunks(1)), expected, "{}", escape(input));
-        expected
+    let inputs: Vec<_> = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
+    let cases = random_inputs(&inputs, &PARTS).into_iter().map(|input| {
+        let expected = describe([&input[..]]);
+        assert_eq!(describe(input.chunks(1)), expected, "{}", escape(&input));
+        [input, expected]
     });
+    write_cases("http1_requests.tsv", cases);
 }
