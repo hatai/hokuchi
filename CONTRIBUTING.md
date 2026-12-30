@@ -123,13 +123,12 @@ Three rules apply to every change:
 
 ## Release a version
 
-A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The workflow does not publish to crates.io, so the last step does that by hand.
+A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The workflow does not publish to crates.io, so step 4 does that by hand.
 
 1. Open a pull request that prepares the release:
    - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
-   - Set the version in the `blood pkg add` command of `docs/content/getting-started.mdx` and `docs/content/ja/getting-started.mdx`.
-   - Run `mise run release:notes v0.1.0`. It checks these versions and the changelogs, and writes the text of the release to `target/release-notes.md`.
+   - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
 2. After the merge, tag the commit on `main` and push the tag:
 
    ```sh
@@ -153,5 +152,7 @@ A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The
    ```
 
    If only `hokuchi-runtime` gets published, run `cargo publish -p hokuchi --locked` to finish.
+
+5. Open a pull request that sets the version in the `blood pkg add` command of `docs/content/getting-started.mdx` and `docs/content/ja/getting-started.mdx`. `cargo add` needs no change. Skip this step for a pre-release.
 
 If the workflow fails before the release exists, delete the tag on GitHub with `git push origin --delete v0.1.0` and in your clone with `git tag -d v0.1.0`. Then fix the problem in a pull request, and tag the new commit.

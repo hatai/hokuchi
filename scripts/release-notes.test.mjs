@@ -58,6 +58,11 @@ test("accepts an unfinished version only without a tag, and writes no notes", ()
   assert.deepEqual(run(undefined, ...UNDATED), { status: 0, stderr: "", notes: undefined });
 });
 
+test("accepts an install command that is one version behind", () => {
+  const { status, stderr } = run("v0.2.0", ["docs/content/getting-started.mdx", "0.2.0", "0.1.0"]);
+  assert.deepEqual({ status, stderr }, { status: 0, stderr: "" });
+});
+
 for (const [name, message, tag, ...edits] of [
   ["a tag of another version", /the tag is v0\.3\.0/, "v0.3.0"],
   ["a tag without the v", /the tag is 0\.2\.0/, "0.2.0"],
@@ -77,10 +82,12 @@ for (const [name, message, tag, ...edits] of [
     ["crates/hokuchi-runtime/Cargo.toml", "0.2.0", "0.2.1"]],
   ["another version in the dependency", /Cargo\.toml has the version 0\.2\.1/, undefined,
     ["Cargo.toml", 'runtime", version = "0.2.0"', 'runtime", version = "0.2.1"']],
-  ["an old version in the install command", /ja\/getting-started\.mdx installs the version 0\.1\.0/, undefined,
-    ["docs/content/ja/getting-started.mdx", "0.2.0", "0.1.0"]],
-  ["an install command without a tag", /content\/getting-started\.mdx installs the version undefined/, undefined,
+  ["an install command two versions behind", /ja\/getting-started\.mdx installs 0\.0\.9, but CHANGELOG\.md has the newer 0\.2\.0/, undefined,
+    ["docs/content/ja/getting-started.mdx", "0.2.0", "0.0.9"]],
+  ["an install command without a tag", /content\/getting-started\.mdx installs no version/, undefined,
     ["docs/content/getting-started.mdx", "--tag=v0.2.0", "--branch=main"]],
+  ["an install command of a pre-release", /content\/getting-started\.mdx installs 0\.2\.0-beta\.1, .* newer 0\.1\.0/, undefined,
+    ["CHANGELOG.md", "## 0.2.0", "## 0.2.0-beta.1"], ["docs/content/getting-started.mdx", "0.2.0", "0.2.0-beta.1"]],
   ["a version without a section", /no section for 0\.3\.0/, undefined,
     ["Cargo.toml", '[package]\nversion = "0.2.0"', '[package]\nversion = "0.3.0"']],
 ]) {

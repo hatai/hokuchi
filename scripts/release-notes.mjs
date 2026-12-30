@@ -52,12 +52,12 @@ if (english[0]?.date && english[0].version !== version) {
   errors.push(`CHANGELOG.md has a date for ${english[0].version}, but the packages have the version ${version}`);
 }
 
-// Readers install the newest version that has a date.
-const released = english.find((section) => section.date)?.version;
-for (const file of released ? GUIDES : []) {
-  const installed = readFileSync(file, "utf8").match(/--tag=v(\S+)/)?.[1];
-  if (installed !== released) {
-    errors.push(`${file} installs the version ${installed}, but the newest one in CHANGELOG.md is ${released}`);
+// The guides install a version that is no pre-release. They follow a release, so they can be one version behind.
+const installable = english.filter((section) => section.date && !section.version.includes("-")).slice(0, 2);
+for (const file of installable.length > 0 ? GUIDES : []) {
+  const installed = readFileSync(file, "utf8").match(/--tag=v(\S+)/)?.[1] ?? "no version";
+  if (!installable.some((section) => section.version === installed)) {
+    errors.push(`${file} installs ${installed}, but CHANGELOG.md has the newer ${installable[0].version}`);
   }
 }
 

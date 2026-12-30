@@ -123,13 +123,12 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 ## バージョンをリリースする
 
-タグを付けると、[GitHub Release](https://github.com/hatai/hokuchi/releases) が作られます。crates.io への公開は、最後の手順で手動で行います。
+タグを付けると、[GitHub Release](https://github.com/hatai/hokuchi/releases) が作られます。crates.io への公開は、手順 4 で手動で行います。
 
 1. リリースを準備する Pull Request を作成します。
    - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
    - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
-   - `docs/content/getting-started.mdx` と `docs/content/ja/getting-started.mdx` の `blood pkg add` コマンドのバージョンを変更します。
-   - `mise run release:notes v0.1.0` を実行します。これらのバージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
+   - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
 2. マージされたら、`main` のコミットにタグを付けて push します。
 
    ```sh
@@ -153,5 +152,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
    ```
 
    `hokuchi-runtime` だけが公開された場合は、`cargo publish -p hokuchi --locked` で残りを公開します。
+
+5. `docs/content/getting-started.mdx` と `docs/content/ja/getting-started.mdx` の `blood pkg add` コマンドのバージョンを変更する Pull Request を作成します。`cargo add` は変更不要です。プレリリースでは、この手順は要りません。
 
 リリースが作られる前にワークフローが失敗した場合は、GitHub のタグを `git push origin --delete v0.1.0` で、手元のタグを `git tag -d v0.1.0` で削除します。その後、Pull Request で問題を修正してから、新しいコミットにタグを付けてください。
