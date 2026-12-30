@@ -1,0 +1,346 @@
+namespace hokuchi
+
+/// Reads the input of a request into typed values, and remembers what is wrong with it.
+///
+/// `Context.valid` creates it. Each method returns `.None` if the value is missing or wrong. So read all
+/// values before you use `?`, and the client learns about every wrong one at once.
+pub struct Input {
+    priv request: Request
+    priv params: Vec<RouteParam>
+    priv errors: Vec<InvalidInput>
+    /// `.None` until a method reads the form, and `.Some(.None)` if the body has none.
+    priv form: Option<Option<Fields>>
+    /// The same for the members of the JSON object in the body.
+    priv members: Option<Option<Vec<JsonMember>>>
+}
+
+/// A member of a JSON object, and where its value is in the text.
+struct JsonMember {
+    name: str
+    start: u64
+    end: u64
+}
+
+/// A part of a request that has input.
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum InputSource {
+    /// The parameters of the path and of the host name.
+    Path,
+    /// The query.
+    Query,
+    /// The headers.
+    Header,
+    /// The form in the body.
+    Form,
+    /// The JSON object in the body.
+    Json,
+}
+
+/// A value of a request that is missing or wrong.
+///
+/// Its JSON is an object such as `{"in":"query","name":"page","expected":"an integer from 0 to 255"}`.
+@derive(Eq, std.Json)
+pub struct InvalidInput {
+    /// Where the value should be.
+    @std.Json(rename: "in")
+    pub source: InputSource
+    /// The name of the value. It is empty if the whole body is wrong.
+    pub name: str
+    /// What the server expected, such as `true or false`.
+    pub expected: str
+}
+
+/// Writes a text such as `query page: expected an integer from 0 to 255`.
+impl std.Show for InvalidInput {
+    fn show(input: InvalidInput, mut out: str) {
+        out.push(match input.source {
+            .Path => "path"
+            .Query => "query"
+            .Header => "header"
+            .Form => "form"
+            .Json => "json"
+        })
+        if !input.name.is_empty() { out.push(" ${input.name}") }
+        out.push(": expected ${input.expected}")
+    }
+}
+
+/// Reads the input of the request into typed values, before the handler uses it.
+///
+/// `read` gets an `Input` for the path, the query, the headers and the body. If anything is missing or wrong,
+/// this returns an error, so that `?` stops the handler. The client then gets the status 400 with a `Problem`
+/// that names every wrong value. To send something else, use `Context.valid_or`.
+pub fn Context.valid<S, V, T>(mut context: Context<S, V>, read: fn(mut Input) -> Option<T>) -> Result<T, Error> {
+    context.valid_or(read, invalid_input)
+}
+
+/// Does the same as `Context.valid`, with an error of your own for wrong input.
+///
+/// The list is empty if `read` returns `.None` without an `Input.refuse` of its own.
+pub fn Context.valid_or<S, V, T>(
+    mut context: Context<S, V>,
+    read: fn(mut Input) -> Option<T>,
+    error: fn([InvalidInput]) -> Error,
+) -> Result<T, Error> {
+    // The input borrows nothing, because `read` changes it. So the context lends its request.
+    let none = Request { method: .Get, headers: Headers.new(), body: [], target: "", path_len: 0 }
+    let request = std.mem.replace(mut context.request, none)
+    let input = Input { request: request, params: std.mem.take(mut context.params), errors: [], form: .None, members: .None }
+    let value = read(mut input)
+    let Input { request, params, errors, .. } = move input
+    context.request = request
+    context.params = params
+    if errors.is_empty() && value is .Some(valid) { return .Ok(valid) }
+    .Err(error(errors))
+}
+
+/// Reads a parameter of the path or of the host name, as `Context.param` does.
+pub fn Input.param<T: FromText>(mut input: Input, name: str) -> Option<T> {
+    let text = param_of(input.request, input.params, name)
+    input.read(.Path, name, text)
+}
+
+/// Reads the first query parameter with this name.
+pub fn Input.query<T: FromText>(mut input: Input, name: str) -> Option<T> {
+    let text = input.request.query(name)
+    input.read(.Query, name, text)
+}
+
+/// Reads the first header with this name. A value that is not UTF-8 is wrong.
+pub fn Input.header<T: FromText>(mut input: Input, name: str) -> Option<T> {
+    let .Some(value) = input.request.headers.get(name) else { return input.read(.Header, name, .None) }
+    match (try value.to_str()) {
+        .Ok(text) => input.read(.Header, name, .Some(text))
+        .Err(_) => {
+            input.refuse(.Header, name, T.expected())
+            .None
+        }
+    }
+}
+
+/// Reads the first field with this name of the form in the body, with the limits of `FieldLimits.new`.
+/// `Request.form` describes the format.
+pub fn Input.form<T: FromText>(mut input: Input, name: str) -> Option<T> {
+    if input.form.is_none() {
+        let form: Option<Fields> = try input.request.form(FieldLimits.new())
+        if form.is_none() { input.refuse(.Form, "", "a URL-encoded form in UTF-8") }
+        input.form = .Some(form)
+    }
+    let .Some(.Some(form)) = input.form else { return .None }
+    let text: Option<str> = if form.get(name) is .Some(value) { .Some("$value") } else { .None }
+    input.read(.Form, name, text)
+}
+
+/// Reads a member of the JSON object in the body. `FromText.missing` decides if it can be missing.
+///
+/// For a type without `FromText`, such as a list or a struct, use `Input.json_as`.
+pub fn Input.json<T: FromText + std.Json>(mut input: Input, name: str) -> Option<T> {
+    input.member<T>(name, FromText.expected<T>(), FromText.missing<T>())
+}
+
+/// Does the same as `Input.json`, and describes the right values to the client with `expected`.
+/// A missing member counts as `null`.
+pub fn Input.json_as<T: std.Json>(mut input: Input, name: str, expected: str) -> Option<T> {
+    input.member<T>(name, expected, try std.json.decode<T>("null"))
+}
+
+/// Reads a member of the JSON object in the body, or returns `missing` if the object does not have it.
+fn Input.member<T: std.Json>(mut input: Input, name: str, expected: str, move missing: Option<T>) -> Option<T> {
+    if input.members.is_none() {
+        let members = json_members(input.request.body) ?? .None
+        if members.is_none() { input.refuse(.Json, "", "a JSON object") }
+        input.members = .Some(members)
+    }
+    let .Some(.Some(members)) = input.members else { return .None }
+    let value = move missing
+    let found = false
+    for member in members {
+        if member.name == name {
+            // Two programs can choose different ones of two members with the same name.
+            value = if found { .None } else { try std.json.decode_bytes<T>(input.request.body[member.start..member.end]) }
+            found = true
+        }
+    }
+    if value.is_none() { input.refuse(.Json, name, expected) }
+    value
+}
+
+/// Returns the members of the object in the text, or `.None` if something follows it.
+fn json_members(text: [u8]) -> Option<Vec<JsonMember>> fails { std.json.Bad } {
+    let members: Vec<JsonMember> = []
+    let reader = std.json.Pull.new(text)
+    reader.enter_object()?
+    while reader.next_field_key()? is .Some(key) {
+        let name = std.json.key_str(key)?
+        let start = reader.offset()
+        reader.skip_value()?
+        members.push(JsonMember { name: name, start: start, end: reader.offset() })
+    }
+    if reader.at_end() { .Some(members) } else { .None }
+}
+
+/// Refuses the request, for a rule that the type of a value does not have, such as a limit.
+pub fn Input.refuse(mut input: Input, source: InputSource, name: str, expected: str) {
+    input.errors.push(InvalidInput { source: source, name: "$name", expected: "$expected" })
+}
+
+fn Input.read<T: FromText>(mut input: Input, source: InputSource, name: str, text: Option<str>) -> Option<T> {
+    let value: Option<T> = if text is .Some(known) { T.from_text(known) } else { T.missing() }
+    if value.is_none() { input.refuse(source, name, T.expected()) }
+    value
+}
+
+/// Returns the error with the status 400 that names every wrong value.
+fn invalid_input(errors: [InvalidInput]) -> Error {
+    let detail = "Invalid input"
+    for i in 0..errors.len() {
+        detail.push(if i == 0 { ": " } else { ", " })
+        detail.push("${errors[i]}")
+    }
+    Problem.new(Status.BAD_REQUEST, detail).with("errors", errors.to_vec()).into_error()
+}
+
+/// A type that `Input` can read from a text.
+///
+/// `bool`, `str`, `f64` and the integers have it. An `Option` of them is for a value that can be missing.
+pub trait FromText {
+    /// Describes the values that the type accepts. The client sees this text after the word "expected".
+    fn expected() -> str
+
+    /// Reads the value, or returns `.None` if the text is wrong.
+    fn from_text(text: str) -> Option<Self>
+
+    /// Returns the value for a request that does not have it. `.None` means that it is required.
+    fn missing() -> Option<Self> { .None }
+}
+
+/// Only `true` and `false` are right.
+impl FromText for bool {
+    fn expected() -> str { "true or false" }
+    fn from_text(text: str) -> Option<bool> {
+        match text {
+            "true" => .Some(true)
+            "false" => .Some(false)
+            _ => .None
+        }
+    }
+}
+
+impl FromText for str {
+    fn expected() -> str { "a text" }
+    fn from_text(text: str) -> Option<str> { .Some("$text") }
+}
+
+/// A missing value is `.None`. So is an empty one that `T` refuses, because a form sends that for an input
+/// without a value.
+impl<T: FromText> FromText for Option<T> {
+    fn expected() -> str { T.expected() }
+    fn from_text(text: str) -> Option<Option<T>> {
+        let value = T.from_text(text)
+        if value.is_none() && !text.is_empty() { return .None }
+        .Some(value)
+    }
+    fn missing() -> Option<Option<T>> { .Some(.None) }
+}
+
+/// The text has the format of a JSON number.
+impl FromText for f64 {
+    fn expected() -> str { "a number" }
+    fn from_text(text: str) -> Option<f64> {
+        // JSON allows blanks around a number.
+        if text.trim() != text { return .None }
+        match (try std.json.decode<f64>(text)) {
+            .Ok(number) => .Some(number)
+            .Err(_) => .None
+        }
+    }
+}
+
+/// Reads digits as a number up to `max`.
+fn unsigned_from_text(text: str, max: u64) -> Option<u64> {
+    // `parse_u64` allows a `+`, which a query decodes from `%2B`.
+    if text.starts_with("+") { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let number = parsed?
+    if number <= max { .Some(number) } else { .None }
+}
+
+/// Reads digits, with a `-` before them if the number is negative, as a number from `-max - 1` to `max`.
+fn signed_from_text(text: str, max: i64) -> Option<i64> {
+    let digits = if text.starts_with("-") { text[1..text.len()] } else { text }
+    if unsigned_from_text(digits, max.to_u64() + 1).is_none() { return .None }
+    let parsed: Option<i64> = try std.num.parse_i64(text)
+    let number = parsed?
+    if number <= max { .Some(number) } else { .None }
+}
+
+/// The text has only digits.
+impl FromText for u8 {
+    fn expected() -> str { "an integer from 0 to 255" }
+    fn from_text(text: str) -> Option<u8> {
+        let number = unsigned_from_text(text, 255)?
+        .Some(number.to_u8())
+    }
+}
+
+/// The text has only digits, and a `-` before them if the number is negative.
+impl FromText for i8 {
+    fn expected() -> str { "an integer from -128 to 127" }
+    fn from_text(text: str) -> Option<i8> {
+        let number = signed_from_text(text, 127)?
+        .Some(number.to_i8())
+    }
+}
+
+/// The text has only digits.
+impl FromText for u16 {
+    fn expected() -> str { "an integer from 0 to 65535" }
+    fn from_text(text: str) -> Option<u16> {
+        let number = unsigned_from_text(text, 65535)?
+        .Some(number.to_u16())
+    }
+}
+
+/// The text has only digits, and a `-` before them if the number is negative.
+impl FromText for i16 {
+    fn expected() -> str { "an integer from -32768 to 32767" }
+    fn from_text(text: str) -> Option<i16> {
+        let number = signed_from_text(text, 32767)?
+        .Some(number.to_i16())
+    }
+}
+
+/// The text has only digits.
+impl FromText for u32 {
+    fn expected() -> str { "an integer from 0 to 4294967295" }
+    fn from_text(text: str) -> Option<u32> {
+        let number = unsigned_from_text(text, 4294967295)?
+        .Some(number.to_u32())
+    }
+}
+
+/// The text has only digits, and a `-` before them if the number is negative.
+impl FromText for i32 {
+    fn expected() -> str { "an integer from -2147483648 to 2147483647" }
+    fn from_text(text: str) -> Option<i32> {
+        let number = signed_from_text(text, 2147483647)?
+        .Some(number.to_i32())
+    }
+}
+
+/// The text has only digits.
+impl FromText for u64 {
+    fn expected() -> str { "an integer from 0 to 18446744073709551615" }
+    fn from_text(text: str) -> Option<u64> {
+        unsigned_from_text(text, 18446744073709551615)
+    }
+}
+
+/// The text has only digits, and a `-` before them if the number is negative.
+impl FromText for i64 {
+    fn expected() -> str { "an integer from -9223372036854775808 to 9223372036854775807" }
+    fn from_text(text: str) -> Option<i64> {
+        signed_from_text(text, 9223372036854775807)
+    }
+}

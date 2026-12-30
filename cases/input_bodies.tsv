@@ -1,0 +1,24 @@
+/form	application/x-www-form-urlencoded	name=Mio&age=7	200	Mio 7
+/form	application/x-www-form-urlencoded; charset=UTF-8	age=&name=a%20b+c&name=x	200	a b c none
+/form	application/x-www-form-urlencoded	age=x	400	{"title":"Bad Request","status":400,"detail":"Invalid input: form name: expected a text, form age: expected an integer from 0 to 255","errors":[{"in":"form","name":"name","expected":"a text"},{"in":"form","name":"age","expected":"an integer from 0 to 255"}]}
+/form	application/x-www-form-urlencoded	""	400	{"title":"Bad Request","status":400,"detail":"Invalid input: form name: expected a text","errors":[{"in":"form","name":"name","expected":"a text"}]}
+/form	application/json	name=Mio	400	{"title":"Bad Request","status":400,"detail":"Invalid input: form: expected a URL-encoded form in UTF-8","errors":[{"in":"form","name":"","expected":"a URL-encoded form in UTF-8"}]}
+/form	-	name=Mio	400	{"title":"Bad Request","status":400,"detail":"Invalid input: form: expected a URL-encoded form in UTF-8","errors":[{"in":"form","name":"","expected":"a URL-encoded form in UTF-8"}]}
+/form	application/x-www-form-urlencoded	name=%ff	400	{"title":"Bad Request","status":400,"detail":"Invalid input: form: expected a URL-encoded form in UTF-8","errors":[{"in":"form","name":"","expected":"a URL-encoded form in UTF-8"}]}
+/json	application/json	{"name": "Mio", "age": 7, "tags": ["a", "b"]}	200	Mio 7 2
+/json	-	 {"tags":[],"age":null,"other":{"name":1},"name":"\x5cu00e9"} 	200	\xc3\xa9 none 0
+/json	application/json	{"name":"Mio","tags":["a"]}	200	Mio none 1
+/json	application/json	{"n\x5cu0061me":"Mio","tags":[]}	200	Mio none 0
+/json	application/json	{}	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json name: expected a text, json tags: expected a list of texts","errors":[{"in":"json","name":"name","expected":"a text"},{"in":"json","name":"tags","expected":"a list of texts"}]}
+/json	application/json	{"name":1,"age":"7","tags":[1]}	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json name: expected a text, json age: expected an integer from 0 to 255, json tags: expected a list of texts","errors":[{"in":"json","name":"name","expected":"a text"},{"in":"json","name":"age","expected":"an integer from 0 to 255"},{"in":"json","name":"tags","expected":"a list of texts"}]}
+/json	application/json	{"name":"a","age":256,"age":1,"tags":null}	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json age: expected an integer from 0 to 255, json tags: expected a list of texts","errors":[{"in":"json","name":"age","expected":"an integer from 0 to 255"},{"in":"json","name":"tags","expected":"a list of texts"}]}
+/json	application/json	{"name":"a","name":"a","tags":[]}	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json name: expected a text","errors":[{"in":"json","name":"name","expected":"a text"}]}
+/json	application/json	["name"]	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json: expected a JSON object","errors":[{"in":"json","name":"","expected":"a JSON object"}]}
+/json	application/json	{"name":"a","tags":[]}x	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json: expected a JSON object","errors":[{"in":"json","name":"","expected":"a JSON object"}]}
+/json	application/json	{"name":"a","tags":[],"x":01}	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json: expected a JSON object","errors":[{"in":"json","name":"","expected":"a JSON object"}]}
+/json	application/json	{"name":"\xff","tags":[]}	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json: expected a JSON object","errors":[{"in":"json","name":"","expected":"a JSON object"}]}
+/json	application/json	""	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json: expected a JSON object","errors":[{"in":"json","name":"","expected":"a JSON object"}]}
+/size	application/json	{}	200	20 0
+/size	application/json	{"size":5,"names":["a","b"]}	200	5 2
+/size	application/json	{"size":null,"names":null}	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json size: expected an integer from 0 to 255","errors":[{"in":"json","name":"size","expected":"an integer from 0 to 255"}]}
+/size	application/json	{"size":"5","names":"a"}	400	{"title":"Bad Request","status":400,"detail":"Invalid input: json size: expected an integer from 0 to 255, json names: expected a list of texts","errors":[{"in":"json","name":"size","expected":"an integer from 0 to 255"},{"in":"json","name":"names","expected":"a list of texts"}]}

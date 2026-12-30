@@ -1,0 +1,160 @@
+---
+title: 入力の検証
+description: パス、クエリ、ヘッダー、フォーム、JSON を型付きの値として読み、誤った入力を拒否する方法。
+---
+
+ハンドラーは、リクエストの入力を文字列として受け取ります。`c.valid` は、それを型付きの値に変えます。足りない値や誤った値があれば、ハンドラーを止めます。
+
+```rust
+use hokuchi::{App, Input};
+
+struct Search {
+    category: String,
+    page: Option<u32>,
+}
+
+fn search(input: &mut Input<'_>) -> Option<Search> {
+    let category = input.param("category");
+    let page = input.query("page");
+    Some(Search { category: category?, page: page? })
+}
+
+let mut app = App::new();
+app.get("/shop/:category", async |c| {
+    let Search { category, page } = c.valid(search)?;
+    c.text(format!("{category}, page {}", page.unwrap_or(1)))
+});
+```
+
+```blood
+namespace shop
+
+struct Search {
+    category: str
+    page: Option<u32>
+}
+
+fn search(mut input: hokuchi.Input) -> Option<Search> {
+    let category = input.param<str>("category")
+    let page = input.query<Option<u32>>("page")
+    .Some(Search { category: category?, page: page? })
+}
+
+fn show(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let found = c.valid(search)?
+    c.text("${found.category}, page ${found.page ?? 1}")
+}
+
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/shop/:category", show)?
+    app
+}
+```
+
+`GET /shop/tea?page=2` には `tea, page 2` と答えます。`/shop/tea?page=two` には、ステータス 400 と、誤った値をすべて挙げた[Problem Details](./middleware.mdx#problem-details)を返します。
+
+```json
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Invalid input: query page: expected an integer from 0 to 4294967295",
+  "errors": [{ "in": "query", "name": "page", "expected": "an integer from 0 to 4294967295" }]
+}
+```
+
+`search` のように、先にすべての値を読み、その後で `?` を使ってください。読むたびに `?` を付けると、クライアントには最初の誤りしか伝わりません。
+
+## 値を読む場所
+
+| メソッド | 読むもの |
+| --- | --- |
+| `input.param` | [パス](./routing.mdx)またはホスト名のパラメーター |
+| `input.query` | その名前の最初のクエリパラメーター |
+| `input.header` | その名前の最初のヘッダー |
+| `input.form` | 本文にある URL エンコードのフォームの、その名前の最初の項目 |
+| `input.json` | 本文にある JSON オブジェクトのメンバー。`content-type` は問わない |
+
+型が `Option` か、`FromText::missing` で代わりの値を決めた型でなければ、値がないことも誤りになります。`Option` は、JSON の `null` も受け取ります。
+
+本文がフォームや JSON オブジェクトでない場合や、フォームの項目が 1000 個を超える場合は、誤りのリストには本文全体の誤りが 1 つ入り、その `name` は空になります。
+
+## JSON
+
+JSON の値は、JSON としての型も合っている必要があります。`u32` には `7` が正しく、`"7"` は誤りです。リストや構造体には、クライアントへの説明も受け取る [`json_as`](./json.mdx) を使います。
+
+```rust
+use hokuchi::{App, Input};
+
+struct Post {
+    title: String,
+    tags: Vec<String>,
+}
+
+fn post(input: &mut Input<'_>) -> Option<Post> {
+    let title = input.json("title");
+    let tags = input.json_as("tags", "a list of texts");
+    Some(Post { title: title?, tags: tags? })
+}
+
+let mut app = App::new();
+app.post("/posts", async |c| {
+    let Post { title, tags } = c.valid(post)?;
+    c.text(format!("{title} has {} tags", tags.len()))
+});
+```
+
+Blood 版では `input.json_as<Vec<str>>("tags", "a list of texts")` と書きます。`json_as` は、ないメンバーを `null` として読みます。そのため、`Option` のように `null` を受け取る型なら、メンバーがなくてもかまいません。このような値の中に誤りがあるとき、エラーが挙げるのはメンバーの名前（ここでは `tags`）だけです。オブジェクトに 2 回あるメンバーは誤りになります。
+
+## 型
+
+| 型 | 受け取る値 |
+| --- | --- |
+| `u32` や `i64` などの整数 | 型に収まる数字だけ。負の数は先頭に `-` を付ける |
+| `f64` | `1.5` や `2e3` のような、JSON と同じ形式の数 |
+| `bool` | `true` と `false` |
+| `String`（Blood 版では `str`） | すべての文字列 |
+| 上の型の `Option` | 値がない場合も受け取る。`?page=` のように、空でその型に合わない値も、値がないとみなす。フォームは、空の入力欄をこの形で送るため |
+
+これらは文字列のための規則で、JSON には当てはまりません。
+
+独自の型には、トレイト `FromText` を実装します。その `expected` メソッドで、正しい値をクライアントに説明します。
+
+## 独自の規則
+
+`input.refuse` は、型では表せない理由で値を拒否します。
+
+```rust
+use hokuchi::{App, InputSource};
+
+let mut app = App::new();
+app.get("/posts", async |c| {
+    let limit = c.valid(|input| {
+        let limit = input.query::<u32>("limit")?;
+        if limit > 100 {
+            input.refuse(InputSource::Query, "limit", "at most 100");
+        }
+        Some(limit)
+    })?;
+    c.text(format!("{limit} posts"))
+});
+```
+
+Blood 版では `input.refuse(.Query, "limit", "at most 100")` と書きます。
+
+## 別の応答を返す
+
+`c.valid_or` は、エラーを作る関数を受け取ります。その関数には、誤った値のリストが渡されます。
+
+```rust
+use hokuchi::{App, Error, Status};
+
+let mut app = App::new();
+app.get("/posts/:id", async |c| {
+    let no_post = |_| Error::http(Status::NOT_FOUND, "No such post");
+    let id = c.valid_or(|input| input.param::<u32>("id"), no_post)?;
+    c.text(format!("Post {id}"))
+});
+```
+
+アプリ全体の応答を変えるには、`valid_or` を呼ぶ関数を自分で作り、ハンドラーからその関数を使います。[`on_error`](./middleware.mdx#自分で応答する) も、ステータス 400 と、誤った値を挙げたメッセージを持つ `c.valid` のエラーを受け取ります。

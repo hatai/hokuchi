@@ -24,6 +24,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | アプリとハンドラー（サーバーなし） | 動作する | 動作する |
 | ミドルウェアとエラー処理 | 動作する | 動作する |
 | ステータス付きのエラーと、`application/problem+json` 形式の応答 | 動作する | 動作する |
+| パス、クエリ、ヘッダー、URL エンコードのフォーム、JSON の型付きの入力と、誤った値をすべて伝える応答 | 動作する | 動作する |
 | ハンドラーで共有する状態と、リクエストごとの値 | 動作する | 動作する |
 | ログ、リクエスト ID、`Server-Timing`、CORS、本文の上限、末尾のスラッシュのミドルウェア | 動作する | 動作する |
 | レベルとフィールドを持つログ（テキストか JSON） | 動作する | 動作する |
@@ -68,6 +69,7 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 | `crates/hokuchi-runtime/` | Rust 版の非同期ランタイム。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
 | `examples/` | 動くアプリの例。どれも Rust 版と Blood 版がある |
+| `integrations/` | データベースのクライアントなど、ほかのライブラリと hokuchi を組み合わせるプログラム。公開する crate には含まれない |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |
 
 ## 開発に参加する

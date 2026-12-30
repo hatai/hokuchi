@@ -1,7 +1,7 @@
 // Fails when a Rust or Blood example in docs/content/ does not compile, when one that starts no server fails,
 // or when the examples of a page differ between English and Japanese.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, globSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 
 process.chdir(new URL("..", import.meta.url).pathname);
 
@@ -75,21 +75,31 @@ const installOther = (name, capability) => [
 ];
 const others = { signals: installOther("signals", "Process"), unix: installOther("unix", "Fs") };
 
+// An example that needs another crate has the language `rs`. It must be a part of a program in integrations/,
+// because `test:integrations` compiles those.
+const indent = (text) => text.replace(/^ +/gm, "");
+const integrations = globSync("integrations/*/src/*.rs").map((file) => indent(readFileSync(file, "utf8")));
+
 const counts = { rust: 0, blood: 0 };
 // An invalid pattern compiles, but fails when the app is built.
 const programs = [];
+// A server runs until someone stops it. The name of the middleware `server_timing` is another word.
+const serves = (code) => /\b(serve|Server|bind)\b/.test(code);
 for (const page of readdirSync("docs/content", { recursive: true })) {
   if (!page.endsWith(".mdx") || page.startsWith("ja/")) continue;
-  for (const language of Object.keys(counts)) {
+  for (const language of [...Object.keys(counts), "rs"]) {
     if (examples(page, language).join("\n") !== examples(`ja/${page}`, language).join("\n")) {
       errors.push(`${page}: the ${language} examples differ from ja/${page}`);
     }
   }
   const name = page.replace(/\.mdx$/, "").replaceAll("/", "-");
+  for (const code of examples(page, "rs")) {
+    if (!integrations.some((program) => program.includes(indent(code)))) errors.push(`${page}: no program in integrations/ has this example:\n${code}`);
+  }
   for (const code of examples(page, "rust")) {
     counts.rust += 1;
     const program = `${name}-${counts.rust}`;
-    if (!/\b(serve|Server|listen)/.test(code)) programs.push({ page, program });
+    if (!serves(code)) programs.push({ page, program });
     writeFileSync(
       `${crate}/src/bin/${program}.rs`,
       // An example with a `main` is a whole program.
@@ -110,6 +120,9 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
     const [namespaceLine = ""] = code.match(/^namespace [\w.]+/m) ?? [];
     const apps = [...code.matchAll(/^(?:pub )?fn (\w+)\(\) -> hokuchi\.App\b.*$/gm)];
     const tests = apps.map(([line, app]) => `test "build ${app}" { let _app = ${app}()${line.includes(" fails ") ? "?" : ""} }\n`);
+    if (!serves(code) && /^pub fn main\(\)/m.test(code)) {
+      tests.push(`test "run main" { main()${/^pub fn main\(\) fails /m.test(code) ? "?" : ""} }\n`);
+    }
     if (tests.length > 0) writeFileSync(`${directory}/apps_tests.blood`, `${namespaceLine}\n\n${tests.join("\n")}`);
     if (tests.length > 0 || /^test "/m.test(code)) run(`${page}: a Blood example fails`, directory, "blood", "test");
   }

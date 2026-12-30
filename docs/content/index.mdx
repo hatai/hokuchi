@@ -20,10 +20,12 @@ The Rust edition uses only the Rust standard library, and the Blood edition uses
 - [Middleware and errors](./middleware.mdx) shows how to run code around handlers, and how to answer errors.
 - [Built-in middleware](./built-in-middleware.mdx) lists the middleware that comes with hokuchi, such as a logger and CORS.
 - [Shared state and values of a request](./state.mdx) shows how handlers share data, and how a middleware passes values to them.
+- [Validate input](./validation.mdx) shows how to read the path, the query, the headers, URL-encoded forms and JSON as typed values.
 - [Stream a response](./streaming.mdx) shows how to send a body in pieces while the handler still produces it.
 - [Logs](./logging.mdx) shows how to log records with a level and fields, as text or JSON.
 - [JSON](./json.mdx) shows how to read and write JSON, also with your own types.
 - [Format and language](./negotiation.mdx) shows how to send what the client prefers.
+- [Databases and other clients](./databases.mdx) shows how a handler calls a library that needs Tokio.
 - [Testing](./testing.mdx) shows how to test an app without a server.
 - [Server](./server.mdx) shows how to serve an app.
 - [Runtime](./runtime.mdx) explains how the Rust edition uses threads.
