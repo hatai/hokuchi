@@ -140,6 +140,12 @@ fn Headers.push_valid(mut headers: Headers, name: [u8], value: [u8]) {
     headers.spans.push(HeaderSpan { start: start, name_end: name_end, end: headers.bytes.len() })
 }
 
+/// Replaces every value of a header, like `Headers.set`, with a name and a value for `push_valid`.
+fn Headers.set_valid(mut headers: Headers, name: [u8], value: [u8]) {
+    if headers.get(name).is_none() { return headers.push_valid(name, value) }
+    headers.set(name, value) ?? ()
+}
+
 fn Headers.reserve_first(mut headers: Headers) {
     if headers.spans.is_empty() {
         headers.bytes.reserve(FIRST_BYTES)

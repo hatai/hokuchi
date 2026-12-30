@@ -1,6 +1,22 @@
 {
   "accepted": [
     {
+      "file": "blood/accept.blood",
+      "mutator": "IntegerLiteral",
+      "before": "params += 1",
+      "after": "params += 2",
+      "reason": "Only the order of the numbers matters, and every range counts in the same way.",
+      "key": "66e8aa93bab93e2b5ff41a32fbdaac53"
+    },
+    {
+      "file": "blood/accept.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let params: u64 = 0",
+      "after": "let params: u64 = 1",
+      "reason": "Only the order of the numbers matters, and every range counts in the same way.",
+      "key": "69085053b38785c7549f52042dbd707f"
+    },
+    {
       "file": "blood/app.blood",
       "mutator": "LogicalOperand",
       "before": "let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {",
@@ -63,6 +79,14 @@
       "after": "const FIRST_SPANS: u64 = 17",
       "reason": "The first reservation is a guess at a typical size. One span more changes no result and no allocation count.",
       "key": "61bf21e1ba8d434db87145507b13fe65"
+    },
+    {
+      "file": "blood/headers.blood",
+      "mutator": "ConditionalExpression",
+      "before": "if headers.get(name).is_none() { return headers.push_valid(name, value) }",
+      "after": "if false { return headers.push_valid(name, value) }",
+      "reason": "It only skips the copy of all headers. The result is the same.",
+      "key": "e387882dd58d46085ca6aba88afeff63"
     },
     {
       "file": "blood/headers.blood",

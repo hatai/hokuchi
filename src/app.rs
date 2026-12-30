@@ -1,5 +1,6 @@
 use crate::{
-    Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
+    Context, Error, InvalidPattern, Method, MethodOverride, Next, Request, Response, Result,
+    Router, Status,
     context::Kept,
     host::HostPattern,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
@@ -52,6 +53,7 @@ pub struct App<S = (), V: Default = ()> {
     on_error: Option<ErrorFn<S, V>>,
     base_path: String,
     allowed_hosts: Vec<HostPattern>,
+    method_override: Option<MethodOverride>,
 }
 
 /// The settings of an [`App`].
@@ -80,6 +82,10 @@ pub struct AppOptions {
     /// before any middleware runs. The default is empty, which allows all hosts. An app that is
     /// mounted in another one follows the other one.
     pub allowed_hosts: Vec<String>,
+    /// Where a `POST` request names another method, such as `DELETE`. The routes and the middleware then
+    /// see that method. The default is `None`. An app that is mounted in another one follows the other
+    /// one.
+    pub method_override: Option<MethodOverride>,
 }
 
 impl Default for AppOptions {
@@ -88,6 +94,7 @@ impl Default for AppOptions {
             strict: true,
             base_path: String::new(),
             allowed_hosts: Vec::new(),
+            method_override: None,
         }
     }
 }
@@ -241,6 +248,7 @@ where
             on_error: None,
             base_path: options.base_path,
             allowed_hosts,
+            method_override: options.method_override,
         };
         app.router.strict = options.strict;
         app.middleware.strict = options.strict;
@@ -550,9 +558,12 @@ where
     /// A `HEAD` request also matches the routes for `GET`. Its response has the header
     /// `content-length`, but no body. An error becomes the response of
     /// [`Error::into_response`], unless [`on_error`](Self::on_error) sets a handler for it.
-    pub async fn request(&self, request: Request) -> Response {
+    pub async fn request(&self, mut request: Request) -> Response {
         let method = request.method;
         let mut response = if self.allows_host(&request) {
+            if let Some(method_override) = &self.method_override {
+                method_override.apply(&mut request);
+            }
             let (next, context) = self.prepare(request);
             next.run(context).await
         } else {

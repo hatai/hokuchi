@@ -1,0 +1,38 @@
+namespace hokuchi
+
+/// A middleware that tells the client how long the steps of a request took, in the header
+/// `server-timing`. The developer tools of browsers show them.
+///
+/// `Context.add_timing` adds a step. The last step is `total`, the time until the response was ready.
+///
+/// Everyone can read these times, and they can tell an attacker what the server does. Leave the
+/// middleware out in production, or add it only below a path that is not public. `add_timing` then does
+/// nothing.
+pub fn server_timing<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
+    // The middleware can run twice, and the outer one adds the header.
+    if context.timings.is_some() { return .Ok(next.run(mut context)) }
+    context.timings = .Some("")
+    let start = std.perf.now_ns()
+    let response = next.run(mut context)
+    context.add_timing("total", std.perf.now_ns() - start)
+    if std.mem.take(mut context.timings) is .Some(value) { response.headers.push_valid("server-timing", value) }
+    .Ok(response)
+}
+
+/// Adds a step to the header of `server_timing`. It does nothing without that middleware.
+///
+/// The time is in nanoseconds, such as the difference between two calls of `std.perf.now_ns()`. The name
+/// can have the characters of a header name. A `_` replaces each other one.
+pub fn Context.add_timing<S, V>(mut context: Context<S, V>, name: str, nanoseconds: u64) {
+    let .Some(value) = std.mem.take(mut context.timings) else { return }
+    if !value.is_empty() { value.push(", ") }
+    if name.is_empty() { value.push("_") }
+    for character in name.chars() {
+        let text = ""
+        std.text.push_char(mut text, character)
+        value.push(if is_header_name(text) { text } else { "_" })
+    }
+    value.push(";dur=")
+    value.push(milliseconds(nanoseconds))
+    context.timings = .Some(value)
+}

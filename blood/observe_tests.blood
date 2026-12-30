@@ -1,0 +1,200 @@
+namespace hokuchi
+
+fn show_id(c: Context) -> Result<Response, Error> {
+    c.text(std.text.from_utf8_lossy(c.request().headers.get("x-request-id") ?? b""))
+}
+
+/// Whether the text is a UUID of version 4 in small letters.
+fn is_uuid(text: str) -> bool {
+    if text.len() != 36 { return false }
+    for i in 0..36 {
+        let byte = text.byte(i)
+        let is_right = if i == 8 || i == 13 || i == 18 || i == 23 {
+            byte == '-'
+        } else if i == 14 {
+            byte == '4'
+        } else if i == 19 {
+            byte == '8' || byte == '9' || byte == 'a' || byte == 'b'
+        } else {
+            (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f')
+        }
+        if !is_right { return false }
+    }
+    true
+}
+
+fn header_text(response: Response, name: str) -> str {
+    std.text.from_utf8_lossy(response.headers.get(name) ?? b"")
+}
+
+/// Runs `cases/request_ids.tsv`, which the Rust tests also run.
+/// Each line has the header `x-request-id` of a request, or `-` for none, and whether the ID is `kept` or
+/// `new`.
+test "shared request ID cases" {
+    let app = App.new()
+    app.middleware("*", { c, move next => request_id(mut c, move next) })?
+    app.get("/", { c => show_id(c) })?
+    app.get("/error", { _ => .Err(Error.new("an example")) })?
+    app.on_error({ move _, c => show_id(c) })
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/request_ids.tsv")?.lines() {
+            let columns = line.split("\t")
+            for path in ["/", "/error"] {
+                let request = Request.new(.Get, "$path")?
+                if columns[0] != "-" { request.headers.append("x-request-id", unescape(columns[0]))? }
+                let response = app.request(move request)
+                let id = header_text(response, "x-request-id")
+                assert std.text.from_utf8_lossy(response.body) == id
+                if columns[1] == "kept" { assert id == columns[0] } else { assert is_uuid(id) }
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "each new ID is different" {
+    let ids: std.Set<str> = std.Set.new()
+    for start in 0..3 {
+        for number in 0..10 {
+            for now in 0..10 {
+                let id = std.text.from_utf8(new_id(IdSource { start: start, request: number }, now))?
+                assert is_uuid(id)
+                assert ids.insert(id)
+            }
+        }
+    }
+    assert std.text.from_utf8(new_id(IdSource { start: 1, request: 2 }, 3))? == "6aa2bee1-8fbc-4d8c-b06a-70a36bfe5f96"
+    let app = App.new()
+    app.middleware("*", { c, move next => request_id(mut c, move next) })?
+    for number in 1..4 {
+        assert ids.insert(header_text(app.request(Request.new(.Get, "/")?), "x-request-id"))
+        assert app.id_source.request == number
+    }
+}
+
+fn add_example_timing(mut c: Context) -> Result<Response, Error> {
+    let name = std.text.from_utf8_lossy(c.request().headers.get("name") ?? b"")
+    let time = std.num.parse_u64(c.param("time") ?? "") ?? 0
+    c.add_timing(name, time)
+    c.text("")
+}
+
+/// Runs `cases/timings.tsv`, which the Rust tests also run.
+/// Each line has the name of a step, its nanoseconds, and its text in the header.
+test "shared timing cases" {
+    let app = App.new()
+    app.middleware("/timed/*", { c, move next => server_timing(mut c, move next) })?
+    app.middleware("/timed/twice/*", { c, move next => server_timing(mut c, move next) })?
+    app.get("/timed/:time", { c => add_example_timing(mut c) })?
+    app.get("/timed/twice/:time", { c => add_example_timing(mut c) })?
+    app.get("/:time", { c => add_example_timing(mut c) })?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/timings.tsv")?.lines() {
+            let columns = line.split("\t")
+            let name = unescape(columns[0])
+            for path in ["/timed/", "/timed/twice/", "/"] {
+                let request = Request.new(.Get, "$path${columns[1]}")?
+                request.headers.append("name", name)?
+                let response = app.request(move request)
+                assert response.headers.get_all("server-timing").len() == (if path == "/" { 0 } else { 1 })
+                let value = header_text(response, "server-timing")
+                if path == "/" {
+                    assert value == ""
+                } else {
+                    let start = "${columns[2]}, total;dur="
+                    assert value.starts_with(start)
+                    assert is_time(value[start.len()..value.len()])
+                }
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Whether the text is a number with three digits after the point.
+fn is_time(text: str) -> bool {
+    let point = text.find(".") ?? 0
+    let whole: Option<u64> = try std.num.parse_u64(text[0..point])
+    let rest: Option<u64> = try std.num.parse_u64(text[point + 1..text.len()])
+    whole.is_some() && rest.is_some() && text.len() == point + 4
+}
+
+test "an error handler can add a timing" {
+    let app = App.new()
+    app.middleware("*", { c, move next => server_timing(mut c, move next) })?
+    app.get("/", { c =>
+        c.add_timing("a", 0)
+        .Err(Error.new("an example"))
+    })?
+    app.on_error({ move _, c =>
+        c.add_timing("b", 0)
+        c.text("failed")
+    })
+    let start = std.perf.now_ns()
+    let value = header_text(app.request(Request.new(.Get, "/")?), "server-timing")
+    let longest = (std.perf.now_ns() - start).to_f64() / 1_000_000.0
+    let steps = "a;dur=0.000, b;dur=0.000, total;dur="
+    assert value.starts_with(steps)
+    assert std.num.parse_f64(value[steps.len()..value.len()])? <= longest
+}
+
+test "the outer Server-Timing keeps the steps between the two" {
+    let app = App.new()
+    app.middleware("*", { c, move next => server_timing(mut c, move next) })?
+    app.middleware("*", { c, move next =>
+        c.add_timing("a", 0)
+        .Ok(next.run(mut c))
+    })?
+    app.middleware("*", { c, move next => server_timing(mut c, move next) })?
+    app.get("/", { c => c.text("") })?
+    let value = header_text(app.request(Request.new(.Get, "/")?), "server-timing")
+    assert value.starts_with("a;dur=0.000, total;dur=")
+}
+
+fn wait(nanoseconds: u64) {
+    let start = std.perf.now_ns()
+    while std.perf.now_ns() - start < nanoseconds {}
+}
+
+test "the logger writes a line for each request" {
+    let app = App.new()
+    app.middleware("*", { c, move next => logger(mut c, move next) })?
+    app.get("/slow", { c =>
+        wait(20_000_000)
+        c.text("")
+    })?
+    provide { std.sys.Stdio.Capture, StderrLog } {
+        let _ = app.request_with_log(Request.new(.Get, "/slow?token=secret")?)
+        let _ = app.request_with_log(Request.new(.Get, "/missing")?)
+        let lines = std.sys.Stdio.Capture.stderr_text()?.lines()
+        assert lines.len() == 2
+        assert logged_time(lines[0], "hokuchi: GET /slow 200 ") >= 20
+        assert logged_time(lines[1], "hokuchi: GET /missing 404 ") < 10_000
+    }
+    provide { TargetLog } { let _ = app.request_with_log(Request.new(.Get, "/missing")?) }
+    let (_, log) = app.answer(Request.new(.Get, "/missing")?)
+    assert log[0].level == .Info
+}
+
+/// A log that takes only the messages of hokuchi.
+layer TargetLog: std.Log {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(_level: std.log.Level, target: str, _ctx: Option<std.log.SpanContext>, _msg: str, _fields: [std.log.Field]) { assert target == "hokuchi" }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+/// Returns the whole milliseconds of a line.
+fn logged_time(line: str, start: str) -> u64 {
+    assert line.starts_with(start) && line.ends_with("ms")
+    let time = line[start.len()..line.len() - 2]
+    assert is_time(time)
+    let whole: Option<u64> = try std.num.parse_u64(time[0..time.len() - 4])
+    whole ?? 0
+}

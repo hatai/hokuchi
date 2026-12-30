@@ -17,15 +17,19 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Query strings and URL-encoded forms | Works | Works |
 | HTTP dates | Works | Works |
 | `ETag` and conditional requests | Works | Works |
+| Choosing the format, language and compression that the client prefers | Works | Works |
 | Cookies | Works | Works |
 | Router | Works | Works |
 | App and handlers, without a server | Works | Works |
 | Middleware and error handling | Works | Works |
 | Errors with a status, also as `application/problem+json` | Works | Works |
 | State that handlers share, and values for one request | Works | Works |
+| Middleware for logs, request IDs, `Server-Timing`, CORS, a body limit, and a slash at the end | Works | Works |
 | Mounting an app under a path | Works | Works |
 | Middleware that answers with 405 and `Allow`, and answers `OPTIONS` | Works | Works |
 | App options: a base path, and a `/` at the end that does not count | Works | Works |
+| Forms that send `PUT`, `PATCH` and `DELETE` | Works | Works |
+| Time limit for handlers | Works | Handlers cannot wait |
 | Routes by host name, and a list of allowed hosts | Works | Works |
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
 | HTTP/1.1 server | Works | Works |

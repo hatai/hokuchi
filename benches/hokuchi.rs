@@ -5,7 +5,7 @@
 //! selects the benchmarks whose name contains it.
 
 use hokuchi::{
-    App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request,
+    Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request,
     RequestParser, Response, Router, SameSite, Status, etag,
 };
 use std::{
@@ -291,6 +291,21 @@ fn main() {
             if let Some(value) = request.cookie(names[black_box((i % 2) as usize)]) {
                 total = total.wrapping_add(value.len() as u64);
             }
+        }
+        total
+    });
+
+    // Chooses between three types with the header of a browser.
+    bench("accept_best", |iterations| {
+        let mut request = Request::new(Method::Get, "/").expect("a valid target");
+        let types =
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
+        request.headers.append("accept", types).expect("valid");
+        let offers = ["application/json", "text/plain", "text/html; charset=UTF-8"];
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let best = Accept::types(black_box(&request)).best(&offers);
+            total = total.wrapping_add(best.map_or(0, str::len) as u64);
         }
         total
     });
