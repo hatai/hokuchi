@@ -62,7 +62,11 @@ const BACKLOG: usize = 4_096;
 /// serve(app, "127.0.0.1:3000")?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
-pub fn serve(app: App, address: impl ToSocketAddrs) -> io::Result<()> {
+pub fn serve<S, V>(app: App<S, V>, address: impl ToSocketAddrs) -> io::Result<()>
+where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
     Server::bind(app, address)?.run()
 }
 
@@ -84,8 +88,8 @@ pub fn serve(app: App, address: impl ToSocketAddrs) -> io::Result<()> {
 /// running.join().expect("no panic")?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
-pub struct Server {
-    app: Arc<App>,
+pub struct Server<S = (), V: Default = ()> {
+    app: Arc<App<S, V>>,
     listener: net::TcpListener,
     limits: TimeLimits,
     stop: Arc<Channel<()>>,
@@ -122,10 +126,19 @@ struct TimeLimits {
     stop: Duration,
 }
 
-impl Server {
+impl<S, V> Server<S, V>
+where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
     /// Starts to listen. With port 0, the system chooses a free port. Clients can connect from now on,
     /// but they get answers only from [`run`](Self::run).
-    pub fn bind(app: App, address: impl ToSocketAddrs) -> io::Result<Self> {
+    ///
+    /// # Panics
+    ///
+    /// Panics if the app has no state. See [`App::without_state`].
+    pub fn bind(app: App<S, V>, address: impl ToSocketAddrs) -> io::Result<Self> {
+        app.state();
         Ok(Self {
             app: Arc::new(app),
             listener: net::TcpListener::bind(address)?,
@@ -291,7 +304,14 @@ impl Drop for CloseOnDrop<'_> {
     }
 }
 
-async fn serve_inbox(app: &Arc<App>, inbox: &Channel<net::TcpStream>, limits: TimeLimits) {
+async fn serve_inbox<S, V>(
+    app: &Arc<App<S, V>>,
+    inbox: &Channel<net::TcpStream>,
+    limits: TimeLimits,
+) where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
     let connections = Rc::new(Connections::default());
     while let Some(stream) = inbox.receive().await {
         connections.add(Arc::clone(app), stream, limits);
@@ -317,7 +337,11 @@ struct Connection {
 }
 
 impl Connections {
-    fn add(self: &Rc<Self>, app: Arc<App>, stream: net::TcpStream, limits: TimeLimits) {
+    fn add<S, V>(self: &Rc<Self>, app: Arc<App<S, V>>, stream: net::TcpStream, limits: TimeLimits)
+    where
+        S: Send + Sync + 'static,
+        V: Default + Send + 'static,
+    {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let waker = Rc::<Cell<_>>::default();
@@ -440,13 +464,17 @@ async fn before_stop<T>(
     .await
 }
 
-async fn serve_connection(
-    app: &App,
+async fn serve_connection<S, V>(
+    app: &App<S, V>,
     stream: &TcpStream,
     limits: TimeLimits,
     is_stopping: &Cell<bool>,
     waker: &Cell<Option<Waker>>,
-) -> io::Result<()> {
+) -> io::Result<()>
+where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
     let mut parser = RequestParser::new(Limits::default());
     let mut buffer = [0; READ_SIZE];
     let mut count = 0;

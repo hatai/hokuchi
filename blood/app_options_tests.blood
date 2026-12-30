@@ -2,27 +2,27 @@ namespace hokuchi
 
 fn options_app(strict: bool, base_path: str) -> App fails { InvalidPattern } {
     let admin = App.new()
-    admin.middleware("*", { move c, move next => wrap("n", next.run(move c)) })?
-    admin.get("/", { move c => c.text("admin") })?
-    admin.get("/users/", { move c => c.text("users") })?
+    admin.middleware("*", { c, move next => wrap("n", next.run(mut c)) })?
+    admin.get("/", { c => c.text("admin") })?
+    admin.get("/users/", { c => c.text("users") })?
 
     // The outer app decides whether the `/` at the end of these paths counts.
     let inner = App.with_options(AppOptions { strict: !strict })?
-    inner.get("/a", { move c => c.text("a") })?
-    inner.get("/b/", { move c => c.text("b") })?
+    inner.get("/a", { c => c.text("a") })?
+    inner.get("/b/", { c => c.text("b") })?
 
     let app = App.with_options(AppOptions { strict: strict, base_path: "$base_path" })?
-    app.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
-    app.post("/", { move c => c.text("home") })?
-    app.get("/hello", { move c => c.text("hello") })?
-    app.get("/slash/", { move c => c.text("slash") })?
-    app.get("/tenant", { move c => c.text(c.param("tenant") ?? "") })?
-    app.get("/posts/:id?", { move c => c.text("post ${c.param("id") ?? "-"}") })?
-    app.get("/files/*/", { move c => c.text("file") })?
-    app.get("/number/:id{[0-9]+}?", { move c => c.text("number ${c.param("id") ?? "-"}") })?
+    app.middleware("*", { c, move next => wrap("m", next.run(mut c)) })?
+    app.post("/", { c => c.text("home") })?
+    app.get("/hello", { c => c.text("hello") })?
+    app.get("/slash/", { c => c.text("slash") })?
+    app.get("/tenant", { c => c.text(c.param("tenant") ?? "") })?
+    app.get("/posts/:id?", { c => c.text("post ${c.param("id") ?? "-"}") })?
+    app.get("/files/*/", { c => c.text("file") })?
+    app.get("/number/:id{[0-9]+}?", { c => c.text("number ${c.param("id") ?? "-"}") })?
     app.route("/admin", admin)?
     app.route("/inner", inner)?
-    app.get("/:page{[0-9]+}?", { move c => c.text("page ${c.param("page") ?? "-"}") })?
+    app.get("/:page{[0-9]+}?", { c => c.text("page ${c.param("page") ?? "-"}") })?
     app
 }
 
@@ -57,7 +57,7 @@ test "the default options change nothing" {
 
 test "a handler sees the whole path" {
     let app = App.with_options(AppOptions { strict: false, base_path: "/api" })?
-    app.get("/hello", { move c => c.text("${c.request().path()}") })?
+    app.get("/hello", { c => c.text("${c.request().path()}") })?
     assert app.request(Request.new(.Get, "/api/hello/")?).body == std.bytes.of_str("/api/hello/")
 }
 
@@ -65,7 +65,7 @@ test "an invalid base path or pattern fails" {
     assert (try App.with_options(AppOptions { base_path: "api" })).err() == .Some(InvalidPattern.Start)
     assert (try App.with_options(AppOptions { base_path: "/api/*" })).err() == .Some(InvalidPattern.Prefix)
     let app = App.with_options(AppOptions { base_path: "/:id" })?
-    assert (try app.get("hello", { move c => c.text("") })) == .Err(InvalidPattern.Start)
-    assert (try app.get("/posts/:id", { move c => c.text("") })) == .Err(InvalidPattern.DuplicateParam)
-    assert (try app.middleware("hello", { move c, move next => .Ok(next.run(move c)) })) == .Err(InvalidPattern.Start)
+    assert (try app.get("hello", { c => c.text("") })) == .Err(InvalidPattern.Start)
+    assert (try app.get("/posts/:id", { c => c.text("") })) == .Err(InvalidPattern.DuplicateParam)
+    assert (try app.middleware("hello", { c, move next => .Ok(next.run(mut c)) })) == .Err(InvalidPattern.Start)
 }

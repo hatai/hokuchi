@@ -2,36 +2,36 @@ namespace hokuchi
 
 fn hosts_app(allowed_hosts: [str]) -> App fails { InvalidPattern } {
     let admin = App.new()
-    admin.middleware("*", { move c, move next => wrap("n", next.run(move c)) })?
-    admin.get("/", { move c => c.text("admin") })?
-    admin.get("/:id", { move c => c.text("admin ${c.param("id") ?? ""}") })?
-    admin.get("/items/:id", { move c => c.text("admin ${c.param("id") ?? ""}") })?
+    admin.middleware("*", { c, move next => wrap("n", next.run(mut c)) })?
+    admin.get("/", { c => c.text("admin") })?
+    admin.get("/:id", { c => c.text("admin ${c.param("id") ?? ""}") })?
+    admin.get("/items/:id", { c => c.text("admin ${c.param("id") ?? ""}") })?
 
     let shop = App.new()
-    shop.get("/", { move c => c.text("shop ${c.param("tenant") ?? ""}") })?
-    shop.get("/items/:id", { move c => c.text("${c.param("tenant") ?? ""} ${c.param("id") ?? ""}") })?
+    shop.get("/", { c => c.text("shop ${c.param("tenant") ?? ""}") })?
+    shop.get("/items/:id", { c => c.text("${c.param("tenant") ?? ""} ${c.param("id") ?? ""}") })?
 
     let any = App.new()
-    any.get("/", { move c => c.text("any") })?
+    any.get("/", { c => c.text("any") })?
     let local = App.new()
-    local.get("/", { move c => c.text("local") })?
+    local.get("/", { c => c.text("local") })?
     let mapped = App.new()
-    mapped.get("/", { move c => c.text("mapped") })?
+    mapped.get("/", { c => c.text("mapped") })?
     let inner = App.new()
-    inner.get("/", { move c => c.text("nested") })?
+    inner.get("/", { c => c.text("nested") })?
     let nested = App.new()
     nested.host("nested.test", inner)?
 
     let app = App.with_options(AppOptions { allowed_hosts: allowed_hosts.to_vec() })?
-    app.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
+    app.middleware("*", { c, move next => wrap("m", next.run(mut c)) })?
     app.host("admin.Example.com", admin)?
     app.host(":tenant.example.com", shop)?
     app.host("*.*.test", any)?
     app.host("[::1]", local)?
     app.host("[::ffff:1.2.3.4]", mapped)?
     app.route("/nested", nested)?
-    app.get("/", { move c => c.text("all") })?
-    app.get("/items/:id", { move c => c.text("item ${c.param("id") ?? ""}") })?
+    app.get("/", { c => c.text("all") })?
+    app.get("/items/:id", { c => c.text("item ${c.param("id") ?? ""}") })?
     app
 }
 
@@ -63,7 +63,7 @@ test "shared host pattern cases" {
         for line in std.sys.Fs.read_text("../cases/host_patterns.tsv")?.lines() {
             let columns = line.split("\t")
             let other = App.new()
-            other.get("/:id", { move c => c.text("") })?
+            other.get("/:id", { c => c.text("") })?
             let host = if columns[0] == "\"\"" { "" } else { columns[0] }
             let expected: Option<InvalidPattern> = match columns[1] {
                 "Host" => .Some(.Host)
@@ -81,14 +81,14 @@ test "shared host pattern cases" {
 test "an invalid host changes nothing" {
     let inner = App.new()
     let nested = App.new()
-    nested.get("/", { move c => c.text("") })?
+    nested.get("/", { c => c.text("") })?
     inner.host("b.test", nested)?
     let app = App.new()
     assert (try app.host("a.test", inner)) == .Err(InvalidPattern.NestedHost)
 
     let other = App.new()
-    other.get("/", { move c => c.text("") })?
-    other.middleware("/:id", { move c, move next => .Ok(next.run(move c)) })?
+    other.get("/", { c => c.text("") })?
+    other.middleware("/:id", { c, move next => .Ok(next.run(mut c)) })?
     assert (try app.host(":id.test", other)) == .Err(InvalidPattern.DuplicateParam)
     assert app.routes().is_empty()
     assert (try App.with_options(AppOptions { allowed_hosts: ["example.com:80"] })).err() == .Some(InvalidPattern.Host)
@@ -103,14 +103,14 @@ test "a refused head request has no body" {
 
 test "the list of routes has the hosts" {
     let other = App.new()
-    other.middleware("*", { move c, move next => .Ok(next.run(move c)) })?
-    other.get("/", { move c => c.text("") })?
+    other.middleware("*", { c, move next => .Ok(next.run(mut c)) })?
+    other.get("/", { c => c.text("") })?
     let app = App.new()
     let local = App.new()
-    local.get("/", { move c => c.text("") })?
+    local.get("/", { c => c.text("") })?
     app.host(":a.test", other)?
     app.host("[::A]", local)?
-    app.get("/", { move c => c.text("") })?
+    app.get("/", { c => c.text("") })?
     let hosts: Vec<str> = []
     for route in app.routes() { hosts.push("${route.host ?? "-"}") }
     assert hosts == [":a.test", ":a.test", "[::A]", "-"]

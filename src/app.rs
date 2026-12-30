@@ -1,5 +1,6 @@
 use crate::{
     Context, Error, InvalidPattern, Method, Next, Request, Response, Result, Router, Status,
+    context::Kept,
     host::HostPattern,
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
     router::{Route, Segment, parse_pattern},
@@ -39,11 +40,16 @@ use std::{fmt, sync::Arc};
 /// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
 /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
 /// ```
-pub struct App {
-    router: Router<Handler>,
-    middleware: Router<Middleware>,
-    not_found: HandlerFn,
-    on_error: Option<ErrorFn>,
+///
+/// `S` is the type of the state that all handlers share, and `V` is the type of the values that belong
+/// to one request. [`with_state`](App::with_state) describes both.
+pub struct App<S = (), V: Default = ()> {
+    /// `None` if the app gets its state from the one that it is mounted in.
+    state: Option<Arc<S>>,
+    router: Router<Handler<S, V>>,
+    middleware: Router<Middleware<S, V>>,
+    not_found: HandlerFn<S, V>,
+    on_error: Option<ErrorFn<S, V>>,
     base_path: String,
     allowed_hosts: Vec<HostPattern>,
 }
@@ -110,16 +116,16 @@ impl<'a> RouteInfo<'a> {
     }
 }
 
-struct Handler {
-    run: HandlerFn,
+struct Handler<S, V: Default> {
+    run: HandlerFn<S, V>,
     /// The error handlers of the mounted apps around the route, from the inside to the outside.
-    on_error: Option<Arc<[ErrorFn]>>,
+    on_error: Option<Arc<[ErrorFn<S, V>]>>,
 }
 
-struct Middleware {
-    run: MiddlewareFn,
+struct Middleware<S, V: Default> {
+    run: MiddlewareFn<S, V>,
     /// The error handlers of the mounted apps around it, from the inside to the outside.
-    on_error: Option<Arc<[ErrorFn]>>,
+    on_error: Option<Arc<[ErrorFn<S, V>]>>,
     /// The number of routes that were added before it. It does not run for them.
     routes_before: usize,
 }
@@ -136,12 +142,99 @@ impl App {
     ///
     /// Panics if the base path is invalid or ends with a `*`, or if a host name is invalid.
     pub fn with_options(options: AppOptions) -> Self {
+        Self::with_state((), options)
+    }
+}
+
+impl<S, V> App<S, V>
+where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
+    /// Creates an app without routes, whose handlers share a state.
+    ///
+    /// The state lives as long as the app, and handlers read it with [`Context::state`]. Several
+    /// threads can read it at the same time, so a part that changes needs a `Mutex` or an atomic type.
+    ///
+    /// The second type of the app holds the values of one request, in [`Context::vars`]. They start with
+    /// their defaults. A middleware sets them, and the handler reads them. Both types are checked when
+    /// the app is compiled.
+    ///
+    /// ```
+    /// use hokuchi::{App, AppOptions, Method, Request};
+    /// use std::sync::atomic::{AtomicU32, Ordering};
+    ///
+    /// struct State {
+    ///     greeting: String,
+    ///     visits: AtomicU32,
+    /// }
+    ///
+    /// #[derive(Default)]
+    /// struct Vars {
+    ///     user: String,
+    /// }
+    ///
+    /// let state = State { greeting: "Hello".into(), visits: AtomicU32::new(0) };
+    /// let mut app: App<State, Vars> = App::with_state(state, AppOptions::default());
+    /// app.middleware("*", async |mut c, next| {
+    ///     c.vars.user = "Mio".into();
+    ///     Ok(next.run(c).await)
+    /// });
+    /// app.get("/", async |c| {
+    ///     let visits = c.state().visits.fetch_add(1, Ordering::Relaxed) + 1;
+    ///     c.text(format!("{} {}, visit {visits}", c.state().greeting, c.vars.user))
+    /// });
+    ///
+    /// # let run = std::pin::pin!(async {
+    /// let response = app.request(Request::new(Method::Get, "/")?).await;
+    /// assert_eq!(response.body, b"Hello Mio, visit 1");
+    /// # Ok::<(), hokuchi::InvalidTarget>(()) });
+    /// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics like [`with_options`](App::with_options).
+    pub fn with_state(state: S, options: AppOptions) -> Self {
+        let mut app = Self::without_state(options);
+        app.state = Some(Arc::new(state));
+        app
+    }
+
+    /// Creates an app without routes, for [`route`](Self::route) or [`host`](Self::host) of an app that
+    /// has a state of the type `S`. The handlers read the state of that app.
+    ///
+    /// ```
+    /// use hokuchi::{App, AppOptions};
+    ///
+    /// struct State {
+    ///     greeting: String,
+    /// }
+    ///
+    /// fn users() -> App<State> {
+    ///     let mut users: App<State> = App::without_state(AppOptions::default());
+    ///     users.get("/", async |c| c.text(format!("{}, users", c.state().greeting)));
+    ///     users
+    /// }
+    ///
+    /// let state = State { greeting: "Hello".into() };
+    /// let mut app = App::with_state(state, AppOptions::default());
+    /// app.route("/users", users());
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics like [`with_options`](App::with_options). [`request`](Self::request) and the server also
+    /// panic if the app is not mounted, because it has no state then.
+    pub fn without_state(options: AppOptions) -> Self {
         check(&options.base_path, join(&options.base_path, "/"));
         let hosts = options.allowed_hosts.iter();
         let allowed_hosts = hosts
             .map(|host| check(host, HostPattern::new(host)))
             .collect();
         let mut app = Self {
+            state: None,
             router: Router::new(),
             middleware: Router::new(),
             not_found: boxed(async |c| c.text("404 Not Found")),
@@ -175,7 +268,7 @@ impl App {
         handler: F,
     ) -> &mut Self
     where
-        F: Fn(Context) -> R + Send + Sync + 'static,
+        F: Fn(Context<S, V>) -> R + Send + Sync + 'static,
         R: Future<Output = Result> + Send + 'static,
     {
         let methods: Vec<_> = methods.into_iter().map(Some).collect();
@@ -183,7 +276,12 @@ impl App {
         self.add(&methods, &patterns, boxed(handler))
     }
 
-    fn add(&mut self, methods: &[Option<Method>], patterns: &[&str], run: HandlerFn) -> &mut Self {
+    fn add(
+        &mut self,
+        methods: &[Option<Method>],
+        patterns: &[&str],
+        run: HandlerFn<S, V>,
+    ) -> &mut Self {
         // Checks everything first, so that a panic adds no route.
         let full = |pattern: &&str| self.full_pattern("", pattern, None);
         let patterns: Vec<_> = patterns.iter().map(full).collect();
@@ -247,7 +345,7 @@ impl App {
     /// Panics if the pattern is invalid.
     pub fn middleware<F, R>(&mut self, pattern: &str, middleware: F) -> &mut Self
     where
-        F: Fn(Context, Next) -> R + Send + Sync + 'static,
+        F: Fn(Context<S, V>, Next<S, V>) -> R + Send + Sync + 'static,
         R: Future<Output = Result> + Send + 'static,
     {
         let middleware = Middleware {
@@ -263,7 +361,7 @@ impl App {
     /// Replaces the handler for requests without a route. Its status is 404 unless it sets another.
     pub fn not_found<F, R>(&mut self, handler: F) -> &mut Self
     where
-        F: Fn(Context) -> R + Send + Sync + 'static,
+        F: Fn(Context<S, V>) -> R + Send + Sync + 'static,
         R: Future<Output = Result> + Send + 'static,
     {
         self.not_found = boxed(handler);
@@ -291,7 +389,7 @@ impl App {
     /// ```
     pub fn on_error<F, R>(&mut self, handler: F) -> &mut Self
     where
-        F: Fn(Error, Context) -> R + Send + Sync + 'static,
+        F: Fn(Error, Context<S, V>) -> R + Send + Sync + 'static,
         R: Future<Output = Result> + Send + 'static,
     {
         let handler = move |error, context| Box::pin(handler(error, context)) as BoxFuture;
@@ -305,7 +403,7 @@ impl App {
     /// the route `/` of an app that is mounted at `/api` answers `/api`. Parameters of the prefix
     /// also reach the handlers. An error goes to the error handler of the other app first, and to the
     /// one of this app if that handler returns an error too. The handler of the other app for
-    /// requests without a route is not used.
+    /// requests without a route is not used, and neither is its state.
     ///
     /// ```
     /// use hokuchi::App;
@@ -322,7 +420,7 @@ impl App {
     ///
     /// Panics if the prefix is invalid or ends with a `*`, or if a pattern repeats the name of a
     /// parameter in it.
-    pub fn route(&mut self, prefix: &str, app: App) -> &mut Self {
+    pub fn route(&mut self, prefix: &str, app: Self) -> &mut Self {
         check(prefix, join(prefix, "/"));
         self.mount(prefix, None, app)
     }
@@ -353,7 +451,7 @@ impl App {
     ///
     /// Panics if the host name is invalid, if a pattern repeats the name of a parameter in it, or if
     /// the other app has routes for a host name itself.
-    pub fn host(&mut self, name: &str, app: App) -> &mut Self {
+    pub fn host(&mut self, name: &str, app: Self) -> &mut Self {
         let host = check(name, HostPattern::new(name));
         if app.routes().iter().any(|route| route.host.is_some()) {
             check(name, Err(InvalidPattern::NestedHost))
@@ -361,7 +459,7 @@ impl App {
         self.mount("", Some(host), app)
     }
 
-    fn mount(&mut self, prefix: &str, host: Option<HostPattern>, app: App) -> &mut Self {
+    fn mount(&mut self, prefix: &str, host: Option<HostPattern>, app: Self) -> &mut Self {
         // Checks everything first, so that a panic leaves no route without its middleware.
         let mut routes = app.router.into_routes();
         for route in &mut routes {
@@ -465,13 +563,19 @@ impl App {
         response
     }
 
+    /// Panics if the app gets its state only from the app that it is mounted in.
+    pub(crate) fn state(&self) -> &Arc<S> {
+        let state = self.state.as_ref();
+        state.expect("an app from `App::without_state` must be mounted in one that has a state")
+    }
+
     fn allows_host(&self, request: &Request) -> bool {
         let mut hosts = self.allowed_hosts.iter();
         self.allowed_hosts.is_empty() || hosts.any(|host| host.matches(&request.headers))
     }
 
     /// Finds the middleware and the handler for a request.
-    fn prepare(&self, request: Request) -> (Next, Context) {
+    fn prepare(&self, request: Request) -> (Next<S, V>, Context<S, V>) {
         let methods = match request.method {
             Method::Head => [Method::Head, Method::Get],
             method => [method; 2],
@@ -515,7 +619,7 @@ impl App {
         let mut steps = middleware.iter().map(|step| &step.on_error);
         let handles_errors = steps.any(|on_error| on_error.iter().next().is_some())
             || handler.on_error.iter().next().is_some();
-        let head = handles_errors.then(|| Arc::new(request.head()));
+        let kept = handles_errors.then(|| Arc::new(Kept::new(&request)));
         // Only a middleware can use these, so the other requests do not pay for the search.
         let allowed = if status.is_some() && !middleware.is_empty() {
             self.router.find_methods(request.path(), &request.headers)
@@ -527,12 +631,12 @@ impl App {
             handler,
             status,
             allowed,
-            request: head,
+            kept: kept.clone(),
         };
-        (next, Context::new(request, None, Status::OK))
+        (next, Context::new(request, Arc::clone(self.state()), kept))
     }
 
-    fn error_handlers(&self, mounted: &Option<Arc<[ErrorFn]>>) -> ErrorHandlers {
+    fn error_handlers(&self, mounted: &Option<Arc<[ErrorFn<S, V>]>>) -> ErrorHandlers<S, V> {
         ErrorHandlers {
             mounted: mounted.clone(),
             app: self.on_error.clone(),
@@ -543,12 +647,16 @@ impl App {
 /// Generates `get`, `post` and the others.
 macro_rules! methods {
     ($($name:ident $method:expr, $doc:literal;)*) => {
-        impl App {
+        impl<S, V> App<S, V>
+        where
+            S: Send + Sync + 'static,
+            V: Default + Send + 'static,
+        {
             $(
                 #[doc = $doc]
                 pub fn $name<F, R>(&mut self, pattern: &str, handler: F) -> &mut Self
                 where
-                    F: Fn(Context) -> R + Send + Sync + 'static,
+                    F: Fn(Context<S, V>) -> R + Send + Sync + 'static,
                     R: Future<Output = Result> + Send + 'static,
                 {
                     self.add(&[$method], &[pattern], boxed(handler))
@@ -575,7 +683,7 @@ impl Default for App {
     }
 }
 
-impl fmt::Debug for App {
+impl<S, V: Default> fmt::Debug for App<S, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("App").finish_non_exhaustive()
     }
@@ -620,16 +728,20 @@ fn join(prefix: &str, pattern: &str) -> std::result::Result<String, InvalidPatte
 }
 
 /// Adds the error handler of an app to the handlers of a route that it contains.
-fn add_outer(handlers: &mut Option<Arc<[ErrorFn]>>, outer: &Option<ErrorFn>) {
+fn add_outer<S, V: Default>(
+    handlers: &mut Option<Arc<[ErrorFn<S, V>]>>,
+    outer: &Option<ErrorFn<S, V>>,
+) {
     if let Some(outer) = outer {
         let inner = handlers.iter().flat_map(|handlers| handlers.iter());
         *handlers = Some(inner.chain([outer]).cloned().collect());
     }
 }
 
-fn boxed<F, R>(handler: F) -> HandlerFn
+fn boxed<S, V, F, R>(handler: F) -> HandlerFn<S, V>
 where
-    F: Fn(Context) -> R + Send + Sync + 'static,
+    V: Default,
+    F: Fn(Context<S, V>) -> R + Send + Sync + 'static,
     R: Future<Output = Result> + Send + 'static,
 {
     Arc::new(move |context| Box::pin(handler(context)))

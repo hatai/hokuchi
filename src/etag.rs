@@ -27,7 +27,11 @@ use crate::{Conditions, Context, Method, Next, Response, Result, Status};
 /// # let mut context = std::task::Context::from_waker(std::task::Waker::noop());
 /// # assert_eq!(run.poll(&mut context), std::task::Poll::Ready(Ok(())));
 /// ```
-pub async fn etag(context: Context, next: Next) -> Result {
+pub async fn etag<S, V>(context: Context<S, V>, next: Next<S, V>) -> Result
+where
+    S: Send + Sync + 'static,
+    V: Default + Send + 'static,
+{
     let method = context.request().method;
     let mut conditions = Conditions::of(context.request());
     let mut response = next.run(context).await;

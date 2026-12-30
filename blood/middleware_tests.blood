@@ -10,44 +10,44 @@ fn wrap(name: str, move response: Response) -> Result<Response, Error> {
 
 fn layered_app() -> App fails { InvalidPattern } {
     let app = App.new()
-    app.middleware("*", { move c, move next => wrap("a", next.run(move c)) })?
-    app.get("/", { move c => c.text("home") })?
-    app.get("/early", { move c => c.text("early") })?
-    app.middleware("/early", { move c, move next => wrap("late", next.run(move c)) })?
-    app.middleware("/in/*", { move c, move next => wrap("b", next.run(move c)) })?
-    app.get("/in/none", { move c => c.text("unused") })?
-    app.middleware("/in/:id", { move c, move next =>
+    app.middleware("*", { c, move next => wrap("a", next.run(mut c)) })?
+    app.get("/", { c => c.text("home") })?
+    app.get("/early", { c => c.text("early") })?
+    app.middleware("/early", { c, move next => wrap("late", next.run(mut c)) })?
+    app.middleware("/in/*", { c, move next => wrap("b", next.run(mut c)) })?
+    app.get("/in/none", { c => c.text("unused") })?
+    app.middleware("/in/:id", { c, move next =>
         let id = c.param("id") ?? ""
-        wrap(id, next.run(move c))
+        wrap(id, next.run(mut c))
     })?
-    app.get("/in/:name", { move c =>
+    app.get("/in/:name", { c =>
         if c.param("id").is_some() { return c.text("wrong parameter") }
         c.text("name ${c.param("name") ?? ""}")
     })?
-    app.middleware("/stop/*", { move c, move _ =>
+    app.middleware("/stop/*", { c, move _ =>
         c.status(Status.UNAUTHORIZED)
         c.text("stop")
     })?
-    app.get("/stop/x", { move c => c.text("unused") })?
-    app.middleware("/status/*", { move c, move next =>
+    app.get("/stop/x", { c => c.text("unused") })?
+    app.middleware("/status/*", { c, move next =>
         c.status(Status.CREATED)
-        .Ok(next.run(move c))
+        .Ok(next.run(mut c))
     })?
-    app.get("/status", { move c => c.text("created") })?
-    app.all("/fail/:id", { move _ => .Err(Error.new("secret")) })?
-    app.middleware("/broken/:id", { move c, move next =>
-        let _ = next.run(move c)
+    app.get("/status", { c => c.text("created") })?
+    app.all("/fail/:id", { _ => .Err(Error.new("secret")) })?
+    app.middleware("/broken/:id", { c, move next =>
+        let _ = next.run(mut c)
         .Err(Error.new("broken"))
     })?
-    app.get("/double", { move _ => .Err(Error.new("double")) })?
-    app.post("/body", { move c =>
+    app.get("/double", { _ => .Err(Error.new("double")) })?
+    app.post("/body", { c =>
         let body = std.text.from_utf8_lossy(c.take_body())
         c.text(body)
     })?
     app
 }
 
-fn describe_error(move error: Error, move c: Context) -> Result<Response, Error> {
+fn describe_error(move error: Error, mut c: Context) -> Result<Response, Error> {
     if error.message() == "double" { return .Err(error) }
     if c.request().method == .Post {
         if c.request().headers.get("x-test").is_none() { return c.text("no headers") }
@@ -65,7 +65,7 @@ fn describe_error(move error: Error, move c: Context) -> Result<Response, Error>
 test "shared middleware cases" {
     let plain = layered_app()?
     let handled = layered_app()?
-    handled.on_error({ move error, move c => describe_error(move error, move c) })
+    handled.on_error({ move error, c => describe_error(move error, mut c) })
     provide { std.sys.Host } {
         let count: u64 = 0
         for line in std.sys.Fs.read_text("../cases/middleware.tsv")?.lines() {
@@ -86,6 +86,6 @@ test "shared middleware cases" {
 
 test "a middleware with an invalid pattern fails" {
     let app = App.new()
-    let result = try app.middleware("x", { move c, move next => .Ok(next.run(move c)) })
+    let result = try app.middleware("x", { c, move next => .Ok(next.run(mut c)) })
     assert result == .Err(InvalidPattern.Start)
 }

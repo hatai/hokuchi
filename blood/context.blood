@@ -1,19 +1,32 @@
 namespace hokuchi
 
 /// The request that a handler answers, and helpers for the response.
-pub struct Context {
+///
+/// `S` is the type of the state that all handlers of an app share, and `V` is the type of the values
+/// that belong to one request. See `App.with_state` for both.
+pub struct Context<S = (), V = ()> {
+    /// The values of this request. A middleware sets them, and later middleware, the handler, and the
+    /// handler of `App.on_error` read them. They start with their defaults.
+    pub vars: V
+    /// The only state.
+    priv state: Vec<S>
     priv request: Request
     priv params: Vec<RouteParam>
     priv response_status: Status
 }
 
 /// Returns the request.
-pub fn Context.request(context: Context) -> view Request {
+pub fn Context.request<S, V>(context: Context<S, V>) -> view Request {
     context.request
 }
 
+/// Returns the state that all handlers of the app share.
+pub fn Context.state<S, V>(context: Context<S, V>) -> view S {
+    context.state[0]
+}
+
 /// Takes the body out of the request, which has an empty body afterwards.
-pub fn Context.take_body(mut context: Context) -> Vec<u8> {
+pub fn Context.take_body<S, V>(mut context: Context<S, V>) -> Vec<u8> {
     std.mem.take(mut context.request.body)
 }
 
@@ -23,7 +36,7 @@ pub fn Context.take_body(mut context: Context) -> Vec<u8> {
 /// stays as it is, and invalid UTF-8 becomes U+FFFD.
 ///
 /// It also returns the parameters of a host name, in small letters. See `App.host`.
-pub fn Context.param(context: Context, name: str) -> Option<str> {
+pub fn Context.param<S, V>(context: Context<S, V>, name: str) -> Option<str> {
     for param in context.params {
         if param.is_in_host && param.name == name {
             let host = host_name(context.request.headers)?
@@ -34,34 +47,34 @@ pub fn Context.param(context: Context, name: str) -> Option<str> {
 }
 
 /// Sets the status of the response that `text`, `html`, `json` or `json_text` creates.
-pub fn Context.status(mut context: Context, status: Status) {
+pub fn Context.status<S, V>(mut context: Context<S, V>, status: Status) {
     context.response_status = status
 }
 
 /// Creates a plain text response.
-pub fn Context.text(context: Context, move body: str) -> Result<Response, Error> {
+pub fn Context.text<S, V>(context: Context<S, V>, move body: str) -> Result<Response, Error> {
     .Ok(Response.text(move body).with_status(context.response_status))
 }
 
 /// Creates an HTML response. The caller escapes the text in it.
-pub fn Context.html(context: Context, move body: str) -> Result<Response, Error> {
+pub fn Context.html<S, V>(context: Context<S, V>, move body: str) -> Result<Response, Error> {
     .Ok(Response.html(move body).with_status(context.response_status))
 }
 
 /// Creates a JSON response from a value. See `Request.json` for the opposite.
-pub fn Context.json<T: std.Json>(context: Context, value: T) -> Result<Response, Error> {
+pub fn Context.json<S, V, T: std.Json>(context: Context<S, V>, value: T) -> Result<Response, Error> {
     .Ok(Response.json(value).with_status(context.response_status))
 }
 
 /// Creates a JSON response from a text that is JSON already.
-pub fn Context.json_text(context: Context, move body: str) -> Result<Response, Error> {
+pub fn Context.json_text<S, V>(context: Context<S, V>, move body: str) -> Result<Response, Error> {
     .Ok(Response.json_text(move body).with_status(context.response_status))
 }
 
 /// Creates a response with the status 302 that sends the client to another URL.
 ///
 /// Characters outside ASCII are percent-encoded. The caller encodes everything else.
-pub fn Context.redirect(_context: Context, location: str) -> Result<Response, Error> {
+pub fn Context.redirect<S, V>(_context: Context<S, V>, location: str) -> Result<Response, Error> {
     match (try Response.redirect(location)) {
         .Ok(response) => .Ok(response)
         .Err(_) => .Err(Error.new("invalid redirect location"))

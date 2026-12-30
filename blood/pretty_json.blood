@@ -5,9 +5,9 @@ namespace hokuchi
 /// It works for the content type `application/json` and for types that end with `+json`. A body that
 /// is not valid JSON stays as it is, and so do a part of a body with `content-range` and a body that
 /// would become much longer. The limit is 32 times its length plus 64 KiB, and at most 64 MiB.
-pub fn pretty_json(move context: Context, move next: Next) -> Result<Response, Error> {
+pub fn pretty_json<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
     let is_asked = context.request().query("pretty").is_some()
-    let response = next.run(move context)
+    let response = next.run(mut context)
     if is_asked && is_json(response) && response.headers.get("content-range").is_none() {
         let body = std.bytes.Bytes.new()
         // The default options have the limit for the length.

@@ -1,0 +1,134 @@
+---
+title: 共有する状態とリクエストごとの値
+description: グローバル変数を使わずにハンドラーでデータを共有し、ミドルウェアからハンドラーに値を渡す方法。
+---
+
+アプリは、ハンドラーのために 2 種類のデータを持てます。どちらの型も自分で決めるため、名前や型を間違えるとコンパイルエラーになります。
+
+| | 状態 | リクエストごとの値 |
+| --- | --- | --- |
+| 用途 | 設定やキャッシュなど、すべてのリクエストで共有するデータ | ユーザーなど、1 つのリクエストについてのデータ |
+| 存在する期間 | アプリと同じ | リクエストと同じ |
+| 初期値 | `with_state` に渡した値 | 型のデフォルト値 |
+| ハンドラーでの使い方 | `c.state()` | `c.vars` |
+
+型は `App<State, Vars>` のパラメーターで指定します。省略すると、どちらも `()` です。
+
+## Rust 版
+
+次の例は両方を使い、[サーバーなしで](./testing.mdx)テストします。
+
+```rust
+use hokuchi::{App, AppOptions, Method, Request};
+use hokuchi_runtime::block_on;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+struct State {
+    greeting: String,
+    visits: AtomicU32,
+}
+
+#[derive(Default)]
+struct Vars {
+    user: String,
+}
+
+fn create_app(state: State) -> App<State, Vars> {
+    let mut app: App<State, Vars> = App::with_state(state, AppOptions::default());
+    app.middleware("/users/:name", async |mut c, next| {
+        c.vars.user = c.param("name").unwrap_or_default().into_owned();
+        Ok(next.run(c).await)
+    });
+    app.get("/users/:name", async |c| {
+        let visits = c.state().visits.fetch_add(1, Ordering::Relaxed) + 1;
+        c.text(format!("{} {}, visit {visits}", c.state().greeting, c.vars.user))
+    });
+    app
+}
+
+let state = State { greeting: "Hello".into(), visits: AtomicU32::new(0) };
+let app = create_app(state);
+let response = block_on(app.request(Request::new(Method::Get, "/users/mio")?))?;
+assert_eq!(response.body, b"Hello mio, visit 1");
+```
+
+サーバーのスレッドは 1 つの状態を共有します。そのため、変更する部分には `Mutex` かアトミック型を使ってください。
+
+## Blood 版
+
+```blood
+namespace greeter
+
+struct State {
+    greeting: str
+    visits: std.cell.Cell<u64>
+}
+
+@derive(Default)
+struct Vars {
+    user: str
+}
+
+fn set_user(mut c: hokuchi.Context<State, Vars>, move next: hokuchi.Next<State, Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.vars.user = c.param("name") ?? ""
+    .Ok(next.run(mut c))
+}
+
+fn count_visit(state: State) -> u64 {
+    let visits = state.visits.get() + 1
+    state.visits.set(visits)
+    visits
+}
+
+fn greet(mut c: hokuchi.Context<State, Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    let visits = count_visit(c.state())
+    c.text("${c.state().greeting} ${c.vars.user}, visit $visits")
+}
+
+fn create_app(move state: State) -> hokuchi.App<State, Vars> fails { hokuchi.InvalidPattern } {
+    let app: hokuchi.App<State, Vars> = hokuchi.App.with_state(state, hokuchi.AppOptions {})?
+    app.middleware("/users/:name", { c, move next => set_user(mut c, move next) })?
+    app.get("/users/:name", { c => greet(mut c) })?
+    app
+}
+
+test "the greeting counts the visits" {
+    let app = create_app(State { greeting: "Hello", visits: std.cell.Cell.new(0) })?
+    let response = app.request(hokuchi.Request.new(.Get, "/users/mio")?)
+    assert std.text.from_utf8_lossy(response.body) == "Hello mio, visit 1"
+}
+```
+
+状態のうち変更する部分には、`std.cell.Cell` などの型を使います。[サーバーのスレッドはそれぞれ自分のアプリを作る](./server.mdx#スレッド)ため、状態もスレッドごとに別になります。この例の数は、サーバー全体ではなく、1 つのスレッドへの訪問を数えます。
+
+Blood 版のハンドラーは入出力を行えないため、状態に入れたデータベース接続は使えません。
+
+## マウントしたアプリ
+
+[マウントする](./routing.mdx#アプリをマウントする)アプリには、同じ 2 つの型が必要です。そのハンドラーは外側のアプリの状態を使います。状態を渡さずに済むように、`without_state` で作ります。
+
+```rust
+use hokuchi::{App, AppOptions};
+
+struct State {
+    greeting: String,
+}
+
+fn users() -> App<State> {
+    let mut users: App<State> = App::without_state(AppOptions::default());
+    users.get("/", async |c| c.text(format!("{}, users", c.state().greeting)));
+    users
+}
+
+let state = State { greeting: "Hello".into() };
+let mut app: App<State> = App::with_state(state, AppOptions::default());
+app.route("/users", users());
+```
+
+Blood 版では `hokuchi.App.without_state(hokuchi.AppOptions {})?` と書きます。
+
+`without_state` で作ったアプリは、マウントしてから使ってください。マウントせずに `request` を呼ぶかサーバーを起動すると、Rust 版では panic し、Blood 版ではプログラムが停止します。
+
+## ハンドラーが失敗したとき
+
+[`on_error`](./middleware.mdx#エラー) のハンドラーは、状態と、エラーの前にミドルウェアとハンドラーが設定した値を読めます。Rust 版には例外が 1 つあります。失敗したハンドラーが、まだ動いているタスクにコンテキストを渡していると、`on_error` にはデフォルト値が渡ります。

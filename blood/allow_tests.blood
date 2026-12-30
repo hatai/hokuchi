@@ -3,26 +3,26 @@ namespace hokuchi
 fn allow_app(name: str) -> App fails { InvalidPattern, InvalidMethod } {
     let items = App.new()
     if name == "only" { items.middleware("*", method_not_allowed)? }
-    items.get("/items", { move c => c.text("items") })?
+    items.get("/items", { c => c.text("items") })?
     let admin = App.new()
-    admin.delete("/posts", { move c => c.text("deleted") })?
+    admin.delete("/posts", { c => c.text("deleted") })?
 
     let app = App.new()
     if name == "allow" {
-        app.middleware("*", { move c, move next => wrap("m", next.run(move c)) })?
+        app.middleware("*", { c, move next => wrap("m", next.run(mut c)) })?
         app.middleware("*", method_not_allowed)?
-        app.middleware("*", { move c, move next =>
+        app.middleware("*", { c, move next =>
             if c.request().headers.get("access-control-request-method").is_some() { return c.text("preflight") }
-            .Ok(next.run(move c))
+            .Ok(next.run(mut c))
         })?
     }
-    app.get("/posts", { move c => c.text("posts") })?
+    app.get("/posts", { c => c.text("posts") })?
     let purge = Method.parse("PURGE")?
-    app.on([.Put, purge], ["/users/:id{[0-9]+}"], { move c => c.text("user") })?
-    app.on([.Head, .Put], ["/both"], { move c => c.text("both") })?
-    app.on([.Get, .Head], ["/head"], { move c => c.text("head") })?
-    app.on([.Options, .Delete], ["/own"], { move c => c.text("own") })?
-    app.all("/all", { move c => c.text("all") })?
+    app.on([.Put, purge], ["/users/:id{[0-9]+}"], { c => c.text("user") })?
+    app.on([.Head, .Put], ["/both"], { c => c.text("both") })?
+    app.on([.Get, .Head], ["/head"], { c => c.text("head") })?
+    app.on([.Options, .Delete], ["/own"], { c => c.text("own") })?
+    app.all("/all", { c => c.text("all") })?
     app.route("/api", items)?
     app.host("admin.test", admin)?
     app
