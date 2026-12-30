@@ -34,15 +34,13 @@ pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 
 ## Log each request
 
-`logger` writes one line for each request:
+`logger` adds one record to the [log](./logging.mdx) for each request:
 
 ```text
-hokuchi: GET /users/7 200 0.042ms
+2026-01-02T03:04:05.678Z info hokuchi request method=GET path=/users/7 status=200 duration_ms=0.042
 ```
 
-The line has the method, the path, the status, and the time until the response was ready. It leaves out the query, because a query can contain secrets. The path stays as the client sent it, so a secret in a path, such as `/reset/<token>`, ends up in the log. Add the logger first, so that it also measures the other middleware.
-
-The Rust edition writes to stderr. In Blood, the server gives the line to `std.Log`, and the [layer `hokuchi.StderrLog`](./server.mdx) writes it to stderr. `App.request` of Blood does not log.
+The record has the method, the path, the status, and the time until the response was ready. With the middleware `request_id`, it also has the ID of the request. It leaves out the query, because a query can contain secrets. The path stays as the client sent it, so a secret in a path, such as `/reset/<token>`, ends up in the log. Add the logger first, so that it also measures the other middleware.
 
 Hono writes a line before the handler and another one after it, and shows whole milliseconds.
 

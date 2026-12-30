@@ -1,4 +1,6 @@
-use crate::{Context, Error, Method, Response, Result, Status, context::Kept, router::Param};
+use crate::{
+    Context, Error, LogHandle, Method, Response, Result, Status, context::Kept, router::Param,
+};
 use std::{fmt, pin::Pin, sync::Arc};
 
 pub(crate) type BoxFuture = Pin<Box<dyn Future<Output = Result> + Send>>;
@@ -81,6 +83,7 @@ where
     /// starts the next handler, and the future finishes it.
     pub fn run(mut self, mut context: Context<S, V>) -> impl Future<Output = Response> + Send {
         // This part is not async, because its variables would make the future larger.
+        let log = context.log_handle();
         let (future, on_error) = if let Some(step) = self.middleware.pop() {
             let (run, on_error) = step.enter(&mut context, &self.kept);
             (run(context, self), on_error)
@@ -91,10 +94,10 @@ where
             }
             (run(context), on_error)
         };
-        async {
+        async move {
             match future.await {
                 Ok(response) => response,
-                Err(error) => Box::pin(respond_to(error, on_error)).await,
+                Err(error) => Box::pin(respond_to(error, on_error, log)).await,
             }
         }
     }
@@ -138,7 +141,11 @@ where
 }
 
 /// Turns the error of a handler or of a middleware into a response.
-async fn respond_to<S, V>(mut error: Error, on_error: Option<OnError<S, V>>) -> Response
+async fn respond_to<S, V>(
+    mut error: Error,
+    on_error: Option<OnError<S, V>>,
+    log: LogHandle,
+) -> Response
 where
     V: Default,
 {
@@ -146,16 +153,17 @@ where
         for handler in on_error.handlers.iter() {
             let state = Arc::clone(&on_error.state);
             let status = error.status().unwrap_or(Status::INTERNAL_SERVER_ERROR);
-            let context = on_error
-                .kept
-                .context(state, Arc::clone(&on_error.params), status);
+            let context =
+                on_error
+                    .kept
+                    .context(state, Arc::clone(&on_error.params), status, log.clone());
             match handler(error, context).await {
                 Ok(response) => return response,
                 Err(next) => error = next,
             }
         }
     }
-    error.log();
+    error.log(&log);
     error.into_response()
 }
 

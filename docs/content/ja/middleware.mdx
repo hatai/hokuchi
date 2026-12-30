@@ -94,7 +94,7 @@ app.get("/account", async |_| {
 - `with_response` は、メッセージの代わりに送るレスポンスを決めます。ステータスはエラーのものになります。
 - それ以外のエラーでは、詳細のない 500 を返します。エラーの文には秘密の情報が含まれることがあるためです。Rust 版では、`?` がどのエラー型も `hokuchi::Error` に変換します。Blood 版では、`hokuchi.Error.new("no such user")` のように文から作ります。
 
-クライアントに送らない原因は、`hokuchi: 400 Not a number: invalid digit found in string` のような 1 行で標準エラー出力に書き出します。Blood 版では、サーバーが原因を `std.Log` に渡し、レイヤー `hokuchi.StderrLog` がこの行を書き出します。Blood 版の `App.request` はログを出力しません。
+クライアントに送らない原因は、`warn hokuchi Not a number status=400 cause="invalid digit found in string"` のように[ログ](./logging.mdx)に残します。レベルは、ステータスが 500 以上なら `error`、500 未満なら `warn` です。
 
 ### Problem Details
 
@@ -135,7 +135,7 @@ app.not_found(async |c| c.text("No such page"));
 
 - `on_error` の応答のステータスは、別の値を設定しない限り、エラーのステータスです。ステータスのないエラーでは 500 です。
 - Rust 版では、`error.downcast_ref` で元のエラーを取り出せます。`with_cause` で付けた原因も対象です。Blood 版のエラーが持つのは文だけで、`error.message()` と `error.cause()` で読みます。
-- `on_error` がエラーを返すと、クライアントへの応答は `on_error` がない場合と同じになり、原因を標準エラー出力に書き出します。`on_error` が応答した場合、原因は自分のコードで出力します。`problem_details` は、上と同じように出力します。
+- `on_error` がエラーを返すと、クライアントへの応答は `on_error` がない場合と同じになり、原因をログに残します。`on_error` が応答した場合、原因は自分のコードで出力します。`problem_details` は、上と同じように出力します。
 - `on_error` で参照するリクエストには、本文がありません。失敗したハンドラーが本文を受け取っているためです。
 - `next.run` はエラーを返しません。後のハンドラーのエラーは、この時点でレスポンスになっています。ミドルウェアは、ほかのレスポンスと同じように変更できます。
 - [マウントしたアプリ](./routing.mdx#アプリをマウントする)のエラーは、まずそのアプリの `on_error` が受け取ります。それもエラーを返すと、外側のアプリが応答します。

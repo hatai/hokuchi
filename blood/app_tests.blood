@@ -127,7 +127,7 @@ test "an error keeps its message" {
 }
 
 test "an invalid redirect names the location" {
-    let context = Context { vars: (), state: Vec.filled(1, ()), request: Request.new(.Get, "/")?, params: [], response_status: Status.OK, log: [], id_source: std.Default.default<IdSource>(), timings: .None }
+    let context = Context { vars: (), state: Vec.filled(1, ()), request: Request.new(.Get, "/")?, params: [], response_status: Status.OK, records: RequestLog { levels: LogLevels.new(.Info), lines: [], request_id: .None }, id_source: std.Default.default<IdSource>(), timings: .None }
     if context.redirect("/\r\n") is .Err(error) {
         assert error.message() == "invalid redirect location"
     } else {

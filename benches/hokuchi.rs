@@ -5,14 +5,14 @@
 //! selects the benchmarks whose name contains it.
 
 use hokuchi::{
-    Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, Method, Request,
-    RequestParser, Response, Router, SameSite, Status, etag,
+    Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, LogFormat,
+    LogLevel, LogRecord, Method, Request, RequestParser, Response, Router, SameSite, Status, etag,
 };
 use std::{
     hint::black_box,
     pin::pin,
     task::{Context, Poll, Waker},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const SAMPLES: usize = 5;
@@ -224,6 +224,54 @@ fn main() {
                     total = total.wrapping_add(response.body.len() as u64);
                 }
             }
+        }
+        total
+    });
+
+    // Runs the handler of `app_request`, which also logs 100 records that the app does not keep.
+    bench("app_log_disabled", |iterations| {
+        let mut app = App::new();
+        app.get("/users/:id", async |c| {
+            for number in 0..100u64 {
+                let fields = [("number", number.into()), ("name", "Mio".into())];
+                c.log(LogLevel::Debug, "bench", "a record", black_box(&fields));
+            }
+            c.text(c.param("id").unwrap_or_default())
+        });
+        let paths = ["/users/42", "/users/7"];
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let path = paths[black_box((i % 2) as usize)];
+            if let Ok(request) = Request::new(Method::Get, path) {
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
+    // Writes the record of a request in both formats.
+    bench("log_line", |iterations| {
+        let formats = [LogFormat::Text, LogFormat::Json];
+        let record = LogRecord {
+            time: SystemTime::UNIX_EPOCH + Duration::from_millis(1_767_322_800_123),
+            level: LogLevel::Info,
+            target: "hokuchi",
+            message: "request".into(),
+            fields: vec![
+                ("method", "GET".into()),
+                ("path", "/users/42".into()),
+                ("status", 200.into()),
+                ("duration_ms", 0.042.into()),
+            ],
+        };
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let line = formats[black_box((i % 2) as usize)].line(black_box(&record));
+            total = total.wrapping_add(line.len() as u64);
         }
         total
     });

@@ -1,0 +1,143 @@
+---
+title: ログ
+description: レベルとフィールドを持つ記録を、テキストか JSON で書き出す方法と、その出力先を説明します。
+---
+
+ハンドラーとミドルウェアは、`c.log` でログに記録を加えます。記録には、レベル、プログラムのどの部分から出たか（ターゲット）、メッセージ、フィールドがあります。
+
+```rust
+use hokuchi::{App, LogLevel, logger, request_id};
+
+let mut app = App::new();
+app.middleware("*", logger);
+app.middleware("*", request_id);
+app.post("/orders", async |c| {
+    let fields = [("id", 7.into()), ("user", "Mio K".into())];
+    c.log(LogLevel::Info, "orders", "order created", &fields);
+    c.text("Thank you")
+});
+```
+
+Blood 版では、レベルとフィールドに `std.log` の型を使います。
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", hokuchi.logger)?
+    app.middleware("*", hokuchi.request_id)?
+    app.post("/orders", { c =>
+        c.log(.Info, "orders", "order created", [.Uint("id", 7), .Str("user", "Mio K")])
+        c.text("Thank you")
+    })?
+    app
+}
+```
+
+このアプリにリクエストを送ると、標準エラー出力に 2 行を書き出します。
+
+```text
+2026-01-02T03:04:05.678Z info orders order created id=7 user="Mio K" request_id=5b0c2f6e-8f0e-4c57-9a55-0d5f3a1c9b7e
+2026-01-02T03:04:05.678Z info hokuchi request method=POST path=/orders status=200 duration_ms=0.042 request_id=5b0c2f6e-8f0e-4c57-9a55-0d5f3a1c9b7e
+```
+
+2 行目はミドルウェア [`logger`](./built-in-middleware.mdx#リクエストごとにログを残す) の記録です。ミドルウェア `request_id` が動いた後は、そのリクエストの記録にフィールド `request_id` が付くので、同じリクエストの記録を探せます。それより前の記録には付きません。`logger` は最後に記録を残すので、その記録にも付きます。
+
+[エラーの原因](./middleware.mdx#エラー)も、同じ形でログに残ります。
+
+## レベル
+
+レベルは `trace`、`debug`、`info`、`warn`、`error` です。アプリは `info` 以上の記録を残します。オプション `log_levels` で変更でき、ターゲットごとにも決められます。
+
+```rust
+use hokuchi::{App, AppOptions, LogLevel, LogLevels};
+
+let app = App::with_options(AppOptions {
+    log_levels: LogLevels::new(LogLevel::Warn).part("orders", LogLevel::Debug),
+    ..AppOptions::default()
+});
+```
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    hokuchi.App.with_options(hokuchi.AppOptions {
+        log_levels: hokuchi.LogLevels.new(.Warn).part("orders", .Debug),
+    })?
+}
+```
+
+それより低いレベルの記録は、メッセージとフィールドをコピーする前に捨てます。ベンチマーク `app_log_disabled` では、どちらの版でもプロセッサーの約 65 命令で済んだので、呼び出しをコードに残しておけます。フィールドに渡す値の計算には、別に時間がかかります。hokuchi 自身の記録のターゲットは `hokuchi` です。
+
+別のアプリに[マウントした](./routing.mdx)アプリは、マウント先のレベルと出力先に従います。
+
+## テキストと JSON
+
+テキストは人が読むための形式で、JSON はログを集めるツールのための形式です。Rust 版では、`log_to` で形式を変えます。
+
+```rust
+use hokuchi::{App, LogFormat, StderrLog};
+
+let mut app = App::new();
+app.log_to(StderrLog(LogFormat::Json));
+```
+
+Blood 版では、サーバーに渡すレイヤーで決めます。`hokuchi.StderrLog(.Text)` か `hokuchi.StderrLog(.Json)` を使ってください。全体の例は[サーバーのページ](./server.mdx)にあります。JSON の記録は次のようになります。
+
+```json
+{"time":"2026-01-02T03:04:05.678Z","level":"info","target":"orders","message":"order created","fields":{"id":7,"user":"Mio K"}}
+```
+
+どちらの形式でも、1 つの記録は必ず 1 行に収まります。値の中の改行や制御文字は `\n` や `\u001b` のような表記に変わるため、クライアントが偽の記録を作ることはできません。クライアントから届いた値は、ツールで探せるように、メッセージではなくフィールドに入れてください。テキスト形式では、`=` か `"` を含むメッセージを引用符で囲みます。囲まないと、フィールドのように見えるためです。
+
+hokuchi は秘密の値を隠しません。パスワードやトークンをメッセージやフィールドに入れないでください。
+
+## ほかの出力先
+
+Rust 版では、`LogOutput` を実装すると、ファイルや、使っているログのライブラリに記録を送れます。
+
+```rust
+use hokuchi::{App, LogFormat, LogOutput, LogRecord};
+use std::{fs::File, io::Write};
+
+struct FileLog(File);
+
+impl LogOutput for FileLog {
+    fn write(&self, record: &LogRecord) {
+        let _ = (&self.0).write_all(LogFormat::Json.line(record).as_bytes());
+    }
+}
+
+let mut app = App::new();
+app.log_to(FileLog(File::create("app.log")?));
+```
+
+Blood 版では、hokuchi は記録を `std.Log` に渡します。パッケージのものも含めて、`std.Log` のレイヤーなら何でも使えます。`std.Log.Null` はすべての記録を捨てます。
+
+## 遅い出力先
+
+リクエストは出力を待ちません。Rust 版ではサーバーのスレッドが、Blood 版ではタスクが記録を書き出します。10,000 件までの記録が順番を待てます。出力が遅く、それより多くの記録が届くと、hokuchi は記録を捨て、その件数を `warn hokuchi log records lost count=12` のようにログに残します。
+
+- Rust 版のサーバーは、停止するときに残りの記録を書き出します。ただし、待つのは最大 2 秒です。
+- Blood 版のサーバーは、すべての記録を書き出してから終わります。
+- Blood 版では、リクエストの記録は、レスポンスができたときにまとめて届きます。1 つのリクエストが 10,000 件を超える記録を残すと、出力が速くても一部を失うことがあります。
+- 記録の時刻は、Blood 版ではレイヤーが書き出した時刻、Rust 版では記録を作った時刻です。
+- `App::request` はサーバーを使いません。Rust 版では記録をその場で書き出し、Blood 版の `App.request` は記録を捨てます。
+
+## ハンドラーの後
+
+Rust 版のミドルウェアは、`next.run(c)` でコンテキストを手放します。その後でログに書くには、先に `log_handle` を取り出してください。自分で始めたタスクの中でも使えます。
+
+```rust
+use hokuchi::{App, LogLevel, Status};
+
+let mut app = App::new();
+app.middleware("*", async |c, next| {
+    let log = c.log_handle();
+    let response = next.run(c).await;
+    if response.status == Status::NOT_FOUND {
+        log.log(LogLevel::Debug, "routes", "nothing found", &[]);
+    }
+    Ok(response)
+});
+```
+
+Blood 版ではコンテキストがミドルウェアに残るので、`next.run(mut c)` の後でも `c.log` を使えます。

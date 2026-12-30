@@ -160,41 +160,36 @@ fn wait(nanoseconds: u64) {
     while std.perf.now_ns() - start < nanoseconds {}
 }
 
-test "the logger writes a line for each request" {
+test "the logger adds a record for each request" {
     let app = App.new()
     app.middleware("*", { c, move next => logger(mut c, move next) })?
+    app.middleware("/slow", { c, move next => request_id(mut c, move next) })?
     app.get("/slow", { c =>
         wait(20_000_000)
         c.text("")
     })?
-    provide { std.sys.Stdio.Capture, StderrLog } {
-        let _ = app.request_with_log(Request.new(.Get, "/slow?token=secret")?)
-        let _ = app.request_with_log(Request.new(.Get, "/missing")?)
-        let lines = std.sys.Stdio.Capture.stderr_text()?.lines()
-        assert lines.len() == 2
-        assert logged_time(lines[0], "hokuchi: GET /slow 200 ") >= 20
-        assert logged_time(lines[1], "hokuchi: GET /missing 404 ") < 10_000
-    }
-    provide { TargetLog } { let _ = app.request_with_log(Request.new(.Get, "/missing")?) }
-    let (_, log) = app.answer(Request.new(.Get, "/missing")?)
-    assert log[0].level == .Info
+    let request = Request.new(.Get, "/slow?token=secret")?
+    request.headers.append("x-request-id", "a-1")?
+    let before = std.perf.now_ns()
+    let (_, slow) = app.answer(move request)
+    let longest = (std.perf.now_ns() - before).to_f64() / 1_000_000.0
+    let start = "info hokuchi request method=GET path=/slow status=200 duration_ms="
+    let time = logged_time(show_line(slow[0]), start, " request_id=a-1")
+    assert time >= 20.0 && time <= longest
+    let before = std.perf.now_ns()
+    let (_, missing) = app.answer(Request.new(.Get, "/missing")?)
+    let longest = (std.perf.now_ns() - before).to_f64() / 1_000_000.0
+    let start = "info hokuchi request method=GET path=/missing status=404 duration_ms="
+    let time = logged_time(show_line(missing[0]), start, "")
+    // Less than a microsecond counts as 0.
+    assert time >= 0.0 && time <= longest
+    assert to_millis(2_001_999) == 2.001
+    assert slow.len() == 1 && missing.len() == 1
 }
 
-/// A log that takes only the messages of hokuchi.
-layer TargetLog: std.Log {
-    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
-    fn emit(_level: std.log.Level, target: str, _ctx: Option<std.log.SpanContext>, _msg: str, _fields: [std.log.Field]) { assert target == "hokuchi" }
-    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
-    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
-        let _ = std.log.SpanOpen.into_parts(move open)
-    }
-}
-
-/// Returns the whole milliseconds of a line.
-fn logged_time(line: str, start: str) -> u64 {
-    assert line.starts_with(start) && line.ends_with("ms")
-    let time = line[start.len()..line.len() - 2]
-    assert is_time(time)
-    let whole: Option<u64> = try std.num.parse_u64(time[0..time.len() - 4])
-    whole ?? 0
+/// Returns the milliseconds between the start and the end of a line.
+fn logged_time(line: str, start: str, end: str) -> f64 {
+    assert line.starts_with(start) && line.ends_with(end)
+    let time: Option<f64> = try std.num.parse_f64(line[start.len()..line.len() - end.len()])
+    time ?? -1.0
 }

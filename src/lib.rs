@@ -57,6 +57,9 @@ pub use language::{LanguageSource, detect_language};
 pub use limits::body_limit;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use limits::timeout;
+pub use log::{
+    LogFormat, LogHandle, LogLevel, LogLevels, LogOutput, LogRecord, LogValue, StderrLog,
+};
 pub use logger::logger;
 pub use method::{CustomMethod, InvalidMethod, Method};
 pub use method_override::MethodOverride;
