@@ -177,13 +177,13 @@ fn check_clients(port: u16, exchanges: str, curl: str) needs { std.sys.Net, std.
 }
 
 /// Runs a server for the test app, and returns whether it ended without an error.
-fn try_run(move server: Server) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+fn try_run(move server: Server) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } {
     let result: Option<()> = try Server.run(move server, { => try test_app() })
     result is .Some(_)
 }
 
 test "a server answers its clients until it stops" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
         let exchanges = std.sys.Fs.read_text("../cases/server_exchanges.tsv")?
         let curl = std.sys.Fs.read_text("../cases/curl.tsv")?
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
@@ -233,7 +233,7 @@ test "a server follows its options, and a time that the clock cannot count is no
         first_request_time: forever,
         stop_time: forever,
     }
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
         let port = server.local_port()
         let handle = server.handle()
@@ -294,7 +294,7 @@ fn check_limit(port: u16, handle: ServerHandle) needs { std.sys.Net, std.sys.Clo
 }
 
 test "new clients wait at the limit until a connection ends" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
         // 0 counts as 1.
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { max_connections: 0 })
         let port = server.local_port()
@@ -329,7 +329,7 @@ test "the header date has the time of the clock" {
     }
 }
 
-fn has_io_error(address: std.sys.SocketAddr) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { InvalidPattern } {
+fn has_io_error(address: std.sys.SocketAddr) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { InvalidPattern } {
     try {
         serve({ => try test_app() }, address)?
         false
@@ -339,7 +339,7 @@ fn has_io_error(address: std.sys.SocketAddr) -> bool needs { std.tasks.Tasks, st
     }
 }
 
-fn has_pattern_error(build: () -> Result<App, InvalidPattern>) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, InvalidPattern } {
+fn has_pattern_error(build: () -> Result<App, InvalidPattern>) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { std.sys.IoError, InvalidPattern } {
     try {
         serve(build, std.sys.SocketAddr.localhost(0))?
         false
@@ -361,7 +361,7 @@ fn build_slowly(steps: std.sync.Atomic<u64>) -> Result<App, InvalidPattern> {
 }
 
 test "a used address is an error" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let address = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
@@ -370,7 +370,7 @@ test "a used address is an error" {
 }
 
 test "an app that nobody can build is an error" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
         assert has_pattern_error({ => try invalid_app() })?
         // One thread fails at once, and the others start only after the server has given up.
         let calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
@@ -1511,7 +1511,7 @@ test "the acceptor shares the connections evenly" {
 }
 
 /// Runs a server that stops at once, and returns how many threads it had.
-fn count_threads(probe: Probe) -> u64 needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, InvalidPattern } {
+fn count_threads(probe: Probe) -> u64 needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { std.sys.IoError, InvalidPattern } {
     provide { ProbedPoll(probe) } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
         server.handle.stop()
@@ -1524,16 +1524,16 @@ fn count_threads(probe: Probe) -> u64 needs { std.tasks.Tasks, std.sys.Net, std.
 }
 
 test "a server has a thread for each core" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { assert count_threads(new_probe())? == std.tasks.Tasks.width() }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } { assert count_threads(new_probe())? == std.tasks.Tasks.width() }
 }
 
-fn run_with_broken_poller(probe: Probe) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { InvalidPattern } {
+fn run_with_broken_poller(probe: Probe) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.Log } fails { InvalidPattern } {
     probe.wait_fails.store(true, .Release)
     provide { ProbedPoll(probe) } { has_io_error(std.sys.SocketAddr.localhost(0))? }
 }
 
 test "a server that cannot wait returns the error" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { assert run_with_broken_poller(new_probe())? }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } { assert run_with_broken_poller(new_probe())? }
 }
 
 fn check_close(probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {

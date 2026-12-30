@@ -4,6 +4,6 @@
 Package {
     name: "hokuchi_signals"
     version: "0.1.1"
-    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler] }]
-    caps: [.Clock, .Net, .Process, .Scheduler]
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }]
+    caps: [.Clock, .Net, .Process, .Scheduler, .Stdio]
 }
