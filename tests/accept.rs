@@ -55,6 +55,8 @@ fn shared_vary_cases() {
             let header = response.headers.append("vary", unescape(value));
             header.expect("a valid header");
         }
+        let other = response.headers.append("x-vary", "*");
+        other.expect("a valid header");
         accept(name, "-").vary(&mut response);
         let found: Vec<_> = response
             .headers

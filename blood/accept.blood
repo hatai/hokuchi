@@ -18,14 +18,18 @@ enum AcceptKind {
     Encodings,
 }
 
-/// How well a part of the header fits an offer, and the quality that it gives, in thousandths. The best
-/// fit decides, so `text/html;q=0` refuses HTML although `*/*` allows it.
+/// How exactly a part of the header names an offer, and how much the client likes it, in thousandths.
 @derive(Copy)
 struct AcceptFit {
     closeness: u64
-    params: u64
     quality: u64
 }
+
+/// The quality of a part of the header that names none.
+const MAX_QUALITY: u64 = 1000
+
+/// The closeness of a language to one of its variants, such as the offer `en` to the range `en-US`.
+const FALLBACK_CLOSENESS: u64 = 1
 
 /// Reads `Accept`, which has media types such as `text/html`, `text/*` or `*/*`.
 pub fn Accept.types(request: Request) -> Accept {
@@ -69,13 +73,18 @@ fn accept_header(kind: AcceptKind) -> str {
 pub fn Accept.best(accept: Accept, offers: [str]) -> Option<view str> from { offers } {
     let best: Option<u64> = .None
     let best_quality: u64 = 0
+    let unnamed: Option<u64> = .None
     for i in 0..offers.len() {
-        let quality = accept.quality(offers[i])
-        if quality > best_quality {
-            best = .Some(i)
-            best_quality = quality
+        if accept.quality(offers[i]) is .Some(quality) {
+            if quality > best_quality {
+                best = .Some(i)
+                best_quality = quality
+            }
+        } else if unnamed.is_none() && accept.accepts_unnamed(offers[i]) {
+            unnamed = .Some(i)
         }
     }
+    if best.is_none() { best = unnamed }
     let .Some(index) = best else { return .None }
     .Some(offers[index])
 }
@@ -95,98 +104,91 @@ pub fn Accept.vary(accept: Accept, mut response: Response) {
 /// Returns whether a `Vary` header has the name, or is `*`.
 fn lists_name(names: [u8], name: [u8]) -> bool {
     let at: u64 = 0
-    while at <= names.len() {
-        let end = std.bytes.find_byte(names, at, names.len(), ',')
-        let listed = trim_blanks(names[at..end])
+    while at < names.len() {
+        let listed = next_part(names, mut at, ',')
         if listed == b"*" || equals_ignoring_case(listed, name) { return true }
-        at = end + 1
     }
     false
 }
 
-/// Returns how much the client likes an offer, in thousandths.
-fn Accept.quality(accept: Accept, offer: [u8]) -> u64 {
+/// Returns how much the client likes an offer, or `.None` if no part of the header names it. The part
+/// that names it most exactly decides, so `text/html;q=0` refuses HTML although `*/*` allows it.
+fn Accept.quality(accept: Accept, offer: [u8]) -> Option<u64> {
     let ranges = accept.ranges.view_of()
     let best: Option<AcceptFit> = .None
     let at: u64 = 0
-    while at <= ranges.len() {
-        let end = find_unquoted(ranges, at, ',')
-        if fit_offer(accept.kind, ranges[at..end], offer) is .Some(fit) {
-            if is_better_fit(fit, best) { best = .Some(fit) }
+    while at < ranges.len() {
+        let .Some(fit) = fit_offer(accept.kind, next_part(ranges, mut at, ','), offer) else { continue }
+        let .Some(other) = best else {
+            best = .Some(fit)
+            continue
         }
-        at = end + 1
+        if fit.closeness > other.closeness {
+            best = .Some(fit)
+        } else if fit.closeness == other.closeness {
+            best = .Some(AcceptFit { closeness: fit.closeness, quality: std.num.max(fit.quality, other.quality) })
+        }
     }
-    if best is .Some(fit) { return fit.quality }
-    if accept.kind == .Encodings { return if equals_ignoring_case(offer, "identity") { 1 } else { 0 } }
-    if ranges.is_empty() { 1000 } else { 0 }
+    let .Some(fit) = best else { return .None }
+    .Some(fit.quality)
 }
 
-fn is_better_fit(fit: AcceptFit, than: Option<AcceptFit>) -> bool {
-    let .Some(other) = than else { return true }
-    if fit.closeness != other.closeness { return fit.closeness > other.closeness }
-    if fit.params != other.params { return fit.params > other.params }
-    fit.quality > other.quality
+/// Returns whether the client accepts an offer that no part of the header names.
+fn Accept.accepts_unnamed(accept: Accept, offer: [u8]) -> bool {
+    if accept.kind == .Encodings { equals_ignoring_case(offer, "identity") } else { accept.ranges.is_empty() }
 }
 
-/// Returns `.None` if the range does not fit the offer, or is invalid.
+/// Returns `.None` if the range does not name the offer, or is invalid.
 fn fit_offer(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<AcceptFit> {
-    let end = find_unquoted(range, 0, ';')
-    let .Some(closeness) = closeness_of(kind, trim_blanks(range[0..end]), offer) else { return .None }
-    let params: u64 = 0
-    while end < range.len() {
-        let start = end + 1
-        end = find_unquoted(range, start, ';')
-        let param = trim_blanks(range[start..end])
+    let at: u64 = 0
+    let .Some(closeness) = closeness_of(kind, next_part(range, mut at, ';'), offer) else { return .None }
+    while at < range.len() {
+        let param = next_part(range, mut at, ';')
         if has_prefix_ignoring_case(param, "q=") {
             let .Some(quality) = parse_quality(param[2..param.len()]) else { return .None }
             // A client that refuses `en-US` can still accept `en`.
             if quality == 0 && kind == .Languages && closeness == FALLBACK_CLOSENESS { return .None }
-            return .Some(AcceptFit { closeness: closeness, params: params, quality: quality })
+            return .Some(AcceptFit { closeness: closeness, quality: quality })
         }
         if !param.is_empty() {
             if !has_param(offer, param) { return .None }
-            params += 1
+            closeness += param.len()
         }
     }
-    .Some(AcceptFit { closeness: closeness, params: params, quality: 1000 })
+    .Some(AcceptFit { closeness: closeness, quality: MAX_QUALITY })
 }
 
 /// Returns whether a media type has the parameter.
 fn has_param(media_type: [u8], param: [u8]) -> bool {
-    let end = find_unquoted(media_type, 0, ';')
-    while end < media_type.len() {
-        let start = end + 1
-        end = find_unquoted(media_type, start, ';')
-        if equals_ignoring_case(trim_blanks(media_type[start..end]), param) { return true }
+    let at: u64 = 0
+    let _ = next_part(media_type, mut at, ';')
+    while at < media_type.len() {
+        if equals_ignoring_case(next_part(media_type, mut at, ';'), param) { return true }
     }
     false
 }
 
-/// The closeness of a language to one of its variants, such as the offer `en` to the range `en-US`.
-const FALLBACK_CLOSENESS: u64 = 1
-
-/// Returns a larger number for a range that names the offer more exactly, and 0 for `*`.
+/// Returns the length of the text that the range and the offer share, which is 0 for `*`.
 fn closeness_of(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<u64> {
-    match kind {
+    let is_any = if kind == .Types { range == b"*/*" } else { range == b"*" }
+    if is_any { return .Some(0) }
+    let is_named = match kind {
         .Types => {
-            if range == b"*/*" { return .Some(0) }
-            let media_type = trim_blanks(offer[0..find_unquoted(offer, 0, ';')])
-            let len = range.len()
-            if len >= 2 && range[len - 2] == '/' && range[len - 1] == '*' {
-                return if has_prefix_ignoring_case(media_type, range[0..len - 1]) { .Some(1) } else { .None }
+            let at: u64 = 0
+            let media_type = next_part(offer, mut at, ';')
+            if std.bytes.ends_with(range, "/*") {
+                let class = range[0..range.len() - 1]
+                return if has_prefix_ignoring_case(media_type, class) { .Some(class.len()) } else { .None }
             }
-            if equals_ignoring_case(range, media_type) { .Some(2) } else { .None }
+            equals_ignoring_case(range, media_type)
         }
         .Languages => {
-            if range == b"*" { return .Some(0) }
-            if includes_language(range, offer) { return .Some(range.len() + FALLBACK_CLOSENESS) }
-            if includes_language(offer, range) { .Some(FALLBACK_CLOSENESS) } else { .None }
+            if offer.len() < range.len() && includes_language(offer, range) { return .Some(FALLBACK_CLOSENESS) }
+            includes_language(range, offer)
         }
-        .Encodings => {
-            if range == b"*" { return .Some(0) }
-            if equals_ignoring_case(range, offer) { .Some(1) } else { .None }
-        }
+        .Encodings => equals_ignoring_case(range, offer)
     }
+    if is_named { .Some(range.len()) } else { .None }
 }
 
 /// Returns whether the second language is the first one or a variant of it, as `en-US` is of `en`.
@@ -206,34 +208,38 @@ fn equals_ignoring_case(text: [u8], other: [u8]) -> bool {
     true
 }
 
-/// Returns the index of the next separator that is not in double quotes, or the length. In them, a `\`
-/// escapes the next character.
-fn find_unquoted(text: [u8], from: u64, separator: u8) -> u64 {
+/// Returns the text up to the next separator that is not in double quotes, without the blanks around it,
+/// and moves `at` behind the separator. In the quotes, a `\` escapes the next character.
+fn next_part(text: [u8], mut at: u64, separator: u8) -> [u8] from { text } {
     let is_quoted = false
-    let at = from
-    while at < text.len() {
-        let byte = text[at]
+    let start = at
+    let end = start
+    while end < text.len() {
+        let byte = text[end]
         if byte == '"' {
             is_quoted = !is_quoted
         } else if is_quoted && byte == '\\' {
-            at += 1
+            end += 1
         } else if !is_quoted && byte == separator {
-            return at
+            break
         }
-        at += 1
+        end += 1
     }
-    text.len()
+    // The text can end behind a `\`.
+    end = std.num.min(end, text.len())
+    at = end + 1
+    trim_blanks(text[start..end])
 }
 
 /// Parses a number from 0 to 1 with up to three decimals, in thousandths.
 fn parse_quality(text: [u8]) -> Option<u64> {
-    let len = text.len()
-    if len == 0 || len > 5 || (text[0] != '0' && text[0] != '1') || (len > 1 && text[1] != '.') { return .None }
-    let quality = (text[0] - '0').to_u64()
-    for i in 2..5u64 {
-        let digit = if i < len { text[i] } else { '0' }
+    if text.is_empty() || text.len() > 5 || (text.len() > 1 && text[1] != '.') { return .None }
+    let quality: u64 = 0
+    for i in 0..5u64 {
+        if i == 1 { continue }
+        let digit = if i < text.len() { text[i] } else { '0' }
         if digit < '0' || digit > '9' { return .None }
         quality = quality * 10 + (digit - '0').to_u64()
     }
-    if quality <= 1000 { .Some(quality) } else { .None }
+    if quality <= MAX_QUALITY { .Some(quality) } else { .None }
 }

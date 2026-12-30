@@ -11,3 +11,4 @@ accept	accept-language	accept-language|accept
 accept	*	*
 accept	origin, *	origin, *
 accept		|accept
+accept	origin,accept	origin,accept

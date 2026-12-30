@@ -100,3 +100,18 @@ accept-encoding	*;q=0, identity;q=0.5	gzip|identity	identity
 accept-encoding	identity;q=0	gzip|identity	-
 accept-encoding	gzip;q=0.5, identity	gzip|identity	identity
 accept-encoding	gzip-x	gzip	-
+accept	text/html;q=0.7, text/html;q=0.2, text/plain;q=0.5	text/plain|text/html	text/html
+accept	text/*, text/x;q=0.1, a/b;q=0.5	text/x|a/b	a/b
+accept	text/, text*, text	text/html	-
+accept	text/html;;q=0.5	text/html	text/html
+accept	text/html;q=0x	text/html	-
+accept	text/html;q=0.-	text/html	-
+accept	text/html;q=:	text/html	-
+accept	text/html;q=0.5;level=2	text/html	text/html
+accept	text/html;level=1, text/html;q=0.1, a/b;q=0.5	text/html;level=1|a/b	text/html;level=1
+accept-language	*, en-US;q=0.1, ja;q=0.5	en|ja	ja
+accept-language	en;q=0.5, en-US, ja;q=0.7	en|ja	ja
+accept-encoding	*, x;q=0.1, gzip;q=0.5	x|gzip	gzip
+accept-encoding	gzip;q=0.001	identity|gzip	gzip
+accept-encoding	br	Identity|identity	Identity
+accept-encoding	x;q=0, *;q=0.1	x	-

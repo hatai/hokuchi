@@ -46,13 +46,12 @@ test "shared vary cases" {
             for value in columns[1].split("|") {
                 if value != "-" { response.headers.append("vary", unescape(value))? }
             }
+            response.headers.append("x-vary", "*")?
             case_accept(columns[0], "-")?.vary(mut response)
+            let found = response.headers.get_all("vary")
             let expected = columns[2].split("|")
-            assert response.headers.len() == expected.len()
-            for i in 0..expected.len() {
-                assert response.headers.name_at(i) == b"vary"
-                assert response.headers.value_at(i) == unescape(expected[i])
-            }
+            assert found.len() == expected.len()
+            for i in 0..expected.len() { assert found[i] == unescape(expected[i]) }
             count += 1
         }
         assert count > 0

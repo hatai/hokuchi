@@ -33,9 +33,14 @@ enum Kind {
     Encodings,
 }
 
-/// How well a part of the header fits an offer, and the quality that it gives, in thousandths. The best
-/// fit decides, so `text/html;q=0` refuses HTML although `*/*` allows it.
-type Fit = (usize, usize, u16);
+/// How exactly a part of the header names an offer, and how much the client likes it, in thousandths.
+type Fit = (usize, u16);
+
+/// The quality of a part of the header that names none.
+const MAX_QUALITY: u16 = 1000;
+
+/// The closeness of a language to one of its variants, such as the offer `en` to the range `en-US`.
+const FALLBACK: usize = 1;
 
 impl Accept {
     /// Reads `Accept`, which has media types such as `text/html`, `text/*` or `*/*`.
@@ -86,14 +91,18 @@ impl Accept {
     pub fn best<'a>(&self, offers: &[&'a str]) -> Option<&'a str> {
         let mut best = None;
         let mut best_quality = 0;
+        let mut unnamed = None;
         for offer in offers {
-            let quality = self.quality(offer.as_bytes());
-            if quality > best_quality {
-                best = Some(*offer);
-                best_quality = quality;
+            match self.quality(offer.as_bytes()) {
+                Some(quality) if quality > best_quality => {
+                    best = Some(*offer);
+                    best_quality = quality;
+                }
+                None if self.accepts_unnamed(offer) => unnamed = unnamed.or(Some(*offer)),
+                _ => {}
             }
         }
-        best
+        best.or(unnamed)
     }
 
     /// Adds the name of the header to `Vary`, unless it is there already.
@@ -111,15 +120,19 @@ impl Accept {
         }
     }
 
-    /// Returns how much the client likes an offer, in thousandths.
-    fn quality(&self, offer: &[u8]) -> u16 {
+    /// Returns how much the client likes an offer, or `None` if no part of the header names it. The part
+    /// that names it most exactly decides, so `text/html;q=0` refuses HTML although `*/*` allows it.
+    fn quality(&self, offer: &[u8]) -> Option<u16> {
         let ranges = split(&self.ranges, b',');
         let fits = ranges.filter_map(|range| self.kind.fit(range, offer));
-        match (fits.max(), self.kind) {
-            (Some((_, _, quality)), _) => quality,
-            (None, Kind::Encodings) => u16::from(offer.eq_ignore_ascii_case(b"identity")),
-            (None, _) if self.ranges.is_empty() => 1000,
-            (None, _) => 0,
+        fits.max().map(|(_, quality)| quality)
+    }
+
+    /// Returns whether the client accepts an offer that no part of the header names.
+    fn accepts_unnamed(&self, offer: &str) -> bool {
+        match self.kind {
+            Kind::Encodings => offer.eq_ignore_ascii_case("identity"),
+            _ => self.ranges.is_empty(),
         }
     }
 }
@@ -133,57 +146,51 @@ impl Kind {
         }
     }
 
-    /// Returns `None` if the range does not fit the offer, or is invalid.
+    /// Returns `None` if the range does not name the offer, or is invalid.
     fn fit(self, range: &[u8], offer: &[u8]) -> Option<Fit> {
-        let mut parts = split(range, b';').map(<[u8]>::trim_ascii);
-        let closeness = self.closeness(parts.next()?, offer)?;
-        let mut params = 0;
+        let mut parts = split(range, b';');
+        let mut closeness = self.closeness(parts.next()?, offer)?;
         for param in parts {
             if let [b'q' | b'Q', b'=', quality @ ..] = param {
                 let quality = parse_quality(quality)?;
                 // A client that refuses `en-US` can still accept `en`.
-                let is_refused_fallback = quality == 0 && self.is_fallback(closeness);
-                return (!is_refused_fallback).then_some((closeness, params, quality));
+                let is_fallback = self == Self::Languages && closeness == FALLBACK;
+                return (quality > 0 || !is_fallback).then_some((closeness, quality));
             }
             if !param.is_empty() {
-                let mut offered = split(offer, b';').skip(1).map(<[u8]>::trim_ascii);
+                let mut offered = split(offer, b';').skip(1);
                 if !offered.any(|offered| offered.eq_ignore_ascii_case(param)) {
                     return None;
                 }
-                params += 1;
+                closeness += param.len();
             }
         }
-        Some((closeness, params, 1000))
+        Some((closeness, MAX_QUALITY))
     }
 
-    /// Returns a larger number for a range that names the offer more exactly, and 0 for `*`.
+    /// Returns the length of the text that the range and the offer share, which is 0 for `*`.
     fn closeness(self, range: &[u8], offer: &[u8]) -> Option<usize> {
-        match self {
-            Self::Types => {
-                let offer = split(offer, b';').next()?.trim_ascii();
-                match range {
-                    b"*/*" => Some(0),
-                    [class @ .., b'*'] if class.ends_with(b"/") => {
-                        has_prefix(offer, class).then_some(1)
-                    }
-                    _ => range.eq_ignore_ascii_case(offer).then_some(2),
-                }
-            }
-            Self::Languages if range == b"*" => Some(0),
-            Self::Languages if includes(range, offer) => Some(range.len() + FALLBACK),
-            Self::Languages => includes(offer, range).then_some(FALLBACK),
-            Self::Encodings if range == b"*" => Some(0),
-            Self::Encodings => range.eq_ignore_ascii_case(offer).then_some(1),
+        let (any, offer) = match self {
+            Self::Types => (&b"*/*"[..], split(offer, b';').next()?),
+            _ => (&b"*"[..], offer),
+        };
+        if range == any {
+            return Some(0);
         }
-    }
-
-    fn is_fallback(self, closeness: usize) -> bool {
-        self == Self::Languages && closeness == FALLBACK
+        let class = range.strip_suffix(b"*").unwrap_or_default();
+        let is_named = match self {
+            Self::Types if class.ends_with(b"/") => {
+                return has_prefix(offer, class).then_some(class.len());
+            }
+            Self::Languages if includes(offer, range) && offer.len() < range.len() => {
+                return Some(FALLBACK);
+            }
+            Self::Languages => includes(range, offer),
+            _ => range.eq_ignore_ascii_case(offer),
+        };
+        is_named.then_some(range.len())
     }
 }
-
-/// The closeness of a language to one of its variants, such as the offer `en` to the range `en-US`.
-const FALLBACK: usize = 1;
 
 /// Returns whether the second language is the first one or a variant of it, as `en-US` is of `en`.
 fn includes(language: &[u8], other: &[u8]) -> bool {
@@ -195,14 +202,15 @@ fn has_prefix(text: &[u8], prefix: &[u8]) -> bool {
     start.is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
-/// Splits at each separator that is not in double quotes. In them, a `\` escapes the next character.
+/// Splits at each separator that is not in double quotes, and removes the blanks around each part. In the
+/// quotes, a `\` escapes the next character.
 fn split(text: &[u8], separator: u8) -> impl Iterator<Item = &[u8]> {
     let mut rest = Some(text);
     std::iter::from_fn(move || {
         let text = rest?;
         let end = find_unquoted(text, separator);
         rest = text.get(end + 1..);
-        Some(&text[..end])
+        Some(text[..end].trim_ascii())
     })
 }
 
@@ -225,17 +233,16 @@ fn find_unquoted(text: &[u8], separator: u8) -> usize {
 /// Parses a number from 0 to 1 with up to three decimals, in thousandths.
 fn parse_quality(text: &[u8]) -> Option<u16> {
     let (whole, decimals) = match text {
-        [whole @ (b'0' | b'1')] => (whole, &[][..]),
-        [whole @ (b'0' | b'1'), b'.', decimals @ ..] if decimals.len() <= 3 => (whole, decimals),
+        [whole] => (whole, &[][..]),
+        [whole, b'.', decimals @ ..] if decimals.len() <= 3 => (whole, decimals),
         _ => return None,
     };
-    let mut quality = u16::from(whole - b'0');
-    for index in 0..3 {
-        let digit = decimals.get(index).unwrap_or(&b'0');
+    let mut quality = 0;
+    for digit in [whole].into_iter().chain(decimals).chain(b"000").take(4) {
         if !digit.is_ascii_digit() {
             return None;
         }
         quality = quality * 10 + u16::from(digit - b'0');
     }
-    (quality <= 1000).then_some(quality)
+    (quality <= MAX_QUALITY).then_some(quality)
 }
