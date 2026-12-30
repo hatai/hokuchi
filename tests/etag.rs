@@ -2,12 +2,11 @@
 
 mod common;
 
-use common::{block_on, columns, escape, headers, unescape};
+use common::{block_on, columns, escape, headers, random_inputs, unescape, write_cases};
 use hokuchi::{App, Context, Error, Method, Request, Response, Status, etag};
 
-/// Each line has a body and its tag.
-#[test]
-fn shared_etag_cases() {
+/// Answers with the body of the request.
+fn body_app() -> App {
     let mut app = App::new();
     app.middleware("*", etag);
     app.get("/", async |mut c: Context| {
@@ -15,13 +14,24 @@ fn shared_etag_cases() {
         response.body = c.take_body();
         Ok(response)
     });
+    app
+}
+
+fn body_tag(app: &App, body: Vec<u8>) -> Vec<u8> {
+    let mut request = Request::new(Method::Get, "/").expect("a valid target");
+    request.body = body;
+    let response = block_on(app.request(request));
+    response.headers.get("etag").expect("a tag").to_vec()
+}
+
+/// Each line has a body and its tag.
+#[test]
+fn shared_etag_cases() {
+    let app = body_app();
     for line in include_str!("../cases/etags.tsv").lines() {
         let [body, expected] = columns(line);
-        let mut request = Request::new(Method::Get, "/").expect("a valid target");
-        request.body = unescape(body);
-        let response = block_on(app.request(request));
-        let found = response.headers.get("etag").expect("a tag");
-        assert_eq!(str::from_utf8(found), Ok(expected), "{line}");
+        let found = body_tag(&app, unescape(body));
+        assert_eq!(str::from_utf8(&found), Ok(expected), "{line}");
     }
 }
 
@@ -62,4 +72,18 @@ fn shared_etag_app_cases() {
         assert_eq!(tags.join(&b' '), expected.as_bytes(), "{line}");
         assert_eq!(escape(&response.body), body, "{line}");
     }
+}
+
+/// `scripts/fuzz-editions.mjs` gives these cases to the Blood edition.
+#[test]
+#[ignore = "scripts/fuzz-editions.mjs runs it"]
+fn write_random_etag_cases() {
+    let inputs = include_str!("../cases/etags.tsv").lines();
+    let inputs: Vec<_> = inputs.map(|line| unescape(columns::<2>(line)[0])).collect();
+    let app = body_app();
+    let bodies = random_inputs(&inputs, &[b"\0", b"\xff", b"12345678", b"a"]).map(|body| {
+        let tag = body_tag(&app, body.clone());
+        [body, tag]
+    });
+    write_cases("etags.tsv", bodies);
 }

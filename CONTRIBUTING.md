@@ -64,12 +64,10 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, the tests again in a release build, and the mutation tests |
 | `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
 | `mise run test:examples` | That the apps in `examples/` build, and that both editions give the answers in their `cases.tsv`. They use port 3000 |
-| `mise run test:fuzz` | That both editions give the same answer to random requests, routes, host names, JSON texts and forms |
+| `mise run test:fuzz` | That both editions give the same answer to random requests, URLs, routes, headers, JSON texts and forms |
 | `mise run docs:build` | The links and the build of the documentation site |
 
 `lint:actions-lock` calls the GitHub API, so sign in with `gh auth login` first. After you change a `uses:` line in a workflow, run `gh-actions-lock` and commit the lock file. It pins every action to a commit, so write the full version tag in the workflow.
-
-If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. `FUZZ_SEED=2 mise run test:fuzz` tries other requests.
 
 `mise run bench` compares the speed of the two editions. It is not part of `mise run check`, because its result depends on the machine. `mise run bench 5 cookie` runs only the benchmarks with `cookie` in their name, five times. `BENCH_BASE=origin/main mise run bench` compares each edition with `main` instead, to find what a change made slower. Another layout of the program alone can move a result by about 10%, so also run it with a filter before you trust a small difference.
 
@@ -86,6 +84,19 @@ If `test:fuzz` finds a difference, add the input to `cases/` before you fix it. 
 When you make a new check required in the ruleset of `main`, update the branch of every open pull request with the **Update branch** button. A branch from before the check never runs it, so its pull request stays blocked although every check it shows is green. Do not set `rebaseWhen` to `behind-base-branch` in `renovate.json` to avoid this. A rebase sends a pull request that is in the merge queue [back to waiting for its checks](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems).
 
 To preview the documentation site, run `mise run docs:dev`.
+
+### Run the random tests
+
+`mise run test:fuzz` changes the shared cases at random. The Rust edition writes its answers to a copy of `cases/`, and the Blood tests read that copy. On a failure, the task prints the input and the seed. Add the input to `cases/` before you fix the difference.
+
+CI uses the same seed for each pull request. Each night, the workflow in `.github/workflows/fuzz.yml` runs 20 rounds with new seeds. If one fails, it opens the issue "Random tests fail", or comments on it if it is still open. `FUZZ_SEED=2 mise run test:fuzz` uses another seed, and `mise run test:fuzz 20` runs 20 rounds.
+
+A new parser needs such a test, and so does any other code that reads input from a client:
+
+1. Put its cases in a file in `cases/`, and read them from a test in each edition.
+2. In the Rust test file, add an ignored test whose name starts with `write_random_`. It makes inputs with `random_inputs` and writes them with their answers, in the format of the case file. `tests/fields.rs` is a short example.
+
+`test:fuzz` finds the new test and the Blood test for its file by itself.
 
 ### Meet the coverage and mutation limits
 

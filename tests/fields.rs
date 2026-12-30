@@ -71,7 +71,7 @@ fn shared_form_type_cases() {
     }
 }
 
-/// `scripts/fuzz-editions.sh` gives these cases to the Blood edition.
+/// `scripts/fuzz-editions.mjs` gives these cases to the Blood edition.
 #[test]
 #[ignore = "writes random cases to the folder FUZZ_CASES"]
 fn write_random_field_cases() {
@@ -93,9 +93,40 @@ fn write_random_field_cases() {
     ];
     let cases = include_str!("../cases/fields.tsv").lines();
     let inputs: Vec<_> = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
-    let texts = random_inputs(&inputs, &PARTS).into_iter();
+    let texts = random_inputs(&inputs, &PARTS);
     let cases = texts.map(|text| [text.clone(), describe_form(&text)]);
     write_cases("fields.tsv", cases);
+
+    const TYPE_PARTS: [&[u8]; 10] = [
+        b";",
+        b",",
+        b" ",
+        b"\t",
+        b"/",
+        b"A",
+        b"text/plain",
+        b"charset=UTF-8",
+        b"\x0c",
+        b"\xc3\xa9",
+    ];
+    let types = include_str!("../cases/form_types.tsv").lines();
+    let types: Vec<_> = types.map(|line| unescape(columns::<2>(line)[0])).collect();
+    let cases = random_inputs(&types, &TYPE_PARTS).filter_map(|content_type| {
+        let mut request = Request::new(Method::Post, "/").expect("a valid target");
+        // The Blood test reads the header as text, and `-` as no header.
+        let text = str::from_utf8(&content_type)
+            .ok()
+            .filter(|text| *text != "-")?;
+        request.headers.append("content-type", text).ok()?;
+        let answer = describe(request.form(limits()));
+        let answer = if answer.is_empty() {
+            "ok".to_owned()
+        } else {
+            answer
+        };
+        Some([content_type, answer.into_bytes()])
+    });
+    write_cases("form_types.tsv", cases);
 }
 
 #[test]

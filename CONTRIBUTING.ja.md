@@ -64,12 +64,10 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、リリースビルドでの再テスト、mutation test |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
 | `mise run test:examples` | `examples/` のアプリのビルドと、`cases.tsv` に対する両版の答え。ポート 3000 を使う |
-| `mise run test:fuzz` | ランダムなリクエスト、ルート、ホスト名、JSON、フォームに対する両版の答えの一致 |
+| `mise run test:fuzz` | ランダムなリクエスト、URL、ルート、ヘッダー、JSON、フォームに対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
 `lint:actions-lock` は GitHub API を呼び出すため、先に `gh auth login` でログインしてください。ワークフローの `uses:` 行を変更したら、`gh-actions-lock` を実行して lockfile をコミットします。各アクションのコミットは lockfile が固定するので、ワークフローには完全なバージョンタグを書きます。
-
-`test:fuzz` が違いを見つけたら、修正する前に、その入力を `cases/` に追加してください。`FUZZ_SEED=2 mise run test:fuzz` とすると、別のリクエストを試せます。
 
 `mise run bench` は 2 つの版の速度を比較します。結果がマシンに左右されるため、`mise run check` には含めていません。`mise run bench 5 cookie` とすると、名前に `cookie` を含むベンチマークだけを 5 回測ります。`BENCH_BASE=origin/main mise run bench` は、代わりに各版を `main` と比較し、変更で遅くなった処理を見つけます。プログラムの配置が変わるだけでも結果は 10% ほど動くため、小さな差は、名前で絞った実行でも確かめてください。
 
@@ -86,6 +84,19 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 `main` の ruleset で新しい検査を必須にしたら、開いているすべての Pull Request のブランチを **Update branch** ボタンで更新してください。その検査より古いブランチでは検査が一度も実行されないため、表示される検査がすべて成功していても、Pull Request はマージできないままになります。これを避けるために `renovate.json` の `rebaseWhen` を `behind-base-branch` にしないでください。マージキューに入っている Pull Request は、リベースされると[検査の完了待ちに戻ります](https://docs.trunk.io/merge-queue/concepts-and-optimizations/common-problems)。
 
 ドキュメントサイトをプレビューするには、`mise run docs:dev` を実行します。
+
+### ランダムなテストを実行する
+
+`mise run test:fuzz` は、共有のケースをランダムに変えます。Rust 版が `cases/` のコピーに答えを書き、Blood のテストがそのコピーを読みます。失敗すると、入力とシードを表示します。違いを修正する前に、その入力を `cases/` に追加してください。
+
+CI は、どの pull request でも同じシードを使います。`.github/workflows/fuzz.yml` のワークフローは毎晩、新しいシードで 20 回実行します。失敗すると issue「Random tests fail」を作り、すでに開いていればコメントします。`FUZZ_SEED=2 mise run test:fuzz` とすると別のシードを使い、`mise run test:fuzz 20` とすると 20 回実行します。
+
+新しいパーサーなど、クライアントからの入力を読むコードには、このテストが必要です。
+
+1. ケースを `cases/` のファイルに書き、両版のテストから読みます。
+2. Rust のテストファイルに、名前が `write_random_` で始まる ignored なテストを追加します。`random_inputs` で入力を作り、ケースのファイルの形式で答えと一緒に書き出します。短い例は `tests/fields.rs` です。
+
+新しいテストと、そのファイルを読む Blood のテストは、`test:fuzz` が自動で見つけます。
 
 ### カバレッジと mutation test の条件を満たす
 

@@ -175,7 +175,7 @@ fn errors_explain_the_message() {
 }
 
 #[test]
-#[ignore = "scripts/fuzz-editions.sh runs it"]
+#[ignore = "scripts/fuzz-editions.mjs runs it"]
 fn write_random_request_cases() {
     const PARTS: [&[u8]; 28] = [
         b"\r",
@@ -209,7 +209,7 @@ fn write_random_request_cases() {
     ];
     let cases = include_str!("../cases/http1_requests.tsv").lines();
     let inputs: Vec<_> = cases.map(|line| unescape(columns::<2>(line)[0])).collect();
-    let cases = random_inputs(&inputs, &PARTS).into_iter().map(|input| {
+    let cases = random_inputs(&inputs, &PARTS).map(|input| {
         let expected = describe([&input[..]]);
         assert_eq!(describe(input.chunks(1)), expected, "{}", escape(&input));
         [input, expected]
