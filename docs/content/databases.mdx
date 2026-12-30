@@ -1,0 +1,121 @@
+---
+title: Databases and other clients
+description: How a handler calls a library that needs Tokio, such as a database client, and what that costs.
+---
+
+Most async libraries for Rust, such as [sqlx](https://docs.rs/sqlx), need [Tokio](https://tokio.rs). hokuchi has a [runtime of its own](./runtime.mdx), so a handler cannot await them directly. Start a Tokio runtime next to the server, and send the work to it.
+
+## In Rust
+
+Add Tokio and the library to your app. hokuchi itself keeps having no dependencies.
+
+```sh
+cargo add tokio --features rt-multi-thread
+cargo add sqlx --no-default-features --features runtime-tokio,sqlite
+```
+
+A query is a normal async function:
+
+```rs
+async fn find_title(pool: SqlitePool, id: i64) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT title FROM books WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&pool)
+        .await
+}
+```
+
+Create the Tokio runtime in `main` and keep it there, because its tasks end when it is dropped:
+
+```rs
+// The server of hokuchi has threads of its own, so one thread is enough for the I/O of the database.
+let runtime = tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(1)
+    .enable_all()
+    .build()?;
+let pool = runtime.block_on(open())?;
+```
+
+The handlers find Tokio and the pool in the [state of the app](./state.mdx):
+
+```rs
+struct State {
+    tokio: tokio::runtime::Handle,
+    pool: SqlitePool,
+}
+```
+
+The handler gives the query to Tokio with `spawn`, and awaits the result:
+
+```rs
+let state = State {
+    tokio: runtime.handle().clone(),
+    pool,
+};
+let mut app: App<State> = App::with_state(state, AppOptions::default());
+app.get("/books/:id", async |mut c| {
+    let Ok(id) = c.param("id").unwrap_or_default().parse() else {
+        c.status(Status::BAD_REQUEST);
+        return c.text("the id is not a number");
+    };
+    let State { tokio, pool } = c.state();
+    // The query runs on the thread of Tokio. The handler waits for it without blocking its own.
+    match tokio.spawn(find_title(pool.clone(), id)).await?? {
+        Some(title) => c.text(title),
+        None => {
+            c.status(Status::NOT_FOUND);
+            c.text("no such book")
+        }
+    }
+});
+```
+
+The first `?` is for a query that panicked, and the second one is for an error of the database. The client gets a 500 for both.
+
+[`integrations/sqlx`](https://github.com/hatai/hokuchi/tree/main/integrations/sqlx) has the whole program. CI builds it and checks its answers.
+
+### Clients that block
+
+A client without async, such as [rusqlite](https://docs.rs/rusqlite), would stop every connection on the thread of the handler until it returns. Run it with `tokio.spawn_blocking(move || ...)` instead of `spawn`. Tokio keeps separate threads for such work.
+
+Do not call `block_on` in a handler, for the same reason.
+
+### What it costs
+
+The task and its result move between two threads. In [our measurement](https://github.com/hatai/hokuchi/pull/556), a handler that returns a short text answered about 26% fewer requests per second when it first awaited an empty task of Tokio. Do not send work to Tokio that a handler can do itself.
+
+### Ways that we do not support
+
+- **Awaiting the library directly.** sqlx panics with `this functionality requires a Tokio context`, and the client gets a 500.
+- **Serving the app from inside Tokio.** `RequestParser`, `App::request`, and `Response::encode` are public, so a program can do this. It then loses the time limits, the clean stop, and the handling of panics that `serve` has.
+
+## In Blood
+
+A handler of an `App` cannot call a database yet. The database packages of Blood, such as `bsqlite` and `pg`, need services like `std.sys.Fs` or `std.sys.Net`. An `App` stores its handlers, and Blood 0.0.26 has no type for a stored function that needs a service.
+
+A [`Router`](./routing.mdx) has no such limit, because it stores a value of your choice instead of a function. Store an enum of your routes, and call the database in the `match`. This function reads a file, which needs a service in the same way:
+
+```blood
+namespace example
+
+enum Route {
+    Book
+}
+
+fn answer(router: hokuchi.Router<Route>, request: hokuchi.Request) -> hokuchi.Response needs { std.sys.Fs } {
+    match router.find(request.method, request.path()) {
+        .Some(found) => match found.handler {
+            .Book => {
+                let text: Option<str> = try std.sys.Fs.read_text("book.txt")
+                match text {
+                    .Some(text) => hokuchi.Response.text(text)
+                    .None => hokuchi.Response.new(hokuchi.Status.INTERNAL_SERVER_ERROR)
+                }
+            }
+        }
+        .None => hokuchi.Response.new(hokuchi.Status.NOT_FOUND)
+    }
+}
+```
+
+The server of hokuchi takes only an `App`, so such a program also needs its own loop that reads requests with `RequestParser` and writes the responses.

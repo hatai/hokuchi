@@ -12,6 +12,7 @@ const VERSIONS = [
   ["blood/package.blood", /^ *version: "(.+)"$/m],
   ["blood-signals/package.blood", /^ *version: "(.+)"$/m],
   ["blood-unix/package.blood", /^ *version: "(.+)"$/m],
+  ["integrations/sqlx/Cargo.lock", /^name = "hokuchi"\nversion = "(.+)"$/m],
 ];
 const GUIDES = ["docs/content/getting-started.mdx", "docs/content/ja/getting-started.mdx"];
 const UNRELEASED = ["not released yet", "未リリース"];

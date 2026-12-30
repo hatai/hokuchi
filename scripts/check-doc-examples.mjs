@@ -1,7 +1,7 @@
 // Fails when a Rust or Blood example in docs/content/ does not compile, when one that starts no server fails,
 // or when the examples of a page differ between English and Japanese.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, globSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 
 process.chdir(new URL("..", import.meta.url).pathname);
 
@@ -75,17 +75,25 @@ const installOther = (name, capability) => [
 ];
 const others = { signals: installOther("signals", "Process"), unix: installOther("unix", "Fs") };
 
+// An example that needs another crate has the language `rs`. It must be a part of a program in integrations/,
+// because `test:integrations` compiles those.
+const indent = (text) => text.replace(/^ +/gm, "");
+const integrations = globSync("integrations/*/src/*.rs").map((file) => indent(readFileSync(file, "utf8")));
+
 const counts = { rust: 0, blood: 0 };
 // An invalid pattern compiles, but fails when the app is built.
 const programs = [];
 for (const page of readdirSync("docs/content", { recursive: true })) {
   if (!page.endsWith(".mdx") || page.startsWith("ja/")) continue;
-  for (const language of Object.keys(counts)) {
+  for (const language of [...Object.keys(counts), "rs"]) {
     if (examples(page, language).join("\n") !== examples(`ja/${page}`, language).join("\n")) {
       errors.push(`${page}: the ${language} examples differ from ja/${page}`);
     }
   }
   const name = page.replace(/\.mdx$/, "").replaceAll("/", "-");
+  for (const code of examples(page, "rs")) {
+    if (!integrations.some((program) => program.includes(indent(code)))) errors.push(`${page}: no program in integrations/ has this example:\n${code}`);
+  }
   for (const code of examples(page, "rust")) {
     counts.rust += 1;
     const program = `${name}-${counts.rust}`;
