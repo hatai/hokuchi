@@ -1,0 +1,69 @@
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n--b--\r\n	<a; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name="f"; filename="x.txt"\r\nContent-Type: text/plain\r\n\r\none\r\ntwo\r\n--b--\r\n	<a; 1 headers>1</><f; file=x.txt; 2 headers>one\r\ntwo</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n\r\n--b--	<a; 1 headers></>
+multipart/form-data; boundary=b	--b--	""
+multipart/form-data; boundary=b	ignored\r\n--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b--ignored\r\n--b\r\n	<a; 1 headers>1</>
+multipart/form-data; boundary=b	""	InvalidMultipart::Incomplete
+multipart/form-data; boundary=b	--b	InvalidMultipart::Incomplete
+multipart/form-data; boundary=b	--b-	InvalidMultipart::Incomplete
+multipart/form-data; boundary=b	--b\r\n	InvalidMultipart::Incomplete
+multipart/form-data; boundary=b	--b \x09\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b--	<a; 1 headers>1</>
+multipart/form-data; boundary=b	--bc\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b--	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\nContent-Disposition: form-data; name=a\n\n1\n--b--	InvalidMultipart::Incomplete
+multipart/form-data; boundary=b	x--b--	InvalidMultipart::Incomplete
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n\r\n--c\r\r\n--\r\n-b-\r\n--b--\r\n	<a; 1 headers>\r\n--c\r\r\n--\r\n-b-</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\r\n--b--\r\n	<a; 1 headers>1\r</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n--b\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n1	InvalidMultipart::Incomplete
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n--b\r\n	InvalidMultipart::Incomplete
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n12345678901234567890\r\n--b--\r\n	<a; 1 headers>12345678901234567890</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=a\r\n\r\n12345678901234567890\r\n--b--\r\n	<a; 1 headers>1</><a; 1 headers>12345678901234567890</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n123456789012345678901\r\n--b--\r\n	InvalidMultipart::Size
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b--\r\n	<a; 1 headers>1</><a; 1 headers>1</><a; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Count
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b--\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	InvalidMultipart::Total
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="%22%0D%0A%0d%41"; filename="\x5c"C:\x5cdir\x5c\x5c"\r\n\r\n1\r\n--b--\r\n	<"\r\n%0d%41; file="C:\x5cdir\x5c; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"; filename=""\r\n\r\n\r\n--b--\r\n	<a; file=; 1 headers></>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"; filename="\xe8\x9e\xba"\r\n\r\n1\r\n--b--\r\n	<a; file=\xe8\x9e\xba; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="\xff"\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Encoding
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"; filename="\xff"\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Encoding
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; filename="a"\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"; name="b"\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"; Filename="x"; filename="y"\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="\xff"; Filename="x"; filename="y"\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"; filename*=UTF-8''x\r\n\r\n1\r\n--b--\r\n	<a; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a" x\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a" ; \r\n\r\n1\r\n--b--\r\n	<a; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a";;x=1\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a\x5c"\r\n\r\n1\r\n--b--\r\n	<a\x5c; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data;  = a\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; NAME = a\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name= a b ;x=1\r\n\r\n1\r\n--b--\r\n	<a b; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name= "a"\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: attachment; name=a\r\n\r\n1\r\n--b--	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\ncontent-disposition:FORM-DATA;name=a\r\n\r\n1\r\n--b--	<a; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Type: text/plain\r\n\r\n1\r\n--b--	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\nContent-Disposition: form-data; name=b\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\nno colon\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\na b: 1\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\nX: a\rb\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name=a\r\n folded: 1\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary="b"	--b--	""
+Multipart/Form-Data ; charset=x; BOUNDARY="b c" 	--b c--	""
+multipart/form-data; boundary=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	--xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx--	""
+multipart/form-data; boundary=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	--xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx--	InvalidMultipart::Syntax
+multipart/form-data; boundary=""	----	InvalidMultipart::Syntax
+multipart/form-data; boundary=b; boundary=c	--b--	InvalidMultipart::Syntax
+multipart/form-data	--b--	InvalidMultipart::Syntax
+multipart/mixed; boundary=b	--b--	InvalidMultipart::ContentType
+text/plain	--b--	InvalidMultipart::ContentType
+-	--b--	InvalidMultipart::ContentType
+multipart/form-data\x0c	--b--	InvalidMultipart::ContentType
+multipart/form-data; boundary=b\x0c	--b\x0c--	""
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a\x5c"b"\r\n\r\n1\r\n--b--\r\n	<a"b; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a\x5c\x5c"\r\n\r\n1\r\n--b--\r\n	<a\x5c; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="\x5c\x5c\x5c""\r\n\r\n1\r\n--b--\r\n	<\x5c"; 1 headers>1</>
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a\x5c"; x="1"\r\n\r\n1\r\n--b--\r\n	InvalidMultipart::Syntax
+multipart/form-data; boundary=b	--b\r\nContent-Disposition: form-data; name="a"; filename="C:\x5cb\x5c"\r\n\r\n1\r\n--b--\r\n	<a; file=C:\x5cb\x5c; 1 headers>1</>

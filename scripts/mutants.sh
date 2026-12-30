@@ -42,7 +42,7 @@ rust)
 	exec cargo mutants "$@" -- --locked
 	;;
 blood)
-	# This takes less than a second, unlike the tests.
+	# This fails before the tests, which take much longer.
 	node scripts/check-accepted.mjs
 	if [ -n "$shard" ]; then
 		# Pathogen has no shards, so each one gets its own lines.

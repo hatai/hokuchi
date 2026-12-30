@@ -71,7 +71,7 @@ test "a handler counts lines" {
 }
 ```
 
-Middleware also cannot wait. It returns before the body is there, so it sees an empty response. The headers that it adds still reach the client, unless the response has a header with the same name. Cookies always do.
+Middleware also cannot wait. It returns before the body is there, so it sees an empty response with the status that the handler has set so far. The record of `logger` has that status too. The headers that it adds still reach the client, unless the response has a header with the same name. Cookies always do. The producer of `c.stream` cannot read the request in Blood.
 
 ## Rules
 

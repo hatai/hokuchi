@@ -74,6 +74,10 @@ description = "Refuse the markers of an unresolved merge conflict"
 # "hk util check-merge-conflict" finds nothing once the merge is committed.
 run = "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'"
 
+[tasks."lint:words"]
+description = "Refuse a second spelling of a Japanese word in the documents: write メモリ and 本文"
+run = "! git grep -nE --untracked 'メモリー|ボディ' -- '*.ja.md' docs/content/ja"
+
 [tasks."lint:release"]
 description = "Check that the versions of both editions, the changelogs and the install command match, and test the scripts of a release"
 run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs scripts/release-publish.test.mjs"]
@@ -136,7 +140,7 @@ run = [
 [tasks."test:blood"]
 description = "Run the Blood tests, then the mutation tests"
 # The mutation tests leave blood-*/ out, because they test only hokuchi. Only "test:examples" sends real signals.
-run = ["node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
+run = ["node --test scripts/check-accepted.test.mjs", "node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
 [tasks."test:examples"]
 description = "Run the example apps of both editions and check their answers"

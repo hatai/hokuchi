@@ -1,0 +1,215 @@
+namespace hokuchi
+
+/// Allows 3 parts of 20 bytes.
+fn small_form_limits() -> MultipartLimits {
+    MultipartLimits { count: 3, size: 20, total: 300 }
+}
+
+fn describe_part(part: Part) -> str {
+    let file = if part.file_name is .Some(name) { "; file=$name" } else { "" }
+    "<${part.name}$file; ${part.headers.len()} headers>"
+}
+
+/// Reads the form in pieces of this size. The content of a part only counts when the part is complete,
+/// because the pieces decide how much of it comes before an error.
+fn describe_form(content_type: [u8], text: [u8], size: u64) -> Vec<u8> fails { InvalidMultipart } {
+    let form = Multipart.new(content_type, small_form_limits())?
+    let found: Vec<u8> = []
+    let content: Vec<u8> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.num.min(at + size, text.len())
+        form.push(text[at..end])
+        at = end
+        while form.next_event()? is .Some(event) {
+            match event {
+                .Part(part) => { found.push_bytes(describe_part(part)) }
+                .Content(piece) => {
+                    assert !piece.is_empty()
+                    content.push_bytes(piece)
+                }
+                .End => {
+                    found.push_bytes(content)
+                    content.clear()
+                    found.push_bytes("</>")
+                }
+            }
+        }
+    }
+    form.finish()?
+    found
+}
+
+fn form_error_name(error: InvalidMultipart) -> str {
+    match error {
+        .ContentType => "ContentType"
+        .Syntax => "Syntax"
+        .Encoding => "Encoding"
+        .Count => "Count"
+        .Headers => "Headers"
+        .Size => "Size"
+        .Total => "Total"
+        .Incomplete => "Incomplete"
+    }
+}
+
+/// Runs `cases/multipart.tsv`, which the Rust tests also run.
+/// Each line has a `Content-Type`, a form, and its parts or the error.
+test "shared multipart cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/multipart.tsv")?.lines() {
+            let columns = line.split("\t")
+            let text = unescape(columns[1])
+            for size in [1u64, 2, 7, 1000] {
+                let found = match move (try describe_form(unescape(columns[0]), text, size)) {
+                    .Ok(found) => found
+                    .Err(error) => std.bytes.of_str("InvalidMultipart::${form_error_name(error)}")
+                }
+                assert found == unescape(columns[2])
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+const FORM_TYPE: str = "multipart/form-data; boundary=b"
+
+test "an error in a form stays" {
+    let form = Multipart.new(FORM_TYPE, small_form_limits())?
+    form.push("--bx\r\n")
+    assert (try form.next_event()) is .Err(.Syntax)
+    form.push("--b--")
+    assert (try form.next_event()) is .Err(.Syntax)
+    assert (try form.finish()) == .Err(InvalidMultipart.Syntax)
+}
+
+/// Reads a part whose lines before the content have this many bytes without their ends.
+fn read_long_headers(length: u64) -> bool fails { InvalidMultipart } {
+    let start = "Content-Disposition: form-data; name="
+    let form = Multipart.new(FORM_TYPE, MultipartLimits.new())?
+    form.push("--b\r\nX: 1\r\n$start${"a".repeat(length - start.len() - 4)}")
+    if form.next_event()?.is_some() { return false }
+    // The start of a line break does not count.
+    form.push("\r")
+    if form.next_event()?.is_some() { return false }
+    form.push("\n\r\n")
+    form.next_event()? is .Some(.Part(_))
+}
+
+test "the headers of a part have a limit" {
+    assert read_long_headers(8 * 1024)?
+    assert (try read_long_headers(8 * 1024 + 1)) == .Err(InvalidMultipart.Headers)
+
+    // Each part has the whole limit.
+    let start = "Content-Disposition: form-data; name="
+    let part = "--b\r\n$start${"a".repeat(8 * 1024 - start.len())}\r\n\r\n\r\n"
+    let form = Multipart.new(FORM_TYPE, MultipartLimits.new())?
+    form.push("$part$part--b--")
+    let events: u64 = 0
+    while form.next_event()?.is_some() { events += 1 }
+    assert events == 4
+}
+
+fn read_with_total(text: str, total: u64) fails { InvalidMultipart } {
+    let form = Multipart.new(FORM_TYPE, MultipartLimits { total: total, ..MultipartLimits.new() })?
+    form.push(text)
+    while form.next_event()?.is_some() {}
+    form.finish()?
+}
+
+test "the whole form has a limit" {
+    let text = "--b\r\nContent-Disposition: form-data; name=a\r\n\r\n1\r\n--b--\r\n"
+    read_with_total(text, text.len())?
+    assert (try read_with_total(text, text.len() - 1)) == .Err(InvalidMultipart.Total)
+}
+
+test "a part ends as soon as the boundary is there" {
+    let form = Multipart.new(FORM_TYPE, MultipartLimits.new())?
+    form.push("--b\r\nContent-Disposition: form-data; name=a\r\n\r\n\r\n--")
+    assert form.next_event()? is .Some(.Part(_))
+    assert form.next_event()? is .None
+    form.push("b")
+    assert form.next_event()? is .Some(.End)
+}
+
+test "the default limits are the documented ones" {
+    assert MultipartLimits.new() == MultipartLimits { count: 1000, size: 10_485_760, total: 52_428_800 }
+}
+
+test "each form error has a status" {
+    let errors: [(InvalidMultipart, u16, str)] = [
+        (.ContentType, 415, "the content type is not multipart/form-data"),
+        (.Syntax, 400, "invalid or ambiguous form"),
+        (.Encoding, 400, "form text is not UTF-8"),
+        (.Count, 413, "too many parts in the form"),
+        (.Headers, 413, "the headers of a form part are too large"),
+        (.Size, 413, "a form part is too large"),
+        (.Total, 413, "the form is too large"),
+        (.Incomplete, 400, "the form is not complete"),
+    ]
+    for (error, status, message) in errors {
+        assert error.status().code() == status && error.message() == message
+    }
+}
+
+fn form_app() -> App<(), str> fails { InvalidPattern } {
+    let app: App<(), str> = App.with_state((), AppOptions {})?
+    app.post("/", { c =>
+        c.multipart(
+            small_form_limits(),
+            { c, move event =>
+                match move event {
+                    .Part(part) => {
+                        if part.name == "stop" { return .Err(Error.http(Status.CONFLICT, "stopped")) }
+                        c.vars = "${c.vars}${describe_part(part)}"
+                    }
+                    .Content(piece) => { c.vars = "${c.vars}[${std.text.from_utf8_lossy(piece)}]" }
+                    .End => { c.vars = "${c.vars}</>" }
+                }
+                .Ok(())
+            },
+            { c => c.text(c.vars.clone()) },
+        )
+    })?
+    app
+}
+
+/// Sends the form at once and in pieces, and returns both answers.
+fn ask_with_form(content_type: str, pieces: [str]) -> (str, str) fails { InvalidPattern, InvalidTarget, InvalidHeader } {
+    let app = form_app()?
+    let whole = Request.new(.Post, "/")?
+    whole.headers.append("content-type", content_type)?
+    let split = whole.clone()
+    for piece in pieces { whole.body.push_bytes(piece) }
+    let first = app.request(move whole)
+    let second = app.request_in_pieces(move split, pieces)
+    (
+        "${first.status.code()} ${std.text.from_utf8_lossy(first.body)}",
+        "${second.status.code()} ${std.text.from_utf8_lossy(second.body)}",
+    )
+}
+
+test "a handler reads a form" {
+    let start = "--b\r\nContent-Disposition: form-data; name=a\r\n\r\n"
+    let (whole, pieces) = ask_with_form(FORM_TYPE, [start.clone(), "1", "2\r", "\n--b\r\nContent-Disposition: form-data; name=c; filename=d\r\n\r\n\r\n--b--", "\r\n"])?
+    assert whole == "200 <a; 1 headers>[12]</><c; file=d; 1 headers></>"
+    assert pieces == "200 <a; 1 headers>[1][2]</><c; file=d; 1 headers></>"
+
+    let (incomplete, too) = ask_with_form(FORM_TYPE, [start.clone(), "1"])?
+    assert incomplete == "400 the form is not complete" && too == incomplete
+    let (large, larger) = ask_with_form(FORM_TYPE, [start.clone(), "123456789012", "345678901", "\r\n--b--"])?
+    assert large == "413 a form part is too large" && larger == large
+    let (stopped, halted) = ask_with_form(FORM_TYPE, ["--b\r\nContent-Disposition: form-data; name=stop\r\n\r\n", "\r\n--b--"])?
+    assert stopped == "409 stopped" && halted == stopped
+    let (text, plain) = ask_with_form("text/plain", ["--b--"])?
+    assert text == "415 the content type is not multipart/form-data" && plain == text
+    let (empty, nothing) = ask_with_form(FORM_TYPE, [])?
+    assert empty == "400 the form is not complete" && nothing == empty
+}
+
+test "a form needs a content type" {
+    let app = form_app()?
+    assert app.request(Request.new(.Post, "/")?).status == Status.UNSUPPORTED_MEDIA_TYPE
+}

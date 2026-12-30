@@ -56,6 +56,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:doc-examples` | ドキュメントのコード例がコンパイルでき、サーバーを起動しない例は動作し、英語版と日本語版で同じであること |
 | `mise run lint:links` | サイトのページを含む Markdown ファイル間のリンク先のファイルと見出しが存在すること |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
+| `mise run lint:words` | 日本語のドキュメントで、「メモリ」や「本文」などの用語の表記がそろっていること |
 | `mise run lint:release` | 両版のバージョンが同じであること、日英の変更履歴にあるバージョンと日付が一致すること。リリース用のスクリプトのテストも実行します |
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `hokuchi-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
@@ -134,7 +135,7 @@ Slower: rust http1_encode: each response now has a Date header
 変異が見逃されたら、それを検出するテストを追加します。変異後の動作が元のコードと完全に同じ場合は、どのテストでも検出できません。その場合は、理由を付けて除外します。
 
 - Rust では、`.cargo/mutants.toml` の `exclude_re` にパターンを追加し、理由をコメントに書きます。
-- Blood では、`sh scripts/pathogen.sh FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。受け入れた変異は、それを含む関数が変わると無効になります。無効になったものは、`node scripts/check-accepted.mjs` で 1 秒以内にわかります。
+- Blood では、`sh scripts/pathogen.sh FILE.blood:LINE --accept "理由"` を実行し、`pathogen-accepted.json` をコミットします。受け入れた変異は、それを含む関数が変わると無効になります。無効になったものは、テストを実行しなくても `node scripts/check-accepted.mjs` で確認できます。
 
 処理を省くだけの条件は、結果が変わらないため見逃されがちです。Blood では、余分な処理がメモリを確保する場合に限り、`@budget(max_heap_allocs: N)` を付けたテスト用の関数で検出できます。短い文字列はメモリを確保しないので、30 文字を超える文字列を使ってください。
 

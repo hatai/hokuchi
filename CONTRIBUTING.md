@@ -56,6 +56,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:doc-examples` | That the examples of the documentation compile, that those without a server run, and that they are the same in English and Japanese |
 | `mise run lint:links` | That the links between the Markdown files, also the pages of the site, lead to files and headings that exist |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
+| `mise run lint:words` | That the Japanese documents spell each of a few words in one way |
 | `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, and the tests of the scripts for a release |
 | `mise run lint:rust` | Clippy, that hokuchi has no dependencies, and that only `hokuchi-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
@@ -134,7 +135,7 @@ While you work, `mise run mutants:changed` runs only the mutation tests, for the
 When a mutant survives, add a test that catches it. If the mutant behaves exactly like the original code, no test can catch it. Accept it with a reason:
 
 - In Rust, add a pattern to `exclude_re` in `.cargo/mutants.toml`, with the reason in a comment.
-- In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`. An accepted mutant counts again when the function around it changes. `node scripts/check-accepted.mjs` lists such mutants in less than a second.
+- In Blood, run `sh scripts/pathogen.sh FILE.blood:LINE --accept "REASON"` and commit `pathogen-accepted.json`. An accepted mutant counts again when the function around it changes. `node scripts/check-accepted.mjs` lists these without a run of the tests.
 
 A condition that only skips work often survives, because the result stays the same. In Blood, a test function with `@budget(max_heap_allocs: N)` catches it if the extra work allocates memory. Use strings of more than 30 characters, because shorter ones need no allocation.
 

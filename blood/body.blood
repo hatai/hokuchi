@@ -67,14 +67,21 @@ pub fn Context.stream<S, V>(mut context: Context<S, V>, producer: fn(mut Context
 
 /// What a handler does with the body of its request.
 struct Reader<S, V> {
-    read: fn(mut Context<S, V>, move Vec<u8>) -> Result<(), Error>
+    way: ReadWay<S, V>
+    form: Option<Multipart>
     finish: fn(mut Context<S, V>) -> Result<Response, Error>
-    /// The largest body, if the request keeps it. Then `read` does not run.
-    limit: Option<u64>
     params: Vec<RouteParam>
     status: Status
     /// The error handlers of the step that reads. They are unknown until it returns.
     on_error: Option<Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>>
+}
+
+@derive(Copy)
+enum ReadWay<S, V> {
+    Pieces(fn(mut Context<S, V>, move Vec<u8>) -> Result<(), Error>),
+    /// The request keeps a body of up to this size.
+    Collect(u64),
+    Form(fn(mut Context<S, V>, move MultipartEvent) -> Result<(), Error>),
 }
 
 /// A request whose body the app still reads.
@@ -96,7 +103,8 @@ struct Upload<S, V> {
 /// that is too slow, and `App.on_error` can answer it.
 ///
 /// For a path of `App.stream_requests`, middleware returns before the body is there. The headers that it adds
-/// to the response reach the client, but it sees neither the status nor the body of the answer.
+/// to the response reach the client, but it sees neither the body nor the
+/// final status of the answer. So the middleware `logger` writes the status from before the body.
 ///
 /// ```
 /// fn count_lines(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
@@ -110,7 +118,7 @@ struct Upload<S, V> {
 /// }
 /// ```
 pub fn Context.read<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, read: fn(mut Context<S, V>, move Vec<u8>) -> Result<(), Error>, finish: fn(mut Context<S, V>) -> Result<Response, Error>) -> Result<Response, Error> {
-    context.start_reader(read, finish, .None)
+    context.start_reader(.Pieces(read), .None, finish)
 }
 
 /// Reads the whole request body into `Request.body`, for example for `Request.json`, and then calls `finish`
@@ -130,11 +138,52 @@ pub fn Context.read<S: std.Storable, V: std.Storable>(mut context: Context<S, V>
 /// }
 /// ```
 pub fn Context.collect<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, limit: u64, finish: fn(mut Context<S, V>) -> Result<Response, Error>) -> Result<Response, Error> {
-    context.start_reader({ _c, move _piece => .Ok(()) }, finish, .Some(limit))
+    context.start_reader(.Collect(limit), .None, finish)
 }
 
-fn Context.start_reader<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, read: fn(mut Context<S, V>, move Vec<u8>) -> Result<(), Error>, finish: fn(mut Context<S, V>) -> Result<Response, Error>, limit: Option<u64>) -> Result<Response, Error> {
-    let reader = Reader { read: read, finish: finish, limit: limit, params: context.params.clone(), status: context.response_status, on_error: .None }
+/// Reads a form with files, and then calls `finish` for the response.
+///
+/// `read` gets each part, its content in pieces, and its end. For a path of `App.stream_requests`, a large file
+/// therefore never fills the memory. Everything else is like `Context.read`.
+///
+/// The error for a request with another `content-type` has the status 415, the one for a form that is too large
+/// has the status 413, and other errors in a form have the status 400.
+///
+/// ```
+/// struct Sizes { text: str, size: u64 }
+///
+/// fn count_photos(mut c: hokuchi.Context<(), Sizes>) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.multipart(
+///         hokuchi.MultipartLimits.new(),
+///         { c, move event =>
+///             match move event {
+///                 .Part(part) => { c.vars.text = "${c.vars.text}${part.name}: " }
+///                 .Content(piece) => { c.vars.size += piece.len() }
+///                 .End => {
+///                     c.vars.text = "${c.vars.text}${c.vars.size} bytes\n"
+///                     c.vars.size = 0
+///                 }
+///             }
+///             .Ok(())
+///         },
+///         { c => c.text(c.vars.text.clone()) },
+///     )
+/// }
+/// ```
+pub fn Context.multipart<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, limits: MultipartLimits, read: fn(mut Context<S, V>, move MultipartEvent) -> Result<(), Error>, finish: fn(mut Context<S, V>) -> Result<Response, Error>) -> Result<Response, Error> {
+    let content_type = context.request.headers.get("content-type") ?? []
+    match move (try Multipart.new(content_type, limits)) {
+        .Ok(form) => context.start_reader(.Form(read), .Some(form), finish)
+        .Err(error) => .Err(form_error(error))
+    }
+}
+
+fn form_error(error: InvalidMultipart) -> Error {
+    Error.http(error.status(), error.message())
+}
+
+fn Context.start_reader<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, way: ReadWay<S, V>, move form: Option<Multipart>, finish: fn(mut Context<S, V>) -> Result<Response, Error>) -> Result<Response, Error> {
+    let reader = Reader { way: way, form: form, finish: finish, params: context.params.clone(), status: context.response_status, on_error: .None }
     if context.request.is_streamed {
         let response = Response.new(context.response_status)
         response.stream = .Some(BodyStream { id: context.readers.len(), is_request: true })
@@ -143,22 +192,54 @@ fn Context.start_reader<S: std.Storable, V: std.Storable>(mut context: Context<S
     }
     let body = context.take_body()
     if !body.is_empty() && move reader.take(mut context, move body) is .Err(error) { return .Err(error) }
+    if reader.end() is .Err(error) { return .Err(error) }
     let result = finish(mut context)
     own(mut result)
 }
 
 /// Gives a piece to the reader, or adds it to the body of the request.
-fn Reader.take<S, V>(reader: Reader<S, V>, mut context: Context<S, V>, move piece: Vec<u8>) -> Result<(), Error> {
-    let .Some(limit) = reader.limit else {
-        let read = reader.read
-        let result = read(mut context, move piece)
-        let owned: Result<(), Error> = .Ok(())
-        std.mem.swap(mut owned, mut result)
-        return owned
+fn Reader.take<S, V>(mut reader: Reader<S, V>, mut context: Context<S, V>, move piece: Vec<u8>) -> Result<(), Error> {
+    match reader.way {
+        .Pieces(read) => {
+            let result = read(mut context, move piece)
+            own_unit(mut result)
+        }
+        .Collect(limit) => {
+            if piece.len() > limit - context.request.body.len() { return .Err(status_error(Status.CONTENT_TOO_LARGE)) }
+            context.request.body.push_bytes(piece)
+            .Ok(())
+        }
+        .Form(read) => {
+            let .Some(form) = std.mem.replace(mut reader.form, .None) else { return .Ok(()) }
+            form.push(piece)
+            let read_all: Result<(), Error> = .Ok(())
+            while read_all.is_ok() {
+                match move (try form.next_event()) {
+                    .Ok(.Some(event)) => {
+                        let result = read(mut context, move event)
+                        read_all = own_unit(mut result)
+                    }
+                    .Ok(.None) => { break }
+                    .Err(error) => { read_all = .Err(form_error(error)) }
+                }
+            }
+            reader.form = .Some(form)
+            read_all
+        }
     }
-    if piece.len() > limit - context.request.body.len() { return .Err(status_error(Status.CONTENT_TOO_LARGE)) }
-    context.request.body.push_bytes(piece)
+}
+
+/// Returns an error if the body is over, but the reader needs more of it.
+fn Reader.end<S, V>(reader: Reader<S, V>) -> Result<(), Error> {
+    if reader.form is .Some(form) && (try form.finish()) is .Err(error) { return .Err(form_error(error)) }
     .Ok(())
+}
+
+/// Does the same as `own` in `middleware.blood`.
+fn own_unit(mut result: Result<(), Error>) -> Result<(), Error> from {} {
+    let owned: Result<(), Error> = .Ok(())
+    std.mem.swap(mut owned, mut result)
+    owned
 }
 
 /// Tells the reader of a step which error handlers it has.
@@ -260,12 +341,13 @@ fn App.read_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: 
 fn App.finish_upload<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move failure: Option<Error>) -> (Response, Vec<LogLine>) {
     let .Some(upload) = app.uploads.remove(stream.id) else { return (Response.new(Status.INTERNAL_SERVER_ERROR), []) }
     let Upload { reader, context, headers } = move upload
+    let ended: Result<(), Error> = if failure is .Some(error) { .Err(error) } else { reader.end() }
     let Reader { finish, on_error, .. } = move reader
     app.lend(mut context)
     context.request.is_streamed = false
-    let result: Result<Response, Error> = match move failure {
-        .Some(error) => .Err(error)
-        .None => {
+    let result: Result<Response, Error> = match move ended {
+        .Err(error) => .Err(error)
+        .Ok(_) => {
             let returned = finish(mut context)
             own(mut returned)
         }
