@@ -15,3 +15,14 @@ pub layer StderrLog: std.Log needs { std.sys.Stdio } {
         let _ = std.log.SpanOpen.into_parts(move open)
     }
 }
+
+/// A message that waits until the server can give it to `std.Log`.
+struct LogLine {
+    level: std.log.Level
+    text: str
+}
+
+/// Keeps the reason for an error, unless the client gets all of the error.
+fn Context.log_error<S, V>(mut context: Context<S, V>, error: Error) {
+    if error.log_line() is .Some(text) { context.log.push(LogLine { level: .Error, text: text }) }
+}

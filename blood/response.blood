@@ -108,6 +108,7 @@ pub const Status.REQUEST_HEADER_FIELDS_TOO_LARGE: Status = Status { number: 431 
 pub const Status.INTERNAL_SERVER_ERROR: Status = Status { number: 500 }
 pub const Status.NOT_IMPLEMENTED: Status = Status { number: 501 }
 pub const Status.SERVICE_UNAVAILABLE: Status = Status { number: 503 }
+pub const Status.GATEWAY_TIMEOUT: Status = Status { number: 504 }
 pub const Status.HTTP_VERSION_NOT_SUPPORTED: Status = Status { number: 505 }
 
 /// The error for a number that is not a status code.
@@ -155,6 +156,7 @@ fn Status.reason(status: Status) -> str {
         500 => "Internal Server Error"
         501 => "Not Implemented"
         503 => "Service Unavailable"
+        504 => "Gateway Timeout"
         505 => "HTTP Version Not Supported"
         _ => ""
     }

@@ -1,0 +1,196 @@
+---
+title: 標準のミドルウェア
+description: hokuchi に含まれる、ログ、リクエスト ID、CORS、制限、リダイレクトなどのミドルウェアを説明します。
+---
+
+hokuchi には、多くのアプリに必要なミドルウェアが含まれています。それぞれ [`app.middleware`](./middleware.mdx) で追加します。順番に意味があるので、次の並びから始めるとよいでしょう。
+
+```rust
+use hokuchi::{App, Cors, cors, etag, logger, request_id};
+
+let mut app = App::new();
+app.middleware("*", logger);
+app.middleware("*", request_id);
+app.middleware("/api/*", cors(Cors::origins(["https://example.com"])));
+app.middleware("*", etag);
+app.get("/", async |c| c.text("Hello"));
+```
+
+Blood 版では、オプションのないミドルウェアは関数をそのまま渡します。オプションのあるミドルウェアは、クロージャでオプションを加えます。
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", hokuchi.logger)?
+    app.middleware("*", hokuchi.request_id)?
+    app.middleware("/api/*", { c, move next =>
+        hokuchi.cors(mut c, move next, hokuchi.Cors.origins(["https://example.com"]))
+    })?
+    app.middleware("*", hokuchi.etag)?
+    app.get("/", { c => c.text("Hello") })?
+    app
+}
+```
+
+## リクエストごとにログを残す
+
+`logger` は、リクエストごとに 1 行を書き出します。
+
+```text
+hokuchi: GET /users/7 200 0.042ms
+```
+
+この行には、メソッド、パス、ステータスと、レスポンスができるまでの時間が入ります。クエリには秘密の値が含まれることがあるため、出力しません。パスはクライアントが送ったまま出力するので、`/reset/<token>` のようにパスに秘密の値があると、ログに残ります。ほかのミドルウェアの時間も測れるように、最初に追加してください。
+
+Rust 版は標準エラー出力に書き出します。Blood 版ではサーバーが行を `std.Log` に渡し、[レイヤー `hokuchi.StderrLog`](./server.mdx) が標準エラー出力に書き出します。Blood 版の `App.request` はログを出力しません。
+
+Hono は、ハンドラーの前と後に 1 行ずつ書き出し、時間をミリ秒の整数で示します。
+
+## リクエストに ID を付ける
+
+`request_id` は、ハンドラーが受け取るリクエストとレスポンスの両方で、ヘッダー `x-request-id` に ID を入れます。この ID を使うと、複数のサーバーのログから同じリクエストを探せます。
+
+```rust
+use hokuchi::{App, request_id};
+
+let mut app = App::new();
+app.middleware("*", request_id);
+app.get("/", async |c| {
+    let id = c.request().headers.get("x-request-id").unwrap_or_default();
+    c.text(String::from_utf8_lossy(id))
+});
+```
+
+クライアントが送った ID は、255 文字以内で、ASCII の英数字と `_`、`-`、`=` だけであれば、そのまま使います。それ以外の ID は、新しい UUID に置き換えます。
+
+ID は秘密の値ではなく、クライアントは同じ ID を 2 回送ることもできます。UUID は、Rust 版では乱数から作ります。Blood 版では、hokuchi に乱数の機能を許可しなくて済むように、時刻と通し番号から作ります。
+
+## ブラウザで時間を見る
+
+`server_timing` は、リクエストにかかった時間をヘッダー `server-timing` でクライアントに伝えます。ブラウザの開発者ツールで表示できます。`add_timing` を使うと、ハンドラーの中の処理ごとの時間を加えられます。
+
+```rust
+use hokuchi::{App, server_timing};
+use std::time::Instant;
+
+let mut app = App::new();
+if cfg!(debug_assertions) {
+    app.middleware("*", server_timing);
+}
+app.get("/", async |c| {
+    let start = Instant::now();
+    let users = 3; // A query to a database, for example.
+    c.add_timing("db", start.elapsed());
+    c.text(format!("{users} users"))
+});
+```
+
+レスポンスには `server-timing: db;dur=12.345, total;dur=12.801` のようなヘッダーが付きます。単位はミリ秒です。Blood 版の `add_timing` には、`c.add_timing("db", std.perf.now_ns() - start)` のようにナノ秒を渡します。
+
+この時間は誰でも読めるため、サーバーの処理の内容を攻撃者に知られることがあります。例のように、本番では追加しないでください。追加しない場合、`add_timing` は何もしません。別のオリジンのページから時間を読むには、ヘッダー `timing-allow-origin` も必要です。
+
+Hono のミドルウェアと違い、説明文は付けられません。
+
+## 別のオリジンに許可する（CORS）
+
+ブラウザは、あるオリジンのページが別のオリジンのレスポンスを読むことを許しません。`cors` を使うと許可できます。オリジンとは、`https://example.com` のような、ページのスキーム、ホスト、ポートの組です。
+
+| オプション | レスポンスを読めるページ |
+| --- | --- |
+| `Cors::any_origin()` | すべてのページ。Cookie などの認証情報は使えない |
+| `Cors::origins([...])` | 指定したオリジンのページ。認証情報は使えない |
+| `Cors::origins_with_credentials([...])` | 指定したオリジンのページ。認証情報も使える |
+
+```rust
+use hokuchi::{App, Cors, cors};
+
+let mut options = Cors::origins_with_credentials(["https://example.com"]);
+options.exposed_headers = vec!["x-request-id".into()];
+options.max_age = Some(600);
+
+let mut app = App::new();
+app.middleware("/api/*", cors(options));
+app.delete("/api/users/:id", async |c| c.text("Deleted"));
+```
+
+- `methods` は、ページが使えるメソッドです。初期値は `GET`、`HEAD`、`PUT`、`POST`、`DELETE`、`PATCH`、`QUERY` です。
+- `headers` は、ページが設定できるリクエストヘッダーです。指定しなければ、すべて設定できます。
+- `exposed_headers` は、いつでも読める一部のヘッダーのほかに、ページが読めるレスポンスヘッダーです。
+- `max_age` は、ブラウザがプリフライトリクエストの応答を保存できる秒数です。
+
+ブラウザは、`DELETE` のようにフォームからは送れないリクエストの前に、プリフライトリクエストで許可を確かめます。ミドルウェアがステータス 204 で応答し、ハンドラーは実行されません。
+
+CORS はアプリを保護しません。フォームから送れるリクエストは、どのページからでもハンドラーに届きます。ブラウザがレスポンスを隠すだけです。
+
+Hono との違いは次のとおりです。
+
+- すべてのオリジンに認証情報を許可することはできません。許可すると、どのページでもユーザーになりすまして操作できてしまうためです。
+- 初期値はありません。レスポンスを読めるページを自分で選びます。
+- プリフライトリクエストではない `OPTIONS` は、ハンドラーに渡します。
+- オリジンの一覧に関数は使えません。
+
+## 本文の大きさを制限する
+
+`body_limit` は、本文のバイト数が多すぎるリクエストをステータス 413 で拒否します。ハンドラーは実行されません。
+
+```rust
+use hokuchi::{App, body_limit};
+
+let mut app = App::new();
+app.middleware("/comments/*", body_limit(10_000));
+app.post("/comments/new", async |c| c.text("Thanks"));
+```
+
+Blood 版では `{ c, move next => hokuchi.body_limit(mut c, move next, 10_000) }` と書きます。
+
+サーバーは、[サーバー自身の上限](./server.mdx#設定)まで、この時点で本文をすべて読み終えています。そのため、このミドルウェアでは一部のパスの上限を小さくできますが、大きくはできません。
+
+## 遅いハンドラーを止める
+
+`timeout` は、待ち時間が長すぎるハンドラーを止め、ステータス 504 で応答します。[`on_error`](./middleware.mdx#エラー) のハンドラーで、別の応答を選べます。
+
+```rust
+use hokuchi::{App, Status, timeout};
+use std::time::Duration;
+
+let mut app = App::new();
+app.middleware("/reports/*", timeout(Duration::from_secs(5)));
+app.on_error(async |error, c| match error.status() {
+    Some(Status::GATEWAY_TIMEOUT) => c.text("The report takes too long."),
+    _ => Err(error),
+});
+```
+
+ハンドラーは、待っている `await` の位置で終わります。`await` せずに計算を続けるハンドラーは止められません。
+
+Blood 版にこのミドルウェアはありません。Blood 版のハンドラーは待つことができず、止める対象がないためです。
+
+## 末尾のスラッシュの有無でリダイレクトする
+
+`/users` と `/users/` は別のパスです。`trim_trailing_slash` は、`/users/` へのレスポンスが 404 であれば `/users` にリダイレクトします。`append_trailing_slash` はその逆です。どちらか一方だけを使ってください。
+
+```rust
+use hokuchi::{App, trim_trailing_slash};
+
+let mut app = App::new();
+app.middleware("*", trim_trailing_slash);
+app.get("/users", async |c| c.text("All users"));
+```
+
+リダイレクトのステータスは 301 で、クエリは残ります。対象は `GET` と `HEAD` だけで、ハンドラーが返したものも含めて、ステータスが 404 のレスポンスをすべて置き換えます。別のホストへリダイレクトすることはありません。ブラウザは `//example.com` のようなパスをホストとして扱うため、このようなパスは 404 のままにします。
+
+リダイレクトせずに両方のパスで応答するには、[オプション `strict`](./routing.mdx#アプリのオプション) を使います。Hono と違い、ルートのあるパスをリダイレクトするオプションはありません。
+
+## ETag で転送を減らす
+
+`etag` は、レスポンスに `ETag` ヘッダーを付けます。クライアントがすでに同じ内容を持っていれば、304 を返します。本文を変更するミドルウェアより前に追加してください。
+
+## 対応するメソッドを伝える
+
+`method_not_allowed` は、パスにルートがあってもメソッドが一致しないときに 405 を返し、`OPTIONS` には 204 を返します。詳しくは[ルーティング](./routing.mdx#パスが対応するメソッドをクライアントに伝える)を参照してください。
+
+## そのほか
+
+- [`problem_details`](./middleware.mdx#problem-details) は、エラーを `application/problem+json` の形式で返します。ミドルウェアではなく、`on_error` に渡すハンドラーです。
+- [`pretty_json`](./json.mdx) は、`?pretty` があるときに JSON に改行と字下げを付けます。
+- [`detect_language`](./negotiation.mdx#利用者が言語を選べるようにする) は、クライアントの言語を判定します。

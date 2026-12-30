@@ -1,0 +1,28 @@
+namespace hokuchi
+
+/// Runs `cases/body_limits.tsv`, which the Rust tests also run.
+/// Each line has the length of a body and the status, for a limit of 10 bytes.
+test "shared body limit cases" {
+    let app = App.new()
+    app.middleware("*", { c, move next => body_limit(mut c, move next, 10) })?
+    app.post("/", { c => c.text("${c.request().body.len()}") })?
+    app.on_error({ move error, c => problem_details(move error, mut c) })
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/body_limits.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Post, "/")?
+            request.body = Vec.filled(std.num.parse_u64(columns[0])?, 'x')
+            let response = app.request(move request)
+            assert "${response.status.code()}" == columns[1]
+            let body = std.text.from_utf8_lossy(response.body)
+            if columns[1] == "200" {
+                assert body == columns[0]
+            } else {
+                assert body == "{\"title\":\"Content Too Large\",\"status\":413,\"detail\":\"Content Too Large\"}"
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}

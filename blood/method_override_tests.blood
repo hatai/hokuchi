@@ -1,0 +1,50 @@
+namespace hokuchi
+
+fn override_app(move option: Option<MethodOverride>) -> App fails { InvalidPattern } {
+    let app = App.with_options(AppOptions { method_override: option })?
+    app.put("/", { c => c.text("route ${c.request().method.as_str()}") })?
+    app.all("/", { c => c.text("${c.request().method.as_str()}") })?
+    app
+}
+
+test "the outer app decides for a mounted one" {
+    let outer = override_app(.Some(MethodOverride.Query("_method")))?
+    outer.route("/inner", override_app(.None)?)?
+    let response = outer.request(Request.new(.Post, "/inner?_method=DELETE")?)
+    assert std.text.from_utf8_lossy(response.body) == "DELETE"
+    let plain = override_app(.None)?
+    plain.route("/inner", override_app(.Some(MethodOverride.Query("_method")))?)?
+    let response = plain.request(Request.new(.Post, "/inner?_method=DELETE")?)
+    assert std.text.from_utf8_lossy(response.body) == "POST"
+}
+
+/// Runs `cases/method_override.tsv`, which the Rust tests also run.
+/// Each line has the option, the method, the target, the header `x-method`, the content type, the body, and
+/// the method that the handler sees. `-` means none.
+test "shared method override cases" {
+    let none = override_app(.None)?
+    let form = override_app(.Some(MethodOverride.Form("_method")))?
+    let header = override_app(.Some(MethodOverride.Header("x-method")))?
+    let query = override_app(.Some(MethodOverride.Query("_method")))?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/method_override.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(Method.parse(columns[1])?, "${columns[2]}")?
+            if columns[3] != "-" { request.headers.append("x-method", unescape(columns[3]))? }
+            if columns[4] != "-" { request.headers.append("content-type", unescape(columns[4]))? }
+            request.body = unescape(columns[5])
+            let response = match columns[0] {
+                "form" => form.request(move request)
+                "header" => header.request(move request)
+                "query" => query.request(move request)
+                _ => none.request(move request)
+            }
+            // The router must see the new method too.
+            let start = if columns[6] == "PUT" { "route " } else { "" }
+            assert std.text.from_utf8_lossy(response.body) == "$start${columns[6]}"
+            count += 1
+        }
+        assert count > 0
+    }
+}

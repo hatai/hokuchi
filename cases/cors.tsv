@@ -1,0 +1,28 @@
+any	GET	-	-	-	200	access-control-allow-origin: *
+any	GET	https://evil.example	-	-	200	access-control-allow-origin: *
+any	OPTIONS	https://evil.example	DELETE	-	204	access-control-allow-methods: GET, HEAD, PUT, POST, DELETE, PATCH, QUERY|access-control-allow-origin: *
+any	OPTIONS	https://evil.example	PUT	content-type,x-a	204	access-control-allow-methods: GET, HEAD, PUT, POST, DELETE, PATCH, QUERY|access-control-allow-headers: content-type,x-a|vary: access-control-request-headers|access-control-allow-origin: *
+any	OPTIONS	-	PUT	-	200	access-control-allow-origin: *
+any	OPTIONS	https://example.com	-	x-a	200	access-control-allow-origin: *
+any	GET	https://example.com	PUT	x-a	200	access-control-allow-origin: *
+list	GET	-	-	-	200	vary: origin
+list	GET	https://example.com	-	-	200	access-control-allow-origin: https://example.com|vary: origin
+list	POST	http://localhost:5173	-	-	200	access-control-allow-origin: http://localhost:5173|vary: origin
+list	GET	https://example.com.evil.example	-	-	200	vary: origin
+list	GET	https://EXAMPLE.com	-	-	200	vary: origin
+list	GET	http://example.com	-	-	200	vary: origin
+list	GET	https://example.com/	-	-	200	vary: origin
+list	GET	https://example.com:443	-	-	200	vary: origin
+list	GET	https://a.example.com	-	-	200	vary: origin
+list	GET	null	-	-	200	vary: origin
+list	GET	*	-	-	200	vary: origin
+list	GET	""	-	-	200	vary: origin
+list	OPTIONS	https://example.com	PUT	-	204	access-control-allow-methods: GET, HEAD, PUT, POST, DELETE, PATCH, QUERY|access-control-allow-origin: https://example.com|vary: origin
+list	OPTIONS	https://example.com	PUT	x-a	204	access-control-allow-methods: GET, HEAD, PUT, POST, DELETE, PATCH, QUERY|access-control-allow-headers: x-a|vary: access-control-request-headers|access-control-allow-origin: https://example.com|vary: origin
+list	OPTIONS	https://evil.example	PUT	x-a	204	vary: origin
+list	OPTIONS	-	PUT	x-a	200	vary: origin
+full	GET	https://example.com	-	-	200	access-control-allow-origin: https://example.com|access-control-allow-credentials: true|access-control-expose-headers: x-b, x-c|vary: origin
+full	OPTIONS	https://example.com	PUT	x-other	204	access-control-allow-methods: GET, PURGE|access-control-allow-headers: content-type, x-a|access-control-max-age: 600|access-control-allow-origin: https://example.com|access-control-allow-credentials: true|vary: origin
+full	GET	https://evil.example	-	-	200	vary: origin
+full	OPTIONS	https://evil.example	PUT	-	204	vary: origin
+empty	GET	https://example.com	-	-	200	vary: origin

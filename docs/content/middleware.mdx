@@ -144,17 +144,4 @@ app.not_found(async |c| c.text("No such page"));
 
 ## Middleware in hokuchi
 
-`hokuchi::etag` adds an `ETag` header to responses, and answers 304 when the client already has the content:
-
-```rust
-use hokuchi::{App, etag};
-
-let mut app = App::new();
-app.middleware("*", etag);
-```
-
-In Blood, write `app.middleware("*", hokuchi.etag)?`. Add it before a middleware that changes the body.
-
-`hokuchi::detect_language` finds the language of the client. [Format and language](./negotiation.mdx#let-the-user-choose-the-language) explains it.
-
-`hokuchi::method_not_allowed` answers 405 when a path has routes, but none for the method, and 204 to `OPTIONS`. In Blood, it is `hokuchi.method_not_allowed`. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.
+[Built-in middleware](./built-in-middleware.mdx) lists what comes with hokuchi, such as a logger, request IDs, CORS and `ETag`.

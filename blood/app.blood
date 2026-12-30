@@ -20,6 +20,8 @@ pub struct App<S = (), V = ()> {
     priv error_handler: Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>
     priv base_path: str
     priv allowed_hosts: Vec<HostPattern>
+    priv method_override: Option<MethodOverride>
+    priv id_source: IdSource
 }
 
 /// The settings of an `App`, such as `AppOptions { base_path: "/api" }`.
@@ -35,6 +37,10 @@ pub struct AppOptions {
     /// any middleware runs. The default is empty, which allows all hosts. An app that is mounted in
     /// another one follows the other one.
     pub allowed_hosts: Vec<str> = []
+    /// Where a `POST` request names another method, such as `DELETE`. The routes and the middleware then
+    /// see that method. The default is `None`. An app that is mounted in another one follows the other
+    /// one.
+    pub method_override: Option<MethodOverride> = .None
 }
 
 /// A route or a middleware of an `App`, from `App.routes`.
@@ -105,6 +111,7 @@ pub fn App.without_state<S, V>(move options: AppOptions) -> App<S, V> fails { In
     app.middlewares.strict = options.strict
     for host in options.allowed_hosts { app.allowed_hosts.push(HostPattern.parse(host)?) }
     app.base_path = options.base_path
+    app.method_override = options.method_override
     app
 }
 
@@ -117,6 +124,8 @@ fn empty_app<S, V>(move state: Vec<S>) -> App<S, V> {
         error_handler: [],
         base_path: "",
         allowed_hosts: [],
+        method_override: .None,
+        id_source: std.Default.default<IdSource>(),
     }
 }
 
@@ -325,24 +334,26 @@ pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<
 /// Handles a request, and gives the reasons for its errors to the log.
 fn App.request_with_log<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response needs { std.Log } {
     let (response, log) = app.answer(move request)
-    for line in log { std.Log.error(line) }
+    for line in log { std.Log.log(line.level, "hokuchi", line.text) }
     response
 }
 
-/// Returns the response, and the reasons for the errors that the client gets without them.
-fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> (Response, Vec<str>) {
-    let method = request.method
-    let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
+/// Returns the response, and the lines for the log.
+fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> (Response, Vec<LogLine>) {
     if !app.allows_host(request) {
         let refused = Response.text("400 Bad Request").with_status(Status.BAD_REQUEST)
-        if method == .Head { refused.remove_body() }
+        if request.method == .Head { refused.remove_body() }
         return (refused, [])
     }
+    if app.method_override is .Some(option) { request.method = option.method_of(request) }
+    let method = request.method
+    let methods: [Method; 2] = if method == .Head { [.Head, .Get] } else { [method, method] }
     // An app from `App.without_state` must be mounted in one that has a state.
     assert !app.state.is_empty()
     let next = app.find_steps(methods, request)
     let state = std.mem.take(mut app.state)
-    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, log: [] }
+    app.id_source.request += 1
+    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, log: [], id_source: app.id_source, timings: .None }
     let response = next.run(mut context)
     let Context { state, log, .. } = move context
     app.state = state
