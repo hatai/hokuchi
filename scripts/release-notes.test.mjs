@@ -51,11 +51,9 @@ const UNDATED = [
   ...GUIDES_BEHIND,
 ];
 
-test("writes the newest section in both languages", () => {
-  const { status, stderr, notes } = run("v0.2.0");
-  assert.equal(stderr, "");
-  assert.equal(status, 0);
-  assert.equal(notes, "## 0.2.0\n\nNew.\n\n### Apps\n\n- One.\n\n### 日本語\n\n新版。\n\n#### アプリ\n\n- 1 つ。\n");
+test("writes the newest section in both languages, also before the tag exists", () => {
+  const expected = "## 0.2.0\n\nNew.\n\n### Apps\n\n- One.\n\n### 日本語\n\n新版。\n\n#### アプリ\n\n- 1 つ。\n";
+  for (const tag of ["v0.2.0", undefined]) assert.deepEqual(run(tag), { status: 0, stderr: "", notes: expected });
 });
 
 test("accepts an unfinished version only without a tag, and writes no notes", () => {

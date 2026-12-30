@@ -1,5 +1,6 @@
 // Fails when the versions of the two editions, the changelogs and the install command of the documentation do not match.
-// With a tag, such as `v0.1.0`, it also checks that this version is ready, and writes the text of its GitHub Release.
+// If the newest version in the changelogs has a date, it also writes the text of its GitHub Release.
+// With a tag, such as `v0.1.0`, it also checks that this version is ready.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 process.chdir(new URL("..", import.meta.url).pathname);
@@ -68,7 +69,10 @@ if (tag !== undefined) {
   if (tag !== `v${version}`) errors.push(`the tag is ${tag}, but the packages have the version ${version}`);
   if (english[0]?.version !== version) errors.push(`${version} is not the first section of CHANGELOG.md`);
   if (!english[0]?.date) errors.push("the first section of CHANGELOG.md has no date");
-  if (!english[0]?.text || !japanese[0]?.text) errors.push("the first section of a changelog is empty");
+}
+const isReady = Boolean(english[0]?.date);
+if (isReady) {
+  if (!english[0].text || !japanese[0]?.text) errors.push("the first section of a changelog is empty");
 }
 
 if (errors.length > 0) {
@@ -76,7 +80,7 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-if (tag !== undefined) {
+if (isReady) {
   // The headings of the Japanese text go one level down, below its own heading.
   const translation = japanese[0].text.replace(/^###/gm, "####");
   mkdirSync("target", { recursive: true });
