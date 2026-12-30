@@ -30,11 +30,36 @@ unused_dependencies = "allow"
 `,
 );
 
-// Each Blood example is a package in a workspace of its own, so that their names cannot collide.
-const workspaces = "target/doc-examples-blood";
-rmSync(workspaces, { recursive: true, force: true });
-
 const errors = [];
+
+// A Git hook sets variables such as GIT_DIR, which would make Git work on this repository instead of the one below.
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+
+/** Runs a command in `cwd`, records its output if it fails, and returns its standard output. */
+function run(what, cwd, command, ...args) {
+  const { status, stdout, stderr, error } = spawnSync(command, args, { cwd, env, encoding: "utf8" });
+  if (status !== 0) errors.push(`${what}\n${error ?? ""}${stdout ?? ""}${stderr ?? ""}`);
+  return stdout ?? "";
+}
+
+// Each Blood example is a package of its own that installs hokuchi from a Git repository, as the guide says.
+// Blood limits the capabilities only of such an external package, not of a member of the same workspace.
+const packages = "target/doc-examples-blood";
+rmSync(packages, { recursive: true, force: true });
+const repository = `${process.cwd()}/${packages}/hokuchi`;
+cpSync("blood", `${repository}/blood`, { recursive: true, filter: (path) => !path.endsWith("_tests.blood") });
+const git = (...args) => run("cannot make a Git repository of the Blood package", repository, "git", ...args).trim();
+git("init", "--quiet");
+git("add", ".");
+git("-c", "user.name=check", "-c", "user.email=check@localhost", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message=check");
+const revision = git("rev-parse", "HEAD");
+const [, add] = readFileSync("docs/content/getting-started.mdx", "utf8").match(/^blood (pkg add .+)$/m) ?? [];
+if (add === undefined) throw new Error("getting-started.mdx has no `blood pkg add` command");
+const install = add
+  .replace(/https:\S+/, `file://${repository}`)
+  .replace(/--(branch|tag)=\S+/, `--rev=${revision}`)
+  .split(" ");
+
 const counts = { rust: 0, blood: 0 };
 for (const page of readdirSync("docs/content", { recursive: true })) {
   if (!page.endsWith(".mdx") || page.startsWith("ja/")) continue;
@@ -54,21 +79,12 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
   }
   for (const code of examples(page, "blood")) {
     counts.blood += 1;
-    const workspace = `${workspaces}/${name}-${counts.blood}`;
-    mkdirSync(`${workspace}/example`, { recursive: true });
-    cpSync("blood", `${workspace}/hokuchi`, { recursive: true, filter: (path) => !path.endsWith("_tests.blood") });
-    writeFileSync(`${workspace}/workspace.blood`, `Workspace { members: ["example", "hokuchi"] }\n`);
-    writeFileSync(
-      `${workspace}/example/package.blood`,
-      `Package {
-    name: "example"
-    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net] }]
-}
-`,
-    );
-    writeFileSync(`${workspace}/example/example.blood`, code);
-    const { status, stdout, stderr } = spawnSync("blood", ["check"], { cwd: workspace, encoding: "utf8" });
-    if (status !== 0) errors.push(`${page}: a Blood example does not compile\n${stdout}${stderr}`);
+    const directory = `${packages}/${name}-${counts.blood}`;
+    mkdirSync(directory);
+    writeFileSync(`${directory}/package.blood`, `Package {\n    name: "example"\n}\n`);
+    writeFileSync(`${directory}/example.blood`, code);
+    run(`${page}: cannot install hokuchi`, directory, "blood", ...install);
+    run(`${page}: a Blood example does not compile`, directory, "blood", "check");
   }
 }
 for (const [language, count] of Object.entries(counts)) {

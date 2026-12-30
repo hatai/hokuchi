@@ -40,10 +40,10 @@ You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Clang 16 or newe
 ```sh
 blood new hello
 cd hello
-blood pkg add https://github.com/hatai/hokuchi --tag=v0.1.0 --path=blood --name=hokuchi --caps=Clock --caps=Net
+blood pkg add https://github.com/hatai/hokuchi --tag=v0.1.1 --path=blood --name=hokuchi --caps=Clock --caps=Net --caps=Scheduler
 ```
 
-The two `caps` allow hokuchi to use the clock and the network, and nothing else. Replace the content of `main.blood`:
+The three `caps` allow hokuchi to use the clock, the network and several threads, and nothing else. Replace the content of `main.blood`:
 
 ```blood
 namespace hello
