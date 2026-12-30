@@ -73,7 +73,7 @@ description = "Refuse the markers of an unresolved merge conflict"
 run = "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'"
 
 [tasks."lint:release"]
-description = "Check that the versions of both editions and the changelogs match, and test that check"
+description = "Check that the versions of both editions, the changelogs and the install command match, and test that check"
 run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs"]
 
 [tasks."lint:rust"]

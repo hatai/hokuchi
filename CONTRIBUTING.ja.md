@@ -128,22 +128,26 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 1. リリースを準備する Pull Request を作成します。
    - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
    - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
-   - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
+   - `docs/content/getting-started.mdx` と `docs/content/ja/getting-started.mdx` の `blood pkg add` コマンドのバージョンを変更します。
+   - `mise run release:notes v0.1.0` を実行します。これらのバージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
 2. マージされたら、`main` のコミットにタグを付けて push します。
 
    ```sh
-   git fetch origin main
-   git tag v0.1.0 origin/main
+   git fetch origin main &&
+   git tag v0.1.0 origin/main &&
+   git checkout v0.1.0 &&
    git push origin v0.1.0
    ```
+
+   push の前に、タグをチェックアウトしてください。`pre-push` フックがテストするのは、push するコミットではなく、手元のファイルです。
 
 3. `.github/workflows/release.yml` のワークフローが同じ検査をもう一度行い、タグが `main` にない場合も停止します。その後、[create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) が、日英の変更履歴を本文にしたリリースを公開します。`0.2.0-beta.1` のようなバージョンは、プレリリースになります。
 
 4. タグのコミットから、2 つの crate を crates.io に公開します。[crates.io](https://crates.io/settings/tokens) で、有効期限の短い API トークンを作成してください。スコープは `publish-update` で、新しい crate には `publish-new` も必要です。公開したバージョンは、あとから差し替えられません。
 
    ```sh
-   git checkout v0.1.0
-   cargo login
+   git checkout v0.1.0 &&
+   cargo login &&
    cargo publish --workspace --locked
    cargo logout
    ```

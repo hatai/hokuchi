@@ -128,22 +128,26 @@ A tag makes the [GitHub Release](https://github.com/hatai/hokuchi/releases). The
 1. Open a pull request that prepares the release:
    - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml` and `blood/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
-   - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
+   - Set the version in the `blood pkg add` command of `docs/content/getting-started.mdx` and `docs/content/ja/getting-started.mdx`.
+   - Run `mise run release:notes v0.1.0`. It checks these versions and the changelogs, and writes the text of the release to `target/release-notes.md`.
 2. After the merge, tag the commit on `main` and push the tag:
 
    ```sh
-   git fetch origin main
-   git tag v0.1.0 origin/main
+   git fetch origin main &&
+   git tag v0.1.0 origin/main &&
+   git checkout v0.1.0 &&
    git push origin v0.1.0
    ```
+
+   Check out the tag before the push. The `pre-push` hook tests the files in your clone, not the commit that you push.
 
 3. The workflow in `.github/workflows/release.yml` repeats the check, and stops if the tag is not on `main`. Then [create-gh-release-action](https://github.com/taiki-e/create-gh-release-action) publishes the release, with the changelog in both languages. A version such as `0.2.0-beta.1` becomes a pre-release.
 
 4. Publish both crates to crates.io from the tag. You need an API token from [crates.io](https://crates.io/settings/tokens) that expires soon. It needs the scope `publish-update`, and `publish-new` for a new crate. Nobody can replace a published version.
 
    ```sh
-   git checkout v0.1.0
-   cargo login
+   git checkout v0.1.0 &&
+   cargo login &&
    cargo publish --workspace --locked
    cargo logout
    ```

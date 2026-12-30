@@ -1,4 +1,4 @@
-// Fails when the versions of the two editions and the changelogs do not match.
+// Fails when the versions of the two editions, the changelogs and the install command of the documentation do not match.
 // With a tag, such as `v0.1.0`, it also checks that this version is ready, and writes the text of its GitHub Release.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -10,6 +10,7 @@ const VERSIONS = [
   ["crates/hokuchi-runtime/Cargo.toml", /^version = "(.+)"$/m],
   ["blood/package.blood", /^ *version: "(.+)"$/m],
 ];
+const GUIDES = ["docs/content/getting-started.mdx", "docs/content/ja/getting-started.mdx"];
 const UNRELEASED = ["not released yet", "未リリース"];
 
 const errors = [];
@@ -49,6 +50,15 @@ if (readable && !english.some((section) => section.version === version)) {
 // A date on the newest section means that this commit is ready for its tag.
 if (english[0]?.date && english[0].version !== version) {
   errors.push(`CHANGELOG.md has a date for ${english[0].version}, but the packages have the version ${version}`);
+}
+
+// Readers install the newest version that has a date.
+const released = english.find((section) => section.date)?.version;
+for (const file of released ? GUIDES : []) {
+  const installed = readFileSync(file, "utf8").match(/--tag=v(\S+)/)?.[1];
+  if (installed !== released) {
+    errors.push(`${file} installs the version ${installed}, but the newest one in CHANGELOG.md is ${released}`);
+  }
 }
 
 const tag = process.argv[2];
