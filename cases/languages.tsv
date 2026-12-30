@@ -1,0 +1,31 @@
+path:0,query:lang,cookie:lang,header	en|ja	/	-	-	en	cookie|accept-language
+path:0,query:lang,cookie:lang,header	en|ja	/ja/about?lang=en	lang=en	en	ja	-
+path:0,query:lang,cookie:lang,header	en|ja	/JA	-	-	ja	-
+path:0,query:lang,cookie:lang,header	en|ja	/fr/ja?lang=ja	lang=en	en	ja	-
+path:0,query:lang,cookie:lang,header	en|ja	/about?lang=fr	lang=ja	en	ja	cookie
+path:0,query:lang,cookie:lang,header	en|ja	/about?lang=	lang=fr	fr, ja;q=0.5	ja	cookie|accept-language
+path:0,query:lang,cookie:lang,header	en|ja	/about?LANG=ja	LANG=ja	fr	en	cookie|accept-language
+header,cookie:lang	en|ja	/	lang=ja	-	ja	accept-language|cookie
+header,cookie:lang	en|ja	/	lang=ja	fr	ja	accept-language|cookie
+header,cookie:lang	en|ja	/	lang=ja		ja	accept-language|cookie
+header,cookie:lang	en|ja	/	lang=ja	en-GB	en	accept-language
+header,cookie:lang	en|ja	/	lang=ja	*	en	accept-language
+header	en-GB|en-US	/	-	en-us	en-US	accept-language
+query:lang	en-US|en	/?lang=en	-	-	en	-
+query:lang	en-US|ja	/?lang=en	-	ja	en-US	-
+query:lang	en|ja	/?lang=%6a%61	-	-	ja	-
+query:lang	en|ja	/?lang=ja;q=1	-	-	en	-
+query:lang	en|ja	/?lang=fr&lang=ja	-	-	en	-
+query:a,query:b	en|ja|fr	/?b=ja	-	-	ja	-
+path:1	en|ja	/ja/en/ja	-	-	en	-
+path:1	en|ja	/app/ja	-	-	ja	-
+path:1	ja|en	/en	-	-	ja	-
+path:2	ja|en	/a/b/en	-	-	en	-
+cookie:a,cookie:b	en|ja	/	b=ja	-	ja	cookie
+-	ja|en	/en?lang=en	lang=en	en	ja	-
+header	-	/	-	ja	-	accept-language
+query:lang,header	en|ja	/?lang=en	-	ja	en	-
+path:1	en|ja	//ja	-	-	ja	-
+path:0,query:lang	en|ja	/%6a%61/about?lang=en	-	-	ja	-
+path:1	en|ja	/a%2Fen/j%41	-	-	ja	-
+path:0	en|ja	/ja%2Fabout	-	-	en	-

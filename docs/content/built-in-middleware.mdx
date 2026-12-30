@@ -179,7 +179,7 @@ app.get("/users", async |c| c.text("All users"));
 
 The redirect has the status 301 and keeps the query. Only `GET` and `HEAD` get it, for any response with the status 404, also from a handler. It never leads to another host: a browser takes a path such as `//example.com` for a host, so such a path keeps its status 404.
 
-To answer both paths without a redirect, use the [option `strict`](./routing.mdx#app-options). Unlike Hono, hokuchi has no option that redirects a path that has a route.
+To answer both paths without a redirect, use the [option `strict`](./routing.mdx#options-of-an-app). Unlike Hono, hokuchi has no option that redirects a path that has a route.
 
 ## Save transfers with an ETag
 
@@ -193,3 +193,4 @@ To answer both paths without a redirect, use the [option `strict`](./routing.mdx
 
 - [`problem_details`](./middleware.mdx#problem-details) answers errors as `application/problem+json`. It is a handler for `on_error`, not a middleware.
 - [`pretty_json`](./json.mdx) indents JSON for `?pretty`.
+- [`detect_language`](./negotiation.mdx#let-the-user-choose-the-language) finds the language of the client.

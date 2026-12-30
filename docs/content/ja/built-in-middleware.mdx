@@ -193,3 +193,4 @@ app.get("/users", async |c| c.text("All users"));
 
 - [`problem_details`](./middleware.mdx#problem-details) は、エラーを `application/problem+json` の形式で返します。ミドルウェアではなく、`on_error` に渡すハンドラーです。
 - [`pretty_json`](./json.mdx) は、`?pretty` があるときに JSON に改行と字下げを付けます。
+- [`detect_language`](./negotiation.mdx#利用者が言語を選べるようにする) は、クライアントの言語を判定します。
