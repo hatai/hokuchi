@@ -90,6 +90,7 @@ test "shared status name cases" {
                 "INTERNAL_SERVER_ERROR" => Status.INTERNAL_SERVER_ERROR
                 "NOT_IMPLEMENTED" => Status.NOT_IMPLEMENTED
                 "SERVICE_UNAVAILABLE" => Status.SERVICE_UNAVAILABLE
+                "GATEWAY_TIMEOUT" => Status.GATEWAY_TIMEOUT
                 _ => Status.new(100)?
             }
             assert "${status.code()}" == columns[1]

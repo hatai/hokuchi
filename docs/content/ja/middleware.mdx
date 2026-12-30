@@ -144,15 +144,4 @@ app.not_found(async |c| c.text("No such page"));
 
 ## hokuchi に含まれるミドルウェア
 
-`hokuchi::etag` は、レスポンスに `ETag` ヘッダーを付けます。クライアントがすでに同じ内容を持っていれば、304 を返します。
-
-```rust
-use hokuchi::{App, etag};
-
-let mut app = App::new();
-app.middleware("*", etag);
-```
-
-Blood 版では `app.middleware("*", hokuchi.etag)?` と書きます。本文を変更するミドルウェアより前に追加してください。
-
-`hokuchi::method_not_allowed` は、パスにルートがあってもメソッドが一致しないときに 405 を返し、`OPTIONS` には 204 を返します。Blood 版では `hokuchi.method_not_allowed` です。詳しくは[ルーティング](./routing.mdx#パスが対応するメソッドをクライアントに伝える)を参照してください。
+ロガー、リクエスト ID、CORS、`ETag` など、hokuchi に含まれるものは[標準のミドルウェア](./built-in-middleware.mdx)で説明します。

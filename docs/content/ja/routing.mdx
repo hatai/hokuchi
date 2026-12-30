@@ -156,10 +156,40 @@ app.get("/users", async |c| c.text("All users"));
 | `strict` | `true` | `false` にすると、`/users` と `/users/` を同じパスとして扱います。パターンとリクエストの末尾にある `/` を 1 つ無視します。 |
 | `base_path` | 空 | アプリのすべてのパターンの前に、このパスを付けます。ミドルウェアとマウントしたアプリのパターンも対象です。 |
 | `allowed_hosts` | 空 | ホスト名を並べると、それ以外のホストへのリクエストにステータス 400 を返します。[ホスト名](#ホスト名)を参照してください。 |
+| `method_override` | なし | `POST` のリクエストで別のメソッドを指定できるようにします。[フォームからほかのメソッドを送る](#フォームからほかのメソッドを送る)を参照してください。 |
 
 上のアプリは `/api/users` と `/api/users/` に応答し、`/users` には応答しません。このアプリに `*` のミドルウェアを追加すると、`/api` とその下のパスでだけ実行されます。`/:tenant` のように、ベースパスにパラメーターも使えます。`/files/*/` の `*` は、`strict` の値にかかわらず 1 つのセグメントと一致します。
 
-ハンドラーから見えるパスは、クライアントが送ったままです。アプリを別のアプリにマウントすると、外側のアプリの `strict` と `allowed_hosts` が使われます。
+ハンドラーから見えるパスは、クライアントが送ったままです。アプリを別のアプリにマウントすると、外側のアプリの `strict`、`allowed_hosts`、`method_override` が使われます。
+
+### フォームからほかのメソッドを送る
+
+HTML のフォームが送れるメソッドは `GET` と `POST` だけです。オプション `method_override` を使うと、`POST` のリクエストで別のメソッドを指定できます。
+
+```rust
+use hokuchi::{App, AppOptions, MethodOverride};
+
+let mut app = App::with_options(AppOptions {
+    method_override: Some(MethodOverride::Form("_method".into())),
+    ..AppOptions::default()
+});
+app.delete("/posts/:id", async |c| c.text("Deleted"));
+```
+
+```html
+<form method="post" action="/posts/7">
+  <input type="hidden" name="_method" value="DELETE">
+  <button>Delete</button>
+</form>
+```
+
+- `MethodOverride::Form` は、フォームのフィールドを読みます。対象は、ブラウザの既定の形式である `application/x-www-form-urlencoded` のフォームです。フィールドは本文に残ります。
+- `MethodOverride::Header` は、`x-http-method-override` のようなヘッダーを読みます。
+- `MethodOverride::Query` は、クエリのパラメーターを読みます。
+
+メソッドを変えられるのは `POST` のリクエストだけで、変更先は `PUT`、`PATCH`、`DELETE` だけです。ルートとミドルウェアには、変更後のメソッドが見えます。Hono ではこの機能はミドルウェアで、ほかのメソッドにも変更できます。
+
+このようなフォームは、ほかのサイトのページからも送れます。Cookie でログインを管理するアプリでは、`PUT`、`PATCH`、`DELETE` のルートにも `POST` のルートと同じ対策をしてください。
 
 ## ホスト名
 

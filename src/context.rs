@@ -1,12 +1,15 @@
 use crate::{
-    Request, Response, Result, Status, ToJson,
+    InvalidHeader, Request, Response, Result, Status, ToJson,
     host::host_name,
+    request_id,
     router::{Param, find_param},
+    server_timing::Timings,
 };
 use std::{
     borrow::Cow,
     fmt, mem,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Duration,
 };
 
 /// The request that a handler answers, and helpers for the response.
@@ -24,6 +27,8 @@ pub struct Context<S = (), V: Default = ()> {
     status: Status,
     /// `None` if the app has no error handler, which is the only one that needs it.
     kept: Option<Arc<Kept<V>>>,
+    /// `None` without the middleware that needs them.
+    timings: Option<Timings>,
 }
 
 /// What an error handler gets from the request, because the handler that fails owns the context.
@@ -32,6 +37,9 @@ pub(crate) struct Kept<V> {
     request: Request,
     /// The values of the last context that ended.
     vars: Mutex<Option<V>>,
+    /// The ID, if a middleware has set one.
+    request_id: OnceLock<Vec<u8>>,
+    timings: OnceLock<Timings>,
 }
 
 impl<V: Default> Kept<V> {
@@ -39,6 +47,8 @@ impl<V: Default> Kept<V> {
         Self {
             request: request.head(),
             vars: Mutex::default(),
+            request_id: OnceLock::new(),
+            timings: OnceLock::new(),
         }
     }
 
@@ -54,13 +64,21 @@ impl<V: Default> Kept<V> {
         params: Arc<[Param]>,
         status: Status,
     ) -> Context<S, V> {
+        let mut request = self.request.clone();
+        if let Some(id) = self.request_id.get() {
+            request
+                .headers
+                .set(request_id::HEADER, id)
+                .expect("valid before");
+        }
         Context {
             vars: self.vars().take().unwrap_or_default(),
-            request: self.request.clone(),
+            request,
             state,
             params: Some(params),
             status,
             kept: Some(Arc::clone(self)),
+            timings: self.timings.get().cloned(),
         }
     }
 }
@@ -90,6 +108,38 @@ impl<S, V: Default> Context<S, V> {
             params: None,
             status: Status::OK,
             kept,
+            timings: None,
+        }
+    }
+
+    pub(crate) fn set_request_id(&mut self, id: &[u8]) -> std::result::Result<(), InvalidHeader> {
+        self.request.headers.set(request_id::HEADER, id)?;
+        if let Some(kept) = &self.kept {
+            let _ = kept.request_id.set(id.to_vec());
+        }
+        Ok(())
+    }
+
+    /// Lets [`add_timing`](Self::add_timing) keep the steps, unless it does already.
+    pub(crate) fn start_timings(&mut self) -> Option<Timings> {
+        if self.timings.is_some() {
+            return None;
+        }
+        let timings = Timings::default();
+        if let Some(kept) = &self.kept {
+            let _ = kept.timings.set(timings.clone());
+        }
+        self.timings = Some(timings.clone());
+        Some(timings)
+    }
+
+    /// Adds a step to the header of [`server_timing`](crate::server_timing()). It does nothing without
+    /// that middleware.
+    ///
+    /// The name can have the characters of a header name. A `_` replaces each other one.
+    pub fn add_timing(&self, name: &str, time: Duration) {
+        if let Some(timings) = &self.timings {
+            timings.add(name, time);
         }
     }
 

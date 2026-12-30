@@ -1,0 +1,28 @@
+namespace hokuchi
+
+/// A middleware that writes a line to the log for each request, such as `GET /users/7 200 0.042ms`.
+///
+/// The line has the method, the path, the status of the response, and the time until the response was
+/// ready. It leaves out the query, because a query can contain secrets. It keeps the path, so do not put
+/// secrets there. The server gives the line to `std.Log`, and the layer `StderrLog` writes it to stderr.
+///
+/// Add it first, so that it also measures the other middleware.
+pub fn logger<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
+    let start = std.perf.now_ns()
+    let response = next.run(mut context)
+    let time = milliseconds(std.perf.now_ns() - start)
+    let request = context.request
+    let text = "${request.method.as_str()} ${request.path()} ${response.status.code()} ${time}ms"
+    context.log.push(LogLine { level: .Info, text: text })
+    .Ok(response)
+}
+
+/// Shows a time in milliseconds, with three digits after the point.
+fn milliseconds(nanoseconds: u64) -> str {
+    let micros = nanoseconds / 1000 % 1000
+    let text = "${nanoseconds / 1_000_000}."
+    if micros < 100 { text.push("0") }
+    if micros < 10 { text.push("0") }
+    std.text.push_u64(mut text, micros)
+    text
+}
