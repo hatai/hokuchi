@@ -121,6 +121,35 @@ fn HttpDate.write(date: HttpDate, mut text: Vec<u8>) {
     text.push_bytes(" GMT")
 }
 
+/// Writes a time in milliseconds since 1970 as in RFC 3339 and in UTC, such as
+/// `1994-11-06T08:49:37.000Z`. A time before 1970 becomes the first one of that year, and a time after the
+/// year 9999 the last second.
+fn push_rfc3339(mut line: str, time: i64) {
+    let millis = std.num.max(time, 0)
+    let seconds = std.num.min(millis / 1000, LAST_SECOND)
+    let civil = std.time.civil_from_days(seconds / SECONDS_PER_DAY)
+    let second_of_day = (seconds % SECONDS_PER_DAY).to_i32()
+    let text: Vec<u8> = []
+    push_two_digits(mut text, civil.year / 100)
+    push_two_digits(mut text, civil.year % 100)
+    text.push('-')
+    push_two_digits(mut text, civil.month.to_i32())
+    text.push('-')
+    push_two_digits(mut text, civil.day.to_i32())
+    text.push('T')
+    push_two_digits(mut text, second_of_day / 3600)
+    text.push(':')
+    push_two_digits(mut text, second_of_day / 60 % 60)
+    text.push(':')
+    push_two_digits(mut text, second_of_day % 60)
+    let fraction = (millis % 1000).to_i32()
+    text.push('.')
+    text.push('0' + (fraction / 100).to_u8())
+    push_two_digits(mut text, fraction % 100)
+    text.push('Z')
+    line.push(std.text.from_utf8_lossy(text))
+}
+
 fn push_two_digits(mut text: Vec<u8>, number: i32) {
     text.push('0' + (number / 10).to_u8())
     text.push('0' + (number % 10).to_u8())

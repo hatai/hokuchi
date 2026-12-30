@@ -21,6 +21,7 @@ pub struct App<S = (), V = ()> {
     priv base_path: str
     priv allowed_hosts: Vec<HostPattern>
     priv method_override: Option<MethodOverride>
+    priv log_levels: LogLevels
     priv id_source: IdSource
 }
 
@@ -41,6 +42,9 @@ pub struct AppOptions {
     /// see that method. The default is `None`. An app that is mounted in another one follows the other
     /// one.
     pub method_override: Option<MethodOverride> = .None
+    /// Which records the log of the app keeps. The default is `.Info` and the more important ones. An app
+    /// that is mounted in another one follows the other one.
+    pub log_levels: LogLevels = LogLevels.new(.Info)
 }
 
 /// A route or a middleware of an `App`, from `App.routes`.
@@ -112,6 +116,7 @@ pub fn App.without_state<S, V>(move options: AppOptions) -> App<S, V> fails { In
     for host in options.allowed_hosts { app.allowed_hosts.push(HostPattern.parse(host)?) }
     app.base_path = options.base_path
     app.method_override = options.method_override
+    app.log_levels = options.log_levels
     app
 }
 
@@ -125,6 +130,7 @@ fn empty_app<S, V>(move state: Vec<S>) -> App<S, V> {
         base_path: "",
         allowed_hosts: [],
         method_override: .None,
+        log_levels: LogLevels.new(.Info),
         id_source: std.Default.default<IdSource>(),
     }
 }
@@ -325,20 +331,20 @@ pub fn App.not_found<S, V>(mut app: App<S, V>, handler: fn(mut Context<S, V>) ->
 ///
 /// A `HEAD` request also matches the routes for `GET`. Its response has the header
 /// `content-length`, but no body. An error becomes the response of `Error.into_response`, unless
-/// `on_error` sets a handler for it. Only the server gives the reason for it to `std.Log`.
+/// `on_error` sets a handler for it. Only the server gives the log to `std.Log`.
 pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response {
     let (response, _) = app.answer(move request)
     response
 }
 
-/// Handles a request, and gives the reasons for its errors to the log.
-fn App.request_with_log<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response needs { std.Log } {
+/// Handles a request, and adds its records to the ones that wait for the log.
+fn App.request_with_log<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>) -> Response {
     let (response, log) = app.answer(move request)
-    for line in log { std.Log.log(line.level, "hokuchi", line.text) }
+    add_lines(waiting, lost, move log)
     response
 }
 
-/// Returns the response, and the lines for the log.
+/// Returns the response, and the records for the log.
 fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> (Response, Vec<LogLine>) {
     if !app.allows_host(request) {
         let refused = Response.text("400 Bad Request").with_status(Status.BAD_REQUEST)
@@ -352,13 +358,16 @@ fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>
     assert !app.state.is_empty()
     let next = app.find_steps(methods, request)
     let state = std.mem.take(mut app.state)
+    let levels = std.mem.replace(mut app.log_levels, LogLevels.new(.Info))
     app.id_source.request += 1
-    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, log: [], id_source: app.id_source, timings: .None }
+    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, records: RequestLog { levels: levels, lines: [], request_id: .None }, id_source: app.id_source, timings: .None }
     let response = next.run(mut context)
-    let Context { state, log, .. } = move context
+    let Context { state, records, .. } = move context
+    let RequestLog { levels, lines, .. } = move records
     app.state = state
+    app.log_levels = levels
     if method == .Head { response.remove_body() }
-    (response, log)
+    (response, lines)
 }
 
 /// Finds the middleware and the handler for a request.

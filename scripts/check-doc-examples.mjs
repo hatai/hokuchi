@@ -123,7 +123,8 @@ const errorsBefore = errors.length;
 env.RUSTFLAGS = "-D warnings -A unused-variables";
 run("a Rust example does not compile", ".", "cargo", "build", "--quiet", "--offline", "--manifest-path", `${crate}/Cargo.toml`, "--target-dir", `${crate}/target`);
 if (errors.length === errorsBefore) {
-  for (const { page, program } of programs) run(`${page}: the Rust example ${program} fails`, ".", `${crate}/target/debug/${program}`);
+  // An example can write a file, which must not end up in this repository.
+  for (const { page, program } of programs) run(`${page}: the Rust example ${program} fails`, crate, `./target/debug/${program}`);
 }
 if (programs.length === 0) errors.push("found no Rust example to run, so this check no longer works");
 

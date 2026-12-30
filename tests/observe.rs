@@ -2,9 +2,12 @@
 
 mod common;
 
-use common::{block_on, columns, random_inputs, unescape, write_cases};
+use common::{KeptLog, block_on, columns, random_inputs, unescape, write_cases};
 use hokuchi::{App, Context, Error, Method, Request, Response, logger, request_id, server_timing};
-use std::{process::Command, thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 fn get(app: &App, path: &str) -> Response {
     block_on(app.request(Request::new(Method::Get, path).expect("a valid target")))
@@ -167,39 +170,37 @@ fn the_outer_server_timing_keeps_the_steps_between_the_two() {
 }
 
 #[test]
-fn a_line_for_each_request() {
+fn a_record_for_each_request() {
+    let log = KeptLog::default();
     let mut app = App::new();
+    app.log_to(log.clone());
     app.middleware("*", logger);
+    app.middleware("/slow", request_id);
     app.get("/slow", async |c| {
         thread::sleep(Duration::from_millis(20));
         c.text("")
     });
-    get(&app, "/slow?token=secret");
+    let mut request = Request::new(Method::Get, "/slow?token=secret").expect("a valid target");
+    request.headers.set("x-request-id", "a-1").expect("valid");
+    let start = Instant::now();
+    block_on(app.request(request));
+    let longest = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
     get(&app, "/missing");
-}
-
-/// Runs the test above in a process of its own, to read its stderr.
-#[test]
-fn the_logger_writes_to_stderr() {
-    let program = std::env::current_exe().expect("the path of this program");
-    let output = Command::new(program)
-        .args(["--exact", "a_line_for_each_request", "--nocapture"])
-        .output()
-        .expect("the tests run");
-    let output = String::from_utf8(output.stderr).expect("UTF-8");
-    let mut lines = output
-        .lines()
-        .filter_map(|line| line.strip_prefix("hokuchi: "));
-    let mut time = |start: &str| {
+    let longest_missing = start.elapsed().as_secs_f64() * 1000.0;
+    let lines = log.take();
+    let mut lines = lines.iter();
+    let mut time = |start: &str, end: &str| {
         let line = lines.next().expect("a line");
         let time = line
             .strip_prefix(start)
-            .and_then(|rest| rest.strip_suffix("ms"));
+            .and_then(|rest| rest.strip_suffix(end));
         let time = time.unwrap_or_else(|| panic!("{line}"));
-        assert!(is_time(time), "{line}");
         time.parse::<f64>().expect("a number")
     };
-    assert!((20.0..10_000.0).contains(&time("GET /slow 200 ")));
-    assert!(time("GET /missing 404 ") < 10_000.0);
+    let start = "info hokuchi request method=GET path=/slow status=200 duration_ms=";
+    assert!((20.0..=longest).contains(&time(start, " request_id=a-1")));
+    let start = "info hokuchi request method=GET path=/missing status=404 duration_ms=";
+    assert!((0.0..=longest_missing).contains(&time(start, "")));
     assert_eq!(lines.next(), None);
 }
