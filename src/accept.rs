@@ -35,13 +35,14 @@ enum Kind {
 
 /// How exactly a part of the header names an offer, the length of the parameters that it asks for, and how
 /// much the client likes the offer, in thousandths. The largest one decides.
-type Fit = (usize, usize, u16);
+type Fit = (usize, usize, Liking);
+
+/// How much a client likes an offer, in thousandths, and whether the offer is no fallback. `en` is a
+/// fallback for `en-US`, so `en-US` wins if both have the same quality.
+type Liking = (u16, bool);
 
 /// The quality of a part of the header that names none.
 const MAX_QUALITY: u16 = 1000;
-
-/// The closeness of a language to one of its variants, such as the offer `en` to the range `en-US`.
-const FALLBACK: usize = 1;
 
 impl Accept {
     /// Reads `Accept`, which has media types such as `text/html`, `text/*` or `*/*`.
@@ -91,13 +92,13 @@ impl Accept {
     /// ```
     pub fn best<'a>(&self, offers: &[&'a str]) -> Option<&'a str> {
         let mut best = None;
-        let mut best_quality = 0;
+        let mut best_liking = (0, true);
         let mut unnamed = None;
         for offer in offers {
-            match self.quality(offer.as_bytes()) {
-                Some(quality) if quality > best_quality => {
+            match self.liking(offer.as_bytes()) {
+                Some(liking) if liking > best_liking => {
                     best = Some(*offer);
-                    best_quality = quality;
+                    best_liking = liking;
                 }
                 None if self.accepts_unnamed(offer) => unnamed = unnamed.or(Some(*offer)),
                 _ => {}
@@ -122,10 +123,10 @@ impl Accept {
 
     /// Returns how much the client likes an offer, or `None` if no part of the header names it. The part
     /// that names it most exactly decides, so `text/html;q=0` refuses HTML although `*/*` allows it.
-    fn quality(&self, offer: &[u8]) -> Option<u16> {
+    fn liking(&self, offer: &[u8]) -> Option<Liking> {
         let ranges = split(&self.ranges, b',');
         let fits = ranges.filter_map(|range| self.kind.fit(range, offer));
-        fits.max().map(|(_, _, quality)| quality)
+        fits.max().map(|(_, _, liking)| liking)
     }
 
     /// Returns whether the client accepts an offer that no part of the header names.
@@ -153,28 +154,27 @@ impl Kind {
         let mut offered = split(offer, b';');
         let (name, offered_name) = (parts.next()?, offered.next()?);
         let closeness = self.closeness(name, offered_name)?;
+        let is_fallback = self == Self::Languages && offered_name.len() < name.len();
         let mut params = 0;
         for param in parts {
             if let [b'q' | b'Q', b'=', quality @ ..] = param {
                 let quality = parse_quality(quality)?;
                 // A client that refuses `en-US` can still accept `en`.
-                let is_fallback = self == Self::Languages && offered_name.len() < name.len();
-                return (quality > 0 || !is_fallback).then_some((closeness, params, quality));
+                let liking = (quality, !is_fallback);
+                return (liking != (0, false)).then_some((closeness, params, liking));
             }
             if !param.is_empty() {
-                if !offered
-                    .clone()
-                    .any(|offered| offered.eq_ignore_ascii_case(param))
-                {
+                if !offered.clone().any(|offered| is_same_param(offered, param)) {
                     return None;
                 }
                 params += param.len();
             }
         }
-        Some((closeness, params, MAX_QUALITY))
+        Some((closeness, params, (MAX_QUALITY, !is_fallback)))
     }
 
-    /// Returns the length of the text that the range and the offer share, which is 0 for `*`.
+    /// Returns the length of the text that the range and the offer share, which is 0 for `*` and for a
+    /// fallback. So the client likes `en` as much as the better one of `en-US` and `*`.
     fn closeness(self, range: &[u8], offer: &[u8]) -> Option<usize> {
         let any = match self {
             Self::Types => &b"*/*"[..],
@@ -189,7 +189,7 @@ impl Kind {
                 return has_prefix(offer, class).then_some(class.len());
             }
             Self::Languages if includes(offer, range) && offer.len() < range.len() => {
-                return Some(FALLBACK);
+                return Some(0);
             }
             Self::Languages => includes(range, offer),
             _ => range.eq_ignore_ascii_case(offer),
@@ -234,6 +234,27 @@ fn find_unquoted(text: &[u8], separator: u8) -> usize {
         at += 1;
     }
     text.len()
+}
+
+/// Compares two parameters. The quotes around a value make no difference, as in `charset="utf-8"`.
+fn is_same_param(param: &[u8], other: &[u8]) -> bool {
+    let [param, other] =
+        [param, other].map(|text| unquote(text).map(|byte| byte.to_ascii_lowercase()));
+    param.eq(other)
+}
+
+fn unquote(text: &[u8]) -> impl Iterator<Item = u8> {
+    let mut is_quoted = false;
+    let mut bytes = text.iter().copied();
+    std::iter::from_fn(move || {
+        loop {
+            match bytes.next()? {
+                b'"' => is_quoted = !is_quoted,
+                b'\\' if is_quoted => return bytes.next(),
+                byte => return Some(byte),
+            }
+        }
+    })
 }
 
 /// Parses a number from 0 to 1 with up to three decimals, in thousandths.

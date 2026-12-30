@@ -25,14 +25,19 @@ enum AcceptKind {
 struct AcceptFit {
     closeness: u64
     params: u64
+    liking: AcceptLiking
+}
+
+/// How much a client likes an offer, in thousandths, and whether the offer is no fallback. `en` is a
+/// fallback for `en-US`, so `en-US` wins if both have the same quality.
+@derive(Copy, Eq, Ord)
+struct AcceptLiking {
     quality: u64
+    is_exact: bool
 }
 
 /// The quality of a part of the header that names none.
 const MAX_QUALITY: u64 = 1000
-
-/// The closeness of a language to one of its variants, such as the offer `en` to the range `en-US`.
-const FALLBACK_CLOSENESS: u64 = 1
 
 /// Reads `Accept`, which has media types such as `text/html`, `text/*` or `*/*`.
 pub fn Accept.types(request: Request) -> Accept {
@@ -75,13 +80,13 @@ fn accept_header(kind: AcceptKind) -> str {
 ///   the header more. Without the header, it accepts only `identity`.
 pub fn Accept.best(accept: Accept, offers: [str]) -> Option<view str> from { offers } {
     let best: Option<u64> = .None
-    let best_quality: u64 = 0
+    let best_liking = AcceptLiking { quality: 0, is_exact: true }
     let unnamed: Option<u64> = .None
     for i in 0..offers.len() {
-        if accept.quality(offers[i]) is .Some(quality) {
-            if quality > best_quality {
+        if accept.liking(offers[i]) is .Some(liking) {
+            if liking > best_liking {
                 best = .Some(i)
-                best_quality = quality
+                best_liking = liking
             }
         } else if unnamed.is_none() && accept.accepts_unnamed(offers[i]) {
             unnamed = .Some(i)
@@ -115,7 +120,7 @@ fn lists_name(names: [u8], name: [u8]) -> bool {
 
 /// Returns how much the client likes an offer, or `.None` if no part of the header names it. The part
 /// that names it most exactly decides, so `text/html;q=0` refuses HTML although `*/*` allows it.
-fn Accept.quality(accept: Accept, offer: [u8]) -> Option<u64> {
+fn Accept.liking(accept: Accept, offer: [u8]) -> Option<AcceptLiking> {
     let ranges = accept.ranges.view_of()
     let best: Option<AcceptFit> = .None
     let at: u64 = 0
@@ -124,7 +129,7 @@ fn Accept.quality(accept: Accept, offer: [u8]) -> Option<u64> {
         best = .Some(std.num.max(fit, best ?? fit))
     }
     let .Some(fit) = best else { return .None }
-    .Some(fit.quality)
+    .Some(fit.liking)
 }
 
 /// Returns whether the client accepts an offer that no part of the header names.
@@ -140,32 +145,67 @@ fn fit_offer(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<AcceptFit> {
     // Only a media type has parameters.
     let .Some(offered) = next_part(offer, mut params_at, ';') else { return .None }
     let .Some(closeness) = closeness_of(kind, name, offered) else { return .None }
+    let is_exact = kind != .Languages || offered.len() >= name.len()
     let params: u64 = 0
     while next_part(range, mut at, ';') is .Some(param) {
         if has_prefix_ignoring_case(param, "q=") {
             let .Some(quality) = parse_quality(param[2..param.len()]) else { return .None }
             // A client that refuses `en-US` can still accept `en`.
-            if quality == 0 && kind == .Languages && offered.len() < name.len() { return .None }
-            return .Some(AcceptFit { closeness: closeness, params: params, quality: quality })
+            if quality == 0 && !is_exact { return .None }
+            return .Some(AcceptFit { closeness: closeness, params: params, liking: AcceptLiking { quality: quality, is_exact: is_exact } })
         }
         if !param.is_empty() {
             if !has_param(offer, params_at, param) { return .None }
             params += param.len()
         }
     }
-    .Some(AcceptFit { closeness: closeness, params: params, quality: MAX_QUALITY })
+    .Some(AcceptFit { closeness: closeness, params: params, liking: AcceptLiking { quality: MAX_QUALITY, is_exact: is_exact } })
 }
 
 /// Returns whether a media type, whose parameters start at `params_at`, has the parameter.
 fn has_param(media_type: [u8], params_at: u64, param: [u8]) -> bool {
     let at = params_at
     while next_part(media_type, mut at, ';') is .Some(offered) {
-        if equals_ignoring_case(offered, param) { return true }
+        if is_same_param(offered, param) { return true }
     }
     false
 }
 
-/// Returns the length of the text that the range and the offer share, which is 0 for `*`.
+/// Compares two parameters. The quotes around a value make no difference, as in `charset="utf-8"`.
+fn is_same_param(param: [u8], other: [u8]) -> bool {
+    let param_at: u64 = 0
+    let other_at: u64 = 0
+    let is_param_quoted = false
+    let is_other_quoted = false
+    while true {
+        let byte = next_unquoted(param, mut param_at, mut is_param_quoted)
+        if byte != next_unquoted(other, mut other_at, mut is_other_quoted) { return false }
+        if byte.is_none() { break }
+    }
+    true
+}
+
+/// Returns the next character in lower case, without the quotes and the `\` in them, and moves `at` behind
+/// it.
+fn next_unquoted(text: [u8], mut at: u64, mut is_quoted: bool) -> Option<u8> {
+    while at < text.len() {
+        let byte = text[at]
+        at += 1
+        if byte == '"' {
+            is_quoted = !is_quoted
+        } else if is_quoted && byte == '\\' {
+            if at == text.len() { return .None }
+            at += 1
+            return .Some(std.text.ascii_lower(text[at - 1]))
+        } else {
+            return .Some(std.text.ascii_lower(byte))
+        }
+    }
+    .None
+}
+
+/// Returns the length of the text that the range and the offer share, which is 0 for `*` and for a
+/// fallback. So the client likes `en` as much as the better one of `en-US` and `*`.
 fn closeness_of(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<u64> {
     let is_any = if kind == .Types { range == b"*/*" } else { range == b"*" }
     if is_any { return .Some(0) }
@@ -178,7 +218,7 @@ fn closeness_of(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<u64> {
             equals_ignoring_case(range, offer)
         }
         .Languages => {
-            if offer.len() < range.len() && includes_language(offer, range) { return .Some(FALLBACK_CLOSENESS) }
+            if offer.len() < range.len() && includes_language(offer, range) { return .Some(0) }
             includes_language(range, offer)
         }
         .Encodings => equals_ignoring_case(range, offer)

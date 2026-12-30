@@ -109,7 +109,7 @@ accept	text/html;q=0.-	text/html	-
 accept	text/html;q=:	text/html	-
 accept	text/html;q=0.5;level=2	text/html	text/html
 accept	text/html;level=1, text/html;q=0.1, a/b;q=0.5	text/html;level=1|a/b	text/html;level=1
-accept-language	*, en-US;q=0.1, ja;q=0.5	en|ja	ja
+accept-language	*, en-US;q=0.1, ja;q=0.5	en|ja	en
 accept-language	en;q=0.5, en-US, ja;q=0.7	en|ja	ja
 accept-encoding	*, x;q=0.1, gzip;q=0.5	x|gzip	gzip
 accept-encoding	gzip;q=0.001	identity|gzip	gzip
@@ -121,3 +121,17 @@ accept	text/html;q=0, text/*;level=1	text/html;level=1	-
 accept	text/*;level=1, text/html;q=0	text/html;level=1	-
 accept	text/*;level=1;q=0.3, text/*;q=0.7, a/b;q=0.5	text/html;level=1|a/b	a/b
 accept-language	*;q=0.5, e;q=0	e	-
+accept-language	en-US	en|en-US	en-US
+accept-language	zh-TW;q=0.5, ja;q=0.5	zh|ja	ja
+accept-language	en-US;q=0.6, ja;q=0.5	ja|en	en
+accept-language	en-US;q=0.1, *;q=0.8, ja;q=0.5	ja|en	en
+accept-language	en-US, *;q=0	en	en
+accept-language	en-US, *;q=0	ja	-
+accept	a/b;charset="UTF-8"	a/b;charset=utf-8	a/b;charset=utf-8
+accept	a/b;charset=utf-8	a/b;charset="utf-8"	a/b;charset="utf-8"
+accept	a/b;c="d\x5ce"	a/b;c=de	a/b;c=de
+accept	a/b;c="d\x5c"e"	a/b;c="de"	-
+accept	a/b;c=d\x5ce	a/b;c=de	-
+accept	a/b;c=d	a/b;c=de	-
+accept	a/b;c=de	a/b;c=d	-
+accept	a/b;c="d	a/b;c=d	a/b;c=d
