@@ -33,8 +33,9 @@ enum Kind {
     Encodings,
 }
 
-/// How exactly a part of the header names an offer, and how much the client likes it, in thousandths.
-type Fit = (usize, u16);
+/// How exactly a part of the header names an offer, the length of the parameters that it asks for, and how
+/// much the client likes the offer, in thousandths. The largest one decides.
+type Fit = (usize, usize, u16);
 
 /// The quality of a part of the header that names none.
 const MAX_QUALITY: u16 = 1000;
@@ -112,8 +113,7 @@ impl Accept {
     pub fn vary(&self, response: &mut Response) {
         let name = self.kind.header().as_bytes();
         let is_listed = response.headers.get_all("vary").any(|value| {
-            let mut names = value.split(|byte| *byte == b',').map(<[u8]>::trim_ascii);
-            names.any(|listed| listed == b"*" || listed.eq_ignore_ascii_case(name))
+            split(value, b',').any(|listed| listed == b"*" || listed.eq_ignore_ascii_case(name))
         });
         if !is_listed {
             response.headers.push(b"vary".iter().copied(), name);
@@ -125,7 +125,7 @@ impl Accept {
     fn quality(&self, offer: &[u8]) -> Option<u16> {
         let ranges = split(&self.ranges, b',');
         let fits = ranges.filter_map(|range| self.kind.fit(range, offer));
-        fits.max().map(|(_, quality)| quality)
+        fits.max().map(|(_, _, quality)| quality)
     }
 
     /// Returns whether the client accepts an offer that no part of the header names.
@@ -151,13 +151,15 @@ impl Kind {
         let mut parts = split(range, b';');
         // Only a media type has parameters.
         let mut offered = split(offer, b';');
-        let mut closeness = self.closeness(parts.next()?, offered.next()?)?;
+        let (name, offered_name) = (parts.next()?, offered.next()?);
+        let closeness = self.closeness(name, offered_name)?;
+        let mut params = 0;
         for param in parts {
             if let [b'q' | b'Q', b'=', quality @ ..] = param {
                 let quality = parse_quality(quality)?;
                 // A client that refuses `en-US` can still accept `en`.
-                let is_fallback = self == Self::Languages && closeness == FALLBACK;
-                return (quality > 0 || !is_fallback).then_some((closeness, quality));
+                let is_fallback = self == Self::Languages && offered_name.len() < name.len();
+                return (quality > 0 || !is_fallback).then_some((closeness, params, quality));
             }
             if !param.is_empty() {
                 if !offered
@@ -166,10 +168,10 @@ impl Kind {
                 {
                     return None;
                 }
-                closeness += param.len();
+                params += param.len();
             }
         }
-        Some((closeness, MAX_QUALITY))
+        Some((closeness, params, MAX_QUALITY))
     }
 
     /// Returns the length of the text that the range and the offer share, which is 0 for `*`.

@@ -12,3 +12,4 @@ accept	*	*
 accept	origin, *	origin, *
 accept		|accept
 accept	origin,accept	origin,accept
+accept	"a, accept	"a, accept|accept

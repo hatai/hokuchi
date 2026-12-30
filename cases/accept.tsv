@@ -117,3 +117,7 @@ accept-encoding	br	Identity|identity	Identity
 accept-encoding	x;q=0, *;q=0.1	x	-
 accept	text/html;q=, text/*	text/html	text/html
 accept	text/html;q=0x, text/*	text/html	text/html
+accept	text/html;q=0, text/*;level=1	text/html;level=1	-
+accept	text/*;level=1, text/html;q=0	text/html;level=1	-
+accept	text/*;level=1;q=0.3, text/*;q=0.7, a/b;q=0.5	text/html;level=1|a/b	a/b
+accept-language	*;q=0.5, e;q=0	e	-

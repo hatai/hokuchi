@@ -18,10 +18,13 @@ enum AcceptKind {
     Encodings,
 }
 
-/// How exactly a part of the header names an offer, and how much the client likes it, in thousandths.
-@derive(Copy)
+/// How exactly a part of the header names an offer, the length of the parameters that it asks for, and how
+/// much the client likes the offer, in thousandths. The largest one decides, so the order of the fields
+/// matters.
+@derive(Copy, Eq, Ord)
 struct AcceptFit {
     closeness: u64
+    params: u64
     quality: u64
 }
 
@@ -118,15 +121,7 @@ fn Accept.quality(accept: Accept, offer: [u8]) -> Option<u64> {
     let at: u64 = 0
     while next_part(ranges, mut at, ',') is .Some(range) {
         let .Some(fit) = fit_offer(accept.kind, range, offer) else { continue }
-        let .Some(other) = best else {
-            best = .Some(fit)
-            continue
-        }
-        if fit.closeness > other.closeness {
-            best = .Some(fit)
-        } else if fit.closeness == other.closeness {
-            best = .Some(AcceptFit { closeness: fit.closeness, quality: std.num.max(fit.quality, other.quality) })
-        }
+        best = .Some(std.num.max(fit, best ?? fit))
     }
     let .Some(fit) = best else { return .None }
     .Some(fit.quality)
@@ -145,19 +140,20 @@ fn fit_offer(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<AcceptFit> {
     // Only a media type has parameters.
     let .Some(offered) = next_part(offer, mut params_at, ';') else { return .None }
     let .Some(closeness) = closeness_of(kind, name, offered) else { return .None }
+    let params: u64 = 0
     while next_part(range, mut at, ';') is .Some(param) {
         if has_prefix_ignoring_case(param, "q=") {
             let .Some(quality) = parse_quality(param[2..param.len()]) else { return .None }
             // A client that refuses `en-US` can still accept `en`.
-            if quality == 0 && kind == .Languages && closeness == FALLBACK_CLOSENESS { return .None }
-            return .Some(AcceptFit { closeness: closeness, quality: quality })
+            if quality == 0 && kind == .Languages && offered.len() < name.len() { return .None }
+            return .Some(AcceptFit { closeness: closeness, params: params, quality: quality })
         }
         if !param.is_empty() {
             if !has_param(offer, params_at, param) { return .None }
-            closeness += param.len()
+            params += param.len()
         }
     }
-    .Some(AcceptFit { closeness: closeness, quality: MAX_QUALITY })
+    .Some(AcceptFit { closeness: closeness, params: params, quality: MAX_QUALITY })
 }
 
 /// Returns whether a media type, whose parameters start at `params_at`, has the parameter.
