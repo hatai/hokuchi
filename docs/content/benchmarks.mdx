@@ -25,6 +25,14 @@ With two CPUs for the server:
 | hokuchi (Blood) | 205,468 (186,518 to 248,948) | 295 µs (239 to 331) | 693 µs (602 to 701) |
 | `node:http` | 30,713 (29,940 to 34,756) | 2,022 µs (1,831 to 2,084) | 2,770 µs (2,592 to 3,376) |
 
+## Speed over time
+
+Each chart shows one benchmark of a single part, such as the parser or the router. It counts the instructions that one run of the benchmark needs, for the newest commits of `main`, from the oldest on the left to the newest on the right. Fewer is better. Below each chart is the newest count, and how it differs from the first one in the chart.
+
+<SpeedHistory failed="The charts need JavaScript and a connection to GitHub. This file has the counts." />
+
+Instructions are not time, but they do not change from run to run, so small changes show up. A new version of a compiler can also move a line. A pull request that makes a benchmark much slower [fails in CI](https://github.com/hatai/hokuchi/blob/main/CONTRIBUTING.md#keep-the-speed).
+
 ## Where hokuchi is slower
 
 The median of the Rust edition is about 30% below the one of the Blood edition on one CPU, and about 20% below it on two. The ranges overlap, so the difference can be smaller.
