@@ -10,7 +10,7 @@ Look for these problems first:
 - Code panics, reads out of bounds, or loops without a limit on bytes from the network.
 - Middleware replaces the body but keeps a header that describes the old one, such as `content-length` or `content-digest`. An `etag` is wrong only if one URL can have both bodies.
 - A test case is missing for new behavior. Shared cases are in `cases/*.tsv`.
-- A test expects a connection or data right after the other side sent it. It can arrive a moment later, as on macOS, so the test has to wait or try again.
+- A test expects a connection or data right after the other side sent it. It can arrive a moment later, on macOS and on a busy Linux machine, so the test has to wait or try again.
 - A test expects the system to buffer a certain amount of data, or to report progress within a short time. Linux and macOS differ here: macOS can hold back 1 MiB before it reports progress. The test needs a wide margin on both.
 - `unsafe` code in `crates/hokuchi-runtime` has no `SAFETY` comment, or its comment is wrong.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.

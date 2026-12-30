@@ -1041,11 +1041,20 @@ mod tests {
         let connections = Rc::new(Connections::default());
         let mut client = connect(listener.local_addr()?)?;
         block_on(async {
-            connections.add(Arc::new(app), listener.accept()?.0, NO_LIMITS);
+            let stream = listener.accept()?.0;
+            let arrivals = stream.try_clone()?;
+            connections.add(Arc::new(app), stream, NO_LIMITS);
             sleep(Duration::from_millis(50)).await;
             // The thread does not look for events between these lines.
             client.write_all(REQUEST)?;
             client.shutdown(Shutdown::Write)?;
+            // The request can arrive a moment later, also on one machine.
+            let start = Instant::now();
+            while !matches!(arrivals.peek(&mut [0; REQUEST.len()]), Ok(count) if count == REQUEST.len())
+            {
+                assert!(start.elapsed() < Duration::from_secs(5), "no request");
+                thread::sleep(Duration::from_millis(1));
+            }
             connections.stop(LONG).await;
             io::Result::Ok(())
         })??;
