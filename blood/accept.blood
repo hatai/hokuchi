@@ -104,8 +104,7 @@ pub fn Accept.vary(accept: Accept, mut response: Response) {
 /// Returns whether a `Vary` header has the name, or is `*`.
 fn lists_name(names: [u8], name: [u8]) -> bool {
     let at: u64 = 0
-    while at < names.len() {
-        let listed = next_part(names, mut at, ',')
+    while next_part(names, mut at, ',') is .Some(listed) {
         if listed == b"*" || equals_ignoring_case(listed, name) { return true }
     }
     false
@@ -117,8 +116,8 @@ fn Accept.quality(accept: Accept, offer: [u8]) -> Option<u64> {
     let ranges = accept.ranges.view_of()
     let best: Option<AcceptFit> = .None
     let at: u64 = 0
-    while at < ranges.len() {
-        let .Some(fit) = fit_offer(accept.kind, next_part(ranges, mut at, ','), offer) else { continue }
+    while next_part(ranges, mut at, ',') is .Some(range) {
+        let .Some(fit) = fit_offer(accept.kind, range, offer) else { continue }
         let .Some(other) = best else {
             best = .Some(fit)
             continue
@@ -141,9 +140,12 @@ fn Accept.accepts_unnamed(accept: Accept, offer: [u8]) -> bool {
 /// Returns `.None` if the range does not name the offer, or is invalid.
 fn fit_offer(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<AcceptFit> {
     let at: u64 = 0
-    let .Some(closeness) = closeness_of(kind, next_part(range, mut at, ';'), offer) else { return .None }
-    while at < range.len() {
-        let param = next_part(range, mut at, ';')
+    let params_at: u64 = 0
+    let .Some(name) = next_part(range, mut at, ';') else { return .None }
+    // Only a media type has parameters.
+    let .Some(offered) = next_part(offer, mut params_at, ';') else { return .None }
+    let .Some(closeness) = closeness_of(kind, name, offered) else { return .None }
+    while next_part(range, mut at, ';') is .Some(param) {
         if has_prefix_ignoring_case(param, "q=") {
             let .Some(quality) = parse_quality(param[2..param.len()]) else { return .None }
             // A client that refuses `en-US` can still accept `en`.
@@ -151,19 +153,18 @@ fn fit_offer(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<AcceptFit> {
             return .Some(AcceptFit { closeness: closeness, quality: quality })
         }
         if !param.is_empty() {
-            if !has_param(offer, param) { return .None }
+            if !has_param(offer, params_at, param) { return .None }
             closeness += param.len()
         }
     }
     .Some(AcceptFit { closeness: closeness, quality: MAX_QUALITY })
 }
 
-/// Returns whether a media type has the parameter.
-fn has_param(media_type: [u8], param: [u8]) -> bool {
-    let at: u64 = 0
-    let _ = next_part(media_type, mut at, ';')
-    while at < media_type.len() {
-        if equals_ignoring_case(next_part(media_type, mut at, ';'), param) { return true }
+/// Returns whether a media type, whose parameters start at `params_at`, has the parameter.
+fn has_param(media_type: [u8], params_at: u64, param: [u8]) -> bool {
+    let at = params_at
+    while next_part(media_type, mut at, ';') is .Some(offered) {
+        if equals_ignoring_case(offered, param) { return true }
     }
     false
 }
@@ -174,13 +175,11 @@ fn closeness_of(kind: AcceptKind, range: [u8], offer: [u8]) -> Option<u64> {
     if is_any { return .Some(0) }
     let is_named = match kind {
         .Types => {
-            let at: u64 = 0
-            let media_type = next_part(offer, mut at, ';')
             if std.bytes.ends_with(range, "/*") {
                 let class = range[0..range.len() - 1]
-                return if has_prefix_ignoring_case(media_type, class) { .Some(class.len()) } else { .None }
+                return if has_prefix_ignoring_case(offer, class) { .Some(class.len()) } else { .None }
             }
-            equals_ignoring_case(range, media_type)
+            equals_ignoring_case(range, offer)
         }
         .Languages => {
             if offer.len() < range.len() && includes_language(offer, range) { return .Some(FALLBACK_CLOSENESS) }
@@ -210,7 +209,9 @@ fn equals_ignoring_case(text: [u8], other: [u8]) -> bool {
 
 /// Returns the text up to the next separator that is not in double quotes, without the blanks around it,
 /// and moves `at` behind the separator. In the quotes, a `\` escapes the next character.
-fn next_part(text: [u8], mut at: u64, separator: u8) -> [u8] from { text } {
+fn next_part(text: [u8], mut at: u64, separator: u8) -> Option<[u8]> from { text } {
+    // The last part has no separator, and ends one byte before this.
+    if at == text.len() + 1 { return .None }
     let is_quoted = false
     let start = at
     let end = start
@@ -228,7 +229,7 @@ fn next_part(text: [u8], mut at: u64, separator: u8) -> [u8] from { text } {
     // The text can end behind a `\`.
     end = std.num.min(end, text.len())
     at = end + 1
-    trim_blanks(text[start..end])
+    .Some(trim_blanks(text[start..end]))
 }
 
 /// Parses a number from 0 to 1 with up to three decimals, in thousandths.

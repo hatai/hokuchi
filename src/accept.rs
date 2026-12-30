@@ -149,7 +149,9 @@ impl Kind {
     /// Returns `None` if the range does not name the offer, or is invalid.
     fn fit(self, range: &[u8], offer: &[u8]) -> Option<Fit> {
         let mut parts = split(range, b';');
-        let mut closeness = self.closeness(parts.next()?, offer)?;
+        // Only a media type has parameters.
+        let mut offered = split(offer, b';');
+        let mut closeness = self.closeness(parts.next()?, offered.next()?)?;
         for param in parts {
             if let [b'q' | b'Q', b'=', quality @ ..] = param {
                 let quality = parse_quality(quality)?;
@@ -158,8 +160,10 @@ impl Kind {
                 return (quality > 0 || !is_fallback).then_some((closeness, quality));
             }
             if !param.is_empty() {
-                let mut offered = split(offer, b';').skip(1);
-                if !offered.any(|offered| offered.eq_ignore_ascii_case(param)) {
+                if !offered
+                    .clone()
+                    .any(|offered| offered.eq_ignore_ascii_case(param))
+                {
                     return None;
                 }
                 closeness += param.len();
@@ -170,9 +174,9 @@ impl Kind {
 
     /// Returns the length of the text that the range and the offer share, which is 0 for `*`.
     fn closeness(self, range: &[u8], offer: &[u8]) -> Option<usize> {
-        let (any, offer) = match self {
-            Self::Types => (&b"*/*"[..], split(offer, b';').next()?),
-            _ => (&b"*"[..], offer),
+        let any = match self {
+            Self::Types => &b"*/*"[..],
+            _ => b"*",
         };
         if range == any {
             return Some(0);
@@ -204,7 +208,7 @@ fn has_prefix(text: &[u8], prefix: &[u8]) -> bool {
 
 /// Splits at each separator that is not in double quotes, and removes the blanks around each part. In the
 /// quotes, a `\` escapes the next character.
-fn split(text: &[u8], separator: u8) -> impl Iterator<Item = &[u8]> {
+fn split(text: &[u8], separator: u8) -> impl Iterator<Item = &[u8]> + Clone {
     let mut rest = Some(text);
     std::iter::from_fn(move || {
         let text = rest?;

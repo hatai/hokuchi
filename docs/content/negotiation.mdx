@@ -1,0 +1,67 @@
+---
+title: Format and language
+description: How to send the format, the language and the compression that the client prefers.
+---
+
+A client can tell the server what it accepts. A browser asks for HTML in the languages of its user, and a script asks for JSON. `Accept` reads these headers and chooses the best of your versions:
+
+```rust
+use hokuchi::{Accept, App};
+
+let mut app = App::new();
+app.get("/greeting", async |c| {
+    let types = Accept::types(c.request());
+    let mut response = match types.best(&["text/html", "application/json"]) {
+        Some("application/json") => c.json("Hello")?,
+        _ => c.html("<p>Hello</p>")?,
+    };
+    types.vary(&mut response);
+    Ok(response)
+});
+```
+
+`best` returns `None` if the client accepts none of the versions. This example then sends HTML, because most clients can do more with a wrong format than with an error.
+
+`vary` adds the name of the header to `Vary`. A cache between the server and the clients needs it. Without it, the cache could give the HTML version to a client that asked for JSON. Call `vary` for every response of a route that chooses, also for the default.
+
+In Blood, `best` and `vary` work the same way:
+
+```blood
+namespace greeting
+
+pub fn greet(request: hokuchi.Request) -> hokuchi.Response {
+    let languages = hokuchi.Accept.languages(request)
+    let language = languages.best(["en", "ja"]) ?? "en"
+    let response = hokuchi.Response.text(if language == "ja" { "こんにちは" } else { "Hello" })
+    languages.vary(mut response)
+    response
+}
+```
+
+## Headers
+
+| Function | Header | Versions, for example |
+| --- | --- | --- |
+| `Accept::types` | `Accept` | `text/html`, `application/json` |
+| `Accept::languages` | `Accept-Language` | `ja`, `en`, `en-GB` |
+| `Accept::encodings` | `Accept-Encoding` | `gzip`, `identity` |
+
+hokuchi does not compress responses and does not translate text. It only tells you what the client prefers.
+
+## How it chooses
+
+Both editions follow [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-12.5):
+
+- The client gives each entry a quality from 0 to 1, as in `ja, en;q=0.8`. The version with the highest quality wins, and 0 refuses a version.
+- If two versions have the same quality, the first one in your list wins. So start with your favorite.
+- The entry that names a version most exactly decides. `text/html;q=0, */*` accepts everything but HTML.
+- An entry that breaks the rules is ignored.
+
+The RFC leaves some cases open, and hokuchi decides them like this:
+
+| Case | Result |
+| --- | --- |
+| The client sends no `Accept` or no `Accept-Language` | It accepts every version, so the first one wins |
+| The client sends no `Accept-Encoding` | It accepts only `identity`, which means no compression |
+| The client asks for `en-US`, and you have only `en` | `en` is a fallback, unless the client names `en` itself |
+| The client asks for `application/json;charset=utf-8` | Only a version with this parameter matches, such as `application/json; charset=UTF-8` |

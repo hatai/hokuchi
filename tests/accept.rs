@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Random, columns, escape, random_inputs, unescape, write_lines};
+use common::{Random, columns, escape, optional, random_inputs, unescape, write_lines};
 use hokuchi::{Accept, Method, Request, Response, Status};
 
 /// Reads the header with the name. Its values have a `|` between them, and `-` means none.
@@ -124,7 +124,10 @@ fn write_random_accept_cases() {
             if !values.all(|value| headers.append("a", value).is_ok()) {
                 continue;
             }
-            let values: Vec<_> = headers.get_all("a").map(escape).collect();
+            let values: Vec<_> = headers
+                .get_all("a")
+                .map(|value| optional(Some(value)))
+                .collect();
             let values = values.join("|");
             let (name, offers) = OFFERS[kind + random.below(2)];
             text += &format!(

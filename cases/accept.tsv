@@ -115,3 +115,5 @@ accept-encoding	*, x;q=0.1, gzip;q=0.5	x|gzip	gzip
 accept-encoding	gzip;q=0.001	identity|gzip	gzip
 accept-encoding	br	Identity|identity	Identity
 accept-encoding	x;q=0, *;q=0.1	x	-
+accept	text/html;q=, text/*	text/html	text/html
+accept	text/html;q=0x, text/*	text/html	text/html
