@@ -3,7 +3,7 @@ title: Getting started
 description: From an empty folder to the first response, in Rust and in Blood.
 ---
 
-Choose one of the two editions. Both work on Linux and macOS. hokuchi has no release yet, so these steps install the current state of its repository, which can change at any time.
+Choose one of the two editions. Both work on Linux and macOS. Before v1.0, a new minor version can change the API, and the [changelog](https://github.com/hatai/hokuchi/blob/main/CHANGELOG.md) lists what changed.
 
 ## Rust
 
@@ -12,7 +12,7 @@ You need [Rust](https://www.rust-lang.org/tools/install). hokuchi is tested with
 ```sh
 cargo new hello
 cd hello
-cargo add hokuchi --git https://github.com/hatai/hokuchi
+cargo add hokuchi
 ```
 
 Replace the content of `src/main.rs`:
@@ -40,10 +40,10 @@ You need [Blood](https://github.com/anomalyco/blood) 0.0.26 and Clang 16 or newe
 ```sh
 blood new hello
 cd hello
-blood pkg add https://github.com/hatai/hokuchi --branch=main --path=blood --name=hokuchi --caps=Clock --caps=Net
+blood pkg add https://github.com/hatai/hokuchi --branch=main --path=blood --name=hokuchi --caps=Clock --caps=Net --caps=Scheduler
 ```
 
-The two `caps` allow hokuchi to use the clock and the network, and nothing else. Replace the content of `main.blood`:
+The three `caps` allow hokuchi to use the clock, the network and several threads, and nothing else. Replace the content of `main.blood`:
 
 ```blood
 namespace hello

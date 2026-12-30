@@ -10,7 +10,7 @@ description: How to test an app without a server.
 `request` is async, so a test runs it with `block_on` of the runtime. Add the runtime for tests:
 
 ```sh
-cargo add --dev hokuchi-runtime --git https://github.com/hatai/hokuchi
+cargo add --dev hokuchi-runtime
 ```
 
 Create the app in a function of its own, so that `main` and the tests can both use it. The last part of this example belongs in a function with `#[test]`:

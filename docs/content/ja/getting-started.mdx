@@ -3,7 +3,7 @@ title: はじめに
 description: 空のフォルダーから最初の応答まで。Rust 版と Blood 版のそれぞれの手順。
 ---
 
-2 つの版のどちらかを選んでください。どちらも Linux と macOS で動作します。hokuchi にはまだリリースがないため、この手順ではリポジトリの現在の状態をインストールします。内容は予告なく変わることがあります。
+2 つの版のどちらかを選んでください。どちらも Linux と macOS で動作します。v1.0 までは、マイナーバージョンが上がると API が変わることがあります。変更点は[変更履歴](https://github.com/hatai/hokuchi/blob/main/CHANGELOG.ja.md)で確認できます。
 
 ## Rust
 
@@ -12,7 +12,7 @@ description: 空のフォルダーから最初の応答まで。Rust 版と Bloo
 ```sh
 cargo new hello
 cd hello
-cargo add hokuchi --git https://github.com/hatai/hokuchi
+cargo add hokuchi
 ```
 
 `src/main.rs` の内容を次のコードに置き換えます。
@@ -40,10 +40,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```sh
 blood new hello
 cd hello
-blood pkg add https://github.com/hatai/hokuchi --branch=main --path=blood --name=hokuchi --caps=Clock --caps=Net
+blood pkg add https://github.com/hatai/hokuchi --branch=main --path=blood --name=hokuchi --caps=Clock --caps=Net --caps=Scheduler
 ```
 
-2 つの `caps` は、hokuchi に時計とネットワークの使用だけを許可します。`main.blood` の内容を次のコードに置き換えます。
+3 つの `caps` は、hokuchi に時計、ネットワーク、複数のスレッドの使用だけを許可します。`main.blood` の内容を次のコードに置き換えます。
 
 ```blood
 namespace hello
