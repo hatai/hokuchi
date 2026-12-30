@@ -125,7 +125,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 
 A handler gets the whole body in memory, so a larger `limits.body` lets each client use more memory.
 
-At `max_connections`, the server accepts the next connection only when another one ends. New clients wait until then, and a client that waits when the server stops gets no answer. An idle connection also counts, so a shorter `idle_time` makes places free sooner. Each connection needs a file descriptor. If the process may open fewer files than that (`ulimit -n`), this lower limit counts, and the server goes on in the same way when files are free again.
+At `max_connections`, the server accepts the next connection only when another one ends. New clients wait until then, and a client that waits when the server stops gets no answer. An idle connection also counts, so a shorter `idle_time` makes places free sooner. Each connection needs a file descriptor. If the process may open fewer files than that (`ulimit -n`), this lower limit counts, and the server goes on in the same way when files are free again. On macOS, however, the system closes the connections of clients that come while no file is free.
 
 To turn a time limit off, use `Duration::MAX` in Rust and `std.time.nanos(std.u64.MAX)` in Blood.
 

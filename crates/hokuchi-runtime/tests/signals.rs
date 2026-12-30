@@ -7,6 +7,7 @@ use std::{
     env,
     io::{self, BufRead, BufReader, Lines},
     os::unix::process::ExitStatusExt,
+    panic,
     process::{Child, ChildStdout, Command, ExitStatus, Stdio},
     sync::mpsc,
     thread,
@@ -78,6 +79,8 @@ fn programs() -> io::Result<()> {
             let (sender, receiver) = mpsc::channel();
             let late = on_stop_signal(move || sender.send(()).expect("a receiver"))?;
             assert_eq!(receiver.try_recv(), Ok(()));
+            let panics = panic::catch_unwind(|| on_stop_signal(|| panic!("a late action panics")));
+            assert!(panics.is_err());
             drop((signal, other_signal, late));
             // Everything begins again after the last action.
             let (sender, receiver) = mpsc::channel();

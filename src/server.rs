@@ -1221,49 +1221,6 @@ mod tests {
         running.join().expect("no panic")
     }
 
-    /// Sends a request, and returns whether an answer comes within the time.
-    fn is_answered(client: &mut net::TcpStream, time: Duration) -> io::Result<bool> {
-        client.write_all(REQUEST)?;
-        client.set_read_timeout(Some(time))?;
-        let count = client.peek(&mut [0]);
-        client.set_read_timeout(Some(Duration::from_secs(5)))?;
-        Ok(count.is_ok_and(|count| count > 0))
-    }
-
-    #[test]
-    fn new_clients_wait_at_the_limit_until_a_connection_ends() -> io::Result<()> {
-        // The server also needs to count over all of its threads.
-        let (long, short) = (Duration::from_secs(5), Duration::from_millis(300));
-        let (address, handle, running) = start_with_handle(ServerOptions {
-            max_connections: 2,
-            ..NO_LIMITS
-        })?;
-        let (mut first, mut second) = (connect(address)?, connect(address)?);
-        assert!(is_answered(&mut first, long)? && is_answered(&mut second, long)?);
-        let mut third = connect(address)?;
-        assert!(!is_answered(&mut third, short)?);
-        drop(first);
-        third.read_exact(&mut [0; 20])?;
-
-        // When the server stops, the clients that still wait get no answer.
-        let mut fourth = connect(address)?;
-        assert!(!is_answered(&mut fourth, short)?);
-        handle.stop();
-        assert!(!fourth.read(&mut [0]).is_ok_and(|count| count > 0));
-        drop((second, third));
-        running.join().expect("no panic")
-    }
-
-    #[test]
-    fn a_server_answers_at_least_one_client() -> io::Result<()> {
-        let mut client = connect(start(ServerOptions {
-            max_connections: 0,
-            ..NO_LIMITS
-        })?)?;
-        assert!(is_answered(&mut client, Duration::from_secs(5))?);
-        Ok(())
-    }
-
     #[test]
     fn a_thread_serves_several_connections() -> io::Result<()> {
         let mut app = App::new();

@@ -15,7 +15,7 @@ use std::{
     process::{Command, Stdio},
     sync::{Mutex, mpsc},
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Starts a server that runs until the end of the test.
@@ -307,17 +307,19 @@ fn a_server_goes_on_after_a_time_without_free_file_descriptors() -> io::Result<(
     // The client takes the only free descriptor, so the server gets none.
     files.pop();
     let mut client = TcpStream::connect(address)?;
-    client.write_all(request)?;
-    client.set_read_timeout(Some(Duration::from_millis(500)))?;
     let before = processor_time.read()?;
-    assert!(client.read(&mut [0]).is_err());
+    thread::sleep(Duration::from_millis(500));
     let used = processor_time.read()? - before;
     // A server that tries again without a pause needs all of the 50 ticks.
     assert!(used < 25, "{used}");
     drop(files);
-    client.set_read_timeout(Some(Duration::from_secs(5)))?;
-    client.shutdown(Shutdown::Write)?;
-    assert!(io::read_to_string(client)?.ends_with("Hello"));
+    // On Linux, the client has waited for the server. macOS has closed its connection.
+    if cfg!(target_os = "linux") {
+        client.write_all(request)?;
+        client.shutdown(Shutdown::Write)?;
+        assert!(io::read_to_string(client)?.ends_with("Hello"));
+    }
+    assert!(exchange(address, [&request[..]])?.ends_with(b"Hello"));
     Ok(())
 }
 
@@ -341,12 +343,20 @@ fn a_signal_lets_the_server_finish_its_requests() -> io::Result<()> {
     let output = BufReader::new(server.stdout.take().expect("a pipe"));
     let mut lines = output.lines().map_while(Result::ok);
     let port = lines.find_map(|line| line.strip_prefix("port ")?.parse::<u16>().ok());
-    let mut client = TcpStream::connect(("127.0.0.1", port.expect("a port")))?;
+    let address = ("127.0.0.1", port.expect("a port"));
+    let mut client = TcpStream::connect(address)?;
     client.write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\nGET / HT")?;
     // The first answer shows that the server runs.
     client.read_exact(&mut [0; 1])?;
     Command::new("kill").arg(server.id().to_string()).status()?;
-    thread::sleep(Duration::from_millis(300));
+    let start = Instant::now();
+    // The server stops to listen at the signal.
+    while TcpStream::connect(address).is_ok() {
+        assert!(start.elapsed() < Duration::from_secs(5), "no stop");
+        thread::sleep(Duration::from_millis(1));
+    }
+    // Its other threads notice the stop at about the same time.
+    thread::sleep(Duration::from_millis(100));
     client.write_all(b"TP/1.1\r\nHost: a\r\n\r\n")?;
     let answer = io::read_to_string(client)?;
     assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");

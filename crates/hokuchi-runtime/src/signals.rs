@@ -89,16 +89,17 @@ pub fn on_stop_signal(action: impl FnOnce() + Send + 'static) -> io::Result<Stop
     if watch.previous.is_none() {
         watch.previous = Some(install()?);
     }
-    let id = watch.next_id;
+    let signal = StopSignal { id: watch.next_id };
     watch.next_id += 1;
     if watch.is_stopping {
-        watch.actions.insert(id, None);
+        watch.actions.insert(signal.id, None);
         drop(watch);
+        // If it panics, the end of `signal` takes the entry out again.
         action();
     } else {
-        watch.actions.insert(id, Some(Box::new(action)));
+        watch.actions.insert(signal.id, Some(Box::new(action)));
     }
-    Ok(StopSignal { id })
+    Ok(signal)
 }
 
 impl Drop for StopSignal {
