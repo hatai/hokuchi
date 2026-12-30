@@ -63,6 +63,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run format:blood` | Blood のファイルとテストケースの行末の空白と末尾の改行（Blood にはまだ formatter がないため） |
 | `mise run test:rust` | cargo-nextest によるテスト、95% 以上のカバレッジ、doctest、リリースビルドでの再テスト、mutation test |
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
+| `mise run test:speed` | 両方の版で、ベンチマークに必要な命令が `main` より大幅に増えていないこと。Linux 以外では省略 |
 | `mise run test:examples` | `examples/` のアプリのビルドと、`cases.tsv` に対する両版の答え。ポート 3000 を使う |
 | `mise run test:fuzz` | ランダムなリクエスト、URL、ルート、ヘッダー、JSON、フォームに対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
@@ -99,6 +100,22 @@ CI は、どの pull request でも同じシードを使います。`.github/wor
 2. Rust のテストファイルに、名前が `write_random_` で始まる ignored なテストを追加します。`random_inputs` で入力を作り、ケースのファイルの形式で答えと一緒に書き出します。短い例は `tests/fields.rs` です。
 
 新しいテストと、そのファイルを読む Blood のテストは、`test:fuzz` が自動で見つけます。
+
+### 速度を保つ
+
+`test:speed` は、各ベンチマークの命令数を、ブランチと、そのブランチに含まれる最新の `main` のコミットの両方で数えます。CI では、現在の `main` と比べることになります。マージキューでは、並んでいるプルリクエストの変化が合計されてしまうため、比べません。必要な命令が Rust で 5%、Blood で 10% を超えて増えたベンチマークがあると失敗します。
+
+この上限は測定から決めました。同じコミットの命令数は、Intel と AMD の CPU を積んだ CI の 3 台のマシンですべて一致しました。一方、時間は同じマシンでも実行ごとに最大 52% 違いました。ただし、測っているコードを変えなくても、コンパイラーがプログラムの配置を変えるため、命令数が動くことがあります。12 個のコミットでは、Rust で最大 3%、Blood で最大 7% 動きました。例外として、Blood のベンチマーク 1 つが 19% 動きました。
+
+上限を超えたら、コードを速くしてください。遅くなる正当な理由がある場合や、測っているコードを変えていない場合は、プルリクエストに含まれるコミットのメッセージに、理由を次の形で書きます。
+
+```text
+Slower: rust http1_encode: each response now has a Date header
+```
+
+1 行で、片方の版（`rust` か `blood`）のベンチマーク 1 つを受け入れます。マージした後は、次のプルリクエストが新しい命令数を保つ必要があります。
+
+命令数はコンピューターによって違うことがあるため、同じ実行で数えたものだけを比べてください。時間も比べるには、`BENCH_BASE=origin/main mise run bench` を実行します。
 
 ### カバレッジと mutation test の条件を満たす
 

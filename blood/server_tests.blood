@@ -203,6 +203,71 @@ test "a server answers its clients until it stops" {
     }
 }
 
+/// Sends the body in two parts, so that the server has to wait for the second one.
+fn upload(port: u16, size: u64) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: $size\r\n\r\nx")?
+    std.sys.Clock.sleep(std.time.millis(50))
+    std.sys.Net.send(client, "x".repeat(size - 1))?
+    std.sys.Net.shutdown_write(client)?
+    receive_all(client)?
+}
+
+fn check_uploads(port: u16) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    assert upload(port, 5)?.ends_with("\r\n\r\nxxxxx")
+    assert upload(port, 6)?.ends_with("\r\n\r\n413 Content Too Large")
+}
+
+test "a server follows its options, and a time that the clock cannot count is no limit" {
+    let forever = std.time.nanos(std.u64.MAX)
+    let options = ServerOptions {
+        limits: Limits { body: 5, ..Limits.new() },
+        idle_time: forever,
+        header_time: forever,
+        body_time: forever,
+        byte_time: forever,
+        write_time: forever,
+        max_write_time: forever,
+        close_time: forever,
+        first_request_time: forever,
+        stop_time: forever,
+    }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_uploads(port)
+                handle.stop()
+                result is .Some(_)
+            }
+            let result = try_run(move server)
+            assert std.tasks.Task.join(move checks)?
+            assert result
+        }
+    }
+}
+
+test "a longer time for an answer raises the longest one" {
+    provide { std.sys.Host } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { write_time: std.time.seconds(700) })
+        assert server.options.max_write_time == std.time.seconds(700)
+        let Server { listener, poller, handle, .. } = move server
+        std.sys.Net.close_quiet(move listener)
+        std.sys.Poll.close(mut poller) ?? ()
+        ServerHandle.release(move handle)
+    }
+}
+
+test "a negative time is over at once" {
+    assert after(5, std.time.seconds(-1)) == 5
+    let options = ServerOptions { byte_time: std.time.seconds(-1) }
+    assert options.extend(5, 1, 3) == 5
+}
+
 test "the header date has the time of the clock" {
     provide { std.sys.Clock.Test } {
         std.sys.Clock.Test.advance(std.time.seconds(10))
@@ -452,7 +517,7 @@ fn run_stepped(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fai
 /// check moves it.
 fn run_check(app: (move Request) -> Response, check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     provide { std.sys.Clock.Test, PromptNet(), ProbedNet(probe), ProbedPoll(probe) } {
-        let event_loop = EventLoop.new(std.sys.Poll.open()?)
+        let event_loop = EventLoop.new(std.sys.Poll.open()?, ServerOptions {})
         defer event_loop.close()
         let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
         defer std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) }
@@ -479,7 +544,8 @@ fn run_check(app: (move Request) -> Response, check: u64, probe: Probe) needs { 
             16 => check_many_arrivals(app, mut event_loop, inbox, peer)?
             17 => check_crowd(app, mut event_loop, inbox, peer)?
             18 => check_stop_time(app, mut event_loop, inbox, peer)?
-            _ => check_first_request_time(app, mut event_loop, inbox, peer)?
+            19 => check_first_request_time(app, mut event_loop, inbox, peer)?
+            _ => check_options(app, mut event_loop, inbox, peer, probe)?
         }
     }
 }
@@ -723,7 +789,7 @@ fn seconds_left(mut event_loop: EventLoop, index: u64) -> u64 needs { std.sys.Cl
 }
 
 fn deadline(mut event_loop: EventLoop, index: u64) -> u64 needs { std.sys.Clock } {
-    event_loop.slots[index].next_deadline(std.sys.Clock.now())
+    event_loop.slots[index].next_deadline(event_loop.options, std.sys.Clock.now())
 }
 
 fn check_idle_time(app: (move Request) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, _probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
@@ -1133,6 +1199,49 @@ fn check_first_request_time(app: (move Request) -> Response, mut event_loop: Eve
     check_refusal(mut event_loop, started)?
 }
 
+/// Each time limit has a value of its own here.
+fn check_options(app: (move Request) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    event_loop.options = ServerOptions {
+        idle_time: std.time.seconds(7),
+        header_time: std.time.seconds(8),
+        body_time: std.time.seconds(9),
+        byte_time: std.time.millis(2),
+        write_time: std.time.seconds(10),
+        max_write_time: std.time.seconds(11),
+        close_time: std.time.seconds(12),
+        first_request_time: std.time.seconds(13),
+        stop_time: std.time.seconds(14),
+    }
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    assert seconds_left(mut event_loop, 0) == 7
+    std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\n")?
+    event_loop.turn(app, inbox)?
+    assert seconds_left(mut event_loop, 0) == 8
+    std.sys.Net.send(client, "Content-Length: 1500\r\nConnection: close\r\n\r\n")?
+    event_loop.turn(app, inbox)?
+    assert seconds_left(mut event_loop, 0) == 9
+    std.sys.Clock.Test.advance(std.time.seconds(5))
+    std.sys.Net.send(client, "x".repeat(1_000))?
+    event_loop.turn(app, inbox)?
+    assert seconds_left(mut event_loop, 0) == 6
+    probe.send_blocks.store(true, .Release)
+    std.sys.Net.send(client, "x".repeat(500))?
+    event_loop.turn(app, inbox)?
+    assert seconds_left(mut event_loop, 0) == 10
+    std.sys.Clock.Test.advance(std.time.seconds(2))
+    probe.send_blocks.store(false, .Release)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closing && seconds_left(mut event_loop, 0) == 12
+
+    let late = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move late)
+    event_loop.stop(app)
+    assert seconds_left(mut event_loop, 1) == 13
+    let now = std.sys.Clock.now()
+    assert event_loop.stop_deadline == .Some(now + 14_000_000_000)
+}
+
 fn check_stop_time(app: (move Request) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, inbox, peer)?
     defer std.sys.Net.close_quiet(move client)
@@ -1325,6 +1434,6 @@ test "a server that cannot wait returns the error" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..20 { run_stepped(check, new_probe())? }
+        for check in 0..21 { run_stepped(check, new_probe())? }
     }
 }
