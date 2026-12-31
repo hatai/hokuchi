@@ -174,7 +174,7 @@ fn check_answers(port: u16, content: str) -> bool needs { std.sys.Net } fails { 
 }
 
 test "a server sends files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Live, hokuchi.NoAddresses } {
         let root = std.sys.temp_dir()
         std.sys.Fs.write("$root/small", std.bytes.of_str("small"))?
         let content = "0123456789".repeat(100_000)
