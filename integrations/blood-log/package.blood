@@ -1,0 +1,10 @@
+/// Passes the records of hokuchi to the package `log` of Blood. `mise run test:integrations` builds and runs it.
+/// To use it elsewhere, install hokuchi as the guide describes.
+Package {
+    name: "hokuchi_with_log"
+    entry: "hokuchi_with_log.main"
+    deps: [
+        Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }
+        Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+    ]
+}

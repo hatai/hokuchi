@@ -1,7 +1,7 @@
 // Fails when the versions of the two editions, the changelogs and the install command of the documentation do not match.
 // If the newest version in the changelogs has a date, it also writes the text of its GitHub Release.
 // With a tag, such as `v0.1.0`, it also checks that this version is ready.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 process.chdir(new URL("..", import.meta.url).pathname);
 
@@ -13,7 +13,7 @@ const VERSIONS = [
   ["blood-signals/package.blood", /^ *version: "(.+)"$/m],
   ["blood-files/package.blood", /^ *version: "(.+)"$/m],
   ["blood-unix/package.blood", /^ *version: "(.+)"$/m],
-  ["integrations/sqlx/Cargo.lock", /^name = "hokuchi"\nversion = "(.+)"$/m],
+  ...globSync("integrations/*/Cargo.lock").map((file) => [file, /^name = "hokuchi"\nversion = "(.+)"$/m]),
 ];
 const GUIDES = ["docs/content/getting-started.mdx", "docs/content/ja/getting-started.mdx"];
 const UNRELEASED = ["not released yet", "未リリース"];
