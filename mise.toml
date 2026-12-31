@@ -140,6 +140,9 @@ run = [
 [tasks."windows:rust"]
 description = "Run the Rust tests on Windows, also with optimizations, the doctests, the mutation tests of the code for Windows, and the example apps"
 run = [
+  # Only for this commit
+  "node scripts/check-examples.mjs rust",
+  "cargo nextest run --no-fail-fast -p hokuchi-runtime --locked --stress-count 60 closed_its_window",
   "cargo nextest run --no-fail-fast --workspace --locked",
   "cargo test --doc --workspace --locked",
   "cargo nextest run --release --profile release --workspace --locked",

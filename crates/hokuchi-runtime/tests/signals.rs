@@ -148,6 +148,7 @@ fn programs() -> io::Result<()> {
             let file = env::var_os(FILE).expect("a file");
             fs::write(&file, GetConsoleWindow().to_string())?;
             assert!(receiver.recv().is_ok());
+            fs::write(&file, "stopping")?;
             // The system would end the process at once if the handler returned.
             thread::sleep(Duration::from_millis(500));
             fs::write(&file, "end")?;
@@ -289,6 +290,7 @@ fn a_signal_does_what_it_did_before_after_the_last_action() -> io::Result<()> {
 
 /// Asks again and again for a value, until it is there.
 #[cfg(windows)]
+#[track_caller]
 fn wait_for_some<T>(get: impl Fn() -> Option<T>) -> T {
     for _ in 0..500 {
         if let Some(value) = get() {
@@ -316,6 +318,7 @@ fn a_program_can_end_itself_after_somebody_closed_its_window() -> io::Result<()>
     let window = wait_for_some(|| read().parse().ok());
     assert_ne!(window, 0);
     assert_ne!(PostMessageW(window, WM_CLOSE, 0, 0), 0);
+    wait_for_some(|| (read() != window.to_string()).then_some(()));
     wait_for_some(|| (read() == "end").then_some(()));
     child.wait()?;
     fs::remove_file(&file)
