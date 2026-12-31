@@ -237,3 +237,15 @@ test "a host that is not text sets no cookie" {
         assert client.cookie("a").is_none()
     }
 }
+
+/// `src/cookie_jar.rs` has the same test.
+test "a cookie after an expired one is new" {
+    let jar = CookieJar { cookies: [] }
+    jar.store("a=1; Max-Age=10", "localhost", "/", 0)
+    jar.store("b=2", "localhost", "/", 0)
+    jar.store("a=3", "localhost", "/", 9)
+    assert jar.header("localhost", "/", 9) == .Some("a=3; b=2")
+    jar.store("a=4; Max-Age=1", "localhost", "/", 9)
+    jar.store("a=5", "localhost", "/", 10)
+    assert jar.header("localhost", "/", 10) == .Some("b=2; a=5")
+}

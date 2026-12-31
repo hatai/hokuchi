@@ -28,17 +28,15 @@ struct KeptCookie {
 fn CookieJar.store(mut jar: CookieJar, header: [u8], host: str, path: str, now: i64) {
     let .Some(parsed) = parse_set_cookie(header) else { return }
     let .Some(cookie) = keep_cookie(parsed, host, path, now) else { return }
+    // An expired cookie keeps no place for a new one.
+    jar.cookies.retain { old => !old.is_expired(now) }
     for i in 0..jar.cookies.len() {
         if !jar.cookies[i].is_same(cookie) { continue }
-        if cookie.is_expired(now) {
-            let _ = jar.cookies.try_remove(i)
-        } else {
-            // It keeps its place, as RFC 6265bis asks for.
-            jar.cookies[i] = cookie
-        }
+        // It keeps its place, as RFC 6265bis asks for.
+        jar.cookies[i] = cookie
         return
     }
-    if !cookie.is_expired(now) { jar.cookies.push(cookie) }
+    jar.cookies.push(cookie)
 }
 
 /// Returns the `Cookie` header for a request. The cookies with the longest path come first.

@@ -34,13 +34,13 @@ impl CookieJar {
         else {
             return;
         };
+        // An expired cookie keeps no place for a new one.
+        self.cookies.retain(|cookie| !cookie.is_expired(now));
         let old = self.cookies.iter().position(|old| old.is_same(&cookie));
-        match (old, cookie.is_expired(now)) {
-            (Some(at), true) => drop(self.cookies.remove(at)),
+        match old {
             // It keeps its place, as RFC 6265bis asks for.
-            (Some(at), false) => self.cookies[at] = cookie,
-            (None, true) => {}
-            (None, false) => self.cookies.push(cookie),
+            Some(at) => self.cookies[at] = cookie,
+            None => self.cookies.push(cookie),
         }
     }
 
@@ -179,5 +179,26 @@ fn folder_of(path: &str) -> &str {
     match path.rfind('/') {
         None | Some(0) => "/",
         Some(end) => &path[..end],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `blood/test_client_tests.blood` has the same test.
+    #[test]
+    fn a_cookie_after_an_expired_one_is_new() {
+        let mut jar = CookieJar::default();
+        jar.store(b"a=1; Max-Age=10", "localhost", "/", 0);
+        jar.store(b"b=2", "localhost", "/", 0);
+        jar.store(b"a=3", "localhost", "/", 9);
+        assert_eq!(jar.header("localhost", "/", 9).as_deref(), Some("a=3; b=2"));
+        jar.store(b"a=4; Max-Age=1", "localhost", "/", 9);
+        jar.store(b"a=5", "localhost", "/", 10);
+        assert_eq!(
+            jar.header("localhost", "/", 10).as_deref(),
+            Some("b=2; a=5")
+        );
     }
 }
