@@ -1,10 +1,11 @@
 // Builds, starts and checks the apps in examples/ and integrations/. The other scripts import this file.
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -49,9 +50,9 @@ const isListening = async () => {
 };
 
 /** Starts a server, and calls `use` with its process while it runs. */
-export const withServer = async (command, args, use) => {
+export const withServer = async (command, args, use, stdio = "inherit") => {
   if (await isListening()) throw new Error(`another program uses port ${port}`);
-  const server = spawn(command, args, { stdio: "inherit" });
+  const server = spawn(command, args, { stdio });
   const exit = once(server, "exit");
   try {
     for (let tries = 0; !(await isListening()); tries++) {
@@ -81,12 +82,16 @@ export const compare = (what, expected, received) => {
 
 /**
  * Compares the answers of a server with the cases.tsv in the folder of its app. Each line there has the
- * arguments of curl and the expected output, like cases/curl.tsv.
+ * arguments of curl and the expected output, like cases/curl.tsv. If the folder has a log.txt, stderr of the
+ * server must have as many lines, and each one must match the regular expression in its line there.
  */
 export const checkCases = async (folder, title, [command, args]) => {
   const cases = readFileSync(`${root}${folder}/cases.tsv`, "utf8").split("\n").filter(Boolean);
   if (cases.length === 0) errors.push(`${folder}/cases.tsv is empty`);
-  await withServer(command, args, () => {
+  const logCases = `${root}${folder}/log.txt`;
+  const log = existsSync(logCases) ? `${root}target/${folder.replaceAll("/", "-")}.log` : undefined;
+  const stderr = log ? openSync(log, "w") : "inherit";
+  const checkAnswers = () => {
     for (const line of cases) {
       const [args, expected] = line.split("\t");
       const url = `http://127.0.0.1:${port}`;
@@ -95,7 +100,17 @@ export const checkCases = async (folder, title, [command, args]) => {
       });
       compare(`${folder} in ${title}: curl ${args}`, unescape(expected), stdout);
     }
-  });
+  };
+  await withServer(command, args, checkAnswers, ["ignore", "inherit", stderr]);
+  if (!log) return;
+  closeSync(stderr);
+  // Some libraries write colors although stderr is no terminal.
+  const lines = stripVTControlCharacters(readFileSync(log, "utf8")).trimEnd().split("\n");
+  const patterns = readFileSync(logCases, "utf8").trimEnd().split("\n");
+  for (let i = 0; i < Math.max(lines.length, patterns.length); i++) {
+    const isMatch = patterns[i] !== undefined && new RegExp(`^${patterns[i]}$`).test(lines[i] ?? "");
+    compare(`${folder} in ${title}: line ${i + 1} of the log`, patterns[i], isMatch ? patterns[i] : lines[i]);
+  }
 };
 
 /** Ends the program with an error if `compare` found a difference, or was never called. */

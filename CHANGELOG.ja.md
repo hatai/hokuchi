@@ -15,6 +15,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` を読みます。`best` は、クライアントが望む形式、言語、圧縮方式を選びます。`vary` は、`Vary` にヘッダーの名前を加えます。
 - ミドルウェア `detect_language` が、パス、クエリ、Cookie、`Accept-Language` を決めた順に調べ、クライアントの言語を判定します。
 - `Context::log` で、レベルとフィールドを持つ記録をログに残せます。残すレベルは `AppOptions::log_levels` で決め、プログラムの部分ごとにも変えられます。ログはテキストか JSON で標準エラー出力に書き出し、リクエストはその完了を待ちません。Rust 版では、`App::log_to` とトレイト `LogOutput` で別の出力先に送れます。Blood 版ではサーバーが `std.Log` に渡し、レイヤー `hokuchi.StderrLog` が書き出します。
+- Rust 版：`App::log_with` とトレイト `LogBridge` で、`log` や `tracing` などのログのライブラリに記録を渡せるようにしました。記録はリクエストのスレッドで届くため、そのときの span に入ります。レベルもライブラリが決めます。
 - クライアントに詳細を返さないエラーの原因を、ログに残します。
 - ミドルウェアを追加しました。`logger` はリクエストごとにログを残し、`request_id` はリクエストに ID を付けます。`server_timing` は処理ごとの時間をクライアントに伝え、`cors` は別のオリジンのページにアプリの利用を許可します。`body_limit` は大きすぎる本文を拒否し、`trim_trailing_slash` と `append_trailing_slash` は存在するほうのパスにリダイレクトします。
 - Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。

@@ -1,9 +1,9 @@
 use crate::{
-    Context, Error, InvalidPattern, LogFormat, LogHandle, LogLevels, LogOutput, Method,
+    Context, Error, InvalidPattern, LogBridge, LogFormat, LogHandle, LogLevels, LogOutput, Method,
     MethodOverride, Next, Request, Response, Result, Router, Status, StderrLog,
     context::Kept,
     host::HostPattern,
-    log::Log,
+    log::{Log, LogTarget},
     middleware::{BoxFuture, ErrorFn, ErrorHandlers, HandlerFn, MiddlewareFn, Step},
     router::{Route, Segment, parse_pattern},
 };
@@ -91,7 +91,8 @@ pub struct AppOptions {
     /// one.
     pub method_override: Option<MethodOverride>,
     /// Which records the log of the app keeps. The default is [`LogLevel::Info`](crate::LogLevel::Info)
-    /// and the more important ones. An app that is mounted in another one follows the other one.
+    /// and the more important ones. An app that is mounted in another one follows the other one. With
+    /// [`App::log_with`], the logging library decides instead.
     pub log_levels: LogLevels,
 }
 
@@ -260,7 +261,7 @@ where
             method_override: options.method_override,
             log: Arc::new(Log::new(
                 options.log_levels,
-                Box::new(StderrLog(LogFormat::Text)),
+                LogTarget::Output(Box::new(StderrLog(LogFormat::Text))),
             )),
         };
         app.router.strict = options.strict;
@@ -651,7 +652,17 @@ where
     /// app.log_to(StderrLog(LogFormat::Json));
     /// ```
     pub fn log_to(&mut self, output: impl LogOutput + 'static) -> &mut Self {
-        self.log = Arc::new(Log::new(self.log.levels.clone(), Box::new(output)));
+        self.set_log(LogTarget::Output(Box::new(output)))
+    }
+
+    /// Passes the log to a logging library instead of an output, at once and in the thread of the request. The
+    /// library decides about the levels. See [`LogBridge`]. The last call of `log_to` or `log_with` counts.
+    pub fn log_with(&mut self, bridge: impl LogBridge + 'static) -> &mut Self {
+        self.set_log(LogTarget::Bridge(Box::new(bridge)))
+    }
+
+    fn set_log(&mut self, target: LogTarget) -> &mut Self {
+        self.log = Arc::new(self.log.with_target(target));
         self
     }
 

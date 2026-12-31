@@ -108,7 +108,11 @@ impl From<usize> for LogValue<'_> {
     }
 }
 
-/// One entry of the log. [`Context::log`](crate::Context::log) creates it, and a [`LogOutput`] gets it.
+/// One entry of the log. [`Context::log`](crate::Context::log) creates it, and a [`LogOutput`] or a
+/// [`LogBridge`] gets it.
+///
+/// Its `Display` writes the message and the fields, such as `order created id=7 user="Mio K"`. This text has
+/// the rules of [`LogFormat::Text`], and is for logging libraries that add the time, the level and the target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogRecord {
     /// When it was created.
@@ -121,6 +125,35 @@ pub struct LogRecord {
     pub message: String,
     /// More about it, as names and values. A field `request_id` comes last.
     pub fields: Vec<(&'static str, LogValue<'static>)>,
+}
+
+impl fmt::Display for LogRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut text = String::with_capacity(128);
+        self.push_text(&mut text);
+        f.write_str(&text)
+    }
+}
+
+impl LogRecord {
+    /// Writes the message and the fields for people.
+    fn push_text(&self, line: &mut String) {
+        // Without quotes, a message such as `no user a status=200` would seem to have a field.
+        if self.message.contains(['=', '"']) {
+            push_quoted(line, &self.message);
+        } else {
+            push_escaped(line, &self.message);
+        }
+        for (name, value) in &self.fields {
+            line.push(' ');
+            push_escaped(line, name);
+            line.push('=');
+            match value {
+                LogValue::Str(text) if is_word(text) => line.push_str(text),
+                value => value.write_json(line),
+            }
+        }
+    }
 }
 
 /// Which records an app keeps: the lowest level for the whole app, and others for some of its parts.
@@ -199,6 +232,54 @@ pub trait LogOutput: Send + Sync {
     fn write(&self, record: &LogRecord);
 }
 
+/// Passes the records of an app to a logging library, such as `tracing` or `log`. See
+/// [`App::log_with`](crate::App::log_with).
+///
+/// The library gets each record at once, in the thread of the request. A record therefore belongs to the span
+/// of `tracing` that the handler runs in. The library also decides about the levels, so
+/// [`AppOptions::log_levels`](crate::AppOptions::log_levels) does nothing here.
+///
+/// Both functions must not wait, because that would stop all requests of the thread. Let the library write to a
+/// slow place in a thread of its own. For an output that waits, use [`LogOutput`]. A panic in one of them loses
+/// only the record.
+///
+/// ```
+/// use hokuchi::{App, LogBridge, LogLevel, LogRecord};
+///
+/// /// Stands for a library that has a filter and a function for a line.
+/// mod library {
+///     pub fn is_enabled(target: &str) -> bool {
+///         target != "noise"
+///     }
+///
+///     pub fn log(target: &str, text: &str) {
+///         println!("{target}: {text}");
+///     }
+/// }
+///
+/// struct Library;
+///
+/// impl LogBridge for Library {
+///     fn allows(&self, _: LogLevel, target: &str) -> bool {
+///         library::is_enabled(target)
+///     }
+///
+///     fn write(&self, record: &LogRecord) {
+///         library::log(record.target, &record.to_string());
+///     }
+/// }
+///
+/// let mut app = App::new();
+/// app.log_with(Library);
+/// ```
+pub trait LogBridge: Send + Sync {
+    /// Whether the library keeps a record with this level and target. The app creates only those records.
+    fn allows(&self, level: LogLevel, target: &str) -> bool;
+
+    /// Gives one record to the library.
+    fn write(&self, record: &LogRecord);
+}
+
 /// How to write a [`LogRecord`] as one line.
 ///
 /// No value can start a second line, or send a control code to a terminal.
@@ -223,21 +304,7 @@ impl LogFormat {
                     push_escaped(&mut line, text);
                 }
                 line.push(' ');
-                // Without quotes, a message such as `no user a status=200` would seem to have a field.
-                if record.message.contains(['=', '"']) {
-                    push_quoted(&mut line, &record.message);
-                } else {
-                    push_escaped(&mut line, &record.message);
-                }
-                for (name, value) in &record.fields {
-                    line.push(' ');
-                    push_escaped(&mut line, name);
-                    line.push('=');
-                    match value {
-                        LogValue::Str(text) if is_word(text) => line.push_str(text),
-                        value => value.write_json(&mut line),
-                    }
-                }
+                record.push_text(&mut line);
             }
             Self::Json => {
                 line.push_str("{\"time\":\"");
@@ -358,7 +425,7 @@ impl LogHandle {
         message: &str,
         fields: &[(&'static str, LogValue<'_>)],
     ) {
-        if self.log.levels.allows(level, target) {
+        if self.log.allows(level, target) {
             self.add(level, target, message, fields);
         }
     }
@@ -386,10 +453,18 @@ impl LogHandle {
     }
 }
 
+/// Who gets the records.
+pub(crate) enum LogTarget {
+    /// An output that can wait, so the server calls it in a thread of its own.
+    Output(Box<dyn LogOutput>),
+    /// A library that needs the thread of the request.
+    Bridge(Box<dyn LogBridge>),
+}
+
 /// The settings of the log, and the records that wait for its output.
 pub(crate) struct Log {
-    pub(crate) levels: LogLevels,
-    output: Box<dyn LogOutput>,
+    levels: LogLevels,
+    target: LogTarget,
     queue: Mutex<Queue>,
     /// Tells the writer about a record or the end.
     changed: Condvar,
@@ -407,12 +482,27 @@ struct Queue {
 }
 
 impl Log {
-    pub(crate) fn new(levels: LogLevels, output: Box<dyn LogOutput>) -> Self {
+    pub(crate) fn new(levels: LogLevels, target: LogTarget) -> Self {
         Self {
             levels,
-            output,
+            target,
             queue: Mutex::default(),
             changed: Condvar::new(),
+        }
+    }
+
+    /// Returns a log with the same levels that goes elsewhere.
+    pub(crate) fn with_target(&self, target: LogTarget) -> Self {
+        Self::new(self.levels.clone(), target)
+    }
+
+    fn allows(&self, level: LogLevel, target: &str) -> bool {
+        match &self.target {
+            LogTarget::Output(_) => self.levels.allows(level, target),
+            LogTarget::Bridge(bridge) => {
+                let allows = AssertUnwindSafe(|| bridge.allows(level, target));
+                panic::catch_unwind(allows).unwrap_or(false)
+            }
         }
     }
 
@@ -421,10 +511,13 @@ impl Log {
     }
 
     fn add(&self, record: LogRecord) {
+        let LogTarget::Output(output) = &self.target else {
+            return self.write(&record);
+        };
         let mut queue = self.queue();
         if !queue.has_writer {
             drop(queue);
-            self.output.write(&record);
+            output.write(&record);
         } else if queue.records.len() < MAX_WAITING {
             queue.records.push_back(record);
             if queue.records.len() == 1 {
@@ -435,9 +528,13 @@ impl Log {
         }
     }
 
-    /// Starts a thread that writes the records, until [`close`](Self::close) gets the result.
+    /// Starts a thread that writes the records, until [`close`](Self::close) gets the result. A bridge needs
+    /// no thread, so its writer has ended already.
     pub(crate) fn start_writer(self: &Arc<Self>) -> std::io::Result<Receiver<()>> {
         let (running, ended) = mpsc::channel();
+        if let LogTarget::Bridge(_) = self.target {
+            return Ok(ended);
+        }
         let log = Arc::clone(self);
         self.queue().has_writer = true;
         let thread = thread::Builder::new().name("hokuchi-log".into());
@@ -487,9 +584,12 @@ impl Log {
         }
     }
 
-    /// Writes a record. An output that panics loses only this one.
+    /// Writes a record. An output or a library that panics loses only this one.
     fn write(&self, record: &LogRecord) {
-        let write = AssertUnwindSafe(|| self.output.write(record));
+        let write = AssertUnwindSafe(|| match &self.target {
+            LogTarget::Output(output) => output.write(record),
+            LogTarget::Bridge(bridge) => bridge.write(record),
+        });
         let _ = panic::catch_unwind(write);
     }
 

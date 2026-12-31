@@ -4,8 +4,8 @@ mod common;
 
 use common::{KeptLog, block_on, columns, escape, random_inputs, unescape, write_lines};
 use hokuchi::{
-    App, AppOptions, Error, LogFormat, LogLevel, LogLevels, LogOutput, LogRecord, LogValue, Method,
-    Request, StderrLog, logger, request_id,
+    App, AppOptions, Error, LogBridge, LogFormat, LogLevel, LogLevels, LogOutput, LogRecord,
+    LogValue, Method, Request, StderrLog, logger, request_id,
 };
 use std::{
     process::Command,
@@ -143,6 +143,21 @@ fn shared_log_level_cases() {
 }
 
 #[test]
+fn a_record_displays_its_message_and_its_fields() {
+    let mut record = LogRecord {
+        time: SystemTime::UNIX_EPOCH,
+        level: LogLevel::Info,
+        target: "orders",
+        message: "created\na=b".into(),
+        fields: vec![("id", 7.into()), ("user", "Mio K".into())],
+    };
+    assert_eq!(record.to_string(), r#""created\na=b" id=7 user="Mio K""#);
+    record.message = "created".into();
+    record.fields.clear();
+    assert_eq!(record.to_string(), "created");
+}
+
+#[test]
 fn values_convert_into_fields() {
     let text = String::from("a");
     assert_eq!(LogValue::from(&text), LogValue::from("a"));
@@ -248,6 +263,60 @@ fn a_mounted_app_follows_the_log_of_the_outer_one() {
     get(&app, "/in/order");
     assert_eq!(outer_log.take(), ["debug orders order created"]);
     assert!(inner_log.take().is_empty());
+}
+
+/// Stands for a logging library that keeps everything from one part of the program.
+struct Library(KeptLog);
+
+impl LogBridge for Library {
+    fn allows(&self, level: LogLevel, target: &str) -> bool {
+        assert_ne!(target, "broken filter", "a panic on purpose");
+        target.starts_with("orders") || level == LogLevel::Error
+    }
+
+    fn write(&self, record: &LogRecord) {
+        assert_ne!(record.message, "broken", "a panic on purpose");
+        self.0.write(record);
+    }
+}
+
+#[test]
+fn a_logging_library_decides_about_the_levels() {
+    let log = KeptLog::default();
+    let mut app = App::with_options(AppOptions {
+        log_levels: LogLevels::new(LogLevel::Error).part("other", LogLevel::Trace),
+        ..AppOptions::default()
+    });
+    app.log_with(Library(log.clone()));
+    app.get("/order", async |c| {
+        c.log(
+            LogLevel::Trace,
+            "orders",
+            "order created",
+            &[("id", 7.into())],
+        );
+        c.log(LogLevel::Warn, "other", "not kept", &[]);
+        c.log(LogLevel::Error, "broken filter", "not kept", &[]);
+        c.log(LogLevel::Error, "orders", "broken", &[]);
+        Err(Error::new("failed"))
+    });
+    get(&app, "/order");
+    let expected = [
+        "trace orders order created id=7",
+        "error hokuchi Internal Server Error status=500 cause=failed",
+    ];
+    assert_eq!(log.take(), expected);
+
+    // The levels of the app count again for an output.
+    app.log_to(log.clone());
+    get(&app, "/order");
+    let expected = [
+        "warn other not kept",
+        "error broken filter not kept",
+        "error orders broken",
+        "error hokuchi Internal Server Error status=500 cause=failed",
+    ];
+    assert_eq!(log.take(), expected);
 }
 
 #[test]

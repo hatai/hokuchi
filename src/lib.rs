@@ -72,7 +72,7 @@ pub use limits::body_limit;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use limits::timeout;
 pub use log::{
-    LogFormat, LogHandle, LogLevel, LogLevels, LogOutput, LogRecord, LogValue, StderrLog,
+    LogBridge, LogFormat, LogHandle, LogLevel, LogLevels, LogOutput, LogRecord, LogValue, StderrLog,
 };
 pub use logger::logger;
 pub use method::{CustomMethod, InvalidMethod, Method};
