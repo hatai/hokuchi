@@ -2,7 +2,7 @@ namespace hokuchi
 
 /// An event for a page that listens with `EventSource`, which is called a server-sent event.
 ///
-/// `BodyWriter.write_event` sends it. The response needs the `content-type` `text/event-stream`.
+/// `BodyWriter.write_event` sends it in a response of `Context.stream_events`.
 ///
 /// ```
 /// let event = hokuchi.SseEvent { id: .Some("7"), data: "two\nlines" }
@@ -39,15 +39,45 @@ pub fn SseEvent.to_text(event: SseEvent) -> str fails { InvalidSseEvent } {
     std.text.from_utf8_lossy(lines)
 }
 
-/// Sends an event. An invalid one sends nothing, and the producer can return the error.
+/// Creates a response whose body is a stream of server-sent events, which the producer writes over time.
+///
+/// It works like `stream`, and has the `content-type` `text/event-stream` and the `cache-control` `no-cache`.
+/// The producer keeps the response open with `BodyWriter.wait` while it has no event. Meanwhile, the server
+/// sends a comment after each `ServerOptions.comment_time`, so that a proxy does not close the connection. A
+/// page does not see the comments.
 ///
 /// ```
-/// let response = c.stream({ c, out =>
-///     if c.vars == 0 { return .Ok(()) }
-///     c.vars -= 1
-///     out.write_event(hokuchi.SseEvent { data: "${c.vars}" })
-/// })?
+/// fn count(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.vars = (try std.num.parse_u64(c.last_event_id() ?? "0")) ?? 0
+///     c.stream_events({ c, out =>
+///         if c.vars >= 3 { return .Ok(()) }
+///         c.vars += 1
+///         out.wait(std.time.seconds(1))
+///         out.write_event(hokuchi.SseEvent { id: .Some("${c.vars}"), data: "Hello" })
+///     })
+/// }
 /// ```
+pub fn Context.stream_events<S, V>(mut context: Context<S, V>, producer: fn(mut Context<S, V>, mut BodyWriter) -> Result<(), Error>) -> Result<Response, Error> {
+    let response = context.respond_with(producer, .Events)
+    response.headers.append("content-type", "text/event-stream") ?? ()
+    response.headers.append("cache-control", "no-cache") ?? ()
+    .Ok(response)
+}
+
+/// Returns the ID of the last event that the browser got before it lost the connection, from the header
+/// `last-event-id`.
+///
+/// It is `None` for the first connection of a page. A client can send any ID, also one that no event had.
+pub fn Context.last_event_id<S, V>(context: Context<S, V>) -> Option<str> {
+    let id = context.request().headers.get("last-event-id") ?? ""
+    if id.is_empty() { return .None }
+    let text: Option<str> = try std.text.from_utf8_slice(id)
+    text
+}
+
+/// Sends an event. An invalid one sends nothing, and the producer can return the error.
+///
+/// The producer of `Context.stream_events` uses it.
 pub fn BodyWriter.write_event(mut writer: BodyWriter, event: SseEvent) -> Result<(), Error> {
     match try event.push_lines(mut writer.piece) {
         .Ok(_) => .Ok(())

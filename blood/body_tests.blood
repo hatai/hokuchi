@@ -398,3 +398,45 @@ test "an app does not know the request of another one" {
     assert app.request_in_pieces(Request.new(.Post, "/foreign")?, none).status == Status.INTERNAL_SERVER_ERROR
     assert app.request_in_pieces(Request.new(.Post, "/foreign")?, ["one"]).status == Status.INTERNAL_SERVER_ERROR
 }
+
+fn wait_app() -> App<(), u64> fails { InvalidPattern } {
+    let app: App<(), u64> = App.with_state((), AppOptions {})?
+    app.get("/events", events_handler)?
+    app.get("/fail", { c =>
+        c.stream({ _c, out =>
+            out.write("one")
+            out.wait(std.time.seconds(1))
+            .Err(Error.new("no reason"))
+        })
+    })?
+    app
+}
+
+test "collect ends when the producer only waits" {
+    let app = wait_app()?
+    assert text_of(app.collect(app.request(Request.new(.Get, "/events")?), 100)) == "data: one\n\n"
+    assert app.streams.len() == 0
+}
+
+test "a producer says how long it waits" {
+    let app = wait_app()?
+    let lines: Vec<LogLine> = []
+    let .Some(stream) = app.request(Request.new(.Get, "/events")?).stream else { return assert false }
+    let pauses: Vec<Option<u64>> = []
+    while app.next_piece(stream, mut lines) is .Ok(part) && part.stream is .Some(next) { pauses.push(next.pause) }
+    let time: Option<u64> = .Some(40_000_000_000)
+    assert pauses == [time, time, time, .None]
+
+    // An error comes at once.
+    let .Some(failing) = app.request(Request.new(.Get, "/fail")?).stream else { return assert false }
+    if app.next_piece(failing, mut lines) is .Ok(part) && part.stream is .Some(next) {
+        assert next.pause.is_none()
+    } else {
+        assert false
+    }
+    assert app.next_piece(failing, mut lines).is_err()
+
+    let writer = BodyWriter { piece: [] }
+    writer.wait(std.time.nanos(0))
+    assert writer.pause == .Some(1)
+}
