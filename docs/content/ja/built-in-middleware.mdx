@@ -1,6 +1,6 @@
 ---
 title: 標準のミドルウェア
-description: hokuchi に含まれる、ログ、リクエスト ID、CORS、CSRF 対策、セキュリティ関連のヘッダー、制限、リダイレクトなどのミドルウェアを説明します。
+description: hokuchi に含まれる、ログ、リクエスト ID、CORS、CSRF 対策、セキュリティ関連のヘッダー、認証、制限、リダイレクトなどのミドルウェアを説明します。
 ---
 
 hokuchi には、多くのアプリに必要なミドルウェアが含まれています。それぞれ [`app.middleware`](./middleware.mdx) で追加します。順番に意味があるので、次の並びから始めるとよいでしょう。
@@ -240,6 +240,114 @@ Hono との違いは次のとおりです。
 - hokuchi は、何かを変更できるリクエストをすべて調べます。Hono が調べるのは、フォームから送れる型の本文だけなので、JSON は通します。
 - hokuchi は、どちらのヘッダーもないリクエストを許可します。Hono は、フォームから送れる本文であれば拒否します。
 - 一覧に関数は使えません。`Sec-Fetch-Site` のほかの値を許可するオプションもありません。
+
+## パスワードやトークンを求める
+
+`basic_auth` は、正しいパスワードを送ったユーザーだけを通します。この方式（Basic 認証）にはブラウザが対応していて、ブラウザ自身がユーザーに入力を求めます。そのため、ログイン用のページは要りません。
+
+```rust
+use hokuchi::{App, basic_auth};
+
+let password = "only an example of a password"; // Read it from the environment instead.
+let mut app = App::new();
+app.middleware("/admin/*", basic_auth("Admin", &[("mio", password)]));
+app.get("/admin/users", async |c| c.text("Users"));
+```
+
+最初の引数は realm で、パスワードが必要な範囲に付ける名前です。表示するブラウザもあります。パスワードが正しくない場合、クライアントはステータス 401 とヘッダー `WWW-Authenticate` を受け取ります。ハンドラーでは、`c.request().basic_credentials()` でユーザー名を取得できます。
+
+`bearer_auth` は、プログラムのために同じことをします。プログラムは、ヘッダー `Authorization: Bearer TOKEN` でトークンを送ります。一覧に渡すのはトークンだけで、`bearer_auth("API", &[token])` のように書きます。ヘッダー `WWW-Authenticate` は、RFC 6750 のエラーで理由を伝えます。
+
+| リクエスト | ステータス | `error` |
+| --- | --- | --- |
+| トークンがない、または `Basic` などの別の方式 | 401 | なし |
+| 空のトークン、またはトークンの形式ではないテキスト | 400 | `invalid_request` |
+| 誤ったトークン | 401 | `invalid_token` |
+
+トークンに使える文字は、英数字、`-`、`.`、`_`、`~`、`+`、`/` と、末尾の `=` だけです。
+
+ユーザーがデータベースにある場合は、`basic_auth_with` と `bearer_auth_with` に関数を渡します。関数は、リクエストを通すときはコンテキストを、拒否するときは `None` を返します。ユーザーを `c.vars` に入れることもできます。
+
+```rust
+use hokuchi::{App, AppOptions, Context, bearer_auth_with, constant_time_eq};
+
+#[derive(Default)]
+struct User {
+    name: String,
+}
+
+// This can ask a database, for example.
+async fn find_user(given: &str, token: &str) -> Option<String> {
+    constant_time_eq(given, token).then(|| "mio".into())
+}
+
+let token = String::from("only an example of a token"); // Read it from the environment instead.
+let mut app = App::<String, User>::with_state(token, AppOptions::default());
+app.middleware("/api/*", bearer_auth_with("API", async |mut c: Context<String, User>, given| {
+    let Some(name) = find_user(&given, c.state()).await else {
+        return Ok(None);
+    };
+    c.vars.name = name;
+    Ok(Some(c))
+}));
+app.get("/api/me", async |c| c.text(&c.vars.name));
+```
+
+Blood 版の関数は、`true` か `false` を返します。
+
+```blood
+// This can ask a database, for example.
+fn find_user(given: str, token: str) -> Option<str> {
+    if std.crypto.ct_eq(given, token) { .Some("mio") } else { .None }
+}
+
+fn check_token(mut c: hokuchi.Context<str, str>, move given: str) -> Result<bool, hokuchi.Error> {
+    let .Some(name) = find_user(given, c.state()) else { return .Ok(false) }
+    c.vars = name
+    .Ok(true)
+}
+
+pub fn create_app(token: str) -> hokuchi.App<str, str> fails { hokuchi.InvalidPattern } {
+    let app: hokuchi.App<str, str> = hokuchi.App.with_state("$token", hokuchi.AppOptions {})?
+    app.middleware("/api/*", { c, move next => hokuchi.bearer_auth_with(mut c, move next, "API", check_token) })?
+    app.get("/api/me", { c => c.text("${c.vars}") })?
+    app
+}
+```
+
+Blood のクロージャは、外側の変数を使えません。そのため、`basic_auth` と `bearer_auth` の一覧には定数しか書けず、秘密の値がソースコードに入ってしまいます。秘密の値はアプリの状態に入れ、`std.crypto.ct_eq` で比べてください。
+
+```blood
+fn is_right(mut c: hokuchi.Context<str>, move login: hokuchi.BasicCredentials) -> Result<bool, hokuchi.Error> {
+    let password: view str = c.state()
+    // Both comparisons always run, so the time does not show which names exist.
+    let is_name = std.crypto.ct_eq(login.username, "mio")
+    let is_password = std.crypto.ct_eq(login.password, password)
+    .Ok(is_name && is_password)
+}
+
+pub fn create_app(password: str) -> hokuchi.App<str> fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.with_state("$password", hokuchi.AppOptions {})?
+    app.middleware("/admin/*", { c, move next => hokuchi.basic_auth_with(mut c, move next, "Admin", is_right) })?
+    app.get("/admin/users", { c => c.text("Users") })?
+    app
+}
+```
+
+- **どちらも、必ず HTTPS で使ってください。** すべてのリクエストにパスワードやトークンが入るため、1 つでも読まれるとログインされます。
+- パスワードやトークンをソースコードに書かないでください。環境変数などから読み込み、値がないときや空のときは起動しないようにしてください。一覧のパスワードが空だと、`basic_auth` は名前を知っている人を全員通します。
+- 一覧との比較にかかる時間から、どこが誤っているかは分かりません。自分で書く関数でも、[同じように比べて](./cryptography.mdx#秘密の値を比べる)ください。パスワードをテキストのまま保存しないでください。[時間のかかるハッシュが必要](./cryptography.mdx#ハッシュを使ってはいけない場面)ですが、hokuchi にはありません。
+- hokuchi は、誤った入力の回数を数えません。長くランダムなパスワードとトークンを使ってください。
+- ブラウザは、別のサイトのフォームから送るときも含めて、すべてのリクエストに `basic_auth` のパスワードを付けます。[`csrf`](#別のサイトのフォームを拒否するcsrf) も追加してください。
+- トークンは正しくても、このリクエストは許可しない場合があります。そのときは、関数からエラー `insufficient_scope("API", "write")` を返します。クライアントは、ステータス 403 と、必要なスコープを受け取ります。
+- 拒否はエラーなので、[`on_error`](./middleware.mdx#エラー) のハンドラーで応答できます。その応答にもヘッダー `WWW-Authenticate` が必要です。ないと、ブラウザはパスワードの入力を求めません。
+- どちらか一方で通すには、`some` で[組み合わせます](#ミドルウェアを組み合わせる)。クライアントが受け取るのは、最後のミドルウェアのヘッダーです。
+
+Hono との違いは次のとおりです。
+
+- 別の方式で送られた場合、`bearer_auth` は RFC 6750 に従い、400 ではなく 401 を返します。パスワードを送ったブラウザにも、トークンが必要だと伝わります。
+- `basic_auth` は、UTF-8 で送るようブラウザに伝えます。パスワードには、どの文字も使えます。ユーザー名に使えないのは `:` だけです。Basic 認証では、`:` がユーザー名の終わりを表すためです。
+- 拒否のテキスト、別のヘッダー、別の接頭辞を選ぶオプションはありません。
 
 ## 本文の大きさを制限する
 
