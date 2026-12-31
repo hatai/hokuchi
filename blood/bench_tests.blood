@@ -232,6 +232,24 @@ pub fn bench_app_middleware(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Sets the secure headers on a short response.
+pub fn bench_secure_headers(mut b: std.perf.Bencher) -> u64 {
+    let app = App.new()
+    let _ = try app.middleware("*", { c, move next => secure_headers(mut c, move next, SecureHeaders {}) })
+    let _ = try app.get("/users/:id", { c => c.text(c.param("id").unwrap_or("")) })
+    let paths = ["/users/42", "/users/7"]
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        match move (try Request.new(.Get, paths[(i % 2u64).black_box()].clone())) {
+            .Ok(request) => { total = total.wrapping_add(app.request(move request).headers.len()) }
+            .Err(_) => {}
+        }
+        i = i.wrapping_add(1u64)
+    }
+    total
+}
+
 /// Runs the handler of `bench_app_request`, which also logs 100 records that the app does not keep.
 pub fn bench_app_log_disabled(mut b: std.perf.Bencher) -> u64 {
     let app = App.new()
