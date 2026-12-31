@@ -608,13 +608,17 @@ fn Response.encode_start(response: Response, method: Method, keep_alive: bool, f
     let stays_open = keep_alive && is_final && !has_token(response.headers, "connection", "close")
 
     out.push_bytes("HTTP/1.1 ${status.code()} ${status.reason()}\r\n")
+    let has_upgrade = false
     for i in 0..response.headers.len() {
         let name = response.headers.name_at(i)
-        let is_skipped = is_same_token(name, "connection")
-            || is_same_token(name, "content-length")
-            || is_same_token(name, "transfer-encoding")
-        if !is_skipped { write_header(mut out, name, response.headers.value_at(i)) }
+        if is_same_token(name, "connection") {
+            has_upgrade = has_token(response.headers, "connection", "upgrade")
+        } else if !is_same_token(name, "content-length") && !is_same_token(name, "transfer-encoding") {
+            write_header(mut out, name, response.headers.value_at(i))
+        }
     }
+    // Without this, clients ignore the header `upgrade` (RFC 9110, section 7.8).
+    if has_upgrade && response.headers.get("upgrade") is .Some(_) { write_header(mut out, "connection", "upgrade") }
     if date is .Some(time) && response.headers.get("date") is .None {
         out.push_bytes("date: ")
         time.write(mut out)
@@ -627,7 +631,8 @@ fn Response.encode_start(response: Response, method: Method, keep_alive: bool, f
     } else if rest == .Some(.Chunks) {
         write_header(mut out, "transfer-encoding", "chunked")
     }
-    if !stays_open { write_header(mut out, "connection", "close") }
+    // After the status 101, the connection goes on with another protocol.
+    if !stays_open && status != Status.SWITCHING_PROTOCOLS { write_header(mut out, "connection", "close") }
     out.push_bytes("\r\n")
     if has_body && !is_streamed { out.push_bytes(response.body) }
     Encoded { keep_alive: stays_open, rest: rest }

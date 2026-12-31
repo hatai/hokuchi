@@ -3,8 +3,8 @@ namespace hokuchi
 /// The most bytes in the payload of a ping, a pong or a close (RFC 6455, section 5.5).
 priv const MAX_CONTROL: u64 = 125
 
-/// Two bytes, the longest length, and the mask.
-priv const MAX_FRAME_HEAD: u64 = 2 + 8 + 4
+/// Two bytes, a length of at most 8 bytes, and a mask of 4 bytes.
+priv const MAX_FRAME_HEAD: u64 = 14
 
 /// Turns the bytes that a WebSocket client sends into messages, without I/O (RFC 6455).
 ///

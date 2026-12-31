@@ -676,10 +676,17 @@ impl Response {
         out.push(b' ');
         out.extend_from_slice(self.status.reason().as_bytes());
         out.extend_from_slice(b"\r\n");
+        let mut has_upgrade = false;
         for (name, value) in self.headers.iter() {
-            if !matches!(name, "connection" | "content-length" | "transfer-encoding") {
-                write_header(out, name, value);
+            match name {
+                "connection" => has_upgrade = has_token(&self.headers, "connection", "upgrade"),
+                "content-length" | "transfer-encoding" => {}
+                _ => write_header(out, name, value),
             }
+        }
+        // Without this, clients ignore the header `upgrade` (RFC 9110, section 7.8).
+        if has_upgrade && self.headers.get("upgrade").is_some() {
+            write_header(out, "connection", b"upgrade");
         }
         if let Some(date) = date
             && self.headers.get("date").is_none()
@@ -695,7 +702,8 @@ impl Response {
         } else if rest == Some(Framing::Chunks) {
             write_header(out, "transfer-encoding", b"chunked");
         }
-        if !keep_alive {
+        // After the status 101, the connection goes on with another protocol.
+        if !keep_alive && self.status != Status::SWITCHING_PROTOCOLS {
             write_header(out, "connection", b"close");
         }
         out.extend_from_slice(b"\r\n");

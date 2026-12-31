@@ -690,6 +690,7 @@ fn client_frame(text: &[u8]) -> Vec<u8> {
     let mask = [0x37, 0xfa, 0x21, 0x3d];
     let mut frame = match text.len() {
         length @ ..126 => vec![0x81, 0x80 | length as u8],
+        ..0x1_0000 => unreachable!("no benchmark needs a length of two bytes"),
         length => [&[0x81, 0xff], &(length as u64).to_be_bytes()[..]].concat(),
     };
     frame.extend(mask);

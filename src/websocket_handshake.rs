@@ -6,7 +6,8 @@ use crate::{
 /// The text that RFC 6455 adds to the key of the client.
 const KEY_SUFFIX: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-/// Returns the response that turns the connection of this request into a WebSocket (RFC 6455, section 4.2).
+/// Returns the response that accepts the WebSocket of this request (RFC 6455, section 4.2). It has no I/O, and
+/// the server cannot turn a connection into a WebSocket yet.
 ///
 /// It has the status 101. If the client asks for subprotocols, the response has the first one of them that is
 /// in `protocols`, or none. A page closes the connection if it asked for one and got none.

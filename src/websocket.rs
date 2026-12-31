@@ -3,8 +3,8 @@ use std::{error::Error, fmt, mem};
 /// The most bytes in the payload of a ping, a pong or a close (RFC 6455, section 5.5).
 const MAX_CONTROL: usize = 125;
 
-/// Two bytes, the longest length, and the mask.
-const MAX_HEAD: usize = 2 + 8 + 4;
+/// Two bytes, a length of at most 8 bytes, and a mask of 4 bytes.
+const MAX_HEAD: usize = 14;
 
 /// Turns the bytes that a WebSocket client sends into messages, without I/O (RFC 6455).
 ///

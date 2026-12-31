@@ -665,8 +665,14 @@ pub fn bench_response_text(mut b: std.perf.Bencher) -> u64 {
 
 /// Returns the frame that a client sends for this text.
 fn client_text_frame(text: str) -> Vec<u8> {
-    let sent = WebSocketMessage.Text(text.clone()).to_frame()
-    client_frame(sent, sent.len() - text.len())
+    let mask = b"\x37\xfa\x21\x3d"
+    let frame = WebSocketMessage.Text(text.clone()).to_frame()
+    frame.truncate(frame.len() - text.len())
+    frame[1] = frame[1] | 0x80
+    frame.push_bytes(mask)
+    let bytes: [u8] = text
+    for i in 0..bytes.len() { frame.push(bytes[i] ^ mask[i % 4]) }
+    frame
 }
 
 const FORM_TYPE_OF_BROWSER: str = "multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW"
