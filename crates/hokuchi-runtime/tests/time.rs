@@ -1,5 +1,5 @@
 //! Tests `sleep` and `timeout`.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi_runtime::{Sleep, TimedOut, block_on, sleep, spawn, timeout};
 use std::{

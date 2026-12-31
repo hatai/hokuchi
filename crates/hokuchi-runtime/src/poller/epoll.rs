@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 
+pub type RawSource = RawFd;
+
 const EPOLL_CLOEXEC: c_int = 0o2000000;
 const EPOLL_CTL_ADD: c_int = 1;
 const EPOLL_CTL_DEL: c_int = 2;

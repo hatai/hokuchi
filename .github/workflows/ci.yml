@@ -147,11 +147,42 @@ jobs:
           MISE_AUTO_INSTALL: "false"
           MUTANTS_SHARD: ${{ matrix.shard }}
 
+  # Windows has other code for sockets and signals, and other rules for paths. GitHub has enough of these
+  # machines, so every pull request runs these jobs.
+  windows:
+    name: windows:${{ matrix.edition }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: rust
+            tools: rust mr-boxington cargo-nextest cargo:cargo-mutants node
+          - edition: blood
+            tools: blood node
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@v5.8.0
+        with:
+          install_args: ${{ matrix.tools }}
+          cache_key_prefix: mise-windows:${{ matrix.edition }}
+      - run: mise run "windows:$EDITION"
+        shell: bash
+        env:
+          EDITION: ${{ matrix.edition }}
+          GH_TOKEN: ${{ github.token }}
+          MISE_AUTO_INSTALL: "false"
+          MUTANTS_SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
+
   # The ruleset of main requires this job, because a check that Trunk skips reports no status.
   # GitHub also skips `check` when the run is canceled early, so a skip passes only if Trunk chose it.
   # always() is needed because a skipped job counts as a pass.
   check-pass:
-    needs: [dynamic-ci, check]
+    needs: [dynamic-ci, check, windows]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -161,6 +192,9 @@ jobs:
           RESULT: ${{ needs.check.result }}
           TRUNK: ${{ needs.dynamic-ci.result }}
           VERDICT: ${{ needs.dynamic-ci.outputs.check }}
+      - run: '[ "$WINDOWS" = success ]'
+        env:
+          WINDOWS: ${{ needs.windows.result }}
 
   # GitHub has few macOS machines. It cancels a job that gets none for 15 minutes, so a pull request asks
   # for one only if it changes something that can matter there. A push to main always does, because its
@@ -218,8 +252,8 @@ jobs:
   # machine, which says nothing about the code.
   report:
     name: report a failure on main
-    needs: [check, mutants, macos]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.check.result != 'success' || needs.mutants.result != 'success' || needs.macos.result == 'failure') }}
+    needs: [check, mutants, macos, windows]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.check.result != 'success' || needs.mutants.result != 'success' || needs.windows.result != 'success' || needs.macos.result == 'failure') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # This job does not check out the code, so nothing in the repository runs with this permission.

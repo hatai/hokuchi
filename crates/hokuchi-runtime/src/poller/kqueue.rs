@@ -9,6 +9,8 @@ use std::{
     time::Duration,
 };
 
+pub type RawSource = RawFd;
+
 const EVFILT_READ: i16 = -1;
 const EVFILT_WRITE: i16 = -2;
 const EVFILT_USER: i16 = -10;

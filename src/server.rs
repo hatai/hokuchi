@@ -11,7 +11,6 @@ use std::{
     net::{self, Shutdown, SocketAddr, ToSocketAddrs},
     num::NonZero,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::Path,
     pin::{Pin, pin},
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
@@ -55,7 +54,8 @@ where
     Server::bind(app, address)?.run_until_signal()
 }
 
-/// An HTTP/1.1 server for an [`App`]. It works on Linux and macOS.
+/// An HTTP/1.1 server for an [`App`]. It works on Linux, macOS, and Windows 11 or
+/// Windows Server 2022 and later.
 ///
 /// It closes a connection whose client is too slow, or sends no request for a minute. When a handler
 /// panics, its client gets the status 500, and the other connections go on.
@@ -128,7 +128,8 @@ where
     /// # Panics
     ///
     /// Panics if the app has no state. See [`App::without_state`].
-    pub fn bind_unix(app: App<S, V>, path: impl AsRef<Path>) -> io::Result<Self> {
+    #[cfg(unix)]
+    pub fn bind_unix(app: App<S, V>, path: impl AsRef<std::path::Path>) -> io::Result<Self> {
         app.state();
         Ok(Self::new(app, Listener::bind_unix(path.as_ref())?))
     }
@@ -166,6 +167,8 @@ where
     /// Like [`run`](Self::run), but the first signal SIGTERM or SIGINT (Ctrl+C) also stops the server, as
     /// [`ServerHandle::stop`] does. A second one ends the process at once, with the status 128 plus the
     /// number of the signal.
+    ///
+    /// On Windows, Ctrl+C, Ctrl+Break and the end of the console do the same. The status is then 0xC000013A.
     pub fn run_until_signal(self) -> io::Result<()> {
         let handle = self.handle();
         let _signal = on_stop_signal(move || handle.stop())?;

@@ -7,6 +7,7 @@ mod base64;
 mod body;
 mod byte_ranges;
 mod cache_control;
+mod combine;
 mod conditions;
 mod content_type;
 mod context;
@@ -27,7 +28,7 @@ mod input;
 mod json;
 mod language;
 mod limits;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod listener;
 mod log;
 mod logger;
@@ -43,9 +44,9 @@ mod response;
 mod router;
 mod safe_path;
 mod secure_headers;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod server;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod server_options;
 mod server_timing;
 mod sha;
@@ -58,6 +59,7 @@ pub use attachment::attachment;
 pub use base64::{Base64, InvalidBase64};
 pub use body::{BodyStream, BodyWriter};
 pub use cache_control::CacheControl;
+pub use combine::{every, except, some};
 pub use conditions::Conditions;
 pub use context::Context;
 pub use cookie::{Cookie, InvalidCookie, SameSite};
@@ -78,7 +80,7 @@ pub use json::{
 };
 pub use language::{LanguageSource, detect_language};
 pub use limits::body_limit;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use limits::timeout;
 pub use log::{
     LogBridge, LogFormat, LogHandle, LogLevel, LogLevels, LogOutput, LogRecord, LogValue, StderrLog,
@@ -95,9 +97,9 @@ pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
 pub use safe_path::safe_path;
 pub use secure_headers::{SecureHeaders, secure_headers};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use server::{Server, ServerHandle, serve};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use server_options::ServerOptions;
 pub use server_timing::server_timing;
 pub use sha::{Sha1, Sha256, Sha384, Sha512};
