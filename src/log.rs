@@ -425,7 +425,7 @@ impl LogHandle {
         message: &str,
         fields: &[(&'static str, LogValue<'_>)],
     ) {
-        if self.log.allows(level, target) {
+        if self.log.levels.allows(level, target) {
             self.add(level, target, message, fields);
         }
     }
@@ -439,6 +439,9 @@ impl LogHandle {
         message: &str,
         fields: &[(&'static str, LogValue<'_>)],
     ) {
+        if !self.log.target.allows(level, target) {
+            return;
+        }
         let id = self.request_id().map(|id| ("request_id", id.into()));
         let fields = fields.iter().cloned().chain(id);
         self.log.add(LogRecord {
@@ -461,8 +464,21 @@ pub(crate) enum LogTarget {
     Bridge(Box<dyn LogBridge>),
 }
 
+impl LogTarget {
+    fn allows(&self, level: LogLevel, target: &str) -> bool {
+        match self {
+            Self::Output(_) => true,
+            Self::Bridge(bridge) => {
+                let allows = AssertUnwindSafe(|| bridge.allows(level, target));
+                panic::catch_unwind(allows).unwrap_or(false)
+            }
+        }
+    }
+}
+
 /// The settings of the log, and the records that wait for its output.
 pub(crate) struct Log {
+    /// What gets as far as the target. A bridge decides by itself, so everything does.
     levels: LogLevels,
     target: LogTarget,
     queue: Mutex<Queue>,
@@ -482,27 +498,16 @@ struct Queue {
 }
 
 impl Log {
-    pub(crate) fn new(levels: LogLevels, target: LogTarget) -> Self {
+    pub(crate) fn new(levels: &LogLevels, target: LogTarget) -> Self {
+        let levels = match target {
+            LogTarget::Output(_) => levels.clone(),
+            LogTarget::Bridge(_) => LogLevels::new(LogLevel::Trace),
+        };
         Self {
             levels,
             target,
             queue: Mutex::default(),
             changed: Condvar::new(),
-        }
-    }
-
-    /// Returns a log with the same levels that goes elsewhere.
-    pub(crate) fn with_target(&self, target: LogTarget) -> Self {
-        Self::new(self.levels.clone(), target)
-    }
-
-    fn allows(&self, level: LogLevel, target: &str) -> bool {
-        match &self.target {
-            LogTarget::Output(_) => self.levels.allows(level, target),
-            LogTarget::Bridge(bridge) => {
-                let allows = AssertUnwindSafe(|| bridge.allows(level, target));
-                panic::catch_unwind(allows).unwrap_or(false)
-            }
         }
     }
 

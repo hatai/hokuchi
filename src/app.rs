@@ -58,6 +58,7 @@ pub struct App<S = (), V: Default = ()> {
     allowed_hosts: Vec<HostPattern>,
     method_override: Option<MethodOverride>,
     pub(crate) log: Arc<Log>,
+    log_levels: LogLevels,
 }
 
 /// The settings of an [`App`].
@@ -260,9 +261,10 @@ where
             allowed_hosts,
             method_override: options.method_override,
             log: Arc::new(Log::new(
-                options.log_levels,
+                &options.log_levels,
                 LogTarget::Output(Box::new(StderrLog(LogFormat::Text))),
             )),
+            log_levels: options.log_levels,
         };
         app.router.strict = options.strict;
         app.middleware.strict = options.strict;
@@ -662,7 +664,7 @@ where
     }
 
     fn set_log(&mut self, target: LogTarget) -> &mut Self {
-        self.log = Arc::new(self.log.with_target(target));
+        self.log = Arc::new(Log::new(&self.log_levels, target));
         self
     }
 
