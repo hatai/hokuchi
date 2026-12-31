@@ -12,6 +12,7 @@ const VERSIONS = [
   ["blood/package.blood", /^ *version: "(.+)"$/m],
   ["blood-signals/package.blood", /^ *version: "(.+)"$/m],
   ["blood-files/package.blood", /^ *version: "(.+)"$/m],
+  ["blood-remote/package.blood", /^ *version: "(.+)"$/m],
   ["blood-unix/package.blood", /^ *version: "(.+)"$/m],
   ["integrations/sqlx/Cargo.lock", /^name = "hokuchi"\nversion = "(.+)"$/m],
 ];

@@ -48,8 +48,8 @@ for (const name of Object.keys(onlyInRust)) {
   if (!comparisons[0][1].delete(name)) throw new Error(`Rust has no ${name}, so remove it from this script`);
 }
 
-// Types that only Blood needs, because a server there gets its files from a layer.
-for (const name of ["FileInfo", "FileQuery", "NoFiles"]) {
+// Types that only Blood needs, because a server there gets its files and the addresses of its clients from layers.
+for (const name of ["Defaults", "FileInfo", "FileQuery", "NoAddresses", "NoFiles"]) {
   if (!comparisons[0][2].delete(name)) throw new Error(`Blood has no ${name}, so remove it from this script`);
 }
 

@@ -16,17 +16,22 @@ priv const BACKLOG: u64 = 4_096
 ///
 /// It is a short form of `Server.bind` and `Server.run`. To stop on signals, use `serve` of the package
 /// `hokuchi_signals`, which needs one more capability.
-pub fn serve<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, address: std.sys.SocketAddr) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, std.Log } fails { std.sys.IoError, InvalidPattern } {
+pub fn serve<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, address: std.sys.SocketAddr) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, RemoteAddresses, std.Log } fails { std.sys.IoError, InvalidPattern } {
     let server = Server.bind(address)?
     Server.run(move server, build)?
 }
+
+/// The layers for an app that sends no files and needs no addresses of clients. An app that does names both
+/// layers instead, such as `hokuchi_files.Live, hokuchi.NoAddresses`.
+pub layer Defaults = { NoFiles, NoAddresses }
 
 /// An HTTP/1.1 server for an `App`. It works on Linux and macOS.
 ///
 /// It closes a connection whose client is too slow, or sends no request for a minute.
 pub struct Server {
     priv listener: std.os.Fd
-    priv port: u16
+    /// `None` for a Unix socket, which has no port.
+    priv port: Option<u16>
     priv poller: std.sys.Poller
     priv handle: ServerHandle
     priv options: ServerOptions
@@ -100,13 +105,12 @@ pub fn Server.bind(address: std.sys.SocketAddr) -> Server needs { std.sys.Net, s
 pub fn Server.from_listener(move listener: std.os.Fd) -> Server needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     errdefer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
-    // A Unix socket has no port.
     let port: Option<u16> = try std.sys.Net.local_port(listener)
     let poller = std.sys.Poll.open()?
     errdefer std.sys.Poll.close(mut poller) ?? ()
     let news = News { is_stopping: std.sync.Atomic.new(false), open: std.sync.Atomic.new(0) }
     let handle = ServerHandle { waker: poller.waker(news_token())?, news: std.sync.Shared.new(move news) }
-    Server { listener: move listener, port: port ?? 0, poller: move poller, handle: move handle, options: ServerOptions {} }
+    Server { listener: move listener, port: port, poller: move poller, handle: move handle, options: ServerOptions {} }
 }
 
 /// Replaces the settings.
@@ -134,7 +138,7 @@ pub fn Server.handle(server: Server) -> ServerHandle {
 
 /// Returns the port that it listens on. It is 0 for a Unix socket, which has none.
 pub fn Server.local_port(server: Server) -> u16 {
-    server.port
+    server.port ?? 0
 }
 
 /// Answers requests, with one thread for each core. It returns after `ServerHandle.stop`, or when it
@@ -151,9 +155,10 @@ pub fn Server.local_port(server: Server) -> u16 {
 /// records wait, the next ones are lost, and a record says how many. The server ends only after the layer
 /// has got the records that wait. The default of `std.Log` drops all of them.
 ///
-/// `FileSystem` reads the files that the handlers send. Its default finds none.
-pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: Server, build: () -> Result<App<S, V>, InvalidPattern>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, std.Log } fails { std.sys.IoError, InvalidPattern } {
-    let Server { listener, poller, handle, options, .. } = move server
+/// `FileSystem` reads the files that the handlers send, and `RemoteAddresses` finds the addresses of the clients.
+/// The defaults of both find none.
+pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: Server, build: () -> Result<App<S, V>, InvalidPattern>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, RemoteAddresses, std.Log } fails { std.sys.IoError, InvalidPattern } {
+    let Server { listener, port, poller, handle, options } = move server
     defer ServerHandle.release(move handle)
     let jobs: std.sync.Channel<FileJob> = std.sync.Channel.unbounded()
     defer give_up_jobs(move jobs)
@@ -177,7 +182,7 @@ pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: S
             tasks.push_linear(fork {
                 // The others cannot go on without this thread.
                 defer handle.stop()
-                serve_inbox(build, options, handle, waiting, lost, jobs, starts)?
+                serve_inbox(build, options, port.is_none(), handle, waiting, lost, jobs, starts)?
             })
         }
         accepted = try Acceptor.accept_all(move acceptor, starts)
@@ -378,7 +383,7 @@ fn Acceptor.close(move acceptor: Acceptor) needs { std.sys.Net, std.sys.Poll } {
 }
 
 /// Answers the requests of the connections that the acceptor gives to this thread.
-fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, options: ServerOptions, handle: ServerHandle, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ServeError } {
+fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, options: ServerOptions, is_unix: bool, handle: ServerHandle, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { ServeError } {
     // The acceptor waits for each thread, also for one that cannot start.
     defer send_start(starts, .None)
     let app = match move build() {
@@ -389,12 +394,13 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     assert !app.state.is_empty()
     app.id_source.start = std.time.wall_ns().to_u64()
     let streamed = std.mem.replace(mut app.streamed, Router.new())
-    run_event_loop({ move work => app.work(move work, waiting, lost) }, move streamed, options, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
+    run_event_loop({ move work => app.work(move work, waiting, lost) }, move streamed, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
 }
 
-fn run_event_loop(app: (move Work) -> Response, move streamed: Router<()>, options: ServerOptions, handle: ServerHandle, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+fn run_event_loop(app: (move Work) -> Response, move streamed: Router<()>, options: ServerOptions, is_unix: bool, handle: ServerHandle, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
     let event_loop = EventLoop.new(std.sys.Poll.open()?, options.clone(), handle.share())
     event_loop.streamed = move streamed
+    event_loop.is_unix = is_unix
     defer EventLoop.release(move event_loop)
     let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
     defer std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) }
@@ -428,6 +434,8 @@ struct EventLoop {
     options: ServerOptions
     /// The paths whose handlers read the body themselves.
     streamed: Router<()>
+    /// Whether the clients come from a Unix socket.
+    is_unix: bool
     /// Tells the acceptor about the connections that end.
     handle: ServerHandle
     poller: std.sys.Poller
@@ -457,6 +465,7 @@ fn EventLoop.new(move poller: std.sys.Poller, move options: ServerOptions, move 
     EventLoop {
         options: move options,
         streamed: Router.new(),
+        is_unix: false,
         handle: move handle,
         poller: move poller,
         events: [],
@@ -521,7 +530,7 @@ fn EventLoop.release(move event_loop: EventLoop) needs { std.sys.Net, std.sys.Po
 }
 
 /// Waits until there is something to do, and does it.
-fn EventLoop.turn(mut event_loop: EventLoop, app: (move Work) -> Response, inbox: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+fn EventLoop.turn(mut event_loop: EventLoop, app: (move Work) -> Response, inbox: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
     let time_left = event_loop.time_left()
     let count = std.sys.Poll.wait(mut event_loop.poller, mut event_loop.events, time_left)?
     for i in 0..count {
@@ -541,7 +550,7 @@ fn EventLoop.turn(mut event_loop: EventLoop, app: (move Work) -> Response, inbox
 
 /// Takes the connections that wait for this thread, and stops after the last one. More can come at the
 /// same time. They wait for the next turn, so that new clients cannot keep the thread from the others.
-fn EventLoop.receive(mut event_loop: EventLoop, app: (move Work) -> Response, inbox: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+fn EventLoop.receive(mut event_loop: EventLoop, app: (move Work) -> Response, inbox: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } {
     // Behind the last connection, the inbox tells whether it is closed.
     for _ in 0..=inbox.len() {
         match move inbox.try_recv() {
@@ -565,7 +574,7 @@ fn EventLoop.time_left(event_loop: EventLoop) -> Option<u64> needs { std.sys.Clo
     time_left
 }
 
-fn EventLoop.add(mut event_loop: EventLoop, move fd: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+fn EventLoop.add(mut event_loop: EventLoop, move fd: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } {
     let index = event_loop.free.pop() ?? event_loop.slots.len()
     if index == event_loop.slots.len() { event_loop.slots.push(new_connection(0, event_loop.options)) }
     let token = std.sys.Token { raw: event_loop.token(index) }
@@ -575,6 +584,13 @@ fn EventLoop.add(mut event_loop: EventLoop, move fd: std.os.Fd) needs { std.sys.
         std.sys.Net.close_quiet(move fd)
         event_loop.handle.remove_connection(event_loop.options.max_connections)
         return
+    }
+    event_loop.slots[index].remote = if event_loop.is_unix {
+        .Some(.Unix)
+    } else if RemoteAddresses.find(fd) is .Some(address) {
+        .Some(.Tcp(address))
+    } else {
+        .None
     }
     event_loop.slots[index].fd = std.os.into_raw(move fd)
     event_loop.slots[index].phase = .Open
@@ -701,6 +717,8 @@ struct Connection {
     generation: u64
     /// The connection owns this descriptor, unless it is closed.
     fd: i32
+    /// Where the connection comes from.
+    remote: Option<Remote>
     parser: RequestParser
     /// The bytes for the client. The first `sent` of them are gone.
     out: Vec<u8>
@@ -813,6 +831,7 @@ fn new_connection(generation: u64, options: ServerOptions) -> Connection {
     Connection {
         generation: generation,
         fd: -1,
+        remote: .None,
         parser: RequestParser.new(options.limits),
         out: [],
         sent: 0,
@@ -981,6 +1000,7 @@ fn Connection.read_request(mut connection: Connection, app: (move Work) -> Respo
         .Ok(.Some(message)) => {
             let Message { request, keep_alive, framing } = move message
             connection.had_request = true
+            request.remote = connection.remote
             request.is_streamed = connection.parser.is_streaming
             let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }
             connection.take_answer(app(.Request(move request)), pending, app)

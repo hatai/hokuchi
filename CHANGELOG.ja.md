@@ -23,18 +23,19 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - SIGTERM と SIGINT（Ctrl+C）を受けたサーバーが、処理中のリクエストを終えてから止まるようにできます。Rust 版では `Server::run_until_signal` を使います。シグナルを扱うコードには権限 `.Process` が必要なので、Blood 版では新しいパッケージ `hokuchi_signals` を使います。
 - `Context::files` でフォルダーのファイルを、`Context::file` で 1 つのファイルを送れるようにしました。クライアントは、`Range` でファイルの一部だけを求められます。Blood 版では、権限 `.Fs` が必要なので、新しいパッケージ `hokuchi_files` がファイルを読みます。`safe_path` は、リクエストのパスを、フォルダーの外に出ないパスに変えます。`FileOptions` で、シングルページアプリの配信と `Cache-Control` の設定ができます。このヘッダーは `CacheControl` で作ります。`Context::download` は、ブラウザーが保存するファイルを送り、`attachment` は、どの名前からも安全なヘッダーを作ります。ランタイムの `unblock` は、スレッドを止める関数を別のスレッドで実行します。
 - Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
+- リクエストの `remote` から、クライアントのアドレスとポートを読めます。Blood 版のサーバーは、C の関数を呼び出す新しいパッケージ `hokuchi_remote` でアドレスを調べます。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
 - `App::stream_requests` で指定したパスでは、ハンドラーがリクエストの本文を少しずつ読めるようにしました。この本文には上限がなく、クライアントが送る前に拒否することもできます。`Context::read` は届いた部分を順に返し、`Context::collect` は上限を決めて本文全体を読みます。Blood 版では、どちらもレスポンスを作る関数を受け取ります。
 - `Context::multipart` で、ファイル付きのフォーム（`multipart/form-data`）を読めるようにしました。ファイルの内容は少しずつ受け取れます。`MultipartLimits` で、パートの数、1 つのパートの大きさ、フォーム全体の大きさを制限します。
 
 ### 変更
 
-- Rust 版：`Request` にフィールド `stream` を加えました。フィールドをすべて書いて作るコードでは、このフィールドを足すか、`Request::new` を使ってください。
+- Rust 版：`Request` にフィールド `stream` と `remote` を加えました。フィールドをすべて書いて作るコードでは、これらのフィールドを足すか、`Request::new` を使ってください。
 - Rust 版：`serve` は、SIGTERM か SIGINT を受けると、処理中のリクエストを終えてから戻ります。2 回目のシグナルを受けると、すぐにプロセスを終了します。`Server::run` は、これまでどおりシグナルに触れません。
 - Blood 版：ハンドラーは `move c` の代わりに `mut c` を受け取り、ミドルウェアは `next.run(mut c)` を呼びます。クロージャは `{ move c => ... }` ではなく、`{ c => c.text("Hello") }` のように書きます。
 - Blood 版：`App.request` には `mut` のアプリが必要です。
 - Blood 版：サーバーには `hokuchi.StderrLog(.Text)` や `std.Log.Null` など、`std.Log` のレイヤーが必要です。また、hokuchi に機能 `.Stdio` の許可が必要です。
-- Blood 版：サーバーには `hokuchi.FileSystem` のレイヤーも必要です。ファイルを送るアプリでは `hokuchi_files.Live`、ほかのアプリでは `hokuchi.NoFiles` を使います。
+- Blood 版：サーバーには、ファイル用とクライアントのアドレス用のレイヤーも必要です。どちらも使わないアプリでは、両方をまとめた `hokuchi.Defaults` を使います。ほかのアプリでは、`hokuchi_files.Live` か `hokuchi.NoFiles` と、`hokuchi_remote.Live` か `hokuchi.NoAddresses` を指定します。
 - エラーがステータスを持つ場合、`on_error` はそのステータスから始まります。
 
 ## 0.1.1（2026-12-31）
