@@ -1,0 +1,180 @@
+---
+title: ほかのライブラリを使う
+description: hokuchi のどの部分を差し替えられるかと、JSON、テンプレート、入力の検証、エラーのライブラリをつなぐ方法を説明します。
+---
+
+hokuchi には依存関係がありませんが、プログラムでほかのライブラリを使うのは自由です。使い慣れたライブラリはそのまま使い、hokuchi は必要な部分だけを使えます。
+
+## 差し替えられる部分
+
+| 部分 | Rust 版 | Blood 版 |
+| --- | --- | --- |
+| ログ | `log` や `tracing` などのライブラリには [`App::log_with`](./logging.mdx#ログのライブラリ)、自作の出力先には [`App::log_to`](./logging.mdx#ほかの出力先) | [`std.Log` のレイヤー](./logging.mdx#blood-版の-stdlog-のレイヤー) |
+| JSON | [serde](#serde-で-json-を読み書きする)。`c.valid` と `c.json_text` でつなぐ | 標準ライブラリの `std.Json`。ほかのパッケージが作ったテキストは `c.json_text` で送る |
+| 入力の規則 | [garde などのライブラリ](#garde-で入力を検証する)。`input.refuse` でつなぐ | 自分で書いたコード。`input.refuse` でつなぐ |
+| HTML | [askama などのテンプレートエンジン](#テンプレート)。`c.html` で送る | [`md` などのパッケージ](#blood-版のパッケージ)。`c.html` で送る |
+| エラーの型 | [`std::error::Error` を実装した型と、anyhow](#anyhow-のエラーを返す) | テキストを渡す `hokuchi.Error.new` |
+| エラーへの応答 | [`App::on_error`](./middleware.mdx#自分で応答する) | `App.on_error` |
+| データベースなどのクライアント | [Tokio 用のライブラリと、スレッドを止めるライブラリ](./databases.mdx) | ハンドラーではまだ使えない。方法を [#607](https://github.com/hatai/hokuchi/issues/607) で検討中 |
+| `c.files` が送るファイルの読み込み元 | ディスクだけ。ほかの場所から送るときは[本文を少しずつ送る](./streaming.mdx) | [`hokuchi.FileSystem` のレイヤー](./files.mdx#blood-版) |
+| ミドルウェア | どれも使わなくてよい。同じ形の関数を[自分で書ける](./middleware.mdx) | 同じ |
+
+このページの Rust のコードは、4 つのライブラリをすべて使うプログラム [`integrations/bookshop`](https://github.com/hatai/hokuchi/tree/main/integrations/bookshop) から抜き出したものです。CI でビルドし、応答を確認しています。
+
+## serde で JSON を読み書きする
+
+`Request::json` と `c.json` には、hokuchi のトレイト `FromJson` と `ToJson` が必要です。[serde](https://serde.rs) の derive を付けた型では、代わりに `serde_json` で本文を読み、応答を作ります。次の型には、後の節で使う規則とテンプレートも付けています。
+
+```rs
+#[derive(Clone, Deserialize, Serialize, Template, Validate)]
+#[serde(deny_unknown_fields)]
+#[template(path = "book.html")]
+struct Book {
+    #[garde(length(min = 1, max = 100))]
+    title: String,
+    #[garde(range(min = 1))]
+    page_count: u32,
+    #[garde(length(max = 5), inner(length(min = 1)))]
+    #[serde(default)]
+    tags: Vec<String>,
+}
+```
+
+リクエストを読むときは、`serde_json` のエラーに `?` を使わないでください。ステータスを持たないエラーなので、クライアントには 500 が返ります。次の関数は、代わりにステータス 400 で入力を拒否します。誤ったフィールドの名前は、[serde_path_to_error](https://docs.rs/serde_path_to_error) で調べます。
+
+```rs
+fn json_body<T: DeserializeOwned>(input: &mut Input<'_>, request: &Request) -> Option<T> {
+    let mut json = serde_json::Deserializer::from_slice(&request.body);
+    let (name, error) = match serde_path_to_error::deserialize(&mut json) {
+        Ok(value) => match json.end() {
+            Ok(()) => return Some(value),
+            Err(error) => (String::new(), error),
+        },
+        Err(error) => (error.path().to_string(), error.into_inner()),
+    };
+    // Many messages of serde end like `invalid type: string "7", expected u32 at line 1 column 9`.
+    let message = error.to_string();
+    // A syntax error starts with `expected`. The word can also be a part of `unexpected`.
+    let part = message.rsplit_once(", expected ").map(|(_, part)| part);
+    let expected = match part.or(message.strip_prefix("expected ")) {
+        Some(part) => part.to_owned(),
+        None => format!("other JSON ({message})"),
+    };
+    // A path of `.` means the whole body.
+    let name = if name == "." { "" } else { &name };
+    input.refuse(InputSource::Json, name, &expected);
+    None
+}
+```
+
+この関数は [`c.valid`](./validation.mdx) の中で呼びます。応答はほかの誤った入力と同じ形になり、1 回の呼び出しでパス、クエリ、本文をまとめて読めます。
+
+```json
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Invalid input: json page_count: expected u32 at line 1 column 31",
+  "errors": [{ "in": "json", "name": "page_count", "expected": "u32 at line 1 column 31" }]
+}
+```
+
+serde は最初の誤ったフィールドで止まるので、本文の誤りは 1 つずつ伝わります。
+
+応答は、値をテキストに変えてから `c.json_text` で送ります。ここで失敗してもクライアントの誤りではないので、`?` を使えます。このハンドラーは、次の節の `valid_body` を使います。`valid_body` は `json_body` を呼びます。
+
+```rs
+async fn add_book(mut c: Context<Shop>) -> hokuchi::Result {
+    let book: Book = c.valid(|input| valid_body(input, c.request()))?;
+    let answer = serde_json::to_string(&book)?;
+    c.state()
+        .lock()
+        .map_err(|_| Error::new("another request panicked"))?
+        .push(book);
+    c.status(Status::CREATED);
+    c.json_text(answer)
+}
+```
+
+これらの関数は、自分のプログラムに書きます。serde に依存しないと、hokuchi のトレイトを serde の型に実装できないためです。serde の型を包んで `FromJson` を実装する型を作っても、うまくいきません。`JsonReader` から受け取れるのは値だけで、serde に渡すテキストは受け取れないからです。
+
+## garde で入力を検証する
+
+[garde](https://docs.rs/garde) などの検証のライブラリは、serde が読んだ後の値を調べます。見つかったエラーを、1 つずつ `input.refuse` に渡します。
+
+```rs
+fn valid_body<T>(input: &mut Input<'_>, request: &Request) -> Option<T>
+where
+    T: DeserializeOwned + Validate<Context: Default>,
+{
+    let value: T = json_body(input, request)?;
+    if let Err(report) = value.validate() {
+        for (path, error) in report.iter() {
+            let expected = format!("another value ({})", error.message());
+            input.refuse(InputSource::Json, &path.to_string(), &expected);
+        }
+    }
+    Some(value)
+}
+```
+
+クライアントは、守られていない規則をまとめて受け取ります。garde はフィールドを Rust の名前で呼びます。serde で JSON の名前を変えている場合も、クライアントには Rust の名前が伝わります。
+
+## テンプレート
+
+[askama](https://askama.rs) は、テンプレートをプログラムと一緒にコンパイルし、埋め込む値をエスケープします。
+
+```html
+<h1>{{ title }}</h1>
+<ul>{% for tag in tags %}<li>{{ tag }}</li>{% endfor %}</ul>
+```
+
+`book.render()?` が返すテキストを、`c.html` に渡します。プログラムの開始時にテンプレートを読むエンジンも使えます。その場合は[アプリの状態](./state.mdx)に入れて、すべてのハンドラーで共有してください。
+
+`c.html` は何もエスケープしません。エンジンが自動でエスケープしない場合、クライアントがページにスクリプトを埋め込めてしまいます。
+
+## anyhow のエラーを返す
+
+`?` は、`std::error::Error` を実装した型をすべて `hokuchi::Error` に変えます。[thiserror](https://docs.rs/thiserror) で作った型も同じです。`anyhow::Error` はこのトレイトを実装していないので、`Error::new` で変換します。
+
+```rs
+async fn show_book(c: Context<Shop>) -> hokuchi::Result {
+    let id = c.valid(|input| input.param("id"))?;
+    let book = find_book(c.state(), id)
+        .with_context(|| format!("cannot read book {id}"))
+        .map_err(Error::new)?;
+    let Some(book) = book else {
+        return Err(Error::http(Status::NOT_FOUND, "No such book"));
+    };
+    c.html(book.render()?)
+}
+```
+
+クライアントが受け取るのは、詳細のないステータス 500 です。ログには、追加した説明とすべての原因が残ります。
+
+```text
+2026-01-02T03:04:05.678Z error hokuchi Internal Server Error status=500 cause="cannot read book 13: book 13 is damaged"
+```
+
+クライアントが理解できるエラーには、上の「本がない」場合のように、`Error::http` でステータスを付けてください。
+
+## Blood 版のパッケージ
+
+Blood 版のハンドラーからは、サービスを必要としないパッケージなら何でも呼べます。次の例は、Blood の開発元が作るパッケージ `md` で、Markdown を HTML にして返します。`blood pkg add md` で追加してください。
+
+```blood
+fn preview(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let note = c.valid({ input =>
+        let text = input.json<str>("text")?
+        if text.trim().is_empty() { input.refuse(.Json, "text", "a text that is not blank") }
+        .Some(text)
+    })?
+    c.html(md.to_html(note))
+}
+```
+
+プログラムの全体は [`integrations/blood-md`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-md) にあります。
+
+- **JSON:** `std.Json` を derive し、[`c.request().json`](./json.mdx) と `c.json` を使います。
+- **テンプレートと検証:** Blood 0.0.26 の公式パッケージには、どちらもありません。パッケージ `html` で、テキストを HTML 用にエスケープできます。
+- **エラー:** ハンドラーは `hokuchi.Error` を返すので、ほかのエラーはテキストにして `hokuchi.Error.new` に渡します。
+- **データベース:** `pg` のようにサービスを必要とするパッケージは、ハンドラーから呼べません。サービスを必要とする関数を、アプリに登録できないためです。

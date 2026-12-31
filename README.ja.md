@@ -19,7 +19,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | `ETag` と条件付きリクエスト | 動作する | 動作する |
 | クライアントが望む形式、言語、圧縮方式の選択 | 動作する | 動作する |
 | パス、クエリ、Cookie、ヘッダーからの言語の判定 | 動作する | 動作する |
-| Cookie | 動作する | 動作する |
+| Cookie（署名付きも可） | 動作する | 動作する |
 | Base64（標準と URL 用の文字） | 動作する | `std.enc` |
 | ハッシュ（SHA-1、SHA-256、SHA-384、SHA-512） | 動作する | `std.crypto` |
 | HMAC（SHA-256、SHA-384、SHA-512）と秘密の値の比較 | 動作する | `std.crypto` |
@@ -82,7 +82,7 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 | `crates/hokuchi-runtime/` | Rust 版の非同期ランタイム。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
 | `examples/` | 動くアプリの例。どれも Rust 版と Blood 版がある |
-| `integrations/` | データベースのクライアントやログのライブラリなど、ほかのライブラリと hokuchi を組み合わせるプログラム。公開する crate には含まれない |
+| `integrations/` | データベースのクライアント、ログのライブラリ、serde など、ほかのライブラリと hokuchi を組み合わせるプログラム。公開する crate には含まれない |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |
 
 ## 開発に参加する

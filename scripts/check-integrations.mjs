@@ -8,6 +8,7 @@ process.chdir(new URL("..", import.meta.url).pathname);
 /**
  * Builds a Blood program and returns its path. A program must be in the same workspace as hokuchi. The one of
  * this repository has no other packages, so that its commands need no download. This makes another one.
+ * `blood pkg lock` takes official packages from the tag of the installed toolchain, so their version is fixed.
  */
 function buildBlood(folder) {
   const workspace = `target/blood-${folder.replace("/", "-")}`;

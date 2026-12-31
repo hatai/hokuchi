@@ -19,7 +19,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | `ETag` and conditional requests | Works | Works |
 | Choosing the format, language and compression that the client prefers | Works | Works |
 | Detecting the language from the path, the query, a cookie or the header | Works | Works |
-| Cookies | Works | Works |
+| Cookies, also with a signature | Works | Works |
 | Base64, with the standard or the URL alphabet | Works | `std.enc` |
 | Hashes: SHA-1, SHA-256, SHA-384 and SHA-512 | Works | `std.crypto` |
 | HMAC with SHA-256, SHA-384 and SHA-512, and a comparison for secrets | Works | `std.crypto` |
@@ -82,7 +82,7 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 | `crates/hokuchi-runtime/` | The async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
 | `examples/` | Apps that work, each in Rust and in Blood |
-| `integrations/` | Programs that use hokuchi with other libraries, such as a database client or a logging library. They are not part of the crates. |
+| `integrations/` | Programs that use hokuchi with other libraries, such as a database client, a logging library or serde. They are not part of the crates. |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
 
 ## Work on hokuchi

@@ -1,0 +1,10 @@
+/// Shows Markdown as HTML with the package `md` of Blood. `mise run test:integrations` builds and runs it.
+/// To use it elsewhere, install hokuchi as the guide describes.
+Package {
+    name: "hokuchi_with_md"
+    entry: "hokuchi_with_md.main"
+    deps: [
+        Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }
+        Dep { name: "md", source: .Blood, caps: [] }
+    ]
+}
