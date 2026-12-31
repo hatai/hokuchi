@@ -22,7 +22,7 @@
       "before": "let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {",
       "after": "let allowed: Vec<Method> = if found.is_none() {",
       "reason": "Without middleware nothing reads the list, so the check only saves the search.",
-      "key": "63a905e6d546dc816acd1ce79af9a6ba"
+      "key": "002e0b602f31f52bf92aa45d65ec4228"
     },
     {
       "file": "blood/body.blood",
@@ -63,6 +63,14 @@
       "after": "if size == 0 || header.len() < 7 || !std.bytes.eq_ignore_ascii_case(header, 0, 6, \"bytes=\") { return .None }",
       "reason": "without a part after the unit, the client gets the whole content too",
       "key": "de1b031d23d1497e4761bb61cfaf3780"
+    },
+    {
+      "file": "blood/combine.blood",
+      "mutator": "IntegerLiteral",
+      "before": "context.open_choices = outer_choices + 1",
+      "after": "context.open_choices = outer_choices + 2",
+      "reason": "The numbers are only compared with each other, so every larger one works too.",
+      "key": "0fbc54166bb0564062475e08502e2046"
     },
     {
       "file": "blood/cookie.blood",
