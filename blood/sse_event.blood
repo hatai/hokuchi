@@ -1,0 +1,103 @@
+namespace hokuchi
+
+/// An event for a page that listens with `EventSource`, which is called a server-sent event.
+///
+/// `BodyWriter.write_event` sends it. The response needs the `content-type` `text/event-stream`.
+///
+/// ```
+/// let event = hokuchi.SseEvent { id: .Some("7"), data: "two\nlines" }
+/// assert event.to_text()? == "id: 7\ndata: two\ndata: lines\n\n"
+/// ```
+@derive(Eq)
+pub struct SseEvent {
+    /// The text that the page gets. It can have several lines. The page gets each `\r\n` and `\r` as `\n`.
+    pub data: str = ""
+    /// The name that the page listens to. It is `message` without this, and when it is empty.
+    pub event: Option<str> = .None
+    /// The browser sends the last ID in the header `last-event-id` when it connects again.
+    pub id: Option<str> = .None
+    /// How many milliseconds the browser waits before it connects again.
+    pub retry: Option<u64> = .None
+}
+
+/// The error for an event that a browser would read differently.
+@derive(Copy, Eq)
+pub enum InvalidSseEvent {
+    /// The name has a line break.
+    Event,
+    /// The ID has a line break or a NUL.
+    Id,
+}
+
+/// The space for the names of the fields and the ends of the lines. It fits most events, so they allocate once.
+const SSE_EXTRA_BYTES: u64 = 64
+
+/// Returns the lines of the event. No value can add a field or another event.
+pub fn SseEvent.to_text(event: SseEvent) -> str fails { InvalidSseEvent } {
+    let lines: Vec<u8> = []
+    event.push_lines(mut lines)?
+    std.text.from_utf8_lossy(lines)
+}
+
+/// Sends an event. An invalid one sends nothing, and the producer can return the error.
+///
+/// ```
+/// let response = c.stream({ c, out =>
+///     if c.vars == 0 { return .Ok(()) }
+///     c.vars -= 1
+///     out.write_event(hokuchi.SseEvent { data: "${c.vars}" })
+/// })?
+/// ```
+pub fn BodyWriter.write_event(mut writer: BodyWriter, event: SseEvent) -> Result<(), Error> {
+    match try event.push_lines(mut writer.piece) {
+        .Ok(_) => .Ok(())
+        .Err(InvalidSseEvent.Event) => .Err(Error.new("invalid event name"))
+        .Err(InvalidSseEvent.Id) => .Err(Error.new("invalid event ID"))
+    }
+}
+
+/// Adds the lines of the event. An error adds nothing.
+fn SseEvent.push_lines(event: SseEvent, mut lines: Vec<u8>) fails { InvalidSseEvent } {
+    if event.event is .Some(name) {
+        if has_line_break(name) { fail InvalidSseEvent.Event }
+    }
+    if event.id is .Some(id) {
+        // A browser ignores an ID with a NUL.
+        if has_line_break(id) || std.bytes.find_byte(id, 0, id.len(), 0) < id.len() { fail InvalidSseEvent.Id }
+    }
+
+    lines.reserve(event.data.len() + SSE_EXTRA_BYTES)
+    if event.event is .Some(name) { push_line(mut lines, "event: ", name) }
+    if event.id is .Some(id) { push_line(mut lines, "id: ", id) }
+    if event.retry is .Some(retry) {
+        lines.push_bytes("retry: ")
+        lines.push_u64(retry)
+        lines.push('\n')
+    }
+    let data: [u8] = event.data
+    let from: u64 = 0
+    let end = find_line_break(data, 0)
+    while end < data.len() {
+        push_line(mut lines, "data: ", data[from..end])
+        let is_pair = data[end] == '\r' && end + 1 < data.len() && data[end + 1] == '\n'
+        from = end + (if is_pair { 2 } else { 1 })
+        end = find_line_break(data, from)
+    }
+    push_line(mut lines, "data: ", data[from..end])
+    lines.push('\n')
+}
+
+fn push_line(mut lines: Vec<u8>, name: [u8], value: [u8]) {
+    lines.push_bytes(name)
+    lines.push_bytes(value)
+    lines.push('\n')
+}
+
+fn has_line_break(text: [u8]) -> bool {
+    find_line_break(text, 0) < text.len()
+}
+
+/// Returns the place of the first line break, or the end of the text.
+fn find_line_break(text: [u8], from: u64) -> u64 {
+    std.bytes.find_byte2(text, from, text.len(), '\r', '\n')
+}

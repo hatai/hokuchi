@@ -24,6 +24,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Context::files` でフォルダーのファイルを、`Context::file` で 1 つのファイルを送れるようにしました。クライアントは、`Range` でファイルの一部だけを求められます。Blood 版では、権限 `.Fs` が必要なので、新しいパッケージ `hokuchi_files` がファイルを読みます。`safe_path` は、リクエストのパスを、フォルダーの外に出ないパスに変えます。`FileOptions` で、シングルページアプリの配信と `Cache-Control` の設定ができます。このヘッダーは `CacheControl` で作ります。`Context::download` は、ブラウザーが保存するファイルを送り、`attachment` は、どの名前からも安全なヘッダーを作ります。ランタイムの `unblock` は、スレッドを止める関数を別のスレッドで実行します。
 - Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
+- `SseEvent` を追加しました。ブラウザーの `EventSource` が受け取る Server-Sent Events のイベントです。`Context::stream` のプロデューサーから `BodyWriter::write_event` で送ります。どの値からも、別のフィールドやイベントは作れません。
 - `App::stream_requests` で指定したパスでは、ハンドラーがリクエストの本文を少しずつ読めるようにしました。この本文には上限がなく、クライアントが送る前に拒否することもできます。`Context::read` は届いた部分を順に返し、`Context::collect` は上限を決めて本文全体を読みます。Blood 版では、どちらもレスポンスを作る関数を受け取ります。
 - `Context::multipart` で、ファイル付きのフォーム（`multipart/form-data`）を読めるようにしました。ファイルの内容は少しずつ受け取れます。`MultipartLimits` で、パートの数、1 つのパートの大きさ、フォーム全体の大きさを制限します。
 
