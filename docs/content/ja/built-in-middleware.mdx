@@ -156,7 +156,7 @@ pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 ```
 
-`SecureHeaders` のフィールドの名前は、ヘッダーの名前と対応しています。`None` にしたヘッダーは設定しません。
+`SecureHeaders` には、次のヘッダーと同じ名前のフィールドがあります。`None` にしたヘッダーは設定しません。
 
 | ヘッダー | 初期値 | 防ぐ攻撃 |
 | --- | --- | --- |
@@ -177,10 +177,26 @@ pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 初期値のままでは、サイトに必要な動作が止まることがあります。
 
 - `Strict-Transport-Security` は、180 日の間、すべてのサブドメインにも適用されます。HTTPS に対応していないサブドメインがあれば、`includeSubDomains` を外してください。HTTPS ではない通信では、ブラウザはこのヘッダーを無視します。
-- 別のサイトが画像を表示する場合は、そのパスの `cross_origin_resource_policy` を `cross-origin` にします。
+- 別のサイトが画像を表示する場合は、次の例のように、そのパスの `cross_origin_resource_policy` を `cross-origin` にします。
 - 別のサイトのウィンドウでユーザーをログインさせる場合は、`cross_origin_opener_policy` を `same-origin-allow-popups` にします。
 
-ハンドラーが設定した同じ名前のヘッダーは置き換えます。`overwrite: false` にすると、ハンドラーのヘッダーを残します。`X-Powered-By` も取り除きます。残すには `remove_powered_by` を `false` にします。
+このヘッダーは、ハンドラーと、後から追加したミドルウェアのヘッダーを置き換えます。そのため、特定のパスの設定を先に追加します。
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("/images/*", secure_headers(SecureHeaders {
+    cross_origin_resource_policy: Some("cross-origin".into()),
+    ..SecureHeaders::default()
+}));
+app.middleware("*", secure_headers(SecureHeaders::default()));
+app.get("/images/:name", async |c| c.text("An image"));
+```
+
+`overwrite: false` にすると、レスポンスにすでにあるヘッダーを残します。`X-Powered-By` も取り除きます。残すには `remove_powered_by` を `false` にします。
+
+Blood 版では、ハンドラーが[本文を分割して読む](./uploads.mdx#blood-版)とき、ミドルウェアの実行中にはまだレスポンスがありません。この場合は、`X-Powered-By` も含めて、レスポンス自身のヘッダーが残ります。
 
 Hono と違い、`Permissions-Policy` は文字列で指定します。`Content-Security-Policy`、`Reporting-Endpoints`、`Report-To` のオプションは、まだありません。ハンドラーや自作のミドルウェアで設定できます。
 

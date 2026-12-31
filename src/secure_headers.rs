@@ -1,8 +1,8 @@
 use crate::{Context, Error, Headers, Next, middleware::BoxFuture};
 use std::sync::Arc;
 
-/// The headers that [`secure_headers`] sets. Each field has the value of one header, and `None` leaves
-/// the header out.
+/// The headers that [`secure_headers`] sets. A field with the name of a header has its value, and `None`
+/// leaves the header out.
 ///
 /// ```
 /// use hokuchi::SecureHeaders;
@@ -34,8 +34,8 @@ pub struct SecureHeaders {
     /// others in the network could read and change everything. Browsers ignore it without HTTPS. The
     /// default is `max-age=15552000; includeSubDomains`, which is 180 days, also for all subdomains.
     pub strict_transport_security: Option<String>,
-    /// `X-Content-Type-Options`. The browser does not guess the type of a file, so it never runs an upload
-    /// as a script. The default is `nosniff`.
+    /// `X-Content-Type-Options`. The browser does not guess the type of a file, so it does not run an
+    /// upload with a harmless type as a script. The default is `nosniff`.
     pub x_content_type_options: Option<String>,
     /// `X-DNS-Prefetch-Control`. The browser does not look up the hosts of the links before a click, which
     /// would tell others in the network what the page has. The default is `off`.

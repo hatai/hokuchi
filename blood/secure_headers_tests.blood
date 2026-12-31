@@ -82,9 +82,12 @@ test "shared secure headers cases" {
 test "an error gets the secure headers too" {
     let app = App.new()
     app.middleware("*", { c, move next => secure_headers(mut c, move next, SecureHeaders {}) })?
-    let response = app.request(Request.new(.Get, "/missing")?)
-    assert response.status == Status.NOT_FOUND
-    assert response.headers.get("x-content-type-options") == .Some(b"nosniff")
+    app.get("/error", { _ => .Err(Error.new("an example")) })?
+    for (path, status) in [("/error", Status.INTERNAL_SERVER_ERROR), ("/missing", Status.NOT_FOUND)] {
+        let response = app.request(Request.new(.Get, "$path")?)
+        assert response.status == status
+        assert response.headers.get("x-content-type-options") == .Some(b"nosniff")
+    }
 }
 
 test "an invalid value of a secure header is an error" {
@@ -95,4 +98,28 @@ test "an invalid value of a secure header is an error" {
     let (response, log) = app.answer(Request.new(.Get, "/")?)
     assert response.status == Status.INTERNAL_SERVER_ERROR
     assert show_line(log[0]) == "error hokuchi Internal Server Error status=500 cause=\"invalid value of the header \\\"permissions-policy\\\"\""
+}
+
+/// Allocates only for the middleware, and for the headers and the body of the response. A search for
+/// `x-powered-by` that finds nothing copies no headers.
+@budget(max_heap_allocs: 4)
+fn answer_with_secure_headers(mut app: App, move request: Request) -> Response {
+    app.request(move request)
+}
+
+test "secure headers do not copy the other headers" {
+    let app = App.new()
+    app.middleware("*", { c, move next => secure_headers(mut c, move next, SecureHeaders {}) })?
+    app.get("/", { c => c.text("") })?
+    let response = answer_with_secure_headers(mut app, Request.new(.Get, "/")?)
+    assert response.headers.get("x-frame-options") == .Some(b"SAMEORIGIN")
+}
+
+test "the secure headers that were added first win" {
+    let app = App.new()
+    app.middleware("/images/*", { c, move next => secure_headers(mut c, move next, changed_secure_headers()) })?
+    app.middleware("*", { c, move next => secure_headers(mut c, move next, SecureHeaders {}) })?
+    app.get("/images/a", { c => c.text("An image") })?
+    let response = app.request(Request.new(.Get, "/images/a")?)
+    assert response.headers.get_all("cross-origin-resource-policy") == [b"cross-origin"]
 }

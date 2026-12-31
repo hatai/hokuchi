@@ -3,7 +3,7 @@
 mod common;
 
 use common::{block_on, columns, headers};
-use hokuchi::{App, Method, Request, Response, SecureHeaders, Status, secure_headers};
+use hokuchi::{App, Error, Method, Request, Response, SecureHeaders, Status, secure_headers};
 
 fn no_headers() -> SecureHeaders {
     SecureHeaders {
@@ -68,6 +68,7 @@ fn app_for(options: SecureHeaders) -> App {
         response.headers = c.request().headers.clone();
         Ok(response)
     });
+    app.get("/error", async |_| Err(Error::new("an example")));
     app
 }
 
@@ -85,11 +86,17 @@ fn shared_secure_headers_cases() {
 
 #[test]
 fn an_error_gets_the_headers_too() {
-    let request = Request::new(Method::Get, "/missing").expect("a valid target");
-    let response = block_on(app_for(SecureHeaders::default()).request(request));
-    assert_eq!(response.status, Status::NOT_FOUND);
-    let value = response.headers.get("x-content-type-options");
-    assert_eq!(value, Some(&b"nosniff"[..]));
+    let app = app_for(SecureHeaders::default());
+    for (path, status) in [
+        ("/error", Status::INTERNAL_SERVER_ERROR),
+        ("/missing", Status::NOT_FOUND),
+    ] {
+        let request = Request::new(Method::Get, path).expect("a valid target");
+        let response = block_on(app.request(request));
+        assert_eq!(response.status, status);
+        let value = response.headers.get("x-content-type-options");
+        assert_eq!(value, Some(&b"nosniff"[..]));
+    }
 }
 
 #[test]
@@ -100,7 +107,23 @@ fn an_invalid_value_is_an_error() {
     });
     app.on_error(async |error, c| c.text(error.to_string()));
     let request = Request::new(Method::Get, "/").expect("a valid target");
-    let body = block_on(app.request(request)).body;
+    let response = block_on(app.request(request));
+    assert_eq!(response.status, Status::INTERNAL_SERVER_ERROR);
     let expected = "invalid value of the header \"permissions-policy\"";
-    assert_eq!(str::from_utf8(&body), Ok(expected));
+    assert_eq!(str::from_utf8(&response.body), Ok(expected));
+}
+
+#[test]
+fn the_middleware_that_was_added_first_wins() {
+    let mut app: App = App::new();
+    app.middleware("/images/*", secure_headers(options("changed")));
+    app.middleware("*", secure_headers(SecureHeaders::default()));
+    app.get("/images/a", async |c| c.text("An image"));
+    let request = Request::new(Method::Get, "/images/a").expect("a valid target");
+    let response = block_on(app.request(request));
+    let values: Vec<_> = response
+        .headers
+        .get_all("cross-origin-resource-policy")
+        .collect();
+    assert_eq!(values, [b"cross-origin"]);
 }

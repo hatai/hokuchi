@@ -156,7 +156,7 @@ pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 ```
 
-Each field of `SecureHeaders` has the name of its header, and `None` leaves the header out:
+Each of these headers has a field in `SecureHeaders` with its name, and `None` leaves the header out:
 
 | Header | Default | What it prevents |
 | --- | --- | --- |
@@ -177,10 +177,26 @@ Each field of `SecureHeaders` has the name of its header, and `None` leaves the 
 Some defaults stop things that a site may need:
 
 - `Strict-Transport-Security` also covers all subdomains, for 180 days. Remove `includeSubDomains` if one of them has no HTTPS. Browsers ignore the header without HTTPS.
-- If other sites show your images, set `cross_origin_resource_policy` to `cross-origin` for their paths.
+- If other sites show your images, set `cross_origin_resource_policy` to `cross-origin` for their paths, as in the next example.
 - If your page signs users in with a window of another site, set `cross_origin_opener_policy` to `same-origin-allow-popups`.
 
-The headers replace the ones of your handlers. With `overwrite: false`, a header of a handler stays. The middleware also removes `X-Powered-By`, unless `remove_powered_by` is `false`.
+The headers replace the ones of the handler and of the middleware that you add later. So add the settings for a single path first:
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("/images/*", secure_headers(SecureHeaders {
+    cross_origin_resource_policy: Some("cross-origin".into()),
+    ..SecureHeaders::default()
+}));
+app.middleware("*", secure_headers(SecureHeaders::default()));
+app.get("/images/:name", async |c| c.text("An image"));
+```
+
+With `overwrite: false`, a header that the response already has stays. The middleware also removes `X-Powered-By`, unless `remove_powered_by` is `false`.
+
+In Blood, a response to a body that the handler [reads in pieces](./uploads.mdx#in-blood) does not exist yet when the middleware runs. Its own headers then stay, also `X-Powered-By`.
 
 Unlike Hono, hokuchi takes `Permissions-Policy` as text. It has no options for `Content-Security-Policy`, `Reporting-Endpoints` and `Report-To` yet. A handler or a middleware of your own can set them.
 
