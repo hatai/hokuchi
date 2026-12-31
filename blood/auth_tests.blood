@@ -1,0 +1,114 @@
+namespace hokuchi
+
+const QUOTED_REALM: str = "a \"b\" \\"
+
+fn auth_app() -> App<(), str> fails { InvalidPattern } {
+    let app: App<(), str> = App.with_state((), AppOptions {})?
+    app.middleware("/basic", { c, move next =>
+        let users = [("mio", "secret"), ("zoe", "a:b"), ("渚", "ひみつ"), ("", "empty name"), ("nopass", ""), ("mio", "secret")]
+        basic_auth(mut c, move next, "Notes", users)
+    })?
+    app.get("/basic", { c =>
+        let .Some(login) = c.request().basic_credentials() else { return .Err(Error.new("no credentials")) }
+        c.text(if login.username.is_empty() { "nobody" } else { login.username })
+    })?
+    app.middleware("/basic-check", { c, move next =>
+        basic_auth_with(mut c, move next, "Notes", { c, move login =>
+            if login.username == "broken" { return .Err(Error.new("no database")) }
+            c.vars = login.username
+            .Ok(login.password.len() > 8)
+        })
+    })?
+    app.get("/basic-check", { c => c.text("${c.vars}") })?
+    app.middleware("/bearer", { c, move next => bearer_auth(mut c, move next, QUOTED_REALM, ["abc.DEF-1", "_~+/9==", "abc.DEF-1"]) })?
+    app.get("/bearer", { c => c.text("welcome") })?
+    app.middleware("/bearer-check", { c, move next =>
+        bearer_auth_with(mut c, move next, QUOTED_REALM, { c, move token =>
+            match token {
+                "mio" => {
+                    c.vars = token
+                    .Ok(true)
+                }
+                "reader" => .Err(insufficient_scope(QUOTED_REALM, "write \"all\""))
+                "broken" => .Err(Error.new("no database"))
+                _ => .Ok(false)
+            }
+        })
+    })?
+    app.get("/bearer-check", { c => c.text("${c.vars}") })?
+    app
+}
+
+/// Runs `cases/auth.tsv`, which the Rust tests also run.
+/// Each line has the rule, the header `Authorization`, the status, the header `WWW-Authenticate`, and the
+/// body. `-` means no header.
+test "shared authentication cases" {
+    let app = auth_app()?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/auth.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "/${columns[0]}")?
+            if columns[1] != "-" { request.headers.append("authorization", unescape(columns[1]))? }
+            let response = app.request(move request)
+            assert "${response.status.code()}" == columns[2]
+            assert std.text.from_utf8_lossy(response.headers.get("www-authenticate") ?? b"-") == columns[3]
+            assert response.body == unescape(columns[4])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "an invalid realm is an error" {
+    let app = App.new()
+    app.middleware("/basic", { c, move next => basic_auth(mut c, move next, "a\nb", [("mio", "secret")]) })?
+    app.middleware("/bearer", { c, move next => bearer_auth(mut c, move next, "a\nb", ["token"]) })?
+    for path in ["/basic", "/bearer"] {
+        let (response, log) = app.answer(Request.new(.Get, "$path")?)
+        assert response.status == Status.INTERNAL_SERVER_ERROR
+        assert show_line(log[0]) == "error hokuchi Internal Server Error status=500 cause=\"invalid header value\""
+    }
+}
+
+test "two headers are no login" {
+    let app = auth_app()?
+    for (rule, value) in [("basic", "Basic bWlvOnNlY3JldA=="), ("bearer", "Bearer abc.DEF-1")] {
+        let request = Request.new(.Get, "/$rule")?
+        request.headers.append("authorization", value)?
+        assert app.request(request.clone()).status == Status.OK
+        request.headers.append("authorization", value)?
+        assert app.request(move request).status == Status.UNAUTHORIZED
+    }
+}
+
+test "an error handler can answer the refusal of a missing token" {
+    let app = App.new()
+    app.middleware("*", { c, move next => bearer_auth(mut c, move next, "Notes", ["token"]) })?
+    app.on_error({ move error, _c =>
+        let text = "Sorry: ${error.message()}"
+        let response = error.into_response()
+        response.body = std.bytes.of_str(text)
+        .Ok(response)
+    })
+    let response = app.request(Request.new(.Get, "/")?)
+    assert response.status == Status.UNAUTHORIZED
+    assert response.headers.get("www-authenticate") == .Some(b"Bearer realm=\"Notes\"")
+    assert response.body == b"Sorry: Unauthorized"
+}
+
+test "a client can choose how it signs in" {
+    let app = App.new()
+    app.middleware("*", { c, move next =>
+        some(mut c, move next, [
+            { c, move next => bearer_auth(mut c, move next, "Notes", ["token"]) },
+            { c, move next => basic_auth(mut c, move next, "Notes", [("mio", "secret")]) },
+        ])
+    })?
+    app.get("/", { c => c.text("Hello") })?
+    for (value, status) in [("Bearer token", Status.OK), ("Basic bWlvOnNlY3JldA==", Status.OK), ("Bearer other", Status.UNAUTHORIZED)] {
+        let request = Request.new(.Get, "/")?
+        request.headers.append("authorization", value)?
+        assert app.request(move request).status == status
+    }
+}
