@@ -1,0 +1,5 @@
+\S+ DEBUG sqlx::query: .*
+\S+  INFO request\{id=a-1\}: books: from hokuchi request_id=a-1
+\S+  INFO request\{id=a-1\}: hokuchi_with_tracing: from the handler shelf=3
+\S+ DEBUG request\{id=a-1\}: sqlx::query: .*SELECT 'Kokoro'.*
+\S+  INFO request\{id=a-1\}: hokuchi: request method=GET path=/books/1 status=200 duration_ms=\S+ request_id=a-1

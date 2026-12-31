@@ -29,6 +29,7 @@ const inBloodStd = {
   Json: "std.json.Value",
   JsonNumber: "std.json.Number",
   JsonReader: "std.json.Pull",
+  LogBridge: "std.Log",
   LogLevel: "std.log.Level",
   LogOutput: "std.Log",
   LogRecord: "std.Log",

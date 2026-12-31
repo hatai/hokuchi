@@ -74,6 +74,8 @@ const installOther = (name, permission) => [
   permission,
 ];
 const others = { files: installOther("files", "--caps=Fs"), remote: installOther("remote", "--allow-ffi"), signals: installOther("signals", "--caps=Process"), unix: installOther("unix", "--caps=Fs") };
+// Packages of Blood itself that an example can use, with the capabilities that they need.
+const official = { log: "Clock,Env,Fs,Stdio" };
 
 // An example that needs another crate has the language `rs`. It must be a part of a program in integrations/,
 // because `test:integrations` compiles those.
@@ -115,6 +117,11 @@ for (const page of readdirSync("docs/content", { recursive: true })) {
     run(`${page}: cannot install hokuchi`, directory, "blood", ...install);
     for (const [other, command] of Object.entries(others)) {
       if (code.includes(`hokuchi_${other}.`)) run(`${page}: cannot install hokuchi_${other}`, directory, "blood", ...command);
+    }
+    for (const [other, capabilities] of Object.entries(official)) {
+      if (new RegExp(`\\b(?<!std\\.|c\\.)${other}\\.[A-Z]`).test(code)) {
+        run(`${page}: cannot install ${other}`, directory, "blood", "pkg", "add", other, `--caps=${capabilities}`);
+      }
     }
     run(`${page}: a Blood example does not compile`, directory, "blood", "check");
     const [namespaceLine = ""] = code.match(/^namespace [\w.]+/m) ?? [];

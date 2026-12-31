@@ -1,0 +1,125 @@
+namespace hokuchi
+
+fn no_secure_headers() -> SecureHeaders {
+    SecureHeaders {
+        cross_origin_resource_policy: .None,
+        cross_origin_opener_policy: .None,
+        origin_agent_cluster: .None,
+        referrer_policy: .None,
+        strict_transport_security: .None,
+        x_content_type_options: .None,
+        x_dns_prefetch_control: .None,
+        x_download_options: .None,
+        x_frame_options: .None,
+        x_permitted_cross_domain_policies: .None,
+        x_xss_protection: .None,
+    }
+}
+
+fn spaced_secure_headers() -> SecureHeaders {
+    let options = no_secure_headers()
+    options.x_frame_options = .Some(" DENY\t")
+    options
+}
+
+fn changed_secure_headers() -> SecureHeaders {
+    SecureHeaders {
+        cross_origin_embedder_policy: .Some("require-corp"),
+        cross_origin_resource_policy: .Some("cross-origin"),
+        cross_origin_opener_policy: .Some("same-origin-allow-popups"),
+        origin_agent_cluster: .Some("?0"),
+        referrer_policy: .Some("same-origin"),
+        strict_transport_security: .Some("max-age=60"),
+        x_content_type_options: .Some("a"),
+        x_dns_prefetch_control: .Some("on"),
+        x_download_options: .Some("b"),
+        x_frame_options: .Some("DENY"),
+        x_permitted_cross_domain_policies: .Some("all"),
+        x_xss_protection: .Some("1"),
+        permissions_policy: .Some("camera=(), geolocation=(self)"),
+    }
+}
+
+/// Each path has other options. The handler answers with the headers of the request.
+fn secure_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.middleware("/default", { c, move next => secure_headers(mut c, move next, SecureHeaders {}) })?
+    app.middleware("/keep", { c, move next => secure_headers(mut c, move next, SecureHeaders { overwrite: false, remove_powered_by: false }) })?
+    app.middleware("/none", { c, move next => secure_headers(mut c, move next, no_secure_headers()) })?
+    app.middleware("/spaces", { c, move next => secure_headers(mut c, move next, spaced_secure_headers()) })?
+    app.middleware("/changed", { c, move next => secure_headers(mut c, move next, changed_secure_headers()) })?
+    app.get("/:options", { c =>
+        let response = Response.new(Status.OK)
+        response.headers = c.request.headers.clone()
+        .Ok(response)
+    })?
+    app
+}
+
+/// Runs `cases/secure_headers.tsv`, which the Rust tests also run.
+/// Each line has the options, the headers of the handler, and the headers of the response. `-` means none.
+test "shared secure headers cases" {
+    let app = secure_app()?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/secure_headers.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "/${columns[0]}")?
+            if columns[1] != "-" {
+                for header in columns[1].split("|") {
+                    let parts = header.split(": ")
+                    request.headers.append(parts[0], parts[1])?
+                }
+            }
+            let response = app.request(move request)
+            assert show_headers(response.headers) == columns[2]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "an error gets the secure headers too" {
+    let app = App.new()
+    app.middleware("*", { c, move next => secure_headers(mut c, move next, SecureHeaders {}) })?
+    app.get("/error", { _ => .Err(Error.new("an example")) })?
+    for (path, status) in [("/error", Status.INTERNAL_SERVER_ERROR), ("/missing", Status.NOT_FOUND)] {
+        let response = app.request(Request.new(.Get, "$path")?)
+        assert response.status == status
+        assert response.headers.get("x-content-type-options") == .Some(b"nosniff")
+    }
+}
+
+test "an invalid value of a secure header is an error" {
+    let app = App.new()
+    app.middleware("*", { c, move next =>
+        secure_headers(mut c, move next, SecureHeaders { permissions_policy: .Some("camera=()\nset-cookie: a=1") })
+    })?
+    let (response, log) = app.answer(Request.new(.Get, "/")?)
+    assert response.status == Status.INTERNAL_SERVER_ERROR
+    assert show_line(log[0]) == "error hokuchi Internal Server Error status=500 cause=\"invalid value of the header \\\"permissions-policy\\\"\""
+}
+
+/// Allocates only for the middleware, and for the headers and the body of the response. A search for
+/// `x-powered-by` that finds nothing copies no headers.
+@budget(max_heap_allocs: 4)
+fn answer_with_secure_headers(mut app: App, move request: Request) -> Response {
+    app.request(move request)
+}
+
+test "secure headers do not copy the other headers" {
+    let app = App.new()
+    app.middleware("*", { c, move next => secure_headers(mut c, move next, SecureHeaders {}) })?
+    app.get("/", { c => c.text("") })?
+    let response = answer_with_secure_headers(mut app, Request.new(.Get, "/")?)
+    assert response.headers.get("x-frame-options") == .Some(b"SAMEORIGIN")
+}
+
+test "the secure headers that were added first win" {
+    let app = App.new()
+    app.middleware("/images/*", { c, move next => secure_headers(mut c, move next, changed_secure_headers()) })?
+    app.middleware("*", { c, move next => secure_headers(mut c, move next, SecureHeaders {}) })?
+    app.get("/images/a", { c => c.text("An image") })?
+    let response = app.request(Request.new(.Get, "/images/a")?)
+    assert response.headers.get_all("cross-origin-resource-policy") == [b"cross-origin"]
+}
