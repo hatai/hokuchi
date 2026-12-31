@@ -13,7 +13,7 @@ const reportFile = resolve(process.argv[3] ?? `${root}/target/blood/junit.xml`);
 rmSync(reportFile, { force: true });
 
 // Only --slowest prints the time of each test, so ask for more tests than there are.
-const { stdout, status, error } = spawnSync("blood", ["--json", "test", "--engine", "native", "--slowest", "1000000"], {
+const { stdout, status, error } = spawnSync("blood", ["--json", "test", "--engine", "native", "--slowest", "1000000", "--show-output"], {
   cwd: dir,
   encoding: "utf8",
   maxBuffer: 64 * 1024 * 1024,
@@ -77,6 +77,8 @@ const cases = report.choices.map(({ name, path, refusal, cached, observation }) 
 
 for (const { name, outcome, detail, output, rerun, ms } of cases) {
   console.log(`${outcome.padEnd(7)} ${name}${ms >= 1_000 ? ` (${ms} ms)` : ""}`);
+  // A slow test can say what took so long.
+  if (outcome === "passed" && ms >= 1_000 && output) console.log(output.trimEnd());
   if (outcome === "failure" || outcome === "error") {
     for (const text of [detail, output, rerun && `rerun: ${rerun}`]) if (text) console.log(text.trimEnd());
   }
