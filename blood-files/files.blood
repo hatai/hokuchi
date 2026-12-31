@@ -1,0 +1,76 @@
+namespace hokuchi_files
+
+/// The server gets a larger file in pieces.
+priv const SMALL_SIZE: u64 = 65_536
+
+/// Reads the files that `Context.file` and `Context.files` send from the disk.
+///
+/// ```
+/// provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi_files.Live } {
+///     hokuchi.serve(build, std.sys.SocketAddr.localhost(3000))?
+/// }
+/// ```
+pub layer Live: hokuchi.FileSystem needs { std.sys.Net, std.sys.Fs } {
+    fn open(query: hokuchi.FileQuery) -> (hokuchi.FileInfo, Option<std.os.Fd>) fails { hokuchi.Error } {
+        open_file(query) catch { error => fail to_error(error) }
+    }
+
+    fn read(file: std.os.Fd, start: u64, count: u64) -> Vec<u8> fails { hokuchi.Error } {
+        read_file(file, start, count) catch { error => fail to_error(error) }
+    }
+}
+
+fn open_file(query: hokuchi.FileQuery) -> (hokuchi.FileInfo, Option<std.os.Fd>) needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError } {
+    let path = if query.root is .Some(root) { resolve(root, query.path)? } else { query.path }
+    // This comes first, because the error for a folder without permissions would say that a file is there.
+    if std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind != .File { fail missing(path) }
+    // Something else can have this path by now. A named pipe then does not wait, and the rest comes from the open file.
+    let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    let data = std.sys.Fs.stat_fd(fd)?
+    let info = hokuchi.FileInfo { path: path, size: data.len, modified: data.modified, content: [] }
+    if data.len > SMALL_SIZE { return (info, .Some(move fd)) }
+    info.content = read_file(fd, 0, data.len)?
+    std.sys.Net.close_quiet(move fd)
+    (info, .None)
+}
+
+/// Returns the real path of a file, which is in the folder also after all symbolic links.
+fn resolve(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = std.sys.Fs.resolve(root)?
+    let real = std.sys.Fs.resolve("$folder/$path")?
+    let start = if folder.ends_with("/") { folder } else { "$folder/" }
+    if !real.starts_with(start) { fail missing(real) }
+    real
+}
+
+fn missing(path: str) -> std.sys.IoError {
+    std.sys.IoError { kind: .NotFound, path: "$path" }
+}
+
+/// Reads this many bytes. It fails at the end of the file, because the client expects all of them.
+fn read_file(fd: std.os.Fd, start: u64, count: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let piece = std.bytes.Bytes.with_capacity(count)
+    while piece.len() < count {
+        let got = std.sys.Fs.read_at(fd, start + piece.len(), count - piece.len(), mut piece)?
+        if got == 0 { fail std.sys.IoError { kind: .UnexpectedEof, path: "" } }
+    }
+    std.bytes.Bytes.into_vec(move piece)
+}
+
+/// Returns the status 404 if the client has asked for a file that cannot exist.
+fn to_error(error: std.sys.IoError) -> hokuchi.Error {
+    match error.kind {
+        .NotFound => not_found()
+        .NotDir => not_found()
+        .IsDir => not_found()
+        .Other { code } => if code == std.os.ENAMETOOLONG { not_found() } else { hokuchi.Error.new("$error") }
+        // The log tells why, because the file exists.
+        .Denied => not_found().with_cause("$error")
+        _ => hokuchi.Error.new("$error")
+    }
+}
+
+fn not_found() -> hokuchi.Error {
+    hokuchi.Error.http(hokuchi.Status.NOT_FOUND, "404 Not Found")
+}

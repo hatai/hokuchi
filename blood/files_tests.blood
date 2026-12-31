@@ -1,0 +1,192 @@
+namespace hokuchi
+
+/// Each line has the name of a file and its content type. The Rust tests run them too.
+test "the ending of the name decides the content type" {
+    provide { std.sys.Host } {
+        for line in std.sys.Fs.read_text("../cases/content_types.tsv")?.lines() {
+            let columns = line.split("\t")
+            assert content_type_of(columns[0]) == columns[1]
+        }
+    }
+}
+
+fn file_app() -> App<(), u64> fails { InvalidPattern } {
+    let app: App<(), u64> = App.with_state((), AppOptions {})?
+    app.get("/f/*", { c => c.files("root", FileOptions { prefix: "/f" }) })?
+    app.get("/forbidden", { c =>
+        c.status(Status.FORBIDDEN)
+        c.file("small.txt")
+    })?
+    app.get("/header", { c =>
+        let response = c.file("small.txt")?
+        response.headers.append("x-a", "1") ?? ()
+        .Ok(response)
+    })?
+    app
+}
+
+fn ask_for_file(mut app: App<(), u64>, method: Method, path: str, name: str, value: str) -> Response needs { FileSystem, std.sys.Net } fails { InvalidTarget, InvalidHeader } {
+    let request = Request.new(method, "$path")?
+    if !name.is_empty() { request.headers.append(name, value)? }
+    app.request_with_files(move request)
+}
+
+fn header_of(response: Response, name: str) -> str { std.text.from_utf8_lossy(response.headers.get(name) ?? []) }
+
+test "a file comes with what the client needs to keep it" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        let small = ask_for_file(mut app, .Get, "/f/small.txt", "", "")?
+        assert small.status == Status.OK && std.text.from_utf8_lossy(small.body) == "small"
+        assert header_of(small, "content-type") == "text/plain; charset=UTF-8" && header_of(small, "content-length") == "5"
+        assert header_of(small, "etag") == "\"5-0\"" && header_of(small, "last-modified") == "Thu, 01 Jan 1970 00:00:00 GMT"
+        let large = ask_for_file(mut app, .Get, "/f/large", "", "")?
+        assert large.body == digits(0, 200_000) && large.stream.is_none()
+        assert header_of(large, "etag") == "\"30d40-de0b6b3a7640005\"" && header_of(large, "last-modified") == "Sun, 09 Sep 2001 01:46:40 GMT"
+        let old = ask_for_file(mut app, .Get, "/f/old", "", "")?
+        assert old.status == Status.OK && header_of(old, "etag").is_empty() && header_of(old, "last-modified").is_empty()
+
+        let head = ask_for_file(mut app, .Head, "/f/small.txt", "", "")?
+        assert head.body.is_empty() && header_of(head, "content-length") == "5"
+        let known = ask_for_file(mut app, .Get, "/f/large", "if-none-match", "\"30d40-de0b6b3a7640005\"")?
+        assert known.status == Status.NOT_MODIFIED && known.body.is_empty() && known.stream.is_none()
+        // The headers that the handler adds stay.
+        assert header_of(ask_for_file(mut app, .Get, "/header", "", "")?, "x-a") == "1"
+        assert app.uploads.len() == 0
+    }
+}
+
+test "a file has the status that the handler sets" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        // Conditions apply only to a success.
+        let response = ask_for_file(mut app, .Get, "/forbidden", "if-none-match", "\"5-0\"")?
+        assert response.status == Status.FORBIDDEN && std.text.from_utf8_lossy(response.body) == "small"
+    }
+}
+
+test "a path that names no file has the status 404" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        for path in ["/f/missing", "/f", "/f/", "/f/small.txt/", "/f/..%2Fsmall.txt"] {
+            let response = ask_for_file(mut app, .Get, path, "", "")?
+            assert response.status == Status.NOT_FOUND && std.text.from_utf8_lossy(response.body) == "404 Not Found"
+        }
+        // The route has more paths than the prefix.
+        app.get("/x/*", { c => c.files("root", FileOptions { prefix: "/f" }) })?
+        assert ask_for_file(mut app, .Get, "/x/small.txt", "", "")?.status == Status.NOT_FOUND
+        assert ask_for_file(mut app, .Get, "/f/damaged", "", "")?.status == Status.INTERNAL_SERVER_ERROR
+        app.on_error({ move error, c => c.text("${error.message()}") })
+        let damaged = ask_for_file(mut app, .Get, "/f/damaged", "", "")?
+        assert std.text.from_utf8_lossy(damaged.body) == "the layer for FileSystem has read 200000 bytes instead of 300000"
+    }
+}
+
+test "without a layer for files, a file is an error" {
+    let app = file_app()?
+    app.stream_requests("/after")?
+    app.post("/after", { c =>
+        c.collect(5, { c =>
+            let response = c.file("small.txt")?
+            response.headers.append("x-a", "1") ?? ()
+            .Ok(response)
+        })
+    })?
+    let request = Request.new(.Get, "/f/small.txt")?
+    assert app.request(request.clone()).status == Status.INTERNAL_SERVER_ERROR && app.uploads.len() == 0
+    assert app.request_in_pieces(request.clone(), []).status == Status.INTERNAL_SERVER_ERROR && app.uploads.len() == 0
+    provide { std.sys.Host, NoFiles } {
+        assert app.request_with_files(move request).status == Status.INTERNAL_SERVER_ERROR
+        let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move socket)
+        assert (try FileSystem.read(socket, 0, 1)).is_err()
+    }
+    // The error handler also gets the error of a file after a body.
+    app.on_error({ move error, c => c.text("${error.message()}") })
+    for (method, path) in [(Method.Get, "/f/small.txt"), (Method.Post, "/after")] {
+        let response = app.request_in_pieces(Request.new(method, path.clone())?, ["one"])
+        assert std.text.from_utf8_lossy(response.body) == "the server cannot read files without the layer hokuchi_files.Live"
+        assert response.headers.get("x-a").is_none()
+    }
+}
+
+test "an error handler can send a file, but not for an error of its own file" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        app.get("/fail", { _c => .Err(Error.new("no reason")) })?
+        app.on_error({ move _error, c =>
+            c.vars += 1
+            c.file(if c.vars > 1 { "large" } else { "missing" })
+        })
+        assert ask_for_file(mut app, .Get, "/fail", "", "")?.status == Status.NOT_FOUND
+    }
+}
+
+test "a missing file drops the headers of its handler, but not the ones of middleware" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        app.middleware("*", { c, move next =>
+            let rest = move next
+            let response = rest.run(mut c)
+            response.headers.append("x-b", "middleware") ?? ()
+            response.headers.set("x-c", "middleware") ?? ()
+            response.headers.remove("x-d")
+            .Ok(response)
+        })?
+        app.get("/kept/:name", { c =>
+            let name = "${c.param("name") ?? ""}"
+            let response = c.file(name)?
+            for header in ["x-a", "x-b", "x-c", "x-d"] { response.headers.append(header, "handler") ?? () }
+            .Ok(response)
+        })?
+        // Another middleware sends the file itself.
+        app.middleware("/own/*", { c, move _next =>
+            let response = c.file("missing")?
+            response.headers.append("x-a", "handler") ?? ()
+            .Ok(response)
+        })?
+        app.get("/own/a", { c => c.text("") })?
+        let found = ask_for_file(mut app, .Get, "/kept/small.txt", "", "")?
+        assert found.status == Status.OK && found.headers.get_all("x-b").len() == 2
+        assert header_of(found, "x-a") == "handler" && header_of(found, "x-c") == "middleware" && header_of(found, "x-d").is_empty()
+        for path in ["/kept/missing", "/own/a"] {
+            let missing = ask_for_file(mut app, .Get, path, "", "")?
+            assert missing.status == Status.NOT_FOUND && header_of(missing, "x-a").is_empty()
+            assert header_of(missing, "x-c") == "middleware"
+            let values = missing.headers.get_all("x-b")
+            assert values.len() == 1 && values[0] == b"middleware"
+        }
+        // The error handler can send another file, which has headers of its own.
+        app.on_error({ move error, c =>
+            let response = c.file(if error.status == .Some(Status.NOT_FOUND) { "small.txt" } else { "missing" })?
+            response.headers.append("x-e", "handler") ?? ()
+            .Ok(response)
+        })
+        let page = ask_for_file(mut app, .Get, "/kept/missing", "", "")?
+        assert page.status == Status.NOT_FOUND && std.text.from_utf8_lossy(page.body) == "small"
+        assert header_of(page, "x-a").is_empty() && header_of(page, "x-c") == "middleware" && header_of(page, "x-e") == "handler"
+        app.get("/fail", { _c => .Err(Error.new("no reason")) })?
+        let failed = ask_for_file(mut app, .Get, "/fail", "", "")?
+        assert failed.status == Status.NOT_FOUND && header_of(failed, "x-e").is_empty() && header_of(failed, "x-c") == "middleware"
+    }
+}
+
+test "an ETag middleware leaves files alone" {
+    provide { std.sys.Host, TestFiles } {
+        let app: App<(), u64> = App.with_state((), AppOptions {})?
+        app.middleware("*", etag)?
+        app.get("/f/*", { c => c.files("root", FileOptions { prefix: "/f" }) })?
+        app.get("/stream", { c => c.stream({ _c, _out => .Ok(()) }) })?
+        assert ask_for_file(mut app, .Get, "/stream", "if-none-match", "*")?.status == Status.NOT_MODIFIED
+        assert ask_for_file(mut app, .Get, "/f/missing", "if-none-match", "*")?.status == Status.NOT_FOUND
+        assert ask_for_file(mut app, .Get, "/f/small.txt", "if-none-match", "*")?.status == Status.NOT_MODIFIED
+        assert header_of(ask_for_file(mut app, .Get, "/f/small.txt", "", "")?, "etag") == "\"5-0\""
+    }
+}
+
+test "the log says why the rest of a file is missing" {
+    let app = file_app()?
+    let lines: Vec<LogLine> = []
+    assert app.answer_work(.Lost(Error.new("the disk is gone")), mut lines).status == Status.INTERNAL_SERVER_ERROR
+    assert lines.len() == 1 && lines[0].message == "response body ended early" && lines[0].fields.len() == 1
+}

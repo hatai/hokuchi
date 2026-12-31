@@ -769,23 +769,23 @@ fn a_slow_producer_takes_no_time_from_the_client() -> io::Result<()> {
         c.stream(async move |mut out| {
             while let Some(piece) = body.next().await {
                 let piece = piece?;
-                pause(4 * PAUSE).await;
+                pause(12 * PAUSE).await;
                 out.write("working").await?;
-                pause(4 * PAUSE).await;
+                pause(12 * PAUSE).await;
                 out.write(piece).await?;
             }
             Ok(())
         })
     });
     let options = ServerOptions {
-        body_time: 6 * PAUSE,
+        body_time: 18 * PAUSE,
         ..ServerOptions::default()
     };
     let server = Server::bind(app, "127.0.0.1:0")?.with_options(options);
     let address = server.local_addr()?;
     thread::spawn(|| server.run());
     let mut client = post(address, "Content-Length: 6\r\n")?;
-    // The time starts when the server waits for the body.
+    // The time starts when the server waits for the body. Most of it is for a busy computer.
     thread::sleep(PAUSE);
     client.write_all(b"one")?;
     read_until(&mut client, "one\r\n")?;

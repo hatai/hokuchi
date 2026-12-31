@@ -26,7 +26,7 @@ pub struct Context<S = (), V: Default = ()> {
     state: Arc<S>,
     /// `None` until the first middleware or handler gets the context.
     pub(crate) params: Option<Arc<[Param]>>,
-    status: Status,
+    pub(crate) status: Status,
     /// `None` if the app has no error handler, which is the only one that needs it.
     kept: Option<Arc<Kept<V>>>,
     /// `None` without the middleware that needs them.
@@ -358,8 +358,8 @@ impl<S, V: Default> Context<S, V> {
         }
     }
 
-    /// Sets the status of the response that [`text`](Self::text), [`html`](Self::html),
-    /// [`json`](Self::json) or [`json_text`](Self::json_text) creates.
+    /// Sets the status of the response that [`text`](Self::text), [`html`](Self::html), [`json`](Self::json),
+    /// [`json_text`](Self::json_text), [`file`](Self::file) or [`files`](Self::files) creates.
     pub fn status(&mut self, status: Status) {
         self.status = status;
     }

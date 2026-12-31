@@ -51,7 +51,7 @@ function run(what, cwd, command, ...args) {
 const packages = "target/doc-examples-blood";
 rmSync(packages, { recursive: true, force: true });
 const repository = `${process.cwd()}/${packages}/hokuchi`;
-const members = ["blood", "blood-signals", "blood-unix"];
+const members = ["blood", "blood-files", "blood-signals", "blood-unix"];
 for (const member of members) {
   cpSync(member, `${repository}/${member}`, { recursive: true, filter: (path) => !path.endsWith("_tests.blood") });
 }
@@ -73,7 +73,7 @@ const installOther = (name, capability) => [
   ...install.map((part) => (part.startsWith("--path=") ? `--path=blood-${name}` : part.replace(/^--name=hokuchi$/, `--name=hokuchi_${name}`))),
   `--caps=${capability}`,
 ];
-const others = { signals: installOther("signals", "Process"), unix: installOther("unix", "Fs") };
+const others = { files: installOther("files", "Fs"), signals: installOther("signals", "Process"), unix: installOther("unix", "Fs") };
 
 // An example that needs another crate has the language `rs`. It must be a part of a program in integrations/,
 // because `test:integrations` compiles those.

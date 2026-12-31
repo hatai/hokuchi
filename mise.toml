@@ -140,7 +140,7 @@ run = [
 [tasks."test:blood"]
 description = "Run the Blood tests, then the mutation tests"
 # The mutation tests leave blood-*/ out, because they test only hokuchi. Only "test:examples" sends real signals.
-run = ["node --test scripts/check-accepted.test.mjs", "node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
+run = ["node --test scripts/check-accepted.test.mjs scripts/blood-mutant.test.mjs", "node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
 [tasks."test:examples"]
 description = "Run the example apps of both editions and check their answers"

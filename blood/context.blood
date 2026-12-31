@@ -18,6 +18,8 @@ pub struct Context<S = (), V = ()> {
     priv id_source: IdSource
     /// The value of the header `server-timing`, or `None` without the middleware for it.
     priv timings: Option<str>
+    /// The file that the app has got for `file`.
+    priv opened: Option<FileInfo> = .None
     /// The producers of the responses from `stream`.
     priv producers: Vec<Producer<S, V>> = []
     /// The readers from `read` and `collect`.

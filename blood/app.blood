@@ -361,8 +361,11 @@ pub fn App.not_found<S, V>(mut app: App<S, V>, handler: fn(mut Context<S, V>) ->
 /// A `HEAD` request also matches the routes for `GET`. Its response has the header
 /// `content-length`, but no body. An error becomes the response of `Error.into_response`, unless
 /// `on_error` sets a handler for it. Only the server gives the log to `std.Log`.
+///
+/// It cannot read files, so `Context.file` fails here. `App.request_with_files` can.
 pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response {
     let (response, _) = app.answer(move request)
+    while response.file is .Some(_) { response = app.finish_file(response, .Err(no_file_system())) }
     response
 }
 
@@ -374,15 +377,16 @@ pub fn App.request_in_pieces<S: std.Storable, V: std.Default + std.Storable>(mut
     request.is_streamed = true
     let (response, _) = app.answer(move request)
     for piece in pieces {
-        if response.stream is .Some(stream) && stream.is_request && !piece.is_empty() {
+        if response.stream is .Some(stream) && stream.kind == .Request && !piece.is_empty() {
             let (next, _) = app.read_piece(stream, std.bytes.of_str(piece))
             response = next
         }
     }
-    if response.stream is .Some(stream) && stream.is_request {
+    if response.stream is .Some(stream) && stream.kind == .Request {
         let (last, _) = app.finish_upload(stream, .None)
         response = last
     }
+    while response.file is .Some(_) { response = app.finish_file(response, .Err(no_file_system())) }
     response
 }
 
@@ -425,13 +429,13 @@ fn App.complete<S: std.Storable, V: std.Storable>(mut app: App<S, V>, move answe
     let response = move answer
     let context = move ended
     let lines = app.take_back(mut context)
-    if response.stream is .Some(stream) && stream.is_request {
-        app.keep_upload(mut response, stream.id, move context)
+    if response.stream is .Some(stream) && stream.is_waiting() {
+        app.keep_upload(mut response, stream, move context)
         return (response, lines)
     }
     if context.request.method == .Head { response.remove_body() }
     if !response.status.allows_body() { response.stream = .None }
-    if response.stream is .Some(stream) { response.stream = .Some(app.keep_stream(stream, move context)) }
+    if response.stream is .Some(stream) && stream.kind == .Producer { response.stream = .Some(app.keep_stream(stream, move context)) }
     (response, lines)
 }
 

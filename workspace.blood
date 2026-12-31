@@ -1,5 +1,5 @@
 /// The root is the repository, not `blood/`, so that Pathogen also copies files outside `blood/` that the tests read.
 Workspace {
     toolchain: "0.0.26"
-    members: ["blood", "blood-signals", "blood-unix", "examples/books", "examples/hello"]
+    members: ["blood", "blood-files", "blood-signals", "blood-unix", "examples/books", "examples/hello"]
 }

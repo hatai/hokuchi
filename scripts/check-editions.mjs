@@ -12,10 +12,13 @@ const isTest = (file) => file.endsWith("_tests.blood");
 const rust = read("src", (file) => file.endsWith(".rs"));
 const blood = read("blood", (file) => file.endsWith(".blood") && !isTest(file));
 
+// Some packages beside `blood/` have code that needs another capability.
+const bloodTests = readdirSync(".").filter((folder) => /^blood(-|$)/.test(folder)).map((folder) => read(folder, isTest)).join("\n");
+
 const comparisons = [
   ["public type", find(rust, /^pub (?:struct|enum|trait) (\w+)/gm), find(blood, /^pub (?:struct|enum|trait|layer) (\w+)/gm)],
   ["public constant", find(rust, /^\s*pub const ([A-Z]\w*):/gm), find(blood, /^pub const (?:\w+\.)?([A-Z]\w*):/gm)],
-  ["use of cases/", find(read("tests", (file) => file.endsWith(".rs")), /cases\/(\w+\.tsv)"/g), find(read("blood", isTest), /cases\/(\w+\.tsv)"/g)],
+  ["use of cases/", find(read("tests", (file) => file.endsWith(".rs")), /cases\/(\w+\.tsv)"/g), find(bloodTests, /cases\/(\w+\.tsv)"/g)],
 ];
 
 // Types of std that Blood uses instead of a type of its own. The shared cases check that they behave
@@ -43,6 +46,11 @@ const onlyInRust = {
 };
 for (const name of Object.keys(onlyInRust)) {
   if (!comparisons[0][1].delete(name)) throw new Error(`Rust has no ${name}, so remove it from this script`);
+}
+
+// Types that only Blood needs, because a server there gets its files from a layer.
+for (const name of ["FileInfo", "FileQuery", "NoFiles"]) {
+  if (!comparisons[0][2].delete(name)) throw new Error(`Blood has no ${name}, so remove it from this script`);
 }
 
 const errors = [];

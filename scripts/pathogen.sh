@@ -6,6 +6,7 @@ set -eu
 cd "$(dirname "$0")/../blood"
 version=v0.3.2
 commit=70c290036ad5e35118f796083cf0e4dc96bc1e93
+scripts=$(cd ../scripts && pwd)
 dir=$(cd .. && pwd)/target/pathogen/$version-$commit
 
 if [ ! -x "$dir/pathogen" ]; then
@@ -25,4 +26,4 @@ for argument; do
 	esac
 done
 
-exec "$dir/pathogen" "$@"
+exec "$dir/pathogen" --blood "$scripts/blood-mutant.sh" "$@"
