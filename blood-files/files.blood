@@ -6,7 +6,7 @@ priv const SMALL_SIZE: u64 = 65_536
 /// Reads the files that `Context.file` and `Context.files` send from the disk.
 ///
 /// ```
-/// provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi_files.Live } {
+/// provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi_files.Live, hokuchi.NoAddresses } {
 ///     hokuchi.serve(build, std.sys.SocketAddr.localhost(3000))?
 /// }
 /// ```

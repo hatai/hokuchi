@@ -35,13 +35,13 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. The layer `hokuchi.StderrLog` writes the [log](./logging.mdx) to stderr. To drop it, use `std.Log.Null`. The layer `hokuchi.NoFiles` stands for an app that does not [send files](./files.mdx#in-blood). In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net, .Scheduler, .Stdio]`.
+The Blood server takes a function that builds the app, because [each of its threads needs its own](#threads). The threads come from the layer `std.tasks.PoolTasks`. The layer `hokuchi.StderrLog` writes the [log](./logging.mdx) to stderr. To drop it, use `std.Log.Null`. `hokuchi.Defaults` holds two layers: `hokuchi.NoFiles` for an app that does not [send files](./files.mdx#in-blood), and `hokuchi.NoAddresses` for one that does not need the [addresses of its clients](#the-address-of-the-client). An app that does one of these names both layers instead of `Defaults`. In `package.blood`, the `Dep` of hokuchi needs `caps: [.Clock, .Net, .Scheduler, .Stdio]`.
 
 The [hello example](https://github.com/hatai/hokuchi/tree/main/examples/hello) is such an app in both languages, ready to run. The [books example](https://github.com/hatai/hokuchi/tree/main/examples/books) is a small REST API with parameters, a mounted app, middleware, and errors.
 
@@ -74,7 +74,7 @@ namespace unix
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         let server = hokuchi_unix.bind("/run/app/app.sock")?
         hokuchi_signals.run(move server, { => try app() })?
     }
@@ -87,6 +87,54 @@ The package needs the capability `.Fs`, because it removes old socket files. To 
 - Do not start two servers at the same path at the same moment. Both could find the old file unused, and one of them would then get no clients.
 - On macOS, the Blood edition also takes a server that is too busy to accept anybody for one that is gone. Stop the old server there before you start a new one.
 - The `umask` of the process decides who can connect. Put the file in a directory that only the proxy and the server can enter.
+
+## The address of the client
+
+`remote` of the request tells a handler where the connection comes from:
+
+```rust
+use hokuchi::{App, Remote, serve};
+
+let mut app = App::new();
+app.get("/", async |c| match c.request().remote {
+    Some(Remote::Tcp(address)) => c.text(format!("{}, port {}", address.ip(), address.port())),
+    Some(Remote::Unix) => c.text("A program on this machine"),
+    None => c.text("I do not know you"),
+});
+serve(app, "127.0.0.1:3000")?;
+```
+
+In Blood, the server also needs the layer `Live` of the package `hokuchi_remote`, in place of `hokuchi.NoAddresses`:
+
+```blood
+namespace address
+
+fn who(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.text(match c.request().remote {
+        .Some(.Tcp(address)) => "${address.ip()}, port ${address.port()}"
+        .Some(.Unix) => "A program on this machine"
+        .None => "I do not know you"
+    })
+}
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/", who)?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles, hokuchi_remote.Live } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+To install the package, run the [command for hokuchi](./getting-started.mdx) again with `--path=blood-remote --name=hokuchi_remote`, and add `--allow-ffi`. The package works on Linux and macOS. On Windows, `remote` is `None`. It is a package of its own, because `std` of Blood 0.0.26 cannot ask for the address, so it calls the C function `getpeername`. `Defaults` also has `hokuchi.NoAddresses`, so name the layers one by one, as above.
+
+- Behind a reverse proxy, this is the address of the proxy, or `Unix` if the proxy uses a [Unix socket](#listen-at-a-unix-socket).
+- A server at an IPv6 address such as `[::]` can also get clients with IPv4. Their address then looks like `::ffff:192.0.2.1`.
+- Without a server, `remote` is `None`. A test can set it before `app.request(request)`.
 
 ## Connections
 
@@ -141,7 +189,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
         limits: hokuchi.Limits { body: 50 * 1024 * 1024, ..hokuchi.Limits.new() },
         idle_time: std.time.seconds(10),
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
         hokuchi.Server.run(move server, { => try app() })?
     }
@@ -186,7 +234,7 @@ namespace signals
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         hokuchi_signals.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
@@ -223,7 +271,7 @@ namespace stop
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
         defer hokuchi.ServerHandle.release(move handle)

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{columns, escape, unescape};
-use hokuchi::{App, Context, Error, HttpDate, Server, Status, serve};
+use hokuchi::{App, Context, Error, HttpDate, Remote, Server, Status, serve};
 use std::{
     collections::HashMap,
     io::{self, ErrorKind, Read, Write},
@@ -364,6 +364,19 @@ mod unix_sockets {
     }
 
     #[test]
+    fn a_handler_knows_that_its_client_uses_a_unix_socket() -> io::Result<()> {
+        let directory = Directory::new("remote")?;
+        let path = directory.0.join("app.sock");
+        let server = Server::bind_unix(remote_app(), &path)?;
+        let handle = server.handle();
+        let running = thread::spawn(|| server.run());
+        let answer = get_at(&path)?;
+        assert!(answer.ends_with("\r\n\r\nSome(Unix)"), "{answer}");
+        handle.stop();
+        running.join().expect("no panic")
+    }
+
+    #[test]
     fn a_unix_socket_replaces_no_other_file() -> io::Result<()> {
         let directory = Directory::new("file")?;
         let file = directory.0.join("file");
@@ -524,4 +537,37 @@ mod processes {
         assert!(server.wait()?.success());
         Ok(())
     }
+}
+
+/// Creates an app that answers with the other side of the connection, in a handler and after an error.
+fn remote_app() -> App {
+    fn answer(c: &Context) -> hokuchi::Result {
+        c.text(format!("{:?}", c.request().remote))
+    }
+    let mut app = App::new();
+    app.get("/", async |c| answer(&c));
+    app.get("/error", async |_| Err(Error::new("no reason")));
+    app.on_error(async |_, c| answer(&c));
+    app
+}
+
+#[test]
+fn a_handler_gets_the_address_of_its_client() -> io::Result<()> {
+    let server = Server::bind(remote_app(), "127.0.0.1:0")?;
+    let address = server.local_addr()?;
+    let handle = server.handle();
+    let running = thread::spawn(|| server.run());
+    // The clients are open at the same time, so each one has a port of its own.
+    let clients = [TcpStream::connect(address)?, TcpStream::connect(address)?];
+    for mut client in clients {
+        let expected = format!("{:?}", Some(Remote::Tcp(client.local_addr()?)));
+        client.write_all(
+            b"GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /error HTTP/1.1\r\nHost: a\r\n\r\n",
+        )?;
+        client.shutdown(Shutdown::Write)?;
+        let answers = io::read_to_string(client)?;
+        assert_eq!(answers.matches(&expected).count(), 2, "{answers}");
+    }
+    handle.stop();
+    running.join().expect("no panic")
 }
