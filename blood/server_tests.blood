@@ -1350,6 +1350,25 @@ fn check_files(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: s
     let expected = std.text.from_utf8_lossy(digits(0, 200_000))
     assert answer.contains("\r\ncontent-length: 200000\r\n") && answer.contains("\r\n\r\n${expected}HTTP/1.1 200 OK\r\n")
 
+    // The event of the next request arrives while a piece of the file is on its way. The server asks for each
+    // piece once, reads the request after the file, and closes the file once.
+    std.sys.Net.send(client, get_file("large"))?
+    event_loop.turn(app, inbox)?
+    assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
+    event_loop.send_jobs(jobs, sender)
+    assert jobs.len() == 1
+    closes = send_and_count(client, HELLO, probe)?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].interest == .Nothing && event_loop.slots[0].out.len() == 0 && !event_loop.slots[0].file.needs_job
+    count = 0
+    while event_loop.slots[0].interest != .Read {
+        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        count += do_jobs(app, mut event_loop, jobs, answers, sender)
+    }
+    assert count == 4 && probe.closes.load(.Acquire) == closes + 1
+    event_loop.turn(app, inbox)?
+    assert take_until(client, "Hello")?.contains("\r\n\r\n${expected}HTTP/1.1 200 OK\r\n")
+
     // Nobody reads a file that the client does not get.
     closes = send_and_count(client, get_file("large").replace("GET", "HEAD"), probe)?
     event_loop.turn(app, inbox)?
