@@ -25,6 +25,14 @@ fn header(response: hokuchi.Response, name: str) -> str {
     std.text.from_utf8_lossy(response.headers.get(name) ?? [])
 }
 
+/// Returns a new folder for one test. Blood 0.0.26 gives all tests of a run the same temporary folder, and they run
+/// at the same time.
+fn make_folder(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let folder = "${std.sys.temp_dir()}/files-$name"
+    std.sys.Fs.create_dir(folder)?
+    folder
+}
+
 /// Runs `cases/files.tsv`, which the Rust tests also run. Each line has a method, a path, the status, the content
 /// type and the body.
 fn check_files(root: str) needs { hokuchi.FileSystem, std.sys.Net, std.sys.Fs } fails { std.Malformed, std.sys.IoError, hokuchi.InvalidPattern, hokuchi.InvalidTarget, hokuchi.InvalidHeader } {
@@ -88,7 +96,7 @@ test "shared folder cases" {
 
 test "a client with the file does not get it again" {
     provide { std.sys.Host, Live } {
-        let root = std.sys.temp_dir()
+        let root = make_folder("cache")?
         std.sys.Fs.write("$root/a.txt", std.bytes.of_str("one"))?
         // Windows keeps the time in steps of 100 nanoseconds.
         let time = std.sys.FileTime.At(std.time.Timestamp { ns: 1_000_000_000_000_000_500 })
@@ -124,7 +132,7 @@ fn link(target: str, path: str, is_folder: bool) needs { std.sys.Fs, std.sys.Pro
 
 test "a link cannot leave the folder" {
     provide { std.sys.Host, Live } {
-        let root = std.sys.temp_dir()
+        let root = make_folder("links")?
         let inner = "$root/public"
         std.sys.Fs.make_dir_all("$inner/sub")?
         // The name of this one starts like the name of the folder.
@@ -155,7 +163,7 @@ test "a link cannot leave the folder" {
 
 test "the folder can be the root of a disk" {
     provide { std.sys.Host } {
-        let folder = std.sys.temp_dir()
+        let folder = make_folder("disk")?
         std.sys.Fs.write("$folder/a.txt", std.bytes.of_str("one"))?
         let real = std.sys.Fs.resolve("$folder/a.txt")?
         // The root is `/`, or one such as `C:\` on Windows.
@@ -205,7 +213,7 @@ fn check_answers(port: u16, content: str) -> bool needs { std.sys.Net } fails { 
 
 test "a server sends files" {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Live } {
-        let root = std.sys.temp_dir()
+        let root = make_folder("server")?
         std.sys.Fs.write("$root/small", std.bytes.of_str("small"))?
         let content = "0123456789".repeat(100_000)
         std.sys.Fs.write("$root/large", std.bytes.of_str(content))?
