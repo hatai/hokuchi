@@ -5,10 +5,9 @@
 //! selects the benchmarks whose name contains it.
 
 use hokuchi::{
-    Accept, App, AppOptions, Base64, Conditions, Cookie, FieldLimits, Headers, HmacSha256,
-    HttpDate, Json, Limits, LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent,
-    MultipartLimits, ProxyHeaders, Remote, Request, RequestParser, Response, Router, SameSite,
-    Sha256, SseEvent, Status, TrustedProxies, etag,
+    Accept, App, Base64, Conditions, Cookie, FieldLimits, Headers, HmacSha256, HttpDate, Json,
+    Limits, LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits,
+    Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status, etag,
 };
 use hokuchi_runtime::channel;
 use std::{
@@ -236,6 +235,8 @@ fn main() {
 
     // Runs a handler that reads the address of a client behind two proxies.
     bench("client_ip", |iterations| {
+        use hokuchi::{AppOptions, ProxyHeaders, Remote, TrustedProxies};
+
         let mut apps = [
             ProxyHeaders::Forwarded,
             ProxyHeaders::XForwarded {
