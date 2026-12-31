@@ -866,7 +866,7 @@ fn check_remote(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: 
         event_loop.turn(app, inbox)?
         // The server closes while the request is unread, so the client can get an error instead of the end.
         let answer: Option<str> = try receive_all(client)
-        assert answer ?? "" == ""
+        assert (answer ?? "") == ""
     }
     assert event_loop.slots.len() == 1 && event_loop.free.len() == 1 && event_loop.handle.count_open() == 0
 }
