@@ -53,13 +53,16 @@ const stop = async (server, ...signals) => {
   }
   client.end("\r\n");
   const answer = await text(client).catch(() => "");
-  const [code] = await exit;
+  // A server that does not end must not stop this check too.
+  const [code] = await Promise.race([exit, sleep(10_000, ["none after 10 seconds"], { ref: false })]);
   return `${answer.split("\r\n")[0]}, status ${code}`;
 };
 
 for (const name of readdirSync("examples")) {
   for (const [edition, build] of Object.entries(editions)) {
     if (only && only !== edition) continue;
+    // A run that somebody stops shows where it was.
+    console.log(`examples/${name} in ${edition}`);
     const program = build(name);
     const commands = { [edition]: [program, []] };
     if (edition === "blood" && !isWindows) commands["blood with many threads"] = ["sh", ["-c", manyThreads, program]];

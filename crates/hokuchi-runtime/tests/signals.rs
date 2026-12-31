@@ -3,8 +3,6 @@
 #![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi_runtime::on_stop_signal;
-#[cfg(windows)]
-use std::fs;
 use std::{
     env,
     io::{self, BufRead, BufReader, Lines},
@@ -14,6 +12,8 @@ use std::{
     thread,
     time::Duration,
 };
+#[cfg(windows)]
+use std::{fs, time::Instant};
 
 const PROGRAM: &str = "HOKUCHI_TEST_PROGRAM";
 /// The file for the messages of a program without another output.
@@ -288,17 +288,18 @@ fn a_signal_does_what_it_did_before_after_the_last_action() -> io::Result<()> {
     Ok(())
 }
 
-/// Asks again and again for a value, until it is there.
+/// Asks again and again for a value, until it is there. Three calls end before nextest stops the test.
 #[cfg(windows)]
 #[track_caller]
 fn wait_for_some<T>(get: impl Fn() -> Option<T>) -> T {
-    for _ in 0..500 {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(2) {
         if let Some(value) = get() {
             return value;
         }
         thread::sleep(Duration::from_millis(10));
     }
-    panic!("nothing after 5 seconds");
+    panic!("nothing after 2 seconds");
 }
 
 #[cfg(windows)]
