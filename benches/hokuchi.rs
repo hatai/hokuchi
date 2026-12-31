@@ -7,7 +7,7 @@
 use hokuchi::{
     Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, LogFormat,
     LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
-    RequestParser, Response, Router, SameSite, SecureHeaders, Status, etag, secure_headers,
+    RequestParser, Response, Router, SameSite, Status, etag,
 };
 use std::{
     hint::black_box,
@@ -226,28 +226,6 @@ fn main() {
                 let response = pin!(app.request(request)).poll(&mut context);
                 if let Poll::Ready(response) = response {
                     total = total.wrapping_add(response.body.len() as u64);
-                }
-            }
-        }
-        total
-    });
-
-    // Sets the secure headers on a short response.
-    bench("secure_headers", |iterations| {
-        let mut app = App::new();
-        app.middleware("*", secure_headers(SecureHeaders::default()));
-        app.get("/users/:id", async |c| {
-            c.text(c.param("id").unwrap_or_default())
-        });
-        let paths = ["/users/42", "/users/7"];
-        let mut context = Context::from_waker(Waker::noop());
-        let mut total = 0u64;
-        for i in 0..iterations {
-            let path = paths[black_box((i % 2) as usize)];
-            if let Ok(request) = Request::new(Method::Get, path) {
-                let response = pin!(app.request(request)).poll(&mut context);
-                if let Poll::Ready(response) = response {
-                    total = total.wrapping_add(response.headers.len() as u64);
                 }
             }
         }
