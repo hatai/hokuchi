@@ -114,7 +114,7 @@ impl<T> Sender<T> {
     /// Sends a value, and waits while the channel is full. The senders that wait get their turns in order.
     ///
     /// Success means that the value is in the channel. If the receiver goes before it takes the value, the value
-    /// is dropped. If the receiver is gone already, or goes while this waits, the error has the value.
+    /// is dropped. If the receiver goes before the value is in the channel, the error has the value.
     ///
     /// If you drop the future while it waits, for example with `timeout`, the value is usually not sent. It is
     /// sent if the receiver has just made room for it.
@@ -236,10 +236,12 @@ impl<T> Drop for Receiver<T> {
         // Each sender takes its value back.
         let entries = state.waiting.values_mut();
         let senders: Vec<_> = entries.map(|(_, waker)| waker.take()).collect();
+        // A waker can own a sender, which owns the state, so none of them would ever end.
+        let receiver = state.receiver.take();
         drop(state);
         senders.into_iter().for_each(wake);
-        // This comes last, because it can panic.
-        drop(values);
+        // These come last, because they can panic.
+        drop((receiver, values));
     }
 }
 

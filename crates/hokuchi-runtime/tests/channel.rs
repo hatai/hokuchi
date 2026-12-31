@@ -7,7 +7,10 @@ use std::{
     panic,
     pin::pin,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll, Wake, Waker},
     thread,
     time::Duration,
@@ -180,6 +183,18 @@ fn a_waker_can_own_a_sender() {
 }
 
 #[test]
+fn a_dropped_receiver_drops_its_waker() {
+    let (sender, mut receiver) = channel(1);
+    let owner = Arc::new(Owner(sender));
+    let end = Arc::downgrade(&owner);
+    let poll = pin!(receiver.recv()).poll(&mut Context::from_waker(&owner.into()));
+    assert!(poll.is_pending());
+    assert!(end.upgrade().is_some());
+    drop(receiver);
+    assert!(end.upgrade().is_none());
+}
+
+#[test]
 fn a_value_that_panics_does_not_stop_the_senders() {
     struct Bomb(bool);
     impl Drop for Bomb {
@@ -187,16 +202,23 @@ fn a_value_that_panics_does_not_stop_the_senders() {
             assert!(!self.0, "the value panics on purpose");
         }
     }
+    #[derive(Default)]
+    struct Flag(AtomicBool);
+    impl Wake for Flag {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
     let (sender, receiver) = channel(1);
     sender.try_send(Bomb(true)).expect("room");
-    let waiting = thread::spawn(move || {
-        let result = block_on(timeout(LIMIT, sender.send(Bomb(false))));
-        matches!(result, Ok(Ok(Err(SendError::Closed(_)))))
-    });
-    thread::sleep(PAUSE);
+    let flag = Arc::new(Flag::default());
+    let waker = Waker::from(Arc::clone(&flag));
+    let mut send = pin!(sender.send(Bomb(false)));
+    let poll = send.as_mut().poll(&mut Context::from_waker(&waker));
+    assert!(poll.is_pending());
     let end = panic::catch_unwind(panic::AssertUnwindSafe(|| drop(receiver)));
     assert!(end.is_err());
-    assert!(waiting.join().expect("no panic"));
+    assert!(flag.0.load(Ordering::Relaxed));
 }
 
 /// Returns how many values a task passes before another one runs.
