@@ -2,7 +2,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi::{App, Context, Result, Server, ServerOptions, SseEvent};
-use hokuchi_runtime::{channel, sleep};
+use hokuchi_runtime::{Receiver, channel, sleep};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -16,7 +16,7 @@ use std::{
 
 /// How long the server waits before a comment.
 const COMMENT_TIME: Duration = Duration::from_millis(30);
-/// A producer that waits so long gets at least one comment.
+/// A producer that waits so long would get a comment. On a busy machine it can miss one, so a test that expects a comment has to read it before the producer goes on.
 const LONG: Duration = Duration::from_millis(300);
 
 /// Starts a server with only this handler.
@@ -58,6 +58,15 @@ fn read_until(client: &mut TcpStream, text: &str) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&answer).into_owned())
 }
 
+/// Lets the handler of the only request take the receiver.
+fn once(receiver: Receiver<()>) -> impl Fn() -> Receiver<()> + Send + Sync + 'static {
+    let receiver = Mutex::new(Some(receiver));
+    move || {
+        let mut receiver = receiver.lock().expect("no panic");
+        receiver.take().expect("one request")
+    }
+}
+
 /// Returns the whole body that a server sends.
 fn body_of<F>(
     version: &str,
@@ -72,13 +81,9 @@ where
 #[test]
 fn a_silent_producer_gets_comments_until_its_next_event() -> io::Result<()> {
     let (go_on, may_go_on) = channel(1);
-    let may_go_on = Mutex::new(Some(may_go_on));
+    let may_go_on = once(may_go_on);
     let address = start(move |c| {
-        let mut may_go_on = may_go_on
-            .lock()
-            .expect("no panic")
-            .take()
-            .expect("one request");
+        let mut may_go_on = may_go_on();
         let response = c.stream_events(async move |mut out| {
             may_go_on.recv().await;
             out.write_event(&SseEvent::new("one")).await?;
@@ -104,34 +109,49 @@ fn a_silent_producer_gets_comments_until_its_next_event() -> io::Result<()> {
 
 #[test]
 fn a_comment_comes_only_between_two_lines() -> io::Result<()> {
-    let body = body_of("1.0", async |c| {
-        c.stream_events(async |mut out| {
-            for piece in ["data: one", "\n", "data: two\r", "\n\n"] {
-                out.write(piece).await?;
-                sleep(LONG).await;
-            }
-            Ok(())
-        })
+    let (go_on, may_go_on) = channel(1);
+    let may_go_on = once(may_go_on);
+    let address = start(move |c| {
+        let mut may_go_on = may_go_on();
+        let response = c.stream_events(async move |mut out| {
+            out.write("data: one").await?;
+            sleep(LONG).await;
+            out.write("\n").await?;
+            may_go_on.recv().await;
+            out.write("data: two\r").await?;
+            sleep(LONG).await;
+            out.write("\n\n").await
+        });
+        async { response }
     })?;
-    let lines: Vec<_> = body.split(":\n").filter(|line| !line.is_empty()).collect();
-    assert_eq!(lines, ["data: one\n", "data: two\r\n\n"]);
+    let mut client = ask(address, "1.0")?;
+    assert_eq!(read_until(&mut client, ":\n")?, "data: one\n:\n");
+    go_on.try_send(()).expect("room");
+    let rest = io::read_to_string(client)?;
+    // More comments can be on their way.
+    assert_eq!(rest.trim_start_matches(":\n"), "data: two\r\n\n");
+    Ok(())
+}
 
-    // The start of the body counts too.
-    for (start, has_comment) in [("data: one", false), ("retry: 1\n", true)] {
-        let body = body_of("1.0", move |c| {
-            let response = c.stream_events(async |mut out| {
-                sleep(LONG).await;
-                out.write("\n").await
-            });
-            async move {
-                let mut response = response?;
-                response.body = start.into();
-                Ok(response)
-            }
+#[test]
+fn a_comment_waits_for_the_end_of_the_line_that_starts_the_body() -> io::Result<()> {
+    let body = body_of("1.0", async |c| {
+        let mut response = c.stream_events(async |mut out| {
+            sleep(LONG).await;
+            out.write("\n").await
         })?;
-        assert!(body.starts_with(start), "{body}");
-        assert_eq!(body.contains(":\n"), has_comment, "{body}");
-    }
+        response.body = "data: one".into();
+        Ok(response)
+    })?;
+    assert_eq!(body, "data: one\n");
+
+    let address = start(async |c| {
+        let mut response = c.stream_events(async |_out| std::future::pending().await)?;
+        response.body = "retry: 1\n".into();
+        Ok(response)
+    })?;
+    let mut client = ask(address, "1.0")?;
+    assert_eq!(read_until(&mut client, ":\n")?, "retry: 1\n:\n");
     Ok(())
 }
 
