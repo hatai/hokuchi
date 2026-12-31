@@ -17,6 +17,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - Rust: `Base64` writes bytes as base64 text and reads them back, with the standard or the URL alphabet, and with or without padding. It refuses a text that is not exactly in the chosen variant. Blood has the same variants in `std.enc.Base64`.
 - Rust: `Sha1`, `Sha256`, `Sha384` and `Sha512` compute hashes, also from data that arrives in pieces. Blood has the same types in `std.crypto`. Nobody has audited either implementation for security.
 - Rust: `HmacSha256`, `HmacSha384` and `HmacSha512` sign data with a secret key, and `verify` checks the tag. `constant_time_eq` compares two secrets in a time that does not show where they differ. Blood has the same in `std.crypto`. Nobody has audited either implementation for security.
+- A handler can get random bytes for tokens, session IDs and nonces. In Rust, `random_bytes` returns them from the operating system, on Linux, macOS, and Windows. In Blood, `Context.random_bytes` computes them from the new setting `AppOptions.random_seed`, which `main` fills with random bytes of the operating system. So only your own program needs the capability `.Random`. Without random bytes or a seed, both return an error.
 - `Context::log` adds a record with a level and fields to the log. `AppOptions::log_levels` chooses the levels, also for single parts of a program. The log goes to stderr as text or JSON, and requests do not wait for it. In Rust, `App::log_to` and the trait `LogOutput` send it elsewhere. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
 - Rust: `App::log_with` and the trait `LogBridge` pass the log to a logging library, such as `log` or `tracing`. The library gets each record in the thread of the request, so the record belongs to the current span, and the library decides about the levels.
 - The reason for an error that the client gets without details goes to the log.
@@ -44,6 +45,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - Rust: `serve` stops on SIGTERM and SIGINT after it finishes its open requests, and then returns. A second signal ends the process at once. `Server::run` still leaves signals alone.
 - Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
 - Blood: `App.request` needs a `mut` app.
+- Blood: `App` and `Context` have no `clone` anymore. A copy of a context would give the same random bytes again.
 - Blood: a server needs a layer for `std.Log`, such as `hokuchi.StderrLog(.Text)` or `std.Log.Null`, and hokuchi needs the capability `.Stdio`.
 - Blood: a server also needs layers for files and for the addresses of the clients. `hokuchi.Defaults` holds the ones for an app that uses neither. Another app names both: `hokuchi_files.Live` or `hokuchi.NoFiles`, and `hokuchi_remote.Live` or `hokuchi.NoAddresses`.
 - `on_error` starts with the status of the error, if it has one.

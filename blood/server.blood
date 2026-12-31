@@ -186,11 +186,11 @@ pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: S
             std.tasks.Task.join(move reading)
         }
         let tasks: Vec<std.tasks.Task<(), ServeError>> = Vec.new_linear()
-        for _ in 0..count {
+        for thread in 0..count {
             tasks.push_linear(fork {
                 // The others cannot go on without this thread.
                 defer handle.stop()
-                serve_inbox(build, options, port.is_none(), handle, waiting, lost, jobs, starts)?
+                serve_inbox(build, thread, options, port.is_none(), handle, waiting, lost, jobs, starts)?
             })
         }
         accepted = try Acceptor.accept_all(move acceptor, starts)
@@ -391,7 +391,7 @@ fn Acceptor.close(move acceptor: Acceptor) needs { std.sys.Net, std.sys.Poll } {
 }
 
 /// Answers the requests of the connections that the acceptor gives to this thread.
-fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, options: ServerOptions, is_unix: bool, handle: ServerHandle, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { ServeError } {
+fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, thread: u64, options: ServerOptions, is_unix: bool, handle: ServerHandle, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { ServeError } {
     // The acceptor waits for each thread, also for one that cannot start.
     defer send_start(starts, .None)
     let app = match move build() {
@@ -401,6 +401,7 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     // An app without a state cannot answer any request, so the server does not start with it.
     assert !app.state.is_empty()
     app.id_source.start = std.time.wall_ns().to_u64()
+    app.id_source.thread = thread
     let streamed = std.mem.replace(mut app.streamed, Router.new())
     run_event_loop({ move work => app.work(move work, waiting, lost) }, move streamed, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
 }

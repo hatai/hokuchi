@@ -1,12 +1,12 @@
 ---
-title: ハッシュ、HMAC、base64
-description: SHA-1、SHA-256、SHA-384、SHA-512 を計算する方法、鍵を使ってデータに署名する方法、秘密の値を比べる方法、バイト列を base64 で書く方法。
+title: ハッシュ、HMAC、base64、ランダムなバイト列
+description: SHA-1、SHA-256、SHA-384、SHA-512 を計算する方法、鍵を使ってデータに署名する方法、秘密の値を比べる方法、バイト列を base64 で書く方法、トークンのためのランダムなバイト列を受け取る方法。
 ---
 
 ハッシュは、どんな長さのデータも数十バイトの値に変えます。同じデータからは必ず同じ値ができ、少しでも変えると別の値になります。たとえば、ファイルが変わらずに届いたことを確かめるために使えます。
 
 :::warning
-このページのハッシュ、HMAC、比較の実装は、hokuchi のものも Blood の `std.crypto` のものも、セキュリティの監査を受けていません。コードの誤りが被害につながる場面では、頼らないでください。
+このページの機能の実装は、hokuchi のものも Blood の `std.crypto` のものも、セキュリティの監査を受けていません。コードの誤りが被害につながる場面では、頼らないでください。
 :::
 
 Rust 版の `digest` は、そろっているデータのハッシュを計算し、そのバイト列を返します。
@@ -199,3 +199,58 @@ test "write bytes as text" {
 | `UrlNoPad` | `-` と `_` | なし | URL、ファイル名、JWT などのトークン |
 
 どちらの版も、選んだ種類の形式に正確に従わないテキストを拒否します。たとえば、誤ったパディング、もう一方の種類の文字、空白、改行です。最後の文字に、どのバイトにも属さないビットが残っている場合も拒否します。そのため、同じ種類の異なるテキストから、同じバイト列ができることはありません。
+
+## ランダムなバイト列
+
+セッション ID、トークン、`content-security-policy` の nonce は、誰にも推測できない値でなければ、ユーザーを守れません。16 バイト以上のランダムなバイト列から作ってください。Rust 版の `random_bytes` は、Linux、macOS、Windows で、OS からランダムなバイト列を受け取ります。
+
+```rust
+use hokuchi::{App, Base64, Method, Request, random_bytes};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.get("/token", async |c| {
+    let token = Base64::UrlNoPad.encode(random_bytes::<32>()?);
+    c.text(token)
+});
+
+let response = block_on(app.request(Request::new(Method::Get, "/token")?))?;
+assert_eq!(response.body.len(), 43);
+```
+
+`random_bytes::<32>()` の数字はバイト数です。OS から受け取れなければ、エラーを返します。推測しやすい値を代わりに返すことはありません。`?` を付けると、クライアントにはステータス 500 が返ります。
+
+Blood のハンドラーは、OS を呼び出せません。そこで、`main` が 32 バイトのランダムなバイト列を 1 回だけ受け取り、シードとしてアプリに渡します。`Context.random_bytes` は、呼ぶたびにシードから新しいバイト列を計算します。
+
+```blood
+namespace tokens
+
+fn app(seed: [u8; 32]) -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.with_options(hokuchi.AppOptions { random_seed: .Some(seed) })?
+    app.get("/token", { c =>
+        let token = std.enc.base64_str(c.random_bytes(32)?, .UrlNoPad)
+        c.text(token)
+    })?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError, std.os.Errno } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
+        // The hash turns the list of 32 bytes into an array.
+        let seed = std.crypto.sha256(std.sys.Random.bytes(32)?)
+        hokuchi.serve({ => try app(seed) }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+このプログラムには権限 `.Random` が必要です。プログラムの `package.blood` に `caps` がある場合は、そこに加えてください。hokuchi の `Dep` には必要ありません。ハンドラーの外では、`std.sys.Random.bytes` を直接使います。
+
+アプリにシードがなければ、`random_bytes` はエラーを返し、クライアントにはステータス 500 が返ります。別のアプリにマウントしたアプリは、マウント先のシードを使います。
+
+:::warning
+シードを知っている人は、すべてのバイト列を計算できます。シードはプログラムを起動するたびに新しく受け取り、1 つのサーバーだけに使ってください。ファイルやログには書かないでください。実際のアプリでは、固定のシードを決して使わないでください。
+:::
+
+`[7; 32]` のような固定のシードは、テスト専用です。サーバーを使わなければ、バイト列は、シード、アプリが受け取ったリクエストの数、同じリクエストの中でのそれまでの呼び出しだけで決まります。そのため、テストは実行するたびに同じバイト列を受け取ります。
+
+バイト列は HMAC-SHA256 で計算します。シードを鍵にして、サーバーの起動時刻、スレッドの番号、リクエストの番号、カウンターに署名します。そのため、サーバーが応答する 2 つのリクエストが、同じ入力を使うことはありません。ただし、起動時刻とスレッドの番号が決まるのは、アプリを作る関数が終わった後です。その関数の中で、ランダムなバイト列のために `App.request` を呼ばないでください。どのスレッドも同じバイト列を受け取ってしまいます。サーバーが直接動かしていないほかのアプリでも、同じことが起きます。そのようなアプリをハンドラーがリクエストごとに作ると、どのリクエストも同じバイト列を受け取ります。

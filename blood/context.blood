@@ -16,6 +16,7 @@ pub struct Context<S = (), V = ()> {
     /// The records that the server gives to `std.Log`, because a handler cannot do that.
     priv records: RequestLog
     priv id_source: IdSource
+    priv random: RandomSource
     /// The value of the header `server-timing`, or `None` without the middleware for it.
     priv timings: Option<str>
     /// The file that the app has got for `file`.

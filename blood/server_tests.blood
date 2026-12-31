@@ -2190,3 +2190,47 @@ test "the event loop takes one step after another" {
         assert is_right
     }
 }
+
+/// Every handler answers with the number of its thread and with random bytes.
+fn thread_app() -> App<(), u64> fails { InvalidPattern } {
+    let app: App<(), u64> = App.with_state((), AppOptions { random_seed: .Some([7; 32]) })?
+    app.get("/", { c => c.text("${c.id_source.thread} ${std.enc.hex_str(c.random_bytes(32)?)}") })?
+    app
+}
+
+/// Connects until so many threads have answered, and checks that no random bytes come twice.
+fn check_threads(port: u16, count: u64) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let threads: std.Set<str> = std.Set.new()
+    let seen: std.Set<str> = std.Set.new()
+    // A thread can start late on a busy machine.
+    for _ in 0..2_000 {
+        if threads.len() == count { return }
+        let answer = exchange(port, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 100)?
+        let words = answer.split("\r\n\r\n")[1].split(" ")
+        let _ = threads.insert("${words[0]}")
+        assert seen.insert("${words[1]}")
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    assert false
+}
+
+test "the threads of a server have different numbers and random bytes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Defaults } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        // A machine with one core has only one thread.
+        let count = std.num.min(std.tasks.Tasks.width(), 2)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_threads(port, count)
+                handle.stop()
+                result is .Some(_)
+            }
+            let result: Option<()> = try Server.run(move server, { => try thread_app() })
+            assert std.tasks.Task.join(move checks)?
+            assert result.is_some()
+        }
+    }
+}

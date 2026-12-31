@@ -17,6 +17,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - Rust 版：`Base64` で、バイト列を base64 のテキストに変換し、元に戻せます。標準と URL 用の文字を選べ、パディングの有無も選べます。選んだ種類の形式に正確に従わないテキストは拒否します。Blood では、同じ種類がある `std.enc.Base64` を使います。
 - Rust 版：`Sha1`、`Sha256`、`Sha384`、`Sha512` で、ハッシュを計算できます。データは少しずつ渡すこともできます。Blood では、`std.crypto` にある同じ名前の型を使います。どちらの実装も、セキュリティの監査を受けていません。
 - Rust 版：`HmacSha256`、`HmacSha384`、`HmacSha512` で、秘密の鍵を使ってデータに署名できます。署名は `verify` で確かめます。`constant_time_eq` は 2 つの秘密の値を比べます。かかる時間から、どこが違うかは分かりません。Blood では、`std.crypto` にある同じ機能を使います。どちらの実装も、セキュリティの監査を受けていません。
+- ハンドラーで、トークン、セッション ID、nonce のためのランダムなバイト列を得られるようにしました。Rust 版の `random_bytes` は、Linux、macOS、Windows で、OS から受け取ります。Blood 版の `Context.random_bytes` は、新しい設定 `AppOptions.random_seed` から計算します。この設定には、`main` が OS から受け取ったランダムなバイト列を入れます。そのため、権限 `.Random` が必要なのは、利用者自身のプログラムだけです。OS から受け取れない場合やシードがない場合は、どちらもエラーを返します。
 - `Context::log` で、レベルとフィールドを持つ記録をログに残せます。残すレベルは `AppOptions::log_levels` で決め、プログラムの部分ごとにも変えられます。ログはテキストか JSON で標準エラー出力に書き出し、リクエストはその完了を待ちません。Rust 版では、`App::log_to` とトレイト `LogOutput` で別の出力先に送れます。Blood 版ではサーバーが `std.Log` に渡し、レイヤー `hokuchi.StderrLog` が書き出します。
 - Rust 版：`App::log_with` とトレイト `LogBridge` で、`log` や `tracing` などのログのライブラリに記録を渡せるようにしました。記録はリクエストのスレッドで届くため、そのときの span に入ります。レベルもライブラリが決めます。
 - クライアントに詳細を返さないエラーの原因を、ログに残します。
@@ -44,6 +45,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - Rust 版：`serve` は、SIGTERM か SIGINT を受けると、処理中のリクエストを終えてから戻ります。2 回目のシグナルを受けると、すぐにプロセスを終了します。`Server::run` は、これまでどおりシグナルに触れません。
 - Blood 版：ハンドラーは `move c` の代わりに `mut c` を受け取り、ミドルウェアは `next.run(mut c)` を呼びます。クロージャは `{ move c => ... }` ではなく、`{ c => c.text("Hello") }` のように書きます。
 - Blood 版：`App.request` には `mut` のアプリが必要です。
+- Blood 版：`App` と `Context` は `clone` で複製できなくなりました。コンテキストを複製すると、同じランダムなバイト列がもう一度できてしまうためです。
 - Blood 版：サーバーには `hokuchi.StderrLog(.Text)` や `std.Log.Null` など、`std.Log` のレイヤーが必要です。また、hokuchi に機能 `.Stdio` の許可が必要です。
 - Blood 版：サーバーには、ファイル用とクライアントのアドレス用のレイヤーも必要です。どちらも使わないアプリでは、両方をまとめた `hokuchi.Defaults` を使います。ほかのアプリでは、`hokuchi_files.Live` か `hokuchi.NoFiles` と、`hokuchi_remote.Live` か `hokuchi.NoAddresses` を指定します。
 - エラーがステータスを持つ場合、`on_error` はそのステータスから始まります。

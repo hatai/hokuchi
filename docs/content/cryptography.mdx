@@ -1,12 +1,12 @@
 ---
-title: Hashes, HMAC and base64
-description: How to compute SHA-1, SHA-256, SHA-384 and SHA-512, sign data with a key, compare secrets, and write bytes as base64.
+title: Hashes, HMAC, base64 and random bytes
+description: How to compute SHA-1, SHA-256, SHA-384 and SHA-512, sign data with a key, compare secrets, write bytes as base64, and get random bytes for tokens.
 ---
 
 A hash turns data of any length into a few bytes. The same data always gives the same hash, and a small change in the data gives another one. You can use it to check that a file arrived without a change, for example.
 
 :::warning
-Nobody has audited the code on this page for security, neither the hashes, the HMAC and the comparison of hokuchi nor the ones of `std.crypto` in Blood. Do not rely on it where a mistake in the code would cause harm.
+Nobody has audited the code on this page for security, neither the code of hokuchi nor `std.crypto` in Blood. Do not rely on it where a mistake in the code would cause harm.
 :::
 
 In Rust, `digest` hashes data that is complete, and returns the bytes of the hash:
@@ -199,3 +199,58 @@ The protocol or the format decides which variant you need:
 | `UrlNoPad` | `-` and `_` | None | URLs, file names, and tokens such as JWT |
 
 Both editions refuse a text that is not exactly in the chosen variant: wrong padding, a character of the other alphabet, a space, or a line break. They also refuse a last character with bits that belong to no byte. So two different texts of one variant never decode to the same bytes.
+
+## Random bytes
+
+A session ID, a token, or the nonce of a `content-security-policy` protects your users only if nobody can guess it. Make it from at least 16 random bytes. In Rust, `random_bytes` returns them from the operating system, on Linux, macOS, and Windows:
+
+```rust
+use hokuchi::{App, Base64, Method, Request, random_bytes};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.get("/token", async |c| {
+    let token = Base64::UrlNoPad.encode(random_bytes::<32>()?);
+    c.text(token)
+});
+
+let response = block_on(app.request(Request::new(Method::Get, "/token")?))?;
+assert_eq!(response.body.len(), 43);
+```
+
+The number in `random_bytes::<32>()` is the number of bytes. If the system has no random bytes, the function returns an error, and never weaker bytes. With `?`, the client then gets the status 500.
+
+A handler in Blood cannot call the operating system. So `main` gets 32 random bytes once, and gives them to the app as its seed. `Context.random_bytes` computes new bytes from the seed in each call:
+
+```blood
+namespace tokens
+
+fn app(seed: [u8; 32]) -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.with_options(hokuchi.AppOptions { random_seed: .Some(seed) })?
+    app.get("/token", { c =>
+        let token = std.enc.base64_str(c.random_bytes(32)?, .UrlNoPad)
+        c.text(token)
+    })?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError, std.os.Errno } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
+        // The hash turns the list of 32 bytes into an array.
+        let seed = std.crypto.sha256(std.sys.Random.bytes(32)?)
+        hokuchi.serve({ => try app(seed) }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+Your program needs the capability `.Random` for this. If the `package.blood` of your program lists `caps`, add it there. The `Dep` of hokuchi does not need it. Outside a handler, use `std.sys.Random.bytes` directly.
+
+If the app has no seed, `random_bytes` returns an error, and the client gets the status 500. An app that is mounted in another one uses the seed of the other one.
+
+:::warning
+Everybody who knows the seed can compute all the bytes. Get a new one each time the program starts, use it for only one server, and do not write it to a file or a log. Never use a fixed seed in a real app.
+:::
+
+A fixed seed such as `[7; 32]` is only for tests. Without a server, the bytes depend only on the seed, on how many requests the app has had, and on the earlier calls in the same request. So each run of a test gets the same ones.
+
+The bytes come from HMAC-SHA256. It signs the start time of the server, the number of the thread, the number of the request, and a counter, with the seed as the key. So two requests that a server answers never use the same input. The server knows its start time and its threads only after your function has built the app. So do not call `App.request` for random bytes in that function: each thread would get the same ones. The same is true for any other app that the server does not run itself. If a handler builds such an app for each request, every request gets the same bytes.

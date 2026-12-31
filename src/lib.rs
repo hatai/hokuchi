@@ -71,6 +71,8 @@ pub use fields::{FieldLimits, Fields, InvalidFields};
 pub use files::FileOptions;
 pub use headers::{Headers, InvalidHeader};
 pub use hmac::{HmacSha256, HmacSha384, HmacSha512, constant_time_eq};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub use hokuchi_runtime::random_bytes;
 pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
 pub use input::{FromText, Input, InputSource, InvalidInput};
