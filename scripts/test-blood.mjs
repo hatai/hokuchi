@@ -47,6 +47,10 @@ const sourceFile = (path) => {
   return relative(root, file);
 };
 
+// Nextest has the same limit for the Rust tests. A test that waits until a time is over, although it expects something
+// earlier, still passes. Only its time shows the mistake.
+const maxTime = 8_000;
+
 const times = new Map(report.slowest?.map((test) => [test.name, test.elapsed_ms]));
 
 const cases = report.choices.map(({ name, path, refusal, cached, observation }) => {
@@ -58,6 +62,7 @@ const cases = report.choices.map(({ name, path, refusal, cached, observation }) 
   else if (cached) outcome = "cached";
   else if (observation?.stop !== "Complete")
     [outcome, detail] = ["failure", observation?.detail || `stopped: ${observation?.stop ?? "no result"}`];
+  else if (times.get(name) > maxTime) [outcome, detail] = ["failure", `took ${times.get(name)} ms, and ${maxTime} ms are the limit`];
   return {
     name: name.slice(dot + 1),
     classname: `blood::${name.slice(0, Math.max(dot, 0))}`,
@@ -107,4 +112,6 @@ if (ran.length > 0) {
   writeFileSync(reportFile, xml);
 }
 
+// `blood test` does not know the time limit.
+if (cases.some(({ outcome }) => outcome === "failure")) process.exit(status || 1);
 process.exit(status ?? 1);

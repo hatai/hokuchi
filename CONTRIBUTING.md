@@ -63,7 +63,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run format:rust` | rustfmt |
 | `mise run format:blood` | Trailing whitespace and final newlines in the Blood files and the test cases, because Blood has no formatter yet |
 | `mise run test:rust` | The tests with cargo-nextest, at least 95% coverage, the doctests, the tests again in a release build, and the mutation tests |
-| `mise run test:blood` | The Blood tests on the native engine, and the mutation tests |
+| `mise run test:blood` | The Blood tests on the native engine, that none of them takes over 8 seconds, and the mutation tests |
 | `mise run test:speed` | That no benchmark needs many more instructions than on `main`, in both editions. It needs Linux and is skipped elsewhere |
 | `mise run test:examples` | That the apps in `examples/` build, and that both editions give the answers in their `cases.tsv`. They use port 3000 |
 | `mise run test:integrations` | That the programs in `integrations/` build with other libraries, give the answers in their `cases.tsv`, and write the lines in their `log.txt`, if they have one. `mise run test:integrations log` checks only the one in `integrations/log`. They use port 3000 |
@@ -82,7 +82,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 
 `mise run macos:rust` runs the Rust tests on macOS in a debug and a release build, and the mutation tests of the code that only macOS compiles. CI runs it on macOS for each push to `main`, and for a pull request that touches the Rust code, its test cases, or its tools. GitHub cancels the job when it has no free macOS machine for 15 minutes. Then run the job again.
 
-`mise run windows:rust` does the same on Windows, and `mise run windows:blood` runs the Blood tests there. Both also run the apps in `examples/` and send them Ctrl+C and Ctrl+Break. CI runs both for each pull request, and `check-pass` requires them.
+`mise run windows:rust` does the same on Windows, and `mise run windows:blood` runs the Blood tests there. Both also run the apps in `examples/` and send them Ctrl+C and Ctrl+Break. CI runs both for each pull request, and `check-pass` requires them. On another system, you can at least compile and lint the code for Windows: `rustup target add x86_64-pc-windows-gnu`, then `cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu`.
 
 `mise run plan:check` checks that the issues of the milestones agree with each other. It is not part of `mise run check`, because it reads GitHub and not your change.
 

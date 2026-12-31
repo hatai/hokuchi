@@ -139,9 +139,11 @@ run = [
 ]
 
 [tasks."windows:rust"]
-description = "Run the Rust tests on Windows, also with optimizations, the doctests, the mutation tests of the code for Windows, and the example apps"
+description = "Run the Rust tests on Windows, also with optimizations, Clippy, the doctests, the mutation tests of the code for Windows, and the example apps"
 run = [
   "cargo nextest run --no-fail-fast --workspace --locked",
+  # On Linux, lint:rust skips the code for Windows.
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
   "cargo test --doc --workspace --locked",
   "cargo nextest run --release --profile release --workspace --locked",
   "sh scripts/mutants.sh rust",
