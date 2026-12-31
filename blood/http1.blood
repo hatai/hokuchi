@@ -368,6 +368,8 @@ fn RequestParser.start_body(mut parser: RequestParser) -> ParserState fails { In
     let state = body_state(headers, parser.is_old)?
     let expects_continue = !parser.is_old && has_token(headers, "expect", "100-continue")
     parser.message.framing = if parser.is_old { .Close } else { .Chunks }
+    // HTTP/1.0 has no upgrades, so a server has to ignore this (RFC 9110, section 7.8).
+    if parser.is_old { parser.message.request.headers.remove("upgrade") }
     parser.message.keep_alive = keep_alive
     parser.expects_continue = expects_continue
     state

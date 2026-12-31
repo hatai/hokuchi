@@ -359,7 +359,11 @@ impl RequestParser {
         }
 
         self.message.framing = match self.version {
-            Version::Http10 => Framing::Close,
+            Version::Http10 => {
+                // It has no upgrades, so a server has to ignore this (RFC 9110, section 7.8).
+                headers.remove("upgrade");
+                Framing::Close
+            }
             Version::Http11 => Framing::Chunks,
         };
         self.message.keep_alive =
