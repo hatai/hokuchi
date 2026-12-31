@@ -219,6 +219,42 @@ fn a_value_that_panics_does_not_stop_the_senders() {
     let end = panic::catch_unwind(panic::AssertUnwindSafe(|| drop(receiver)));
     assert!(end.is_err());
     assert!(flag.0.load(Ordering::Relaxed));
+    let poll = send.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(poll, Poll::Ready(Err(SendError::Closed(_)))));
+}
+
+#[test]
+fn a_sent_value_goes_with_the_receiver() {
+    let (sender, receiver) = channel(1);
+    let value = Arc::new(());
+    sender.try_send(Arc::clone(&value)).expect("room");
+    drop(receiver);
+    assert_eq!(Arc::strong_count(&value), 1);
+}
+
+/// Such an executor can be the one of Tokio. It does not renew the budget of the outer `block_on`.
+#[test]
+fn another_executor_can_run_in_block_on() {
+    fn run<F: Future>(future: F) -> F::Output {
+        let mut future = pin!(future);
+        let mut context = Context::from_waker(Waker::noop());
+        for _ in 0..10_000 {
+            if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return output;
+            }
+        }
+        panic!("the future does not end");
+    }
+    block_on(async {
+        run(async {
+            let (sender, mut receiver) = channel(1);
+            for number in 0..1000 {
+                assert_eq!(sender.send(number).await, Ok(()));
+                assert_eq!(receiver.recv().await, Some(number));
+            }
+        });
+    })
+    .expect("a runtime");
 }
 
 /// Returns how many values a task passes before another one runs.

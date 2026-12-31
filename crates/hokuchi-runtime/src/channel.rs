@@ -124,8 +124,9 @@ impl<T> Sender<T> {
             state: &self.0,
             number: None,
         };
+        let mut gave_way = false;
         poll_fn(|context| {
-            if must_give_way(context) {
+            if must_give_way(context, &mut gave_way) {
                 return Poll::Pending;
             }
             // A waker can run any code when it is cloned or dropped, so nothing is locked then. This
@@ -184,8 +185,9 @@ impl<T> Receiver<T> {
     ///
     /// If you drop the future, no value is lost.
     pub async fn recv(&mut self) -> Option<T> {
+        let mut gave_way = false;
         poll_fn(|context| {
-            if must_give_way(context) {
+            if must_give_way(context, &mut gave_way) {
                 return Poll::Pending;
             }
             // As in `send`, this is dropped after `state`.
@@ -254,16 +256,21 @@ fn wake(waker: Option<Waker>) {
 
 /// Returns whether the other tasks of this thread run first. A task whose channel is always ready would stop them,
 /// for example when a fast sender is on another thread.
-fn must_give_way(context: &Context<'_>) -> bool {
+///
+/// A future does this only once. If another executor runs inside `block_on`, nobody renews the budget, and the
+/// future would never end.
+fn must_give_way(context: &Context<'_>, gave_way: &mut bool) -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let is_budget_spent = current().is_some_and(|executor| !executor.spend());
     // The other systems have no executor.
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let is_budget_spent = false;
-    if is_budget_spent {
-        context.waker().wake_by_ref();
+    if !is_budget_spent || *gave_way {
+        return false;
     }
-    is_budget_spent
+    *gave_way = true;
+    context.waker().wake_by_ref();
+    true
 }
 
 /// The error of [`Sender::send`] and [`Sender::try_send`]. It has the value that was not sent.
