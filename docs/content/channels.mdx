@@ -134,7 +134,7 @@ assert_eq!(body, b"data: hello\n\n");
 - **One copy.** The receivers share each message, so `recv` returns it in an `Arc`.
 - **The end.** `recv` returns `None` when all senders are gone and no message is left. A dropped receiver leaves nothing behind, and `send` also works without receivers.
 
-In Blood, `hokuchi.Broadcast` counts the messages in the same way, but nothing in it waits. If there is no new message, `recv` returns `.None`:
+In Blood, `hokuchi.Broadcast` counts the messages in the same way, but nothing in it waits. Instead of `recv` it has `try_recv`, which returns `.None` if there is no new message:
 
 ```blood
 namespace room
@@ -144,8 +144,8 @@ test "every receiver gets the message" {
     let receivers = [room.receiver(), room.receiver()]
     room.send("hello")
     for i in 0..receivers.len() {
-        assert room.recv(mut receivers[i]) == .Some(.Ok("hello"))
-        assert room.recv(mut receivers[i]) == .None
+        assert room.try_recv(mut receivers[i]) == .Some(.Ok("hello"))
+        assert room.try_recv(mut receivers[i]) == .None
     }
 }
 ```

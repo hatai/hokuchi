@@ -17,7 +17,7 @@ test "shared broadcast cases" {
                     "send" => broadcast.send("${parts[1]}")
                     "receiver" => receivers.push(broadcast.receiver())
                     "recv" => {
-                        results.push(describe_recv(broadcast.recv(mut receivers[std.num.parse_u64(parts[1])?])))
+                        results.push(describe_recv(broadcast.try_recv(mut receivers[std.num.parse_u64(parts[1])?])))
                         continue
                     }
                     _ => { assert false }
@@ -41,7 +41,7 @@ fn describe_recv(result: Option<Result<view str, Missed>>) -> str {
 
 @budget(max_heap_allocs: 0)
 fn receive_long(broadcast: Broadcast<str>, mut receiver: BroadcastReceiver) -> u64 {
-    match broadcast.recv(mut receiver) {
+    match broadcast.try_recv(mut receiver) {
         .Some(.Ok(message)) => message.len()
         _ => 0
     }

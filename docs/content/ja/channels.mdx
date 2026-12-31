@@ -134,7 +134,7 @@ assert_eq!(body, b"data: hello\n\n");
 - **メッセージは 1 つだけ。** 受信側は同じメッセージを共有するため、`recv` は `Arc` に入れて返します。
 - **終わり。** 送信側がすべてなくなり、メッセージも残っていなければ、`recv` は `None` を返します。破棄した受信側の情報は残りません。`send` は、受信側がなくても使えます。
 
-Blood 版の `hokuchi.Broadcast` も、メッセージを同じように数えます。ただし、待つ機能はありません。新しいメッセージがなければ、`recv` は `.None` を返します。
+Blood 版の `hokuchi.Broadcast` も、メッセージを同じように数えます。ただし、待つ機能はありません。`recv` の代わりに `try_recv` があり、新しいメッセージがなければ `.None` を返します。
 
 ```blood
 namespace room
@@ -144,8 +144,8 @@ test "every receiver gets the message" {
     let receivers = [room.receiver(), room.receiver()]
     room.send("hello")
     for i in 0..receivers.len() {
-        assert room.recv(mut receivers[i]) == .Some(.Ok("hello"))
-        assert room.recv(mut receivers[i]) == .None
+        assert room.try_recv(mut receivers[i]) == .Some(.Ok("hello"))
+        assert room.try_recv(mut receivers[i]) == .None
     }
 }
 ```

@@ -490,7 +490,7 @@ pub fn bench_broadcast_send(mut b: std.perf.Bencher) -> u64 {
     while b.step() {
         room.send(i.black_box())
         for at in 0..receivers.len() {
-            if room.recv(mut receivers[at]) is .Some(.Ok(value)) { total = total.wrapping_add(value) }
+            if room.try_recv(mut receivers[at]) is .Some(.Ok(value)) { total = total.wrapping_add(value) }
         }
         i = i.wrapping_add(1u64)
     }
