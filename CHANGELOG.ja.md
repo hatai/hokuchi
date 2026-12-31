@@ -15,9 +15,9 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` を読みます。`best` は、クライアントが望む形式、言語、圧縮方式を選びます。`vary` は、`Vary` にヘッダーの名前を加えます。
 - ミドルウェア `detect_language` が、パス、クエリ、Cookie、`Accept-Language` を決めた順に調べ、クライアントの言語を判定します。
 - Rust 版：`Base64` で、バイト列を base64 のテキストに変換し、元に戻せます。標準と URL 用の文字を選べ、パディングの有無も選べます。選んだ種類の形式に正確に従わないテキストは拒否します。Blood では、同じ種類がある `std.enc.Base64` を使います。
+- ハンドラーで、トークン、セッション ID、nonce のためのランダムなバイト列を得られるようにしました。Rust 版の `random_bytes` は、Linux、macOS、Windows で、OS から受け取ります。Blood 版の `Context.random_bytes` は、新しい設定 `AppOptions.random_seed` から計算します。この設定には、`main` が OS から受け取ったランダムなバイト列を入れます。そのため、権限 `.Random` が必要なのは、利用者自身のプログラムだけです。OS から受け取れない場合やシードがない場合は、どちらもエラーを返します。
 - Rust 版：`Sha1`、`Sha256`、`Sha384`、`Sha512` で、ハッシュを計算できます。データは少しずつ渡すこともできます。Blood では、`std.crypto` にある同じ名前の型を使います。どちらの実装も、セキュリティの監査を受けていません。
 - Rust 版：`HmacSha256`、`HmacSha384`、`HmacSha512` で、秘密の鍵を使ってデータに署名できます。署名は `verify` で確かめます。`constant_time_eq` は 2 つの秘密の値を比べます。かかる時間から、どこが違うかは分かりません。Blood では、`std.crypto` にある同じ機能を使います。どちらの実装も、セキュリティの監査を受けていません。
-- ハンドラーで、トークン、セッション ID、nonce のためのランダムなバイト列を得られるようにしました。Rust 版の `random_bytes` は、Linux、macOS、Windows で、OS から受け取ります。Blood 版の `Context.random_bytes` は、新しい設定 `AppOptions.random_seed` から計算します。この設定には、`main` が OS から受け取ったランダムなバイト列を入れます。そのため、権限 `.Random` が必要なのは、利用者自身のプログラムだけです。OS から受け取れない場合やシードがない場合は、どちらもエラーを返します。
 - `Response::set_signed_cookie` で Cookie に署名し、`Request::signed_cookie` で、クライアントが書き換えていない場合だけ値を受け取れます。鍵は `CookieKeys` に入れます。古い鍵も受け付けるため、全員をログアウトさせずに鍵を交換できます。署名しても、値は隠れません。
 - `Context::log` で、レベルとフィールドを持つ記録をログに残せます。残すレベルは `AppOptions::log_levels` で決め、プログラムの部分ごとにも変えられます。ログはテキストか JSON で標準エラー出力に書き出し、リクエストはその完了を待ちません。Rust 版では、`App::log_to` とトレイト `LogOutput` で別の出力先に送れます。Blood 版ではサーバーが `std.Log` に渡し、レイヤー `hokuchi.StderrLog` が書き出します。
 - Rust 版：`App::log_with` とトレイト `LogBridge` で、`log` や `tracing` などのログのライブラリに記録を渡せるようにしました。記録はリクエストのスレッドで届くため、そのときの span に入ります。レベルもライブラリが決めます。
