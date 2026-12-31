@@ -68,6 +68,7 @@ impl Request {
             headers: Headers::new(),
             body: Vec::new(),
             stream: None,
+            remote: None,
             target: String::new(),
             path_len: 0,
         }

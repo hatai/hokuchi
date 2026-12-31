@@ -4,7 +4,7 @@ mod common;
 
 use common::{block_on, columns, random_inputs, write_lines};
 use hokuchi::{
-    App, AppOptions, Context, Error, Method, Next, Request, Result, Status, every, except,
+    App, AppOptions, Context, Error, Method, Next, Remote, Request, Result, Status, every, except,
     server_timing, some,
 };
 use std::{
@@ -137,10 +137,12 @@ fn a_part_that_refuses_leaves_the_request_to_the_next_one() {
     app.post("/:kind/7", async |mut c| {
         let kind = c.param("kind").unwrap_or_default().into_owned();
         let body = c.take_body();
+        assert_eq!(c.request().remote, Some(Remote::Unix));
         c.text(format!("{kind} {}", String::from_utf8_lossy(&body)))
     });
     let mut request = Request::new(Method::Post, "/users/7").expect("a valid target");
     request.body = b"the body".to_vec();
+    request.remote = Some(Remote::Unix);
     let response = block_on(app.request(request));
     assert_eq!(response.status, Status::OK);
     assert_eq!(response.headers.get("x-id"), Some(&b"7"[..]));
