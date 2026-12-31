@@ -14,11 +14,15 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - `Context::valid` reads the path, the query, the headers, a URL-encoded form or a JSON object into typed values. For wrong input, the client gets the status 400 and a list of all wrong values. `Context::valid_or` sends an error of your own.
 - `Accept` reads `Accept`, `Accept-Language` and `Accept-Encoding`. Its method `best` chooses the format, the language or the compression that the client prefers, and `vary` adds the header to `Vary`.
 - `detect_language` is a middleware that finds the language of the client in the path, the query, a cookie or `Accept-Language`, in your order.
+- Rust: `Base64` writes bytes as base64 text and reads them back, with the standard or the URL alphabet, and with or without padding. It refuses a text that is not exactly in the chosen variant. Blood has the same variants in `std.enc.Base64`.
+- Rust: `Sha1`, `Sha256`, `Sha384` and `Sha512` compute hashes, also from data that arrives in pieces. Blood has the same types in `std.crypto`. Nobody has audited either implementation for security.
+- Rust: `HmacSha256`, `HmacSha384` and `HmacSha512` sign data with a secret key, and `verify` checks the tag. `constant_time_eq` compares two secrets in a time that does not show where they differ. Blood has the same in `std.crypto`. Nobody has audited either implementation for security.
 - `Context::log` adds a record with a level and fields to the log. `AppOptions::log_levels` chooses the levels, also for single parts of a program. The log goes to stderr as text or JSON, and requests do not wait for it. In Rust, `App::log_to` and the trait `LogOutput` send it elsewhere. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
 - Rust: `App::log_with` and the trait `LogBridge` pass the log to a logging library, such as `log` or `tracing`. The library gets each record in the thread of the request, so the record belongs to the current span, and the library decides about the levels.
 - The reason for an error that the client gets without details goes to the log.
 - Middleware: `logger` logs each request, `request_id` gives each request an ID, `server_timing` tells the client how long the steps of a request took, and `cors` lets pages of other origins use the app. `body_limit` refuses large bodies, and `trim_trailing_slash` and `append_trailing_slash` redirect to the path that exists.
 - The middleware `secure_headers` sets headers that protect users in their browser, with the defaults of Hono. `SecureHeaders` changes each one.
+- `some`, `every` and `except` combine middleware into rules, such as "one of these must accept the request".
 - The middleware `csrf` refuses requests that a page of another site makes in the name of the user.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.

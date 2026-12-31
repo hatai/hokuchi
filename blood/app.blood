@@ -458,7 +458,7 @@ fn App.find_steps<S, V>(app: App<S, V>, methods: [Method; 2], request: Request) 
     } else {
         []
     }
-    Next { middleware: middleware, handler: handler, allowed: allowed }
+    Next { middleware: middleware, handler: handler, allowed: allowed, strict: app.router.strict }
 }
 
 /// Returns the handler of a route, or the one for requests without a route.

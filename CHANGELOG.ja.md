@@ -14,11 +14,15 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Context::valid` は、パス、クエリ、ヘッダー、URL エンコードのフォーム、JSON オブジェクトを型付きの値として読みます。入力が誤っていれば、クライアントはステータス 400 と、誤った値の一覧を受け取ります。`Context::valid_or` では、独自のエラーを返せます。
 - `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` を読みます。`best` は、クライアントが望む形式、言語、圧縮方式を選びます。`vary` は、`Vary` にヘッダーの名前を加えます。
 - ミドルウェア `detect_language` が、パス、クエリ、Cookie、`Accept-Language` を決めた順に調べ、クライアントの言語を判定します。
+- Rust 版：`Base64` で、バイト列を base64 のテキストに変換し、元に戻せます。標準と URL 用の文字を選べ、パディングの有無も選べます。選んだ種類の形式に正確に従わないテキストは拒否します。Blood では、同じ種類がある `std.enc.Base64` を使います。
+- Rust 版：`Sha1`、`Sha256`、`Sha384`、`Sha512` で、ハッシュを計算できます。データは少しずつ渡すこともできます。Blood では、`std.crypto` にある同じ名前の型を使います。どちらの実装も、セキュリティの監査を受けていません。
+- Rust 版：`HmacSha256`、`HmacSha384`、`HmacSha512` で、秘密の鍵を使ってデータに署名できます。署名は `verify` で確かめます。`constant_time_eq` は 2 つの秘密の値を比べます。かかる時間から、どこが違うかは分かりません。Blood では、`std.crypto` にある同じ機能を使います。どちらの実装も、セキュリティの監査を受けていません。
 - `Context::log` で、レベルとフィールドを持つ記録をログに残せます。残すレベルは `AppOptions::log_levels` で決め、プログラムの部分ごとにも変えられます。ログはテキストか JSON で標準エラー出力に書き出し、リクエストはその完了を待ちません。Rust 版では、`App::log_to` とトレイト `LogOutput` で別の出力先に送れます。Blood 版ではサーバーが `std.Log` に渡し、レイヤー `hokuchi.StderrLog` が書き出します。
 - Rust 版：`App::log_with` とトレイト `LogBridge` で、`log` や `tracing` などのログのライブラリに記録を渡せるようにしました。記録はリクエストのスレッドで届くため、そのときの span に入ります。レベルもライブラリが決めます。
 - クライアントに詳細を返さないエラーの原因を、ログに残します。
 - ミドルウェアを追加しました。`logger` はリクエストごとにログを残し、`request_id` はリクエストに ID を付けます。`server_timing` は処理ごとの時間をクライアントに伝え、`cors` は別のオリジンのページにアプリの利用を許可します。`body_limit` は大きすぎる本文を拒否し、`trim_trailing_slash` と `append_trailing_slash` は存在するほうのパスにリダイレクトします。
 - ミドルウェア `secure_headers` で、ブラウザのユーザーを守るヘッダーを設定できます。初期値は Hono と同じです。それぞれの値は `SecureHeaders` で変更できます。
+- `some`、`every`、`except` でミドルウェアを組み合わせ、「どれか 1 つが許可すればよい」などの規則を作れます。
 - ミドルウェア `csrf` で、別のサイトのページがユーザーの名前で送るリクエストを拒否できます。
 - Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。

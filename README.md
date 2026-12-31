@@ -20,6 +20,9 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Choosing the format, language and compression that the client prefers | Works | Works |
 | Detecting the language from the path, the query, a cookie or the header | Works | Works |
 | Cookies | Works | Works |
+| Base64, with the standard or the URL alphabet | Works | `std.enc` |
+| Hashes: SHA-1, SHA-256, SHA-384 and SHA-512 | Works | `std.crypto` |
+| HMAC with SHA-256, SHA-384 and SHA-512, and a comparison for secrets | Works | `std.crypto` |
 | Router | Works | Works |
 | App and handlers, without a server | Works | Works |
 | Middleware and error handling | Works | Works |
@@ -30,6 +33,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Logs with levels and fields, as text or JSON | Works | Works |
 | Mounting an app under a path | Works | Works |
 | Middleware that answers with 405 and `Allow`, and answers `OPTIONS` | Works | Works |
+| Combining middleware with `some`, `every` and `except` | Works | Works |
 | Middleware for secure headers, and against CSRF | Works | Works |
 | App options: a base path, and a `/` at the end that does not count | Works | Works |
 | Forms that send `PUT`, `PATCH` and `DELETE` | Works | Works |

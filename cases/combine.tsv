@@ -1,0 +1,233 @@
+/some-a-b/	200	a	handler a
+/some-a-b/?a=refuse	200	b	handler ab
+/some-a-b/?a=refuse&b=refuse	401	-	b refuses ab
+/some-a-b/?a=refuse&b=answer	200	-	b answers ab
+/some-a-b/?a=refuse&b=fail	403	-	b fails ab
+/some-a-b/?a=answer	200	-	a answers a
+/some-a-b/?a=fail	403	-	a fails a
+/every-a-b/	200	b, a	handler ab
+/every-a-b/?b=refuse	401	-	b refuses ab
+/every-a-b/?b=answer	200	a	b answers ab
+/every-a-b/?b=fail	403	-	b fails ab
+/every-a-b/?a=refuse	401	-	a refuses a
+/every-a-b/?a=answer	200	-	a answers a
+/every-a-b/?a=fail	403	-	a fails ab
+/every-a-b/?a=fail&b=refuse	401	-	b refuses ab
+/every-a-b/?a=fail&b=answer	403	-	a fails ab
+/every-a-b/?a=fail&b=fail	403	-	b fails ab
+/some-a-b-c/	200	a	handler a
+/some-a-b-c/?a=refuse	200	b	handler ab
+/some-a-b-c/?a=refuse&b=refuse	200	c	handler abc
+/some-a-b-c/?a=refuse&b=refuse&c=refuse	401	-	c refuses abc
+/some-a-b-c/?a=refuse&b=refuse&c=answer	200	-	c answers abc
+/some-a-b-c/?a=refuse&b=refuse&c=fail	403	-	c fails abc
+/some-a-b-c/?a=refuse&b=answer	200	-	b answers ab
+/some-a-b-c/?a=refuse&b=fail	403	-	b fails ab
+/some-a-b-c/?a=answer	200	-	a answers a
+/some-a-b-c/?a=fail	403	-	a fails a
+/every-a-b-c/	200	c, b, a	handler abc
+/every-a-b-c/?c=refuse	401	-	c refuses abc
+/every-a-b-c/?c=answer	200	b, a	c answers abc
+/every-a-b-c/?c=fail	403	-	c fails abc
+/every-a-b-c/?b=refuse	401	-	b refuses ab
+/every-a-b-c/?b=answer	200	a	b answers ab
+/every-a-b-c/?b=fail	403	-	b fails abc
+/every-a-b-c/?b=fail&c=refuse	401	-	c refuses abc
+/every-a-b-c/?b=fail&c=answer	403	-	b fails abc
+/every-a-b-c/?b=fail&c=fail	403	-	c fails abc
+/every-a-b-c/?a=refuse	401	-	a refuses a
+/every-a-b-c/?a=answer	200	-	a answers a
+/every-a-b-c/?a=fail	403	-	a fails abc
+/every-a-b-c/?a=fail&c=refuse	401	-	c refuses abc
+/every-a-b-c/?a=fail&c=answer	403	-	a fails abc
+/every-a-b-c/?a=fail&c=fail	403	-	c fails abc
+/every-a-b-c/?a=fail&b=refuse	401	-	b refuses ab
+/every-a-b-c/?a=fail&b=answer	403	-	a fails ab
+/every-a-b-c/?a=fail&b=fail	403	-	b fails abc
+/every-a-b-c/?a=fail&b=fail&c=refuse	401	-	c refuses abc
+/every-a-b-c/?a=fail&b=fail&c=answer	403	-	b fails abc
+/every-a-b-c/?a=fail&b=fail&c=fail	403	-	c fails abc
+/some-a-every-b-c/	200	a	handler a
+/some-a-every-b-c/?a=refuse	200	c, b	handler abc
+/some-a-every-b-c/?a=refuse&c=refuse	401	-	c refuses abc
+/some-a-every-b-c/?a=refuse&c=answer	200	b	c answers abc
+/some-a-every-b-c/?a=refuse&c=fail	403	-	c fails abc
+/some-a-every-b-c/?a=refuse&b=refuse	401	-	b refuses ab
+/some-a-every-b-c/?a=refuse&b=answer	200	-	b answers ab
+/some-a-every-b-c/?a=refuse&b=fail	403	-	b fails abc
+/some-a-every-b-c/?a=refuse&b=fail&c=refuse	401	-	c refuses abc
+/some-a-every-b-c/?a=refuse&b=fail&c=answer	403	-	b fails abc
+/some-a-every-b-c/?a=refuse&b=fail&c=fail	403	-	c fails abc
+/some-a-every-b-c/?a=answer	200	-	a answers a
+/some-a-every-b-c/?a=fail	403	-	a fails a
+/some-every-a-b-c/	200	b, a	handler ab
+/some-every-a-b-c/?b=refuse	200	c	handler abc
+/some-every-a-b-c/?b=refuse&c=refuse	401	-	c refuses abc
+/some-every-a-b-c/?b=refuse&c=answer	200	-	c answers abc
+/some-every-a-b-c/?b=refuse&c=fail	403	-	c fails abc
+/some-every-a-b-c/?b=answer	200	a	b answers ab
+/some-every-a-b-c/?b=fail	403	-	b fails ab
+/some-every-a-b-c/?a=refuse	200	c	handler ac
+/some-every-a-b-c/?a=refuse&c=refuse	401	-	c refuses ac
+/some-every-a-b-c/?a=refuse&c=answer	200	-	c answers ac
+/some-every-a-b-c/?a=refuse&c=fail	403	-	c fails ac
+/some-every-a-b-c/?a=answer	200	-	a answers a
+/some-every-a-b-c/?a=fail	403	-	a fails ab
+/some-every-a-b-c/?a=fail&b=refuse	200	c	handler abc
+/some-every-a-b-c/?a=fail&b=refuse&c=refuse	401	-	c refuses abc
+/some-every-a-b-c/?a=fail&b=refuse&c=answer	200	-	c answers abc
+/some-every-a-b-c/?a=fail&b=refuse&c=fail	403	-	c fails abc
+/some-every-a-b-c/?a=fail&b=answer	200	c	handler abc
+/some-every-a-b-c/?a=fail&b=answer&c=refuse	401	-	c refuses abc
+/some-every-a-b-c/?a=fail&b=answer&c=fail	403	-	c fails abc
+/some-every-a-b-c/?a=fail&b=fail	403	-	b fails ab
+/every-a-some-b-c/	200	b, a	handler ab
+/every-a-some-b-c/?b=refuse	200	c, a	handler abc
+/every-a-some-b-c/?b=refuse&c=refuse	401	-	c refuses abc
+/every-a-some-b-c/?b=refuse&c=answer	200	a	c answers abc
+/every-a-some-b-c/?b=refuse&c=fail	403	-	c fails abc
+/every-a-some-b-c/?b=answer	200	a	b answers ab
+/every-a-some-b-c/?b=fail	403	-	b fails ab
+/every-a-some-b-c/?a=refuse	401	-	a refuses a
+/every-a-some-b-c/?a=answer	200	-	a answers a
+/every-a-some-b-c/?a=fail	403	-	a fails ab
+/every-a-some-b-c/?a=fail&b=refuse	403	-	a fails abc
+/every-a-some-b-c/?a=fail&b=refuse&c=refuse	401	-	c refuses abc
+/every-a-some-b-c/?a=fail&b=refuse&c=answer	403	-	a fails abc
+/every-a-some-b-c/?a=fail&b=refuse&c=fail	403	-	c fails abc
+/every-a-some-b-c/?a=fail&b=answer	403	-	a fails ab
+/every-a-some-b-c/?a=fail&b=fail	403	-	b fails ab
+/every-some-a-b-c/	200	c, a	handler ac
+/every-some-a-b-c/?c=refuse	401	-	c refuses ac
+/every-some-a-b-c/?c=answer	200	a	c answers ac
+/every-some-a-b-c/?c=fail	403	-	c fails ac
+/every-some-a-b-c/?a=refuse	200	c, b	handler abc
+/every-some-a-b-c/?a=refuse&c=refuse	401	-	c refuses abc
+/every-some-a-b-c/?a=refuse&c=answer	200	b	c answers abc
+/every-some-a-b-c/?a=refuse&c=fail	403	-	c fails abc
+/every-some-a-b-c/?a=refuse&b=refuse	401	-	b refuses ab
+/every-some-a-b-c/?a=refuse&b=answer	200	-	b answers ab
+/every-some-a-b-c/?a=refuse&b=fail	403	-	b fails abc
+/every-some-a-b-c/?a=refuse&b=fail&c=refuse	401	-	c refuses abc
+/every-some-a-b-c/?a=refuse&b=fail&c=answer	403	-	b fails abc
+/every-some-a-b-c/?a=refuse&b=fail&c=fail	403	-	c fails abc
+/every-some-a-b-c/?a=answer	200	-	a answers a
+/every-some-a-b-c/?a=fail	403	-	a fails ac
+/every-some-a-b-c/?a=fail&c=refuse	401	-	c refuses ac
+/every-some-a-b-c/?a=fail&c=answer	403	-	a fails ac
+/every-some-a-b-c/?a=fail&c=fail	403	-	c fails ac
+/some-some-a-b-c/	200	a	handler a
+/some-some-a-b-c/?a=refuse	200	b	handler ab
+/some-some-a-b-c/?a=refuse&b=refuse	200	c	handler abc
+/some-some-a-b-c/?a=refuse&b=refuse&c=refuse	401	-	c refuses abc
+/some-some-a-b-c/?a=refuse&b=refuse&c=answer	200	-	c answers abc
+/some-some-a-b-c/?a=refuse&b=refuse&c=fail	403	-	c fails abc
+/some-some-a-b-c/?a=refuse&b=answer	200	-	b answers ab
+/some-some-a-b-c/?a=refuse&b=fail	403	-	b fails ab
+/some-some-a-b-c/?a=answer	200	-	a answers a
+/some-some-a-b-c/?a=fail	403	-	a fails a
+/some-every-some-a-b-c-d/	200	c, a	handler ac
+/some-every-some-a-b-c-d/?c=refuse	200	d	handler acd
+/some-every-some-a-b-c-d/?c=refuse&d=refuse	401	-	d refuses acd
+/some-every-some-a-b-c-d/?c=refuse&d=answer	200	-	d answers acd
+/some-every-some-a-b-c-d/?c=refuse&d=fail	403	-	d fails acd
+/some-every-some-a-b-c-d/?c=answer	200	a	c answers ac
+/some-every-some-a-b-c-d/?c=fail	403	-	c fails ac
+/some-every-some-a-b-c-d/?a=refuse	200	c, b	handler abc
+/some-every-some-a-b-c-d/?a=refuse&c=refuse	200	d	handler abcd
+/some-every-some-a-b-c-d/?a=refuse&c=refuse&d=refuse	401	-	d refuses abcd
+/some-every-some-a-b-c-d/?a=refuse&c=refuse&d=answer	200	-	d answers abcd
+/some-every-some-a-b-c-d/?a=refuse&c=refuse&d=fail	403	-	d fails abcd
+/some-every-some-a-b-c-d/?a=refuse&c=answer	200	b	c answers abc
+/some-every-some-a-b-c-d/?a=refuse&c=fail	403	-	c fails abc
+/some-every-some-a-b-c-d/?a=refuse&b=refuse	200	d	handler abd
+/some-every-some-a-b-c-d/?a=refuse&b=refuse&d=refuse	401	-	d refuses abd
+/some-every-some-a-b-c-d/?a=refuse&b=refuse&d=answer	200	-	d answers abd
+/some-every-some-a-b-c-d/?a=refuse&b=refuse&d=fail	403	-	d fails abd
+/some-every-some-a-b-c-d/?a=refuse&b=answer	200	-	b answers ab
+/some-every-some-a-b-c-d/?a=refuse&b=fail	403	-	b fails abc
+/some-every-some-a-b-c-d/?a=refuse&b=fail&c=refuse	200	d	handler abcd
+/some-every-some-a-b-c-d/?a=refuse&b=fail&c=refuse&d=refuse	401	-	d refuses abcd
+/some-every-some-a-b-c-d/?a=refuse&b=fail&c=refuse&d=answer	200	-	d answers abcd
+/some-every-some-a-b-c-d/?a=refuse&b=fail&c=refuse&d=fail	403	-	d fails abcd
+/some-every-some-a-b-c-d/?a=refuse&b=fail&c=answer	200	d	handler abcd
+/some-every-some-a-b-c-d/?a=refuse&b=fail&c=answer&d=refuse	401	-	d refuses abcd
+/some-every-some-a-b-c-d/?a=refuse&b=fail&c=answer&d=fail	403	-	d fails abcd
+/some-every-some-a-b-c-d/?a=refuse&b=fail&c=fail	403	-	c fails abc
+/some-every-some-a-b-c-d/?a=answer	200	-	a answers a
+/some-every-some-a-b-c-d/?a=fail	403	-	a fails ac
+/some-every-some-a-b-c-d/?a=fail&c=refuse	200	d	handler acd
+/some-every-some-a-b-c-d/?a=fail&c=refuse&d=refuse	401	-	d refuses acd
+/some-every-some-a-b-c-d/?a=fail&c=refuse&d=answer	200	-	d answers acd
+/some-every-some-a-b-c-d/?a=fail&c=refuse&d=fail	403	-	d fails acd
+/some-every-some-a-b-c-d/?a=fail&c=answer	200	d	handler acd
+/some-every-some-a-b-c-d/?a=fail&c=answer&d=refuse	401	-	d refuses acd
+/some-every-some-a-b-c-d/?a=fail&c=answer&d=fail	403	-	d fails acd
+/some-every-some-a-b-c-d/?a=fail&c=fail	403	-	c fails ac
+/some-every-a-some-b-c-d/	200	b, a	handler ab
+/some-every-a-some-b-c-d/?b=refuse	200	c, a	handler abc
+/some-every-a-some-b-c-d/?b=refuse&c=refuse	200	d	handler abcd
+/some-every-a-some-b-c-d/?b=refuse&c=refuse&d=refuse	401	-	d refuses abcd
+/some-every-a-some-b-c-d/?b=refuse&c=refuse&d=answer	200	-	d answers abcd
+/some-every-a-some-b-c-d/?b=refuse&c=refuse&d=fail	403	-	d fails abcd
+/some-every-a-some-b-c-d/?b=refuse&c=answer	200	a	c answers abc
+/some-every-a-some-b-c-d/?b=refuse&c=fail	403	-	c fails abc
+/some-every-a-some-b-c-d/?b=answer	200	a	b answers ab
+/some-every-a-some-b-c-d/?b=fail	403	-	b fails ab
+/some-every-a-some-b-c-d/?a=refuse	200	d	handler ad
+/some-every-a-some-b-c-d/?a=refuse&d=refuse	401	-	d refuses ad
+/some-every-a-some-b-c-d/?a=refuse&d=answer	200	-	d answers ad
+/some-every-a-some-b-c-d/?a=refuse&d=fail	403	-	d fails ad
+/some-every-a-some-b-c-d/?a=answer	200	-	a answers a
+/some-every-a-some-b-c-d/?a=fail	403	-	a fails ab
+/some-every-a-some-b-c-d/?a=fail&b=refuse	403	-	a fails abc
+/some-every-a-some-b-c-d/?a=fail&b=refuse&c=refuse	200	d	handler abcd
+/some-every-a-some-b-c-d/?a=fail&b=refuse&c=refuse&d=refuse	401	-	d refuses abcd
+/some-every-a-some-b-c-d/?a=fail&b=refuse&c=refuse&d=answer	200	-	d answers abcd
+/some-every-a-some-b-c-d/?a=fail&b=refuse&c=refuse&d=fail	403	-	d fails abcd
+/some-every-a-some-b-c-d/?a=fail&b=refuse&c=answer	200	d	handler abcd
+/some-every-a-some-b-c-d/?a=fail&b=refuse&c=answer&d=refuse	401	-	d refuses abcd
+/some-every-a-some-b-c-d/?a=fail&b=refuse&c=answer&d=fail	403	-	d fails abcd
+/some-every-a-some-b-c-d/?a=fail&b=refuse&c=fail	403	-	c fails abc
+/some-every-a-some-b-c-d/?a=fail&b=answer	200	d	handler abd
+/some-every-a-some-b-c-d/?a=fail&b=answer&d=refuse	401	-	d refuses abd
+/some-every-a-some-b-c-d/?a=fail&b=answer&d=fail	403	-	d fails abd
+/some-every-a-some-b-c-d/?a=fail&b=fail	403	-	b fails ab
+/except-a/	200	a	handler a
+/except-a/?a=refuse	401	-	a refuses a
+/except-a/?a=answer	200	-	a answers a
+/except-a/?a=fail	403	-	a fails a
+/except-a/x	200	-	handler
+/except-a/x?a=refuse	200	-	handler
+/except-a/public/a	200	-	handler
+/except-a/public/a?a=refuse	200	-	handler
+/except-a/public	200	-	handler
+/except-a/public?a=refuse	200	-	handler
+/except-a/publicity	200	a	handler a
+/except-a/publicity?a=refuse	401	-	a refuses a
+/some-a-except-b/	200	a	handler a
+/some-a-except-b/?a=refuse	200	b	handler ab
+/some-a-except-b/?a=refuse&b=refuse	401	-	b refuses ab
+/some-a-except-b/?a=refuse&b=answer	200	-	b answers ab
+/some-a-except-b/?a=refuse&b=fail	403	-	b fails ab
+/some-a-except-b/?a=answer	200	-	a answers a
+/some-a-except-b/?a=fail	403	-	a fails a
+/some-a-except-b/x	200	a	handler a
+/some-a-except-b/x?b=refuse	200	a	handler a
+/some-a-except-b/x?a=refuse	200	b	handler ab
+/some-a-except-b/x?a=refuse&b=refuse	401	-	b refuses ab
+/some-a-except-b/public/a	200	a	handler a
+/some-a-except-b/public/a?b=refuse	200	a	handler a
+/some-a-except-b/public/a?a=refuse	200	-	handler a
+/some-a-except-b/public/a?a=refuse&b=refuse	200	-	handler a
+/some-a-except-b/public	200	a	handler a
+/some-a-except-b/public?b=refuse	200	a	handler a
+/some-a-except-b/public?a=refuse	200	-	handler a
+/some-a-except-b/public?a=refuse&b=refuse	200	-	handler a
+/some-a-except-b/publicity	200	a	handler a
+/some-a-except-b/publicity?b=refuse	200	a	handler a
+/some-a-except-b/publicity?a=refuse	200	b	handler ab
+/some-a-except-b/publicity?a=refuse&b=refuse	401	-	b refuses ab
+/except-a-inside/public?a=refuse	200	-	handler
+/except-a-inside/other?a=refuse	401	-	a refuses a
+/public?a=refuse	200	-	handler

@@ -20,6 +20,8 @@ pub struct Next<S = (), V: Default = ()> {
     pub(crate) status: Option<Status>,
     /// The methods of the routes for the path, if none of them has the method of the request.
     pub(crate) allowed: Vec<Method>,
+    /// Whether a `/` at the end of a path counts, as in [`AppOptions::strict`](crate::AppOptions::strict).
+    pub(crate) strict: bool,
     /// What error handlers get from the request, if there is one.
     pub(crate) kept: Option<Arc<Kept<V>>>,
 }
@@ -37,7 +39,27 @@ pub(crate) struct ErrorHandlers<S, V: Default> {
     pub(crate) app: Option<ErrorFn<S, V>>,
 }
 
+impl<F: Clone, S, V: Default> Clone for Step<F, S, V> {
+    fn clone(&self) -> Self {
+        Self {
+            run: self.run.clone(),
+            params: Arc::clone(&self.params),
+            on_error: ErrorHandlers {
+                mounted: self.on_error.mounted.clone(),
+                app: self.on_error.app.clone(),
+            },
+        }
+    }
+}
+
 impl<S, V: Default> ErrorHandlers<S, V> {
+    pub(crate) fn none() -> Self {
+        Self {
+            mounted: None,
+            app: None,
+        }
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = &ErrorFn<S, V>> {
         self.mounted
             .iter()
@@ -165,6 +187,20 @@ where
     }
     error.log(&log);
     error.into_response()
+}
+
+impl<S, V: Default> Next<S, V> {
+    /// Copies the rest for a second middleware, in case that the first one refuses the request.
+    pub(crate) fn copy(&self) -> Self {
+        Self {
+            middleware: self.middleware.clone(),
+            handler: self.handler.clone(),
+            status: self.status,
+            allowed: self.allowed.clone(),
+            strict: self.strict,
+            kept: self.kept.clone(),
+        }
+    }
 }
 
 impl<S, V: Default> fmt::Debug for Next<S, V> {
