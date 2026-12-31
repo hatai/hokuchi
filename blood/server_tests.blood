@@ -638,17 +638,25 @@ fn wait_for_arrival(server: i32, count: Option<u64>) needs { std.sys.Net, std.sy
     let readable = std.sys.Interest.of(.Readable)
     let is_windows = std.os.target() is .Windows
     std.sys.Poll.register(mut poller, server, std.sys.Token { raw: 0 }, if is_windows { readable } else { readable.with(.Edge) })?
-    // The poller of Windows reports old data again and again, so this pauses for a millisecond in between.
-    let nothing = std.sys.Poll.open()?
-    defer std.sys.Poll.close(mut nothing) ?? ()
     let events: Vec<std.sys.PollEvent> = []
+    // The poller of Windows reports old data again and again, so this pauses for a millisecond in between.
+    if is_windows {
+        let nothing = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut nothing) ?? ()
+        for _ in 0..5_000 {
+            if count is .Some(all) && count_arrived(server)? >= all { return }
+            let found = std.sys.Poll.wait(mut poller, mut events, .Some(0))?
+            if count is .None && found > 0 && events[0].hangup { return }
+            let _ = std.sys.Poll.wait(mut nothing, mut events, .Some(1_000_000))?
+        }
+        fail std.sys.IoError { kind: .TimedOut, path: "" }
+    }
     while true {
         if count is .Some(all) && count_arrived(server)? >= all { return }
         if std.sys.Poll.wait(mut poller, mut events, .Some(5_000_000_000))? == 0 {
             fail std.sys.IoError { kind: .TimedOut, path: "" }
         }
         if count is .None && events[0].hangup { return }
-        if is_windows { std.sys.Poll.wait(mut nothing, mut events, .Some(1_000_000))? }
     }
 }
 

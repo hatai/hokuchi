@@ -138,6 +138,14 @@ fn programs() -> io::Result<()> {
             println!("ready");
             thread::sleep(Duration::from_secs(5));
         }
+        #[cfg(windows)]
+        "window" => {
+            println!("{}", GetConsoleWindow());
+            assert!(receiver.recv().is_ok());
+            println!("stopping");
+            // The system would end the process at once if the handler returned.
+            thread::sleep(Duration::from_millis(500));
+        }
         "one left" => {
             // An action can own another one.
             drop(on_stop_signal(move || drop(signal))?);
@@ -230,6 +238,13 @@ fn signals_do_what_they_did_before_after_the_last_action() -> io::Result<()> {
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     safe fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, is_added: i32) -> i32;
+    safe fn GetConsoleWindow() -> isize;
+}
+
+#[cfg(windows)]
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    safe fn PostMessageW(window: isize, message: u32, first: usize, second: isize) -> i32;
 }
 
 #[cfg(windows)]
@@ -263,5 +278,31 @@ fn a_signal_does_what_it_did_before_after_the_last_action() -> io::Result<()> {
         program.send("BREAK")?;
         assert_eq!(program.end()?.code(), Some(code));
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn a_program_can_end_itself_after_somebody_closed_its_window() -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    const WM_CLOSE: u32 = 0x10;
+
+    let mut command = Command::new(env::current_exe()?);
+    command.args(["--exact", "programs", "--nocapture", "--ignored"]);
+    command.creation_flags(CREATE_NEW_CONSOLE);
+    let mut program = Program::spawn(command, "window")?;
+    let window = loop {
+        let line = program.lines.next().expect("a window")?;
+        // The harness prints the name of the test on the same line.
+        if let Some(window) = line.rsplit(' ').next().and_then(|word| word.parse().ok()) {
+            break window;
+        }
+    };
+    assert_ne!(window, 0);
+    assert_ne!(PostMessageW(window, WM_CLOSE, 0, 0), 0);
+    program.wait_for("stopping")?;
+    program.wait_for("end")?;
+    assert!(program.end()?.success());
     Ok(())
 }
