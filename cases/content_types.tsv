@@ -1,0 +1,50 @@
+a.aac	audio/aac
+a.apng	image/apng
+a.avif	image/avif
+a.bmp	image/bmp
+a.css	text/css; charset=UTF-8
+a.csv	text/csv; charset=UTF-8
+a.flac	audio/flac
+a.gif	image/gif
+a.gz	application/gzip
+a.htm	text/html; charset=UTF-8
+a.html	text/html; charset=UTF-8
+a.ico	image/x-icon
+a.ics	text/calendar; charset=UTF-8
+a.jpeg	image/jpeg
+a.jpg	image/jpeg
+a.js	text/javascript; charset=UTF-8
+a.json	application/json
+a.jsonld	application/ld+json
+a.m4a	audio/mp4
+a.map	application/json
+a.md	text/markdown; charset=UTF-8
+a.mjs	text/javascript; charset=UTF-8
+a.mov	video/quicktime
+a.mp3	audio/mpeg
+a.mp4	video/mp4
+a.oga	audio/ogg
+a.ogg	audio/ogg
+a.ogv	video/ogg
+a.otf	font/otf
+a.pdf	application/pdf
+a.png	image/png
+a.svg	image/svg+xml
+a.tar	application/x-tar
+a.tif	image/tiff
+a.tiff	image/tiff
+a.ttf	font/ttf
+a.txt	text/plain; charset=UTF-8
+a.wasm	application/wasm
+a.wav	audio/wav
+a.webm	video/webm
+a.webmanifest	application/manifest+json
+a.webp	image/webp
+a.woff	font/woff
+a.woff2	font/woff2
+a.xml	application/xml
+A.B.CSS	text/css; charset=UTF-8
+.css	text/css; charset=UTF-8
+a.css.x	application/octet-stream
+css	application/octet-stream
+a.	application/octet-stream

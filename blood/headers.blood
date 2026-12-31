@@ -16,6 +16,8 @@ struct HeaderSpan {
     start: u64
     name_end: u64
     end: u64
+    /// The handler set it for a response that still waits for a body or a file. An error there drops it.
+    is_pending: bool = false
 }
 
 /// The error for a header that cannot be sent.
@@ -111,7 +113,7 @@ pub fn Headers.set(mut headers: Headers, name: [u8], value: [u8]) fails { Invali
     let placed = false
     for i in 0..headers.len() {
         if !headers.has_name(i, name) {
-            next.push_valid(headers.name_at(i), headers.value_at(i))
+            next.push_from(headers, i)
         } else if !placed {
             next.append(name, value)?
             placed = true
@@ -125,7 +127,21 @@ pub fn Headers.set(mut headers: Headers, name: [u8], value: [u8]) fails { Invali
 pub fn Headers.remove(mut headers: Headers, name: [u8]) {
     let next = Headers.new()
     for i in 0..headers.len() {
-        if !headers.has_name(i, name) { next.push_valid(headers.name_at(i), headers.value_at(i)) }
+        if !headers.has_name(i, name) { next.push_from(headers, i) }
+    }
+    headers = next
+}
+
+/// Says that all of these headers depend on what the response waits for.
+fn Headers.set_pending(mut headers: Headers) {
+    for i in 0..headers.len() { headers.spans[i].is_pending = true }
+}
+
+/// Removes the headers for a response that has failed.
+fn Headers.remove_pending(mut headers: Headers) {
+    let next = Headers.new()
+    for i in 0..headers.len() {
+        if !headers.spans[i].is_pending { next.push_from(headers, i) }
     }
     headers = next
 }
@@ -137,8 +153,14 @@ fn Headers.add_missing(mut headers: Headers, others: Headers) {
         let name = others.name_at(i)
         let is_new = true
         for known in 0..count { if headers.name_at(known) == name { is_new = false } }
-        if is_new || name == b"set-cookie" { headers.push_valid(name, others.value_at(i)) }
+        if is_new || name == b"set-cookie" { headers.push_from(others, i) }
     }
+}
+
+/// Adds the header at `index` of others.
+fn Headers.push_from(mut headers: Headers, others: Headers, index: u64) {
+    headers.push_valid(others.name_at(index), others.value_at(index))
+    headers.spans[headers.len() - 1].is_pending = others.spans[index].is_pending
 }
 
 /// Adds a header whose name is valid and in lower case, and whose value is valid and trimmed.

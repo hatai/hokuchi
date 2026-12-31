@@ -1,0 +1,20 @@
+namespace hokuchi
+
+/// Runs `cases/safe_paths.tsv`, which the Rust tests also run.
+/// Each line has the path of a URL, and the path of the file. `-` means that the path is refused.
+test "shared safe path cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/safe_paths.tsv")?.lines() {
+            let columns = line.split("\t")
+            let found = safe_path(unescape_text(columns[0])?)
+            if columns[1] == "-" {
+                assert found.is_none()
+            } else {
+                assert found == .Some(unescape_text(columns[1])?)
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}

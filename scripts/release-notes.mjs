@@ -11,6 +11,7 @@ const VERSIONS = [
   ["crates/hokuchi-runtime/Cargo.toml", /^version = "(.+)"$/m],
   ["blood/package.blood", /^ *version: "(.+)"$/m],
   ["blood-signals/package.blood", /^ *version: "(.+)"$/m],
+  ["blood-files/package.blood", /^ *version: "(.+)"$/m],
   ["blood-unix/package.blood", /^ *version: "(.+)"$/m],
   ["integrations/sqlx/Cargo.lock", /^name = "hokuchi"\nversion = "(.+)"$/m],
 ];

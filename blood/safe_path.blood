@@ -1,0 +1,71 @@
+namespace hokuchi
+
+/// Turns the path of a URL into the path of a file below a folder, such as `/a%20b.txt` into `a b.txt`.
+///
+/// It returns `None` for each path that could leave the folder, or that has a second meaning on some system:
+///
+/// - a part that is empty, or that starts with a dot, such as `..` or `.env`. Only `.well-known` is allowed.
+/// - an encoded `/`, a `\`, a `:`, a control character, or text that is not UTF-8.
+/// - on Windows, a name of a device such as `NUL.txt`, a short name such as `ENV~1`, or a dot or a space at the end of
+///   a name. These rules apply on every system, so that an app behaves the same everywhere.
+///
+/// The path is split at `/` before it is decoded, like in the router. So `/admin%2Fx` never becomes a file in `admin`,
+/// for which the middleware of `/admin/*` has not run.
+///
+/// The result ends with `/` if the path does, and it is empty for `/`. It does not say whether the file
+/// exists, or whether a symbolic link on the way leaves the folder.
+///
+/// ```
+/// assert hokuchi.safe_path("/css/a%20b.css") == .Some("css/a b.css")
+/// assert hokuchi.safe_path("/../secret").is_none()
+/// ```
+pub fn safe_path(path: str) -> Option<str> {
+    let bytes = std.bytes.of_str(path)
+    if !has_prefix(bytes, "/") { return .None }
+    let safe: Vec<u8> = []
+    let start: u64 = 1
+    // Without a name behind the last `/`, the path is the one of a folder.
+    while start < bytes.len() {
+        let end = std.bytes.find_byte(bytes, start, bytes.len(), '/')
+        let name = decode_bytes(bytes[start..end], false)
+        if !is_safe_name(name) { return .None }
+        safe.push_bytes(name)
+        if end < bytes.len() { safe.push('/') }
+        start = end + 1
+    }
+    // This refuses text that is not UTF-8.
+    try std.text.from_utf8(safe)
+}
+
+fn is_safe_name(name: [u8]) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let byte = name[i]
+        if byte == '/' || byte == '\\' || byte == ':' || byte < 32 || byte == 127 { return false }
+        if i == 0 { continue }
+        // The other control characters of Unicode have two bytes.
+        if name[i - 1] == 0xc2 && byte < 0xa0 { return false }
+        // Windows can give a file a second name, such as `ENV~1` for `.env`.
+        if name[i - 1] == '~' && is_digit(byte) { return false }
+    }
+    let last = name[name.len() - 1]
+    if last == '.' || last == ' ' { return false }
+    (name[0] != '.' || name == b".well-known") && !is_device(name)
+}
+
+/// Returns whether Windows takes the name for a device, which is in every folder, also with an ending.
+fn is_device(name: [u8]) -> bool {
+    let end = find_or_end(name, '.')
+    while end > 0 && name[end - 1] == ' ' { end -= 1 }
+    for device in ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"] {
+        if std.bytes.eq_ignore_ascii_case(name, 0, end, device) { return true }
+    }
+    if end < 4 { return false }
+    let is_port = std.bytes.eq_ignore_ascii_case(name, 0, 3, "COM") || std.bytes.eq_ignore_ascii_case(name, 0, 3, "LPT")
+    is_port && is_port_number(name[3..end])
+}
+
+/// Windows also takes the superscript digits.
+fn is_port_number(text: [u8]) -> bool {
+    text.len() == 1 && is_digit(text[0]) || text == b"\xc2\xb9" || text == b"\xc2\xb2" || text == b"\xc2\xb3"
+}

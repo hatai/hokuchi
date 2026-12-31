@@ -8,8 +8,24 @@ pub struct BodyStream {
     /// The number of the stream in its app. Until the handler has returned, it is the number of the
     /// producer in its context.
     priv id: u64
-    /// Whether the app still reads the request. The response comes after that.
-    priv is_request: bool = false
+    priv kind: StreamKind = .Producer
+}
+
+@derive(Copy, Eq)
+enum StreamKind {
+    /// A producer of the app writes the rest of the body.
+    Producer
+    /// The app still reads the request. The response comes after that.
+    Request
+    /// The app waits for a file. The response comes after that.
+    File
+    /// The rest of the body is the rest of the file.
+    Content
+}
+
+/// Returns whether the app has no response yet.
+fn BodyStream.is_waiting(stream: BodyStream) -> bool {
+    stream.kind == .Request || stream.kind == .File
 }
 
 /// Takes the next piece of a response body. The producer of `Context.stream` gets it.
@@ -74,6 +90,8 @@ struct Reader<S, V> {
     status: Status
     /// The error handlers of the step that reads. They are unknown until it returns.
     on_error: Option<Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>>
+    /// Whether the headers of its step are known. All later ones are from middleware around it.
+    has_headers: bool = false
 }
 
 @derive(Copy)
@@ -82,6 +100,8 @@ enum ReadWay<S, V> {
     /// The request keeps a body of up to this size.
     Collect(u64),
     Form(fn(mut Context<S, V>, move MultipartEvent) -> Result<(), Error>),
+    /// It waits for a file, not for the request.
+    File,
 }
 
 /// A request whose body the app still reads.
@@ -186,7 +206,7 @@ fn Context.start_reader<S: std.Storable, V: std.Storable>(mut context: Context<S
     let reader = Reader { way: way, form: form, finish: finish, params: context.params.clone(), status: context.response_status, on_error: .None }
     if context.request.is_streamed {
         let response = Response.new(context.response_status)
-        response.stream = .Some(BodyStream { id: context.readers.len(), is_request: true })
+        response.stream = .Some(BodyStream { id: context.readers.len(), kind: .Request })
         context.readers.push(reader)
         return .Ok(response)
     }
@@ -226,6 +246,7 @@ fn Reader.take<S, V>(mut reader: Reader<S, V>, mut context: Context<S, V>, move 
             reader.form = .Some(form)
             read_all
         }
+        .File => .Ok(())
     }
 }
 
@@ -248,6 +269,15 @@ fn Context.keep_handlers<S, V>(mut context: Context<S, V>, handlers: [fn(move Er
     if count > 0 && context.readers[count - 1].on_error.is_none() { context.readers[count - 1].on_error = .Some(handlers.to_vec()) }
 }
 
+/// Marks the headers of the step that reads. The client gets them only if there is no error, as in Rust, where
+/// the handler returns before it sets them.
+fn Context.keep_headers<S, V>(mut context: Context<S, V>, mut response: Response) {
+    let .Some(stream) = response.stream else { return }
+    if stream.id >= context.readers.len() || context.readers[stream.id].has_headers { return }
+    context.readers[stream.id].has_headers = true
+    response.headers.set_pending()
+}
+
 /// What the server asks an app for.
 enum Work {
     Request(Request)
@@ -257,6 +287,10 @@ enum Work {
     Read(BodyStream, Vec<u8>)
     /// The body of a request is complete, or it failed with this status.
     Finish(BodyStream, Option<Status>)
+    /// The file for a response, or why there is none.
+    Opened(BodyStream, Result<FileInfo, Error>)
+    /// The rest of a file cannot be read.
+    Lost(Error)
     /// The client of a body is gone.
     Cancel(BodyStream)
 }
@@ -266,8 +300,8 @@ enum Work {
 /// The answer to `Piece` is a response again. Its body is the piece, and its stream is what comes after it.
 /// It has the status 500 after an error.
 ///
-/// The answer to a request, to `Read` and to `Finish` can have a stream with `is_request`. Then the app waits for
-/// more of the request.
+/// The answer to a request, to `Read`, to `Finish` and to `Opened` can have a stream for which `is_waiting` is true.
+/// Then the app needs more before it has a response.
 fn App.work<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move work: Work, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>) -> Response {
     let lines: Vec<LogLine> = []
     let answer = app.answer_work(move work, mut lines)
@@ -282,6 +316,11 @@ fn App.answer_work<S: std.Storable, V: std.Default + std.Storable>(mut app: App<
             .Ok(part) => part
             .Err(_) => Response.new(Status.INTERNAL_SERVER_ERROR)
         }
+        .Opened(stream, result) => add_to(mut lines, app.open_file(stream, move result))
+        .Lost(error) => {
+            add_lost(mut lines, error)
+            Response.new(Status.INTERNAL_SERVER_ERROR)
+        }
         .Read(stream, piece) => add_to(mut lines, app.read_piece(stream, move piece))
         .Finish(stream, status) => {
             let error: Option<Error> = if status is .Some(known) { .Some(status_error(known)) } else { .None }
@@ -293,6 +332,13 @@ fn App.answer_work<S: std.Storable, V: std.Default + std.Storable>(mut app: App<
             Response.new(Status.OK)
         }
     }
+}
+
+/// Keeps the reason why a body has no end, for a stream without a context.
+fn add_lost(mut lines: Vec<LogLine>, error: Error) {
+    let log = RequestLog { levels: LogLevels.new(.Info), lines: [], request_id: .None }
+    log.add_stream_end(error)
+    log.lines.drain_with { move line => lines.push(move line) }
 }
 
 /// Moves the records of an answer to the others, and returns its response.
@@ -307,14 +353,14 @@ fn status_error(status: Status) -> Error {
     Error.http(status, "${status.code()} ${status.reason()}")
 }
 
-/// Keeps the context of a request whose body the app still reads. The response only tells the server the number.
-fn App.keep_upload<S, V>(mut app: App<S, V>, mut response: Response, reader: u64, move ended: Context<S, V>) {
+/// Keeps the context of a request that has no response yet. The response only tells the server the number.
+fn App.keep_upload<S, V>(mut app: App<S, V>, mut response: Response, stream: BodyStream, move ended: Context<S, V>) {
     let context = move ended
     let id = app.next_stream
     app.next_stream += 1
-    response.stream = .Some(BodyStream { id: id, is_request: true })
+    response.stream = .Some(BodyStream { id: id, kind: stream.kind })
     // A response of another context has a number without a reader. The upload then fails.
-    if (try context.readers.swap_remove(reader)) is .Ok(found) {
+    if (try context.readers.swap_remove(stream.id)) is .Ok(found) {
         context.readers = []
         // The middleware around the handler has put its own values here.
         context.params = std.mem.replace(mut found.params, [])
@@ -352,7 +398,11 @@ fn App.finish_upload<S: std.Storable, V: std.Storable>(mut app: App<S, V>, strea
             own(mut returned)
         }
     }
+    if result.is_err() { headers.remove_pending() }
+    // This handler can wait for something else, such as a file after a form.
+    context.keep_handlers(on_error ?? [])
     let response = respond_to(move result, on_error ?? [], mut context)
+    context.keep_headers(mut response)
     response.headers.add_missing(headers)
     app.complete(move response, move context)
 }
@@ -376,9 +426,7 @@ fn App.keep_stream<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream:
 fn App.next_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, mut lines: Vec<LogLine>) -> Result<Response, Error> {
     let .Some(entry) = app.streams.remove(stream.id) else {
         let error = Error.new("the app does not know the stream")
-        let log = RequestLog { levels: LogLevels.new(.Info), lines: [], request_id: .None }
-        log.add_stream_end(error)
-        log.lines.drain_with { move line => lines.push(move line) }
+        add_lost(mut lines, error)
         return .Err(error)
     }
     if std.mem.take(mut entry.failure) is .Some(error) { return .Err(error) }

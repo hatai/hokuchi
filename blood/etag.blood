@@ -16,6 +16,8 @@ pub fn etag<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move n
     let method = context.request().method
     let conditions = Conditions.of(context.request())
     let response = next.run(mut context)
+    // The file can be missing. Its response has a tag, and does the rest itself.
+    if response.stream is .Some(stream) && stream.kind == .File { return .Ok(response) }
     if needs_etag(method, response) {
         response.headers.push_valid("etag", etag_of(response.body))
     }

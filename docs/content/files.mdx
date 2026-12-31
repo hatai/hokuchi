@@ -1,0 +1,63 @@
+---
+title: Send files
+description: How to serve a folder with files, and how to send a single file.
+---
+
+`c.files` sends the file in a folder that the path of the request names, and `c.file` sends one file that you choose. Both set the headers `Content-Type`, `Content-Length`, `ETag` and `Last-Modified`. A client that has the file already gets the status 304 without the content.
+
+## In Rust
+
+Another thread reads the file, so other requests go on in the meantime:
+
+```rust
+use hokuchi::{App, FileOptions, serve};
+
+let mut app = App::new();
+app.get("/assets/*", async |c| {
+    let options = FileOptions { prefix: "/assets".into() };
+    c.files("public", &options).await
+});
+app.not_found(async |c| c.file("public/404.html").await);
+serve(app, "127.0.0.1:3000")?;
+```
+
+`GET /assets/css/app.css` sends the file `public/css/app.css`. The app looks for `public` in the folder in which it was started.
+
+## In Blood
+
+Blood asks every user of a package to allow all that its code can use. So hokuchi itself cannot read files, and the layer `Live` of the package `hokuchi_files` does it. It replaces `hokuchi.NoFiles`:
+
+```blood
+namespace assets
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/assets/*", { c => c.files("public", hokuchi.FileOptions { prefix: "/assets" }) })?
+    app.not_found({ c => c.file("public/404.html") })
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi_files.Live } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+To install the package, run the [command for hokuchi](./getting-started.mdx) again with `--path=blood-files --name=hokuchi_files`, and add `--caps=Fs`.
+
+- One task reads the files for all threads, so a slow disk does not delay requests for other things.
+- In a test, `app.request_with_files` handles a request with the files of the layer. `app.request` has no files, so the response has the status 500.
+- Middleware returns before the file is there. It sees an empty response with the status 200, also in a log line of `logger`. So the middleware for [trailing slashes](./built-in-middleware.mdx#redirect-to-the-path-with-or-without-a-slash) does not redirect the path of a missing file. The headers that it adds still reach the client, unless the response has a header with the same name.
+
+## Rules
+
+- **Paths.** No request can leave the folder. `..`, an encoded `/`, a `\` and names that have a special meaning on Windows get the status 404. A symbolic link works only if it leads to a file in the same folder.
+- **Hidden files.** A name that starts with a dot, such as `.env`, gets the status 404. Only `.well-known` works. This is about the name in the request: a symbolic link with another name can still lead to such a file.
+- **Only files.** `c.files` answers 404 for a folder, and does not list what is in it.
+- **Your own checks.** On macOS and Windows, the names of files usually ignore upper and lower case. A middleware for `/assets/private/*` then does not see a request for `/assets/PRIVATE/a`, but `c.files` finds the file. Keep private files in another folder.
+- **`c.file`.** It sends any file that the app can read. Do not use a path from the client for it.
+- **Content types.** They depend on the ending of the name. An unknown ending gets `application/octet-stream`, so browsers save the file.
+- **Status.** Like `c.text`, both use the status that `c.status` has set. In `not_found`, that is 404.
+- **Changes.** The `ETag` consists of the size of the file and the time of its last change. If a file gets shorter while the server sends it, the server closes the connection, and the client notices that a part is missing.
+- **Errors.** A file that does not exist, or that the app may not read, is an error with the status 404. Your handler for [errors](./middleware.mdx#errors) gets it.

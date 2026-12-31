@@ -1,0 +1,63 @@
+---
+title: ファイルを送る
+description: フォルダーの中のファイルを配信する方法と、1 つのファイルを送る方法。
+---
+
+`c.files` は、フォルダーの中から、リクエストのパスが示すファイルを送ります。`c.file` は、アプリが選んだ 1 つのファイルを送ります。どちらも、ヘッダー `Content-Type`、`Content-Length`、`ETag`、`Last-Modified` を付けます。クライアントが同じファイルをすでに持っていれば、中身を送らずにステータス 304 を返します。
+
+## Rust 版
+
+ファイルは別のスレッドが読むので、その間もほかのリクエストの処理は進みます。
+
+```rust
+use hokuchi::{App, FileOptions, serve};
+
+let mut app = App::new();
+app.get("/assets/*", async |c| {
+    let options = FileOptions { prefix: "/assets".into() };
+    c.files("public", &options).await
+});
+app.not_found(async |c| c.file("public/404.html").await);
+serve(app, "127.0.0.1:3000")?;
+```
+
+`GET /assets/css/app.css` には、ファイル `public/css/app.css` を送ります。フォルダー `public` は、アプリを起動したフォルダーの中で探します。
+
+## Blood 版
+
+Blood では、パッケージのコードが使えるすべての権限を、そのパッケージの利用者が許可します。そのため、hokuchi 自体はファイルを読めません。代わりに、パッケージ `hokuchi_files` のレイヤー `Live` が読みます。これを `hokuchi.NoFiles` の代わりに指定します。
+
+```blood
+namespace assets
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/assets/*", { c => c.files("public", hokuchi.FileOptions { prefix: "/assets" }) })?
+    app.not_found({ c => c.file("public/404.html") })
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi_files.Live } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+パッケージをインストールするには、[hokuchi をインストールするコマンド](./getting-started.mdx)を、`--path=blood-files --name=hokuchi_files` に変え、`--caps=Fs` を付けてもう一度実行します。
+
+- 1 つのタスクが、すべてのスレッドのファイルを読みます。そのため、ディスクが遅くても、ファイルを使わないリクエストは遅れません。
+- テストでは、`app.request_with_files` が、レイヤーのファイルを使ってリクエストを処理します。`app.request` はファイルを使えないので、レスポンスのステータスは 500 になります。
+- ミドルウェアは、ファイルが届く前に戻ります。ミドルウェアから見えるのは、ステータス 200 の空のレスポンスです。`logger` の記録も同じです。そのため、[末尾のスラッシュ](./built-in-middleware.mdx#末尾のスラッシュの有無でリダイレクトする)を直すミドルウェアは、存在しないファイルのパスをリダイレクトしません。ミドルウェアが付けたヘッダーは、同じ名前のヘッダーがレスポンスになければ、クライアントに届きます。
+
+## 規則
+
+- **パス。** どのリクエストも、フォルダーの外には出られません。`..`、エンコードした `/`、`\`、Windows で特別な意味を持つ名前には、ステータス 404 を返します。シンボリックリンクは、同じフォルダーの中のファイルを指す場合だけ使えます。
+- **隠しファイル。** `.env` のようにドットで始まる名前には、ステータス 404 を返します。例外は `.well-known` だけです。確かめるのはリクエストの中の名前なので、別の名前のシンボリックリンクからは、このようなファイルにも届きます。
+- **ファイルだけ。** `c.files` は、フォルダーには 404 を返し、中身の一覧も作りません。
+- **独自の検査。** macOS と Windows のファイル名は、通常、大文字と小文字を区別しません。そのため、`/assets/private/*` のミドルウェアは `/assets/PRIVATE/a` へのリクエストでは動きませんが、`c.files` はファイルを見つけます。公開しないファイルは、別のフォルダーに置いてください。
+- **`c.file`。** アプリが読めるファイルなら何でも送ります。クライアントから受け取ったパスを渡さないでください。
+- **Content-Type。** ファイル名の末尾で決まります。知らない末尾には `application/octet-stream` を付けるので、ブラウザーはファイルを保存します。
+- **ステータス。** `c.text` と同じく、`c.status` で設定したステータスを使います。`not_found` では 404 です。
+- **変更。** `ETag` は、ファイルの大きさと最後に変更した時刻から作ります。送っている途中でファイルが短くなると、サーバーは接続を閉じ、クライアントは残りが届いていないことに気付きます。
+- **エラー。** ファイルが存在しないか、アプリに読む権限がない場合は、ステータス 404 のエラーになります。このエラーは、[エラー](./middleware.mdx#エラー)のハンドラーに届きます。

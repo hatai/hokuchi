@@ -1,0 +1,164 @@
+namespace hokuchi
+
+/// How many bytes of a file the server has in the memory at once. A smaller file needs only one visit to the task
+/// that reads files.
+const FILE_PIECE_SIZE: u64 = 65_536
+
+/// Settings for `Context.files`.
+@derive(Eq)
+pub struct FileOptions {
+    /// The start of the path that is not a part of the file name. With `/assets`, the path `/assets/app.css`
+    /// becomes the file `app.css` in the folder.
+    pub prefix: str = ""
+}
+
+/// Reads the files that the handlers send.
+///
+/// The layer `hokuchi_files.Live` reads them from the disk. It is in a package of its own, because Blood would
+/// otherwise ask every app to allow the capability `.Fs`. The default finds no file.
+pub shareable service FileSystem default NoFiles {
+    /// Opens a file. A small one comes with its content, and a large one stays open. The server closes it.
+    fn open(query: FileQuery) -> (FileInfo, Option<std.os.Fd>) fails { Error };
+    /// Reads exactly this many bytes of an open file, from a position.
+    fn read(file: std.os.Fd, start: u64, count: u64) -> Vec<u8> fails { Error };
+}
+
+/// Refuses every file with the status 500.
+pub layer NoFiles: FileSystem {
+    fn open(query: FileQuery) -> (FileInfo, Option<std.os.Fd>) fails { Error } { fail no_file_system() }
+    fn read(file: std.os.Fd, start: u64, count: u64) -> Vec<u8> fails { Error } { fail no_file_system() }
+}
+
+fn no_file_system() -> Error {
+    Error.new("the server cannot read files without the layer hokuchi_files.Live")
+}
+
+/// The file that a handler sends. A `FileSystem` finds it.
+@derive(Eq)
+pub struct FileQuery {
+    /// A path of the operating system. It starts at `root` if there is one.
+    pub path: str
+    /// The folder that the file must not leave, also not through a symbolic link.
+    pub root: Option<str>
+}
+
+/// What a response says about a file.
+pub struct FileInfo {
+    /// The content type depends on the end of this path.
+    pub path: str
+    /// How many bytes the file has.
+    pub size: u64
+    pub modified: std.time.Timestamp
+    /// The whole content, or nothing if the server gets it in pieces.
+    pub content: Vec<u8>
+}
+
+/// Sends the file at a path of the operating system.
+///
+/// The content type depends on the end of the name. The response has an `ETag` and a `Last-Modified`, so a
+/// client that has the file already gets the status 304 without the content. If the file does not exist, the
+/// error has the status 404.
+///
+/// The path can be anywhere. For a path that comes from the client, use `files`.
+///
+/// The server needs a layer for `FileSystem`, such as `hokuchi_files.Live`. In memory, `App.request` cannot send
+/// files, but `App.request_with_files` can.
+///
+/// ```
+/// fn license(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.file("LICENSE")
+/// }
+/// ```
+pub fn Context.file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, path: str) -> Result<Response, Error> {
+    context.wait_for_file(FileQuery { path: "$path", root: .None })
+}
+
+/// Sends the file in a folder that the path of the request names.
+///
+/// It works like `file`. `safe_path` turns the path into the one of the file, so no request can leave the
+/// folder. A symbolic link works only if it leads to a file in the same folder.
+///
+/// ```
+/// fn assets(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.files("public", hokuchi.FileOptions { prefix: "/assets" })
+/// }
+/// ```
+pub fn Context.files<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, root: str, options: FileOptions) -> Result<Response, Error> {
+    let path = context.request.path()
+    if !path.starts_with(options.prefix) { return .Err(status_error(Status.NOT_FOUND)) }
+    let name = safe_path(path[options.prefix.len()..]) ?? ""
+    // The system would ignore the last `/` or not.
+    if name.is_empty() || name.ends_with("/") { return .Err(status_error(Status.NOT_FOUND)) }
+    context.wait_for_file(FileQuery { path: name, root: .Some("$root") })
+}
+
+fn Context.wait_for_file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move query: FileQuery) -> Result<Response, Error> {
+    let response = Response.new(context.response_status)
+    response.stream = .Some(BodyStream { id: context.readers.len(), kind: .File })
+    response.file = .Some(query)
+    context.readers.push(Reader { way: .File, form: .None, finish: { c => send_file(mut c) }, params: context.params.clone(), status: context.response_status, on_error: .None })
+    .Ok(response)
+}
+
+/// Creates the response with the file that the app has got.
+fn send_file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>) -> Result<Response, Error> {
+    let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new("there is no file")) }
+    let status = context.response_status
+    let response = response_with_type(content_type_of(file.path), "").with_status(status)
+    response.headers.push_valid("content-length", "${file.size}")
+    let time = file.modified.ns
+    if time >= 0 {
+        let tag: Vec<u8> = ['"']
+        tag.push_hex(file.size, 1, .Lower)
+        tag.push('-')
+        tag.push_hex(time.to_u64(), 1, .Lower)
+        tag.push('"')
+        response.headers.push_valid("etag", tag)
+        let date: Option<HttpDate> = try HttpDate.from_unix_seconds(time / 1_000_000_000)
+        if date is .Some(known) { response.headers.push_valid("last-modified", known.to_bytes()) }
+    }
+    response = Conditions.of(context.request).apply(move response)
+    if response.status != status { return .Ok(response) }
+    if file.content.len() == file.size {
+        response.body = file.content
+    } else {
+        // No app has a stream with this number.
+        response.stream = .Some(BodyStream { id: std.u64.MAX, kind: .Content })
+    }
+    .Ok(response)
+}
+
+/// Goes on with a request that waits for a file.
+fn App.open_file<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move result: Result<FileInfo, Error>) -> (Response, Vec<LogLine>) {
+    match move result {
+        .Err(error) => app.finish_upload(stream, .Some(error))
+        .Ok(file) => {
+            if app.uploads.remove(stream.id) is .Some(upload) {
+                upload.context.opened = .Some(file)
+                app.uploads.insert(stream.id, move upload)
+            }
+            app.finish_upload(stream, .None)
+        }
+    }
+}
+
+/// Creates the response to a request in memory from the whole file.
+fn App.finish_file<S: std.Storable, V: std.Storable>(mut app: App<S, V>, waiting: Response, move file: Result<FileInfo, Error>) -> Response {
+    let .Some(stream) = waiting.stream else { return Response.new(Status.INTERNAL_SERVER_ERROR) }
+    let (response, _) = app.open_file(stream, move file)
+    response
+}
+
+/// Opens a file. The information has the content if and only if the file is not open.
+fn open_file(query: FileQuery) -> (FileInfo, Option<std.os.Fd>) needs { FileSystem } fails { Error } {
+    let (info, file) = FileSystem.open(query)?
+    if file is .Some(_) { info.content = [] } else { info.size = info.content.len() }
+    (info, move file)
+}
+
+/// Reads a part of a file. A layer that returns less would make the server wait for the rest forever.
+fn read_piece(file: std.os.Fd, start: u64, count: u64) -> Vec<u8> needs { FileSystem } fails { Error } {
+    let part = FileSystem.read(file, start, count)?
+    if part.len() != count { fail Error.new("the layer for FileSystem has read ${part.len()} bytes instead of $count") }
+    part
+}
