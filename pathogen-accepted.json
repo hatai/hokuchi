@@ -479,14 +479,6 @@
       "after": "const SSE_EXTRA_BYTES: u64 = 65",
       "reason": "The reservation is a guess at the size of the names. One byte more changes no result and no allocation count.",
       "key": "17caddd31f07fcff52f0ccb569943581"
-    },
-    {
-      "file": "blood/test_client.blood",
-      "mutator": "StringLiteral",
-      "before": "let host = host_name(request.headers) ?? \"\"",
-      "after": "let host = host_name(request.headers) ?? \"pathogen was here\"",
-      "reason": "Only a host that is not UTF-8 gives no name. Any text that is no host works then.",
-      "key": "5c9b1adac5dcaffea75f5ca4659d2ce1"
     }
   ]
 }

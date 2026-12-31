@@ -51,8 +51,8 @@ impl TestClient {
     ///
     /// The client follows a redirect only to the same host, because the app may not serve another one. It
     /// changes the method like a browser: `POST` becomes `GET` after the status 301 or 302, and every
-    /// method except `HEAD` does after 303. The body stays behind then. If [`Request::stream`] would have to go along, the client
-    /// returns the redirect, because it cannot send such a body twice.
+    /// method except `HEAD` does after 303. The body stays behind then. If [`Request::stream`] would have to
+    /// go along, the client returns the redirect, because it cannot send such a body twice.
     pub async fn request<S, V>(&mut self, app: &App<S, V>, mut request: Request) -> Response
     where
         S: Send + Sync + 'static,
@@ -80,7 +80,10 @@ impl TestClient {
         S: Send + Sync + 'static,
         V: Default + Send + 'static,
     {
-        let host = host_name(&request.headers).unwrap_or_default();
+        let Some(host) = host_name(&request.headers) else {
+            // A browser cannot send a host that is not UTF-8, so no cookie belongs to it.
+            return app.request(request.clone()).await;
+        };
         let host = host.to_ascii_lowercase();
         let mut sent = request.clone();
         if let Some(cookies) = self.jar.header(&host, request.path(), unix_seconds()) {

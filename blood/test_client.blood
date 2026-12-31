@@ -44,7 +44,8 @@ pub fn TestClient.request<S: std.Storable, V: std.Default + std.Storable>(mut cl
 }
 
 fn TestClient.send<S: std.Storable, V: std.Default + std.Storable>(mut client: TestClient, mut app: App<S, V>, request: Request) -> Response needs { std.sys.Clock } {
-    let host = host_name(request.headers) ?? ""
+    // A browser cannot send a host that is not UTF-8, so no cookie belongs to it.
+    let .Some(host) = host_name(request.headers) else { return app.request(request.clone()) }
     let sent = request.clone()
     if client.jar.header(host, request.path(), unix_seconds()) is .Some(cookies) { sent.headers.push_valid("cookie", cookies) }
     let response = app.request(move sent)

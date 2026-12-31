@@ -223,3 +223,17 @@ test "a request without a host goes to localhost" {
         assert client.request(mut app, get_url("example.com/")?).body == std.bytes.of_str("example.com")
     }
 }
+
+test "a host that is not text sets no cookie" {
+    let app = App.new()
+    app.all("*", { c => set_cookies(mut c) })?
+    provide { std.sys.Clock.Live } {
+        let client = TestClient.new()
+        let request = Request.new(.Get, "/")?
+        request.headers.append("host", b"\xff")?
+        request.headers.append("x-set", "a=1")?
+        let response = client.request(mut app, move request)
+        assert response.headers.get("set-cookie") == .Some("a=1")
+        assert client.cookie("a").is_none()
+    }
+}

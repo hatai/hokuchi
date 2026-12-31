@@ -372,3 +372,14 @@ fn a_request_without_a_host_goes_to_localhost() {
     let response = block_on(client.request(&app, other));
     assert_eq!(response.body, b"example.com");
 }
+
+#[test]
+fn a_host_that_is_not_text_sets_no_cookie() {
+    let mut client = TestClient::new();
+    let mut request = Request::new(Method::Get, "/").expect("a valid target");
+    request.headers.append("host", b"\xff").expect("valid");
+    request.headers.append("x-set", "a=1").expect("valid");
+    let response = block_on(client.request(&cookie_app(), request));
+    assert_eq!(response.headers.get("set-cookie"), Some(&b"a=1"[..]));
+    assert_eq!(client.cookie("a"), None);
+}
