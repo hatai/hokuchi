@@ -1,0 +1,201 @@
+---
+title: ハッシュ、HMAC、base64
+description: SHA-1、SHA-256、SHA-384、SHA-512 を計算する方法、鍵を使ってデータに署名する方法、秘密の値を比べる方法、バイト列を base64 で書く方法。
+---
+
+ハッシュは、どんな長さのデータも数十バイトの値に変えます。同じデータからは必ず同じ値ができ、少しでも変えると別の値になります。たとえば、ファイルが変わらずに届いたことを確かめるために使えます。
+
+:::warning
+このページのハッシュ、HMAC、比較の実装は、hokuchi のものも Blood の `std.crypto` のものも、セキュリティの監査を受けていません。コードの誤りが被害につながる場面では、頼らないでください。
+:::
+
+Rust 版の `digest` は、そろっているデータのハッシュを計算し、そのバイト列を返します。
+
+```rust
+use hokuchi::Sha256;
+
+let hash = Sha256::digest("Hello, World!");
+let text: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+assert_eq!(text, "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f");
+```
+
+Blood では標準ライブラリにこれらのハッシュがあるため、hokuchi 独自のものはありません。
+
+```blood
+namespace checksum
+
+test "hash a text" {
+    let hash = std.crypto.sha256("Hello, World!")
+    assert std.enc.hex_str(hash) == "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f"
+}
+```
+
+## データを少しずつ渡す
+
+データが大きい場合や、少しずつ届く場合は、`new` で始めます。届いた部分ごとに `update` を呼び、最後に `finish` を呼びます。どこで区切っても、ハッシュは変わりません。次のハンドラーは、アップロードを[受け取りながら](./uploads.mdx)ハッシュを計算します。
+
+```rust
+use hokuchi::{App, BodyStream, Method, Request, Sha256};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.stream_requests("/checksum");
+app.post("/checksum", async |mut c| {
+    let mut hash = Sha256::new();
+    while let Some(piece) = c.read().await? {
+        hash.update(piece);
+    }
+    let text: String = hash.finish().iter().map(|byte| format!("{byte:02x}")).collect();
+    c.text(text)
+});
+
+let mut request = Request::new(Method::Post, "/checksum")?;
+request.stream = Some(BodyStream::new(async |mut out| {
+    out.write("Hello, ").await?;
+    out.write("World!").await
+}));
+let response = block_on(app.request(request))?;
+assert!(response.body.starts_with(b"dffd6021"));
+```
+
+Blood の型も、名前とメソッドは同じです。
+
+```blood
+namespace upload
+
+test "hash a text in pieces" {
+    let hash = std.crypto.Sha256.new()
+    for piece in ["Hello, ", "World!"] { hash.update(piece) }
+    assert hash.finish() == std.crypto.sha256("Hello, World!")
+}
+```
+
+## ハッシュを選ぶ
+
+| Rust | Blood | バイト数 | 用途 |
+| --- | --- | --- | --- |
+| `Sha256` | `std.crypto.Sha256` | 32 | 通常はこれを使う |
+| `Sha384` | `std.crypto.Sha384` | 48 | プロトコルや形式が求める場合 |
+| `Sha512` | `std.crypto.Sha512` | 64 | プロトコルや形式が求める場合 |
+| `Sha1` | `std.crypto.Sha1` | 20 | WebSocket のように、必要とするプロトコルだけ |
+
+攻撃者は、SHA-1 のハッシュが同じになる 2 つのデータを作れます。データが改ざんされていないことを確かめるために、SHA-1 を使わないでください。
+
+## 鍵を使ってデータに署名する
+
+サーバーは、クライアントに渡したデータが変わらずに戻ってきたことを確かめられます。そのために、サーバーだけが知っている鍵でデータに署名します。この署名は HMAC といい、鍵とデータから計算するハッシュです。このページではタグと呼びます。鍵を知らなければ、別のデータのタグは計算できません。
+
+鍵はランダムな値で、ハッシュ以上の長さが必要です。`HmacSha256` なら 32 バイト以上です。たとえば `openssl rand -hex 32` が出力する 64 文字を、そのまま鍵に使えます。鍵は秘密にし、ソースコードには書かないでください。`new` は短い鍵や空の鍵も受け取るため、設定に鍵があることを確かめてください。
+
+Rust 版では、`update` でデータを渡します。`finish` はタグを返し、`verify` はタグを確かめます。
+
+```rust
+use hokuchi::HmacSha256;
+
+let key = "only an example of a key";
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=42");
+let tag = hmac.finish();
+
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=42");
+assert!(hmac.verify(tag));
+
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=43");
+assert!(!hmac.verify(tag));
+```
+
+Blood には、それぞれの処理に 1 つの関数があります。
+
+```blood
+namespace signing
+
+test "sign and verify a text" {
+    let key = "only an example of a key"
+    let tag = std.crypto.hmac_sha256(key, "user=42")
+    assert std.crypto.hmac_sha256_verify(key, "user=42", tag)
+    assert !std.crypto.hmac_sha256_verify(key, "user=43", tag)
+}
+```
+
+データが少しずつ届く場合は、届いた部分ごとに `update` を呼びます。Blood では、`std.crypto.HmacSha256` のメソッド `new`、`update`、`finish` を使います。1 つの鍵で多くのデータに署名する場合は、`new` を 1 回だけ呼びます。そしてデータごとに、その値を `clone` で複製して使います。Blood では `fork` で複製します。
+
+`HmacSha384` と `HmacSha512` も使い方は同じです。Blood の関数の名前は、`hmac_sha512` や `hmac_sha512_verify` のようになります。
+
+タグはデータを隠さないため、クライアントはデータを読めます。また、タグは同じ鍵を使う間ずっと有効です。データに期限が必要なら、署名するデータに時刻を入れて、それを確かめてください。
+
+### 秘密の値を比べる
+
+タグや、API トークンのような秘密の値を、`==` で比べないでください。`==` は、最初に違うバイトで止まることがあります。すると、多くのリクエストの時間を測った攻撃者が、秘密の値を 1 バイトずつ当てられます。`verify` ならこの問題はありません。ほかの秘密の値には、`constant_time_eq` を使います。
+
+```rust
+use hokuchi::constant_time_eq;
+
+let secret = "only an example of a token";
+assert!(constant_time_eq(secret, "only an example of a token"));
+assert!(!constant_time_eq(secret, "a guess"));
+```
+
+Blood では `std.crypto.ct_eq` を使い、クライアントから届いた値を先に渡します。
+
+```blood
+namespace secrets
+
+test "compare a token" {
+    let secret = "only an example of a token"
+    assert std.crypto.ct_eq("only an example of a token", secret)
+    assert !std.crypto.ct_eq("a guess", secret)
+}
+```
+
+かかる時間から、どこが違うかは分かりません。ただし、秘密の値の長さは分かることがあります。
+
+## ハッシュを使ってはいけない場面
+
+- **パスワード。** これらのハッシュは速く計算できるため、データベースを手に入れた攻撃者は、短い時間で多くのパスワードを試せます。パスワードには、Argon2 のような、専用の遅い関数が必要です。hokuchi にはありません。
+- **署名。** 作成者を証明するには、[HMAC を使います](#鍵を使ってデータに署名する)。自分で秘密の値とデータをつなげて、ハッシュを計算しないでください。SHA-1、SHA-256、SHA-512 では、データとハッシュを見た攻撃者が、秘密の値を知らなくても、データの後ろに書き足して新しいハッシュを計算できます。
+
+## バイト列をテキストで書く
+
+base64 は、どんなバイト列も、ヘッダーなどのテキストに安全に書ける 64 種類の文字で表します。暗号化ではないため、誰でも元のバイト列に戻せます。Rust 版の `Base64` には、base64 の形式ごとに種類があります。
+
+```rust
+use hokuchi::{Base64, InvalidBase64};
+
+let text = Base64::UrlNoPad.encode([0xfb, 0xff, 0x01, 0x02]);
+assert_eq!(text, "-_8BAg");
+assert_eq!(Base64::UrlNoPad.decode(&text)?, [0xfb, 0xff, 0x01, 0x02]);
+
+// The standard alphabet has `+` and `/` instead, and `=` fills the last group of four characters.
+assert_eq!(Base64::Standard.encode([0xfb, 0xff, 0x01, 0x02]), "+/8BAg==");
+assert_eq!(Base64::Standard.decode("-_8BAg"), Err(InvalidBase64));
+```
+
+Blood では、標準ライブラリに同じ種類があります。
+
+```blood
+namespace token
+
+test "write bytes as text" {
+    let data = [251u8, 255, 1, 2]
+    let text = std.enc.base64_str(data, .UrlNoPad)
+    assert text == "-_8BAg"
+    assert std.enc.base64_decode_vec(text, .UrlNoPad)? == data
+
+    // The standard alphabet has `+` and `/` instead, and `=` fills the last group of four characters.
+    assert std.enc.base64_str(data, .Standard) == "+/8BAg=="
+    assert (try std.enc.base64_decode_vec("-_8BAg", .Standard)).is_err()
+}
+```
+
+どの種類を使うかは、プロトコルや形式によって決まります。
+
+| 種類 | 文字 | パディング | 用途 |
+| --- | --- | --- | --- |
+| `Standard` | `+` と `/` | `=` | Basic 認証など、一般的な形式 |
+| `StandardNoPad` | `+` と `/` | なし | 形式が求める場合 |
+| `Url` | `-` と `_` | `=` | 形式が求める場合 |
+| `UrlNoPad` | `-` と `_` | なし | URL、ファイル名、JWT などのトークン |
+
+どちらの版も、選んだ種類の形式に正確に従わないテキストを拒否します。たとえば、誤ったパディング、もう一方の種類の文字、空白、改行です。最後の文字に、どのバイトにも属さないビットが残っている場合も拒否します。そのため、同じ種類の異なるテキストから、同じバイト列ができることはありません。
