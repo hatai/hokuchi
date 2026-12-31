@@ -16,7 +16,7 @@ const HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
 /// Compresses data in the gzip format.
 ///
 /// The same data always gives the same output. Data that cannot get smaller, such as most images, grows by
-/// at most 5 bytes for each 32 KiB that it starts, and by the 18 bytes of the format.
+/// at most 23 bytes, and by 5 more after each 32 KiB.
 ///
 /// ```
 /// let text = "Mother of pearl. ".repeat(100);
