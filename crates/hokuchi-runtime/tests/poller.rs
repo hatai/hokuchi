@@ -142,6 +142,15 @@ fn a_removed_source_is_silent() -> io::Result<()> {
 }
 
 #[test]
+fn a_listener_without_a_client_is_silent() -> io::Result<()> {
+    let poller = Poller::new()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    poller.add(&listener, 1)?;
+    assert_eq!(short_wait(&poller)?, []);
+    Ok(())
+}
+
+#[test]
 fn a_listener_with_a_client_is_readable_but_not_writable() -> io::Result<()> {
     let poller = Poller::new()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
