@@ -1,0 +1,180 @@
+---
+title: Use other libraries
+description: Which parts of hokuchi you can replace, and how to connect libraries for JSON, templates, validation and errors.
+---
+
+hokuchi has no dependencies, but your program can have some. Keep the libraries that you know, and use only the parts of hokuchi that you want.
+
+## What you can replace
+
+| Part | In Rust | In Blood |
+| --- | --- | --- |
+| Log | [`App::log_with`](./logging.mdx#logging-libraries) for a library such as `log` or `tracing`, and [`App::log_to`](./logging.mdx#other-outputs) for an output of your own | [A layer for `std.Log`](./logging.mdx#layers-for-stdlog-in-blood) |
+| JSON | [serde](#json-with-serde), with `c.valid` and `c.json_text` | `std.Json` is in the standard library. Send text of another package with `c.json_text` |
+| Rules for input | [A library such as garde](#rules-with-garde), with `input.refuse` | Code of your own, with `input.refuse` |
+| HTML | [A template engine such as askama](#templates), with `c.html` | [A package such as `md`](#packages-in-blood), with `c.html` |
+| Error types | Every type of [`std::error::Error`, and anyhow](#errors-with-anyhow) | `hokuchi.Error.new` with a text |
+| Answers to errors | [`App::on_error`](./middleware.mdx#answer-errors-yourself) | `App.on_error` |
+| Databases and clients | [Libraries for Tokio, or blocking ones](./databases.mdx) | Not in a handler yet. [#607](https://github.com/hatai/hokuchi/issues/607) looks for a way |
+| Source of the files that `c.files` sends | The disk only. For another source, [stream the body](./streaming.mdx) | [A layer for `hokuchi.FileSystem`](./files.mdx#in-blood) |
+| Middleware | All of it is optional. [Write your own](./middleware.mdx) with the same signature | The same |
+
+The Rust examples on this page come from [`integrations/bookshop`](https://github.com/hatai/hokuchi/tree/main/integrations/bookshop), a program that uses all four libraries. CI builds it and checks its answers.
+
+## JSON with serde
+
+`Request::json` and `c.json` need the traits `FromJson` and `ToJson` of hokuchi. For a type with the derives of [serde](https://serde.rs), read the body and write the answer with `serde_json` instead. This type also has the rules and the template of the next sections:
+
+```rs
+#[derive(Clone, Deserialize, Serialize, Template, Validate)]
+#[serde(deny_unknown_fields)]
+#[template(path = "book.html")]
+struct Book {
+    #[garde(length(min = 1, max = 100))]
+    title: String,
+    #[garde(range(min = 1))]
+    page_count: u32,
+    #[garde(length(max = 5), inner(length(min = 1)))]
+    #[serde(default)]
+    tags: Vec<String>,
+}
+```
+
+Do not use `?` on an error of `serde_json` for a request. Like every error without a status, it gives the client a 500. This function refuses the input with the status 400 instead. [serde_path_to_error](https://docs.rs/serde_path_to_error) finds the name of the wrong field:
+
+```rs
+fn json_body<T: DeserializeOwned>(input: &mut Input<'_>, request: &Request) -> Option<T> {
+    let mut json = serde_json::Deserializer::from_slice(&request.body);
+    let (name, error) = match serde_path_to_error::deserialize(&mut json) {
+        Ok(value) => match json.end() {
+            Ok(()) => return Some(value),
+            Err(error) => (String::new(), error),
+        },
+        Err(error) => (error.path().to_string(), error.into_inner()),
+    };
+    // Many messages of serde end like `invalid type: string "7", expected u32 at line 1 column 9`.
+    let message = error.to_string();
+    // A syntax error starts with `expected`. The word can also be a part of `unexpected`.
+    let part = message.rsplit_once(", expected ").map(|(_, part)| part);
+    let expected = match part.or(message.strip_prefix("expected ")) {
+        Some(part) => part.to_owned(),
+        None => format!("other JSON ({message})"),
+    };
+    // A path of `.` means the whole body.
+    let name = if name == "." { "" } else { &name };
+    input.refuse(InputSource::Json, name, &expected);
+    None
+}
+```
+
+Call it in [`c.valid`](./validation.mdx). The answer then has the same form as for other wrong input, and one call can read the path, the query and the body:
+
+```json
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Invalid input: json page_count: expected u32 at line 1 column 31",
+  "errors": [{ "in": "json", "name": "page_count", "expected": "u32 at line 1 column 31" }]
+}
+```
+
+serde stops at the first wrong field, so the client learns about one field of the body at a time.
+
+For the answer, turn the value into a text, and send it with `c.json_text`. Here `?` is right, because the client did nothing wrong if this fails. The handler uses `valid_body` from the next section, which calls `json_body`:
+
+```rs
+async fn add_book(mut c: Context<Shop>) -> hokuchi::Result {
+    let book: Book = c.valid(|input| valid_body(input, c.request()))?;
+    let answer = serde_json::to_string(&book)?;
+    c.state()
+        .lock()
+        .map_err(|_| Error::new("another request panicked"))?
+        .push(book);
+    c.status(Status::CREATED);
+    c.json_text(answer)
+}
+```
+
+These functions belong to your program, because hokuchi cannot implement its traits for the types of serde without depending on it. A type that wraps the ones of serde and implements `FromJson` would not help either: a `JsonReader` gives out values, not the text that serde needs.
+
+## Rules with garde
+
+A validation library such as [garde](https://docs.rs/garde) checks a value after serde has read it. Pass each of its errors to `input.refuse`:
+
+```rs
+fn valid_body<T>(input: &mut Input<'_>, request: &Request) -> Option<T>
+where
+    T: DeserializeOwned + Validate<Context: Default>,
+{
+    let value: T = json_body(input, request)?;
+    if let Err(report) = value.validate() {
+        for (path, error) in report.iter() {
+            let expected = format!("another value ({})", error.message());
+            input.refuse(InputSource::Json, &path.to_string(), &expected);
+        }
+    }
+    Some(value)
+}
+```
+
+The client gets all broken rules at once. garde names a field as Rust does. If serde renames it for JSON, the client sees the name in Rust.
+
+## Templates
+
+[askama](https://askama.rs) compiles a template into the program, and escapes the values in it:
+
+```html
+<h1>{{ title }}</h1>
+<ul>{% for tag in tags %}<li>{{ tag }}</li>{% endfor %}</ul>
+```
+
+`book.render()?` returns the text for `c.html`. An engine that reads templates when the program starts works too. Keep it in the [state of the app](./state.mdx), so that all handlers share it.
+
+`c.html` does not escape anything. If your engine does not do it by itself, a client can put scripts into your page.
+
+## Errors with anyhow
+
+`?` turns every type that implements `std::error::Error` into a `hokuchi::Error`, also the ones that [thiserror](https://docs.rs/thiserror) derives. `anyhow::Error` does not implement that trait, so convert it with `Error::new`:
+
+```rs
+async fn show_book(c: Context<Shop>) -> hokuchi::Result {
+    let id = c.valid(|input| input.param("id"))?;
+    let book = find_book(c.state(), id)
+        .with_context(|| format!("cannot read book {id}"))
+        .map_err(Error::new)?;
+    let Some(book) = book else {
+        return Err(Error::http(Status::NOT_FOUND, "No such book"));
+    };
+    c.html(book.render()?)
+}
+```
+
+The client gets the status 500 without details. The log gets the context and all causes:
+
+```text
+2026-01-02T03:04:05.678Z error hokuchi Internal Server Error status=500 cause="cannot read book 13: book 13 is damaged"
+```
+
+If the client can understand an error, give it a status with `Error::http`, as for the missing book above.
+
+## Packages in Blood
+
+A handler in Blood can call every package that needs no service. This one shows Markdown as HTML with the package `md`, which comes from the makers of Blood. Add it with `blood pkg add md`:
+
+```blood
+fn preview(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let note = c.valid({ input =>
+        let text = input.json<str>("text")?
+        if text.trim().is_empty() { input.refuse(.Json, "text", "a text that is not blank") }
+        .Some(text)
+    })?
+    c.html(md.to_html(note))
+}
+```
+
+[`integrations/blood-md`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-md) has the whole program.
+
+- **JSON:** derive `std.Json`, and use [`c.request().json`](./json.mdx) and `c.json`.
+- **Templates and validation:** Blood 0.0.26 has no package of its own for either. The package `html` escapes text for HTML.
+- **Errors:** a handler returns a `hokuchi.Error`, so give the text of another error to `hokuchi.Error.new`.
+- **Databases:** a package that needs a service, such as `pg`, cannot run in a handler, because an app cannot store a function that needs one.

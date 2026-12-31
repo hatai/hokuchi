@@ -108,7 +108,7 @@ pub fn users_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 
 - 本文が間違っていても、レスポンスは自動では決まりません。上のようにステータスを選んでください。Rust では `?` も使えます。その場合は、`App::on_error` のハンドラーで `downcast_ref` を使うと `InvalidJson` を取り出せます。
 - `json` は、`content-type` が何であっても本文を読みます。
-- ほかのライブラリの出力など、すでに JSON になっているテキストを送るには `json_text` を使います。`json` に渡すと、JSON の文字列に変換されます。
+- [serde などほかのライブラリ](./libraries.mdx)の出力のように、すでに JSON になっているテキストを送るには `json_text` を使います。`json` に渡すと、JSON の文字列に変換されます。
 
 `pretty_json` は、`/users?pretty` のようにクエリに `pretty` という名前があるとき、JSON のレスポンスに改行と字下げを付けるミドルウェアです。本文が正しい JSON でない場合、本文が一部だけの場合（`content-range`）、字下げで大幅に長くなる場合は、本文を変えません。`pretty` があるとき、サーバーはヘッダー `Range` を無視します。字下げの有無が違う部分を、クライアントがつなぎ合わせることはありません。
 
