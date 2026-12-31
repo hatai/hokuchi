@@ -1,8 +1,8 @@
 use crate::{BodyWriter, Result};
 use std::{error::Error, fmt};
 
-/// The space that an event reserves. It fits short events, so they allocate once.
-const EVENT_BYTES: usize = 128;
+/// The space for the names of the fields and the ends of the lines. It fits most events, so they allocate once.
+const EXTRA_BYTES: usize = 64;
 
 /// An event for a page that listens with
 /// [`EventSource`](https://developer.mozilla.org/docs/Web/API/EventSource), which is called a server-sent event.
@@ -48,7 +48,7 @@ impl SseEvent {
             return Err(InvalidSseEvent::Id);
         }
 
-        let mut text = String::with_capacity(EVENT_BYTES);
+        let mut text = String::with_capacity(EXTRA_BYTES.saturating_add(self.data.len()));
         let mut push = |name, value: &str| {
             text.push_str(name);
             text.push_str(value);
