@@ -8,6 +8,7 @@ set -eu
 case "$* " in
 *' --list '*) ;; # This runs no tests, so it is quick.
 'test '*)
+	# `ok` is false only for mistakes. The advice of `blood lint` does not change it.
 	# Pathogen reads a refusal without a test as "this change does not compile". If the check gives no
 	# answer, for example without enough memory, the tests decide.
 	refusal=$(blood check --json | node -e '
