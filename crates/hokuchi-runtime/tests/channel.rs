@@ -1,14 +1,14 @@
 //! Tests how the sides of a channel wait for each other. `tests/channel.rs` of hokuchi tests the rest.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use hokuchi_runtime::{Receiver, SendError, block_on, channel, sleep, spawn, timeout};
+use hokuchi_runtime::{Receiver, SendError, Sender, block_on, channel, sleep, spawn, timeout};
 use std::{
     cell::Cell,
     panic,
     pin::pin,
     rc::Rc,
     sync::Arc,
-    task::{Context, Poll, Waker},
+    task::{Context, Poll, Wake, Waker},
     thread,
     time::Duration,
 };
@@ -145,6 +145,58 @@ fn a_moved_send_wakes_its_new_task() {
         assert_eq!(timeout(LIMIT, task).await, Ok(Ok(())));
     })
     .expect("a runtime");
+}
+
+/// The last owner of a sender, as the waker of another runtime can be. The end of a sender locks the channel.
+struct Owner(#[allow(dead_code)] Sender<u8>);
+
+impl Wake for Owner {
+    fn wake(self: Arc<Self>) {
+        drop(self);
+    }
+}
+
+#[test]
+fn a_waker_can_own_a_sender() {
+    let (sender, mut receiver) = channel(1);
+    let owner = || Waker::from(Arc::new(Owner(sender.clone())));
+    let mut noop = Context::from_waker(Waker::noop());
+    let poll = pin!(receiver.recv()).poll(&mut Context::from_waker(&owner()));
+    assert!(poll.is_pending());
+    assert!(poll_recv(&mut receiver).is_pending());
+
+    sender.try_send(1).expect("room");
+    let mut sends = [2, 3].map(|number| Box::pin(sender.send(number)));
+    for send in &mut sends {
+        let poll = send.as_mut().poll(&mut Context::from_waker(&owner()));
+        assert!(poll.is_pending());
+    }
+    assert!(sends[0].as_mut().poll(&mut noop).is_pending());
+    drop(receiver);
+    for (send, number) in sends.iter_mut().zip([2, 3]) {
+        let error = Poll::Ready(Err(SendError::Closed(number)));
+        assert_eq!(send.as_mut().poll(&mut noop), error);
+    }
+}
+
+#[test]
+fn a_value_that_panics_does_not_stop_the_senders() {
+    struct Bomb(bool);
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            assert!(!self.0, "the value panics on purpose");
+        }
+    }
+    let (sender, receiver) = channel(1);
+    sender.try_send(Bomb(true)).expect("room");
+    let waiting = thread::spawn(move || {
+        let result = block_on(timeout(LIMIT, sender.send(Bomb(false))));
+        matches!(result, Ok(Ok(Err(SendError::Closed(_)))))
+    });
+    thread::sleep(PAUSE);
+    let end = panic::catch_unwind(panic::AssertUnwindSafe(|| drop(receiver)));
+    assert!(end.is_err());
+    assert!(waiting.join().expect("no panic"));
 }
 
 /// Returns how many values a task passes before another one runs.

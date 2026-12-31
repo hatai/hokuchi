@@ -76,7 +76,7 @@ struct State<T> {
     receiver: Option<Waker>,
     /// The values of the senders that wait, by their turn. The channel is full then. The receiver moves the
     /// first one to `values` when it makes room, so no later sender can take that room.
-    waiting: BTreeMap<u64, (T, Waker)>,
+    waiting: BTreeMap<u64, (T, Option<Waker>)>,
     next_turn: u64,
 }
 
@@ -126,17 +126,21 @@ impl<T> Sender<T> {
             if must_give_way(context) {
                 return Poll::Pending;
             }
+            // A waker can run any code when it is cloned or dropped, so nothing is locked then. This
+            // variable is dropped after `state`.
+            let mut waker = Some(context.waker().clone());
             let mut state = lock(&self.0);
             if let Some(number) = turn.number {
                 let is_closed = state.is_closed;
                 return match state.waiting.entry(number) {
                     // The receiver has moved the value.
                     Entry::Vacant(_) => Poll::Ready(Ok(())),
+                    // The receiver has taken the waker.
                     Entry::Occupied(entry) if is_closed => {
                         Poll::Ready(Err(SendError::Closed(entry.remove().0)))
                     }
                     Entry::Occupied(mut entry) => {
-                        entry.get_mut().1.clone_from(context.waker());
+                        mem::swap(&mut entry.get_mut().1, &mut waker);
                         Poll::Pending
                     }
                 };
@@ -150,8 +154,7 @@ impl<T> Sender<T> {
                 Err(SendError::Full(value)) => {
                     let number = state.next_turn;
                     state.next_turn += 1;
-                    let entry = (value, context.waker().clone());
-                    state.waiting.insert(number, entry);
+                    state.waiting.insert(number, (value, waker.take()));
                     turn.number = Some(number);
                     Poll::Pending
                 }
@@ -183,15 +186,17 @@ impl<T> Receiver<T> {
             if must_give_way(context) {
                 return Poll::Pending;
             }
+            // As in `send`, this is dropped after `state`.
+            let mut waker = Some(context.waker().clone());
             let mut state = lock(&self.0);
             let Some(value) = state.values.pop_front() else {
                 if state.senders == 0 {
                     return Poll::Ready(None);
                 }
-                state.receiver = Some(context.waker().clone());
+                mem::swap(&mut state.receiver, &mut waker);
                 return Poll::Pending;
             };
-            let sender = state.waiting.pop_first().map(|(_, (value, waker))| {
+            let sender = state.waiting.pop_first().and_then(|(_, (value, waker))| {
                 state.values.push_back(value);
                 waker
             });
@@ -227,14 +232,12 @@ impl<T> Drop for Receiver<T> {
         state.is_closed = true;
         let values = mem::take(&mut state.values);
         // Each sender takes its value back.
-        let senders: Vec<_> = state
-            .waiting
-            .values()
-            .map(|(_, waker)| waker.clone())
-            .collect();
+        let entries = state.waiting.values_mut();
+        let senders: Vec<_> = entries.map(|(_, waker)| waker.take()).collect();
         drop(state);
+        senders.into_iter().for_each(wake);
+        // This comes last, because it can panic.
         drop(values);
-        senders.into_iter().for_each(Waker::wake);
     }
 }
 
