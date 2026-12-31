@@ -604,14 +604,20 @@ layer PromptNet(): std.sys.Net needs { std.sys.Net, std.sys.Poll } {
     let connections: std.sync.Mutex<Vec<Ends>> = std.sync.Mutex.new([])
     let newest_client: std.sync.Atomic<i32> = std.sync.Atomic.new(-1)
 
-    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
-        let client = std.sys.Net.connect(addr, timeout)?
+    fn connect_start(addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } {
+        let client = match move std.sys.Net.connect_start(addr)? {
+            .Connected { fd } => move fd,
+            .InProgress { fd } => move fd,
+        }
         newest_client.store(client.borrow().raw_fd(), .Release)
-        client
+        // `connect_to` treats both cases the same.
+        .InProgress { fd: move client }
     }
     fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
         let server = std.sys.Net.accept(listener)?
-        let ends = Ends { client: newest_client.load(.Acquire), server: server.borrow().raw_fd() }
+        let ends = Ends { client: newest_client.swap(-1, .AcqRel), server: server.borrow().raw_fd() }
+        // Without its client, nothing would wait for the data.
+        assert ends.client != -1
         connections.with(|mut all: Vec<Ends>| { all.push(ends) })
         server
     }
@@ -1993,6 +1999,9 @@ fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net
         std.sys.Poll.register(mut poller, clients[i], std.sys.Token { raw: 0 }, std.sys.Interest.of(.Writable))?
         assert std.sys.Poll.wait(mut poller, mut events, .Some(5_000_000_000))? == 1
         std.sys.Poll.deregister(mut poller, clients[i])?
+        let client = std.os.from_raw(clients[i])
+        defer { let _ = std.os.into_raw(move client) }
+        std.sys.Net.connect_finish(client)?
     }
     pause(100_000_000)?
 }
