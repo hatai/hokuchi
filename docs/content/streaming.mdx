@@ -67,6 +67,71 @@ test "the countdown ends at 1" {
 
 The producer gets the context of its own request, also when the app answers other requests in between.
 
+## Send events to a page
+
+A page can listen to a response with [`EventSource`](https://developer.mozilla.org/docs/Web/API/EventSource). Such a response has the `content-type` `text/event-stream`, and its body consists of server-sent events. `out.write_event` writes one:
+
+```rust
+use hokuchi::{App, Method, Request, SseEvent};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.get("/orders", async |c| {
+    let mut response = c.stream(async |mut out| {
+        let event = SseEvent { event: Some("order".into()), id: Some("7".into()), ..SseEvent::new("two\nlines") };
+        out.write_event(&event).await
+    })?;
+    response.headers.set("content-type", "text/event-stream")?;
+    Ok(response)
+});
+
+let response = block_on(app.request(Request::new(Method::Get, "/orders")?))?;
+let body = block_on(response.collect(1_000))?.expect("no error");
+assert_eq!(body, b"event: order\nid: 7\ndata: two\ndata: lines\n\n");
+```
+
+In Blood, the producer can return the result of `write_event`:
+
+```blood
+namespace orders
+
+fn send_orders(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.vars = 2
+    let response = c.stream({ c, out =>
+        if c.vars == 0 { return .Ok(()) }
+        c.vars -= 1
+        out.write_event(hokuchi.SseEvent { event: .Some("order"), data: "${c.vars} left" })
+    })?
+    response.headers.append("content-type", "text/event-stream") ?? ()
+    .Ok(response)
+}
+
+test "each order is an event" {
+    let app: hokuchi.App<(), u64> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.get("/orders", { c => send_orders(mut c) })?
+
+    let response = app.request(hokuchi.Request.new(.Get, "/orders")?)
+    if app.collect(move response, 1_000) is .Ok(body) {
+        assert std.text.from_utf8_lossy(body) == "event: order\ndata: 1 left\n\nevent: order\ndata: 0 left\n\n"
+    } else {
+        assert false
+    }
+}
+```
+
+An event has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `data` | The text for the page. It can have several lines. The page gets `\r\n` and `\r` as `\n`. |
+| `event` | The name that the page listens to with `addEventListener`. Without it, the name is `message`. |
+| `id` | The browser sends the last ID in the header `last-event-id` when it connects again. |
+| `retry` | How many milliseconds the browser waits before it connects again. |
+
+Text from a user cannot add another event. In `data`, a line break starts another line of the same event. In `event` and `id`, a line break is an error, and so is a NUL in `id`, because browsers ignore such an ID. An event with an error is not sent.
+
+When the response ends, the browser connects again. To stop it, answer with the status 204, or close the `EventSource` in the page.
+
 ## Rules
 
 - **Length.** The server sends the body in chunks, so nobody needs to know its length. If you know it, set the header `content-length`. The body must then have exactly this length. Otherwise the server closes the connection. A client with HTTP/1.0 does not know chunks, so for that one the end of the connection is the end of the body.
