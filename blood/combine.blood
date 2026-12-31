@@ -1,0 +1,78 @@
+namespace hokuchi
+
+/// A middleware that accepts a request if one of the parts does. A closure adds the parts, such as
+/// `{ c, move next => some(mut c, move next, [is_member, is_small]) }`.
+///
+/// The parts run in this order. The next one runs only if a part refuses the request, which means that it
+/// returns an error before it calls `Next.run`. If all refuse, the client gets the error of the last one. A
+/// middleware that answers the request itself does not refuse it, so the next part does not run. One that
+/// waits for a file or for the body, as `Context.file` and `Context.collect` do, answers too.
+///
+/// A part can be a closure with `some`, `every` or `except` again. The values in `Context.vars` that a part
+/// has set stay for the next one, but not a status from `Context.status`. A part that has read the body
+/// leaves none for the next one. Without parts, nothing is refused.
+pub fn some<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, parts: [fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>]) -> Result<Response, Error> {
+    if parts.is_empty() { return .Ok(next.run(mut context)) }
+    let status = context.response_status
+    let outer_choices = context.open_choices
+    for i in 0..parts.len() - 1 {
+        let accepting = next.clone()
+        accepting.middleware.push(MiddlewareStep { run: { c, move next => .Ok(next.run(mut c)) }, params: context.params.clone(), on_error: [], is_part: true, open_choices: .Some(outer_choices) })
+        context.open_choices = outer_choices + 1
+        let part = parts[i]
+        let returned = part(mut context, move accepting)
+        let result = own(mut returned)
+        if context.open_choices <= outer_choices { return result }
+        context.open_choices = outer_choices
+        if result.is_ok() { return result }
+        context.response_status = status
+    }
+    let part = parts[parts.len() - 1]
+    let returned = part(mut context, move next)
+    own(mut returned)
+}
+
+/// A middleware that accepts a request only if all parts do. A closure adds the parts, such as
+/// `{ c, move next => every(mut c, move next, [is_member, is_small]) }`.
+///
+/// Each part runs around the next one, like calls of `App.middleware`. Here, an error of a part is also the
+/// error of all, so that `some` can try something else. The changes that the parts before it make to the
+/// response are then lost.
+pub fn every<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, parts: [fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>]) -> Result<Response, Error> {
+    let rest = move next
+    for i in 0..parts.len() {
+        let part = parts[parts.len() - 1 - i]
+        rest.middleware.push(MiddlewareStep { run: part, params: context.params.clone(), on_error: [], is_part: true })
+    }
+    let response = rest.run(mut context)
+    if std.mem.take(mut context.part_error) is .Some(error) { return .Err(error) }
+    .Ok(response)
+}
+
+/// Keeps an error for `every`. Only the parts before it see the response, for example to log its status.
+fn Context.keep_error<S, V>(mut context: Context<S, V>, move result: Result<Response, Error>) -> Response {
+    match move result {
+        .Ok(response) => response
+        .Err(error) => {
+            let response = Response.new(error.status ?? Status.INTERNAL_SERVER_ERROR)
+            // The error of a later part has already stopped the rest.
+            if context.part_error.is_none() { context.part_error = .Some(error) }
+            response
+        }
+    }
+}
+
+/// A middleware that runs another one for every path that matches none of the patterns. A closure adds both,
+/// such as `{ c, move next => except(mut c, move next, ["/webhooks/*"], check_origin) }`.
+///
+/// `App` describes the patterns. The middleware reads them again for each request. They stand for the whole path, also in an app that is mounted in another
+/// one. An invalid pattern is an error, and gives the status 500.
+pub fn except<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, patterns: [str], middleware: fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>) -> Result<Response, Error> {
+    let router: Router<()> = Router.new()
+    router.strict = next.strict
+    for pattern in patterns {
+        if (try router.add(.None, pattern, ())).is_err() { return .Err(Error.new("invalid pattern \"$pattern\"")) }
+    }
+    if router.find(context.request.method, context.request.path()).is_some() { return .Ok(next.run(mut context)) }
+    middleware(mut context, move next)
+}

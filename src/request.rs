@@ -30,6 +30,18 @@ pub struct Request {
 }
 
 impl Request {
+    /// Creates what stays in a context after its request has moved to another one.
+    pub(crate) fn empty() -> Self {
+        Self {
+            method: Method::Get,
+            headers: Headers::new(),
+            body: Vec::new(),
+            stream: None,
+            target: String::new(),
+            path_len: 0,
+        }
+    }
+
     /// Returns a copy without the body.
     pub(crate) fn head(&self) -> Self {
         Self {
