@@ -1,5 +1,5 @@
 //! Tests the limits for a body and for the time of a handler. The Blood tests also run the cases.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 mod common;
 

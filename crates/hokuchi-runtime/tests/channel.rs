@@ -1,5 +1,5 @@
 //! Tests how the sides of a channel wait for each other. `tests/channel.rs` of hokuchi tests the rest.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi_runtime::{Receiver, SendError, Sender, block_on, channel, sleep, spawn, timeout};
 use std::{

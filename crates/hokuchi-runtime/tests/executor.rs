@@ -1,5 +1,5 @@
 //! Tests `block_on` and `spawn`.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi_runtime::{Task, block_on, spawn};
 use std::{
