@@ -1,6 +1,6 @@
 use crate::{
-    App, BodyStream, Error, HttpDate, Method, Request, RequestParser, Response, ServerOptions,
-    Status, body::BodyInput, http1::Framing, listener::Listener, log::Log,
+    App, BodyStream, Error, HttpDate, Method, Remote, Request, RequestParser, Response,
+    ServerOptions, Status, body::BodyInput, http1::Framing, listener::Listener, log::Log,
 };
 use hokuchi_runtime::{Socket, Task, TcpStream, block_on, on_stop_signal, sleep, spawn, timeout};
 use std::{
@@ -228,7 +228,11 @@ async fn accept_all(
             loop {
                 let place = places.take().await;
                 match listener.read_with(Listener::accept).await {
-                    Ok(stream) => give(Client { stream, place }),
+                    Ok((stream, remote)) => give(Client {
+                        stream,
+                        remote,
+                        place,
+                    }),
                     Err(_) => sleep(ACCEPT_PAUSE).await,
                 }
             }
@@ -250,13 +254,20 @@ async fn accept_all(
             error != Some(io::ErrorKind::WouldBlock)
         })
         .flatten()
-        .for_each(|(stream, place)| give(Client { stream, place }));
+        .for_each(|((stream, remote), place)| {
+            give(Client {
+                stream,
+                remote,
+                place,
+            })
+        });
     Ok(())
 }
 
 /// A connection on its way to a thread.
 struct Client {
     stream: net::TcpStream,
+    remote: Remote,
     place: Place,
 }
 
@@ -427,10 +438,15 @@ impl Connections {
         let connections = Rc::clone(self);
         let waker_too = Rc::clone(&waker);
         let task = spawn(async move {
-            let Client { stream, place } = client;
+            let Client {
+                stream,
+                remote,
+                place,
+            } = client;
             let serve = async {
                 let stream = TcpStream::from_std(stream)?;
-                serve_connection(&app, &stream, options, &connections.is_stopping, &waker_too).await
+                let is_stopping = &connections.is_stopping;
+                serve_connection(&app, &stream, remote, options, is_stopping, &waker_too).await
             };
             // An error means that the client is gone, so nobody needs to know it.
             let _ = serve.await;
@@ -557,6 +573,7 @@ async fn before_stop<T>(
 async fn serve_connection<S, V>(
     app: &App<S, V>,
     stream: &TcpStream,
+    remote: Remote,
     options: ServerOptions,
     is_stopping: &Cell<bool>,
     waker: &Cell<Option<Waker>>,
@@ -580,7 +597,8 @@ where
             deadlines = Deadlines::default();
             had_request = true;
             let stays_open = match message {
-                Ok(message) => {
+                Ok(mut message) => {
+                    message.request.remote = Some(remote);
                     let mut exchange = Exchange {
                         stream,
                         log: &app.log,
@@ -984,7 +1002,11 @@ mod tests {
     /// Gives a connection a place of its own.
     fn client(stream: net::TcpStream) -> Client {
         let place = Arc::new(Places::new(1)).try_take().expect("a place");
-        Client { stream, place }
+        Client {
+            stream,
+            remote: Remote::Tcp(SocketAddr::from(([127, 0, 0, 1], 1))),
+            place,
+        }
     }
 
     /// Waits until all data of `count` clients that ended their data has arrived at the server.

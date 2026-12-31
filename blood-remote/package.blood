@@ -1,0 +1,9 @@
+/// Lets a server of hokuchi know the addresses of its clients. It is a package of its own, because it calls a C function,
+/// and an app that does not use it should not have to allow that.
+Package {
+    name: "hokuchi_remote"
+    version: "0.1.1"
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }]
+    ffi: Ffi { symbols: ["getpeername"] }
+    caps: [.Clock, .Net, .Scheduler, .Stdio]
+}

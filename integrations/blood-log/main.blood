@@ -17,7 +17,7 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
     let stderr = log.Stderr.Config { min_level: .Trace }
     let levels = log.Filter.Spec.parse("info,orders=debug")
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(stderr), log.Filter.By(move levels), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(stderr), log.Filter.By(move levels), hokuchi.Defaults } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
