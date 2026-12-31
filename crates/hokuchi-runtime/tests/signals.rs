@@ -3,6 +3,8 @@
 #![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi_runtime::on_stop_signal;
+#[cfg(windows)]
+use std::fs;
 use std::{
     env,
     io::{self, BufRead, BufReader, Lines},
@@ -14,6 +16,9 @@ use std::{
 };
 
 const PROGRAM: &str = "HOKUCHI_TEST_PROGRAM";
+/// The file for the messages of a program without another output.
+#[cfg(windows)]
+const FILE: &str = "HOKUCHI_TEST_FILE";
 
 /// The signals of a test, and the exit code of a second one. A process of its own group gets no Ctrl+C on Windows.
 #[cfg(unix)]
@@ -140,11 +145,12 @@ fn programs() -> io::Result<()> {
         }
         #[cfg(windows)]
         "window" => {
-            println!("{}", GetConsoleWindow());
+            let file = env::var_os(FILE).expect("a file");
+            fs::write(&file, GetConsoleWindow().to_string())?;
             assert!(receiver.recv().is_ok());
-            println!("stopping");
             // The system would end the process at once if the handler returned.
             thread::sleep(Duration::from_millis(500));
+            fs::write(&file, "end")?;
         }
         "one left" => {
             // An action can own another one.
@@ -281,28 +287,36 @@ fn a_signal_does_what_it_did_before_after_the_last_action() -> io::Result<()> {
     Ok(())
 }
 
+/// Asks again and again for a value, until it is there.
+#[cfg(windows)]
+fn wait_for_some<T>(get: impl Fn() -> Option<T>) -> T {
+    for _ in 0..500 {
+        if let Some(value) = get() {
+            return value;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("nothing after 5 seconds");
+}
+
 #[cfg(windows)]
 #[test]
 fn a_program_can_end_itself_after_somebody_closed_its_window() -> io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NEW_CONSOLE: u32 = 0x10;
     const WM_CLOSE: u32 = 0x10;
 
-    let mut command = Command::new(env::current_exe()?);
-    command.args(["--exact", "programs", "--nocapture", "--ignored"]);
-    command.creation_flags(CREATE_NEW_CONSOLE);
-    let mut program = Program::spawn(command, "window")?;
-    let window = loop {
-        let line = program.lines.next().expect("a window")?;
-        // The harness prints the name of the test on the same line.
-        if let Some(window) = line.rsplit(' ').next().and_then(|word| word.parse().ok()) {
-            break window;
-        }
-    };
+    let file = env::temp_dir().join(format!("hokuchi-window-{}", std::process::id()));
+    let read = || fs::read_to_string(&file).unwrap_or_default();
+    // Only `conhost` itself makes a real window. A new console can belong to Windows Terminal, whose programs
+    // get no message. The program has no other output than this window, so it writes into a file.
+    let mut child = Command::new("conhost.exe")
+        .arg(env::current_exe()?)
+        .args(["--exact", "programs", "--nocapture", "--ignored"])
+        .envs([(PROGRAM, "window".as_ref()), (FILE, file.as_os_str())])
+        .spawn()?;
+    let window = wait_for_some(|| read().parse().ok());
     assert_ne!(window, 0);
     assert_ne!(PostMessageW(window, WM_CLOSE, 0, 0), 0);
-    program.wait_for("stopping")?;
-    program.wait_for("end")?;
-    assert!(program.end()?.success());
-    Ok(())
+    wait_for_some(|| (read() == "end").then_some(()));
+    child.wait()?;
+    fs::remove_file(&file)
 }

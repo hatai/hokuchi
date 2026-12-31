@@ -142,13 +142,18 @@ fn a_removed_source_is_silent() -> io::Result<()> {
 }
 
 #[test]
-fn two_pollers_can_wait_for_one_listener() -> io::Result<()> {
+fn two_pollers_can_wait_for_one_listener_except_on_windows() -> io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let copy = listener.try_clone()?;
     let pollers = [Poller::new()?, Poller::new()?];
     pollers[0].add(&listener, 1)?;
-    pollers[1].add(&copy, 2)?;
+    let second = pollers[1].add(&copy, 2);
+    if cfg!(windows) {
+        assert_eq!(second.expect_err("a copy").kind(), ErrorKind::InvalidInput);
+        return Ok(());
+    }
+    second?;
     let _client = TcpStream::connect(listener.local_addr()?)?;
     assert!(wait_for(&pollers[0], |event| event.token == 1 && event.is_readable)?);
     assert!(wait_for(&pollers[1], |event| event.token == 2 && event.is_readable)?);

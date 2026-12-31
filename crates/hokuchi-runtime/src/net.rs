@@ -51,7 +51,7 @@ impl TcpListener {
     }
 
     /// Takes a listener of the standard library. With its `try_clone`, several threads can accept the
-    /// connections of one address.
+    /// connections of one address, except on Windows, where only one of the copies can be used.
     ///
     /// # Panics
     ///

@@ -82,7 +82,7 @@ impl Poller {
     ///
     /// Do not add a source twice: Linux refuses it, but macOS replaces the token. Call
     /// [`remove`](Self::remove) before you close the source, because Linux otherwise reports it as long
-    /// as a duplicate of it is open.
+    /// as a duplicate of it is open. Windows refuses a source while another poller has a duplicate of it.
     pub fn add(&self, source: &impl AsSource, token: usize) -> io::Result<()> {
         if token == NOTIFY {
             return Err(io::Error::new(

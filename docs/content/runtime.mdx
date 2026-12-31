@@ -98,7 +98,7 @@ async fn echo(stream: TcpStream) -> io::Result<()> {
 block_on(serve())??;
 ```
 
-A socket belongs to the `block_on` in which it was made. To accept connections on several threads, give each thread a `try_clone` of a listener from the standard library, and pass it to `TcpListener::from_std` there.
+A socket belongs to the `block_on` in which it was made. To accept connections on several threads, give each thread a `try_clone` of a listener from the standard library, and pass it to `TcpListener::from_std` there. On Windows, a socket and its copies can belong to only one `block_on`. So accept the connections with the standard library on one thread, and pass each one to `TcpStream::from_std` on another.
 
 A task that never has to wait still gives way to the others. After 128 operations on sockets, the runtime runs the other tasks first. This limit is for a whole task, so handle independent connections in separate tasks.
 
