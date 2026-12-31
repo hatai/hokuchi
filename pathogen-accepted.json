@@ -463,6 +463,14 @@
       "after": "priv const WRITE_SIZE: u64 = 65537",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f62ba1e2df8ce40186b42629a14c31b0"
+    },
+    {
+      "file": "blood/sse_event.blood",
+      "mutator": "IntegerLiteral",
+      "before": "const SSE_EXTRA_BYTES: u64 = 64",
+      "after": "const SSE_EXTRA_BYTES: u64 = 65",
+      "reason": "The reservation is a guess at the size of the names. One byte more changes no result and no allocation count.",
+      "key": "17caddd31f07fcff52f0ccb569943581"
     }
   ]
 }
