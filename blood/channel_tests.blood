@@ -1,0 +1,51 @@
+namespace hokuchi
+
+/// Runs `cases/channels.tsv`, which the Rust tests also run with `channel` of `hokuchi_runtime`.
+/// Each line has a capacity, steps with a `|` between them, and what each step gives. The step `end` drops a
+/// sender, and `close` drops the receiver.
+test "shared channel cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/channels.tsv")?.lines() {
+            let columns = line.split("\t")
+            let capacity = std.num.parse_u64(columns[0])?
+            let values: std.sync.Channel<str> = std.sync.Channel.new(capacity)
+            let senders: Vec<std.sync.Sink<str>> = Vec.new_linear()
+            senders.push_linear(values.sink())
+            let results: Vec<str> = []
+            for step in columns[1].split("|") { results.push(run_channel_step(values, mut senders, step)) }
+            assert std.text.join(results, "|") == columns[2]
+            senders.drain_with { move sender => std.sync.Sink.release(move sender) }
+            std.sync.Channel.release(move values)
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn run_channel_step(values: std.sync.Channel<str>, mut senders: Vec<std.sync.Sink<str>>, step: str) -> str {
+    if step.starts_with("send:") {
+        return match senders[0].try_send("${step[5..step.len()]}") {
+            .Ok(_) => "ok"
+            .Err(.Full { item }) => "full:$item"
+            .Err(.Closed { item }) => "closed:$item"
+        }
+    }
+    if step == "recv" {
+        return match values.try_recv() {
+            .Ok(value) => "$value"
+            .Err(.Empty) => "empty"
+            .Err(.Closed) => "closed"
+        }
+    }
+    match step {
+        "share" => senders.push_linear(senders[0].share())
+        "end" => match move try senders.pop_linear() {
+            .Ok(sender) => std.sync.Sink.release(move sender)
+            .Err(_) => { assert false }
+        }
+        "close" => std.sync.Channel.close(values)
+        _ => { assert false }
+    }
+    "-"
+}
