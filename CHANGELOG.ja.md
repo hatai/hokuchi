@@ -25,6 +25,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
 - リクエストの `remote` から、クライアントのアドレスとポートを読めます。Blood 版のサーバーは、C の関数を呼び出す新しいパッケージ `hokuchi_remote` でアドレスを調べます。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
+- `SseEvent` を追加しました。ブラウザーの `EventSource` が受け取る Server-Sent Events のイベントです。`Context::stream` のプロデューサーから `BodyWriter::write_event` で送ります。どの値からも、別のフィールドやイベントは作れません。
 - `App::stream_requests` で指定したパスでは、ハンドラーがリクエストの本文を少しずつ読めるようにしました。この本文には上限がなく、クライアントが送る前に拒否することもできます。`Context::read` は届いた部分を順に返し、`Context::collect` は上限を決めて本文全体を読みます。Blood 版では、どちらもレスポンスを作る関数を受け取ります。
 - `Context::multipart` で、ファイル付きのフォーム（`multipart/form-data`）を読めるようにしました。ファイルの内容は少しずつ受け取れます。`MultipartLimits` で、パートの数、1 つのパートの大きさ、フォーム全体の大きさを制限します。
 

@@ -44,6 +44,7 @@ mod server;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server_options;
 mod server_timing;
+mod sse_event;
 mod trailing_slash;
 
 pub use accept::Accept;
@@ -90,4 +91,5 @@ pub use server::{Server, ServerHandle, serve};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use server_options::ServerOptions;
 pub use server_timing::server_timing;
+pub use sse_event::{InvalidSseEvent, SseEvent};
 pub use trailing_slash::{append_trailing_slash, trim_trailing_slash};
