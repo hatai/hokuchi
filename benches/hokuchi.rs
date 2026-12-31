@@ -5,11 +5,12 @@
 //! selects the benchmarks whose name contains it.
 
 use hokuchi::{
-    Accept, App, Base64, Conditions, Cookie, FieldLimits, Headers, HmacSha256, HttpDate, Json,
-    Limits, LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits,
-    Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status, etag,
+    Accept, App, Base64, Conditions, Cookie, CookieKeys, FieldLimits, Headers, HmacSha256,
+    HttpDate, Json, Limits, LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent,
+    MultipartLimits, Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status,
+    etag,
 };
-use hokuchi_runtime::channel;
+use hokuchi_runtime::{Broadcast, channel};
 use std::{
     hint::black_box,
     pin::pin,
@@ -478,6 +479,37 @@ fn main() {
         total
     });
 
+    // Signs a session cookie and adds it to a response.
+    bench("signed_cookie_set", |iterations| {
+        let keys = CookieKeys::new("0123456789abcdef0123456789abcdef").expect("a long key");
+        let cookie = Cookie::new("session", "0123456789abcdef0123456789abcdef");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut response = Response::new(Status::OK);
+            if response
+                .set_signed_cookie(black_box(&cookie), &keys)
+                .is_ok()
+            {
+                total = total.wrapping_add(black_box(&response).headers.len() as u64);
+            }
+        }
+        total
+    });
+
+    // Checks the signature of the last cookie.
+    bench("signed_cookie_get", |iterations| {
+        let keys = CookieKeys::new("0123456789abcdef0123456789abcdef").expect("a long key");
+        let cookies = "theme=dark; lang=ja; session=0123456789abcdef0123456789abcdef.LOTbZOaoaKooScLXk_M7e2a8N7NxVGLRASWCt_NZmwE";
+        let mut request = Request::new(Method::Get, "/").expect("a valid target");
+        request.headers.append("cookie", cookies).expect("valid");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let value = request.signed_cookie(black_box("session"), &keys);
+            total = total.wrapping_add(value.expect("a valid signature").len() as u64);
+        }
+        total
+    });
+
     // Writes an event with two lines of data.
     bench("sse_event_text", |iterations| {
         let event = SseEvent {
@@ -538,6 +570,23 @@ fn main() {
                 && let Poll::Ready(Some(value)) = pin!(receiver.recv()).poll(&mut context)
             {
                 total = total.wrapping_add(value);
+            }
+        }
+        total
+    });
+
+    // Sends a message to four receivers.
+    bench("broadcast_send", |iterations| {
+        let room = Broadcast::new(16);
+        let mut receivers = [(); 4].map(|()| room.receiver());
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            room.send(black_box(i));
+            for receiver in &mut receivers {
+                if let Poll::Ready(Some(Ok(value))) = pin!(receiver.recv()).poll(&mut context) {
+                    total = total.wrapping_add(*value);
+                }
             }
         }
         total

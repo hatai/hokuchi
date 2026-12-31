@@ -1,0 +1,80 @@
+basic	-	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOnNlY3JldA==	200	-	mio
+basic	basic bWlvOnNlY3JldA==	200	-	mio
+basic	BASIC bWlvOnNlY3JldA==	200	-	mio
+basic	bAsIc   bWlvOnNlY3JldA==	200	-	mio
+basic	Basic bWlvOnNlY3JldA==  	200	-	mio
+basic	Basic em9lOmE6Yg==	200	-	zoe
+basic	Basic 5riaOuOBsuOBv+OBpA==	200	-	渚
+basic	Basic OmVtcHR5IG5hbWU=	200	-	nobody
+basic	Basic bm9wYXNzOg==	200	-	nopass
+basic	Basic bWlvOlNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOnNlY3Jl	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOnNlY3JldCA=	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOg==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic TWlvOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic em9lOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOmE6Yg==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlv	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic 	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic Og==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic c2VjcmV0Om1pbw==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic IG1pbzpzZWNyZXQ=	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic /zpzZWNyZXQ=	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOv8=	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic 	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basi	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	BasicbWlvOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Bearer bWlvOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic\x09bWlvOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basics bWlvOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	bWlvOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOnNlY3JldA	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOnNlY3JldA===	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlv OnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic "bWlvOnNlY3JldA=="	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Basic bWlvOnNlY3JldA==, Basic bWlvOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	\xff\xff\xff\xff\xff\xff	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic	Token bWlvOnNlY3JldA==	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic-check	Basic bWlvOmxvbmcgZW5vdWdo	200	-	mio
+basic-check	Basic bWlvOnNob3J0	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic-check	-	401	Basic realm="Notes", charset="UTF-8"	Unauthorized
+basic-check	Basic YnJva2VuOmxvbmcgZW5vdWdo	500	-	500 Internal Server Error
+bearer	-	401	Bearer realm="a \"b\" \\"	Unauthorized
+bearer	Bearer abc.DEF-1	200	-	welcome
+bearer	bearer abc.DEF-1	200	-	welcome
+bearer	BEARER   abc.DEF-1 	200	-	welcome
+bearer	Bearer _~+/9==	200	-	welcome
+bearer	Basic bWlvOnNlY3JldA==	401	Bearer realm="a \"b\" \\"	Unauthorized
+bearer	Bearerabc.DEF-1	401	Bearer realm="a \"b\" \\"	Unauthorized
+bearer	Bear	401	Bearer realm="a \"b\" \\"	Unauthorized
+bearer	abc.DEF-1	401	Bearer realm="a \"b\" \\"	Unauthorized
+bearer	Bearer\x09abc.DEF-1	401	Bearer realm="a \"b\" \\"	Unauthorized
+bearer	Bearer	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer 	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer =	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer ==	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer a b	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer abc.DEF-1,	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer "abc.DEF-1"	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer a=b	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer a\xff	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer あ	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer a:b	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer a@	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer	Bearer abc.DEF-2	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer	Bearer abc.DEF-	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer	Bearer abc.DEF-10	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer	Bearer ABC.DEF-1	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer	Bearer _~+/9=	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer	Bearer _~+/9	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer	Bearer a	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer	Bearer zZ09	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer	Digest abc.DEF-1	401	Bearer realm="a \"b\" \\"	Unauthorized
+bearer-check	Bearer mio	200	-	mio
+bearer-check	Bearer nobody	401	Bearer realm="a \"b\" \\", error="invalid_token"	Unauthorized
+bearer-check	-	401	Bearer realm="a \"b\" \\"	Unauthorized
+bearer-check	Bearer !	400	Bearer realm="a \"b\" \\", error="invalid_request"	Bad Request
+bearer-check	Bearer reader	403	Bearer realm="a \"b\" \\", error="insufficient_scope", scope="write \"all\""	Forbidden
+bearer-check	Bearer broken	500	-	500 Internal Server Error
