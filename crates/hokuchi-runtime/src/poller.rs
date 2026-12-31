@@ -96,7 +96,7 @@ impl Poller {
     /// Stops the reports for `source`.
     ///
     /// On Windows, [`wait`](Self::wait) can still return what happened to it before. So do not give its token
-    /// to another source.
+    /// to another source, and [`add`](Self::add) the source again only after such a wait.
     pub fn remove(&self, source: &impl AsSource) -> io::Result<()> {
         self.selector.remove(raw(source))
     }

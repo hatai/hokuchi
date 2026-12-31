@@ -170,8 +170,9 @@ impl Selector {
 
     /// Fills the start of `events`, and returns how many there are.
     pub fn wait(&self, events: &mut [RawEvent], timeout: Option<Duration>) -> io::Result<usize> {
-        // It rounds up, so that the wait does not end before the time and repeats without a pause. A time that is
-        // too long for the system ends early, because `INFINITE` would never end.
+        // It rounds up, so that the end of a wait does not repeat without a pause. The system can still end a wait
+        // up to one tick of its clock early. A time that is too long for it ends early too, because `INFINITE`
+        // would never end.
         let timeout = timeout.map_or(INFINITE, |timeout| {
             u32::try_from(timeout.as_nanos().div_ceil(1_000_000)).unwrap_or(INFINITE - 1)
         });

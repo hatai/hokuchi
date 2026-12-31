@@ -11,6 +11,8 @@ use std::{
 };
 
 const SHORT: Duration = Duration::from_millis(20);
+/// How much earlier the system can end a wait. The clock of Windows ticks every 15.6 milliseconds.
+const TICK: Duration = Duration::from_millis(if cfg!(windows) { 16 } else { 0 });
 /// Long enough for a slow machine. A test that waits this long has failed.
 const LONG: Duration = Duration::from_secs(5);
 
@@ -130,11 +132,26 @@ fn a_removed_source_is_silent() -> io::Result<()> {
     poller.remove(&server)?;
     client.write_all(b"x")?;
     assert_eq!(short_wait(&poller)?, []);
-    // Windows does not mind.
-    assert_eq!(poller.remove(&server).is_ok(), cfg!(windows));
+    // Windows accepts it, but then needs another wait before the source can come back.
+    #[cfg(not(windows))]
+    assert!(poller.remove(&server).is_err());
 
     poller.add(&server, 2)?;
     assert!(wait_for(&poller, |event| event.token == 2 && event.is_readable)?);
+    Ok(())
+}
+
+#[test]
+fn two_pollers_can_wait_for_one_listener() -> io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let copy = listener.try_clone()?;
+    let pollers = [Poller::new()?, Poller::new()?];
+    pollers[0].add(&listener, 1)?;
+    pollers[1].add(&copy, 2)?;
+    let _client = TcpStream::connect(listener.local_addr()?)?;
+    assert!(wait_for(&pollers[0], |event| event.token == 1 && event.is_readable)?);
+    assert!(wait_for(&pollers[1], |event| event.token == 2 && event.is_readable)?);
     Ok(())
 }
 
@@ -154,7 +171,7 @@ fn a_wait_ends_when_the_time_is_over() -> io::Result<()> {
         let poller = Poller::new()?;
         let start = Instant::now();
         poller.wait(&mut events, Some(timeout))?;
-        assert!(start.elapsed() >= timeout);
+        assert!(start.elapsed() + TICK >= timeout);
         assert!(start.elapsed() < LONG);
         assert_eq!(events.iter().count(), 0);
     }
@@ -194,7 +211,7 @@ fn a_notification_ends_the_next_wait_once() -> io::Result<()> {
 
         let start = Instant::now();
         poller.wait(&mut events, Some(SHORT))?;
-        assert!(start.elapsed() >= SHORT);
+        assert!(start.elapsed() + TICK >= SHORT);
     }
     Ok(())
 }
