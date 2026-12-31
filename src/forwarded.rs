@@ -87,7 +87,8 @@ struct Hop {
 
 impl TrustedProxies {
     /// Replaces the header `host`, and stores the rest for [`Request::client_ip`] and [`Request::is_https`].
-    /// Returns `false` for a host that the server would also refuse in the header `host`.
+    /// Returns `false` for a `Forwarded` that is not valid, and for a host that the server would also refuse in
+    /// the header `host`.
     #[must_use]
     pub(crate) fn apply(&self, request: &mut Request) -> bool {
         let (peer, is_trusted) = match request.remote {
@@ -102,7 +103,10 @@ impl TrustedProxies {
             return true;
         }
         let hop = match self.headers {
-            ProxyHeaders::Forwarded => self.read_forwarded(&request.headers, peer),
+            ProxyHeaders::Forwarded => match self.read_forwarded(&request.headers, peer) {
+                Some(hop) => hop,
+                None => return false,
+            },
             ProxyHeaders::XForwarded { proto, host } => {
                 let last = |name| last_value(&request.headers, name);
                 let proto = proto.then(|| last("x-forwarded-proto")).flatten();
@@ -146,24 +150,21 @@ impl TrustedProxies {
         client
     }
 
-    /// A line that is not valid ends the search, because a quote of the client could hide what the proxy added
-    /// to the same line.
-    fn read_forwarded(&self, headers: &Headers, peer: Option<IpAddr>) -> Hop {
+    /// Returns `None` for a line that is not valid, because a quote of the client could hide what the proxy
+    /// added to the same line.
+    fn read_forwarded(&self, headers: &Headers, peer: Option<IpAddr>) -> Option<Hop> {
         let mut last = Hop::default();
         last.origin.client = peer;
         let lines: Vec<_> = headers.get_all("forwarded").collect();
         for line in lines.into_iter().rev() {
-            let Some(hops) = parse_forwarded(line) else {
-                return Hop::default();
-            };
-            for hop in hops.into_iter().rev() {
+            for hop in parse_forwarded(line)?.into_iter().rev() {
                 last = hop;
                 if !self.trusts(last.origin.client) {
-                    return last;
+                    return Some(last);
                 }
             }
         }
-        last
+        Some(last)
     }
 }
 

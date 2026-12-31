@@ -172,7 +172,7 @@ pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 A Blood server at a TCP port also needs the layer [`hokuchi_remote.Live`](#the-address-of-the-client). Without it, the server does not know which clients are your proxies, so it ignores the headers, and `client_ip()` is `None`.
 
 - `client_ip()` then goes through the header from its end, where the last proxy wrote, and returns the first address that is not one of your proxies. So list every proxy of a chain. An address that the client wrote into the header itself does not count.
-- `client_ip()` is `None` if a proxy does not know the client, for example with `for=unknown`, or if the header is not valid. Refuse such a request where the address matters.
+- `client_ip()` is `None` if a proxy does not know the client, for example with `for=unknown`, or if `X-Forwarded-For` has no valid address there. Refuse such a request where the address matters.
 - `client_ip()` is the address of a proxy if the header names no other client, for example because your proxy writes a different header than you chose. Then every client looks like the proxy, so check the setting with a request from outside before you allow internal addresses.
 - `is_https()` returns whether the client used HTTPS. Without a trusted proxy, it is always `false`, because the server has no HTTPS of its own.
 - Do not list a network in which clients are too. A client with a listed address can pretend to have any other one.
@@ -187,7 +187,7 @@ A Blood server at a TCP port also needs the layer [`hokuchi_remote.Live`](#the-a
 | … with `proto: true` | Also the protocol from `X-Forwarded-Proto` |
 | … with `host: true` | Also the host from `X-Forwarded-Host` |
 
-hokuchi takes the last value of `X-Forwarded-Proto` and `X-Forwarded-Host`. From `Forwarded`, it takes the values that belong to the address of the client. The host replaces the header `host` of the request, so the [host names](./routing.mdx#host-names) of the app use it too. The app refuses an invalid one with the status 400, as the server does with an invalid `Host`.
+hokuchi takes the last value of `X-Forwarded-Proto` and `X-Forwarded-Host`. From `Forwarded`, it takes the values that belong to the address of the client. The host replaces the header `host` of the request, so the [host names](./routing.mdx#host-names) of the app use it too. The app refuses an invalid host with the status 400, as the server does with an invalid `Host`. It also refuses an invalid `Forwarded`, because a client could otherwise hide what your proxy added to it.
 
 ## Connections
 

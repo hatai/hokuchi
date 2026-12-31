@@ -64,7 +64,7 @@ fn is_allowed(request: &Request, trusted: &[String]) -> bool {
     }
     match (request.headers.get("sec-fetch-site"), origin) {
         (Some(site), _) => site == b"same-origin" || site == b"none",
-        // The server does not know if the client uses HTTPS, so the scheme does not count.
+        // Without a trusted proxy, the server does not know if the client uses HTTPS, so the scheme never counts.
         (None, Some(origin)) => {
             host_of(origin).is_some_and(|host| request.headers.get("host") == Some(host))
         }

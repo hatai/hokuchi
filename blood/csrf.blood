@@ -38,7 +38,7 @@ fn is_csrf_safe(request: Request, trusted: [str]) -> bool {
     }
     if request.headers.get("sec-fetch-site") is .Some(site) { return site == b"same-origin" || site == b"none" }
     let .Some(given) = origin else { return true }
-    // The server does not know if the client uses HTTPS, so the scheme does not count.
+    // Without a trusted proxy, the server does not know if the client uses HTTPS, so the scheme never counts.
     let .Some(host) = request.headers.get("host") else { return false }
     for scheme in ["https://", "http://"] {
         let start = scheme.len()

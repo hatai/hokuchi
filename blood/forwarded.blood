@@ -61,7 +61,7 @@ struct Hop {
 }
 
 /// Replaces the header `host`, and stores the rest for `Request.client_ip` and `Request.is_https`. Returns `false`
-/// for a host that the server would also refuse in the header `host`.
+/// for a `Forwarded` that is not valid, and for a host that the server would also refuse in the header `host`.
 fn TrustedProxies.apply(proxies: TrustedProxies, mut request: Request) -> bool {
     let .Some(remote) = request.remote else { return true }
     let peer: Option<std.sys.IpAddr> = match remote {
@@ -71,7 +71,10 @@ fn TrustedProxies.apply(proxies: TrustedProxies, mut request: Request) -> bool {
     let is_trusted = if remote is .Unix { proxies.unix } else { proxies.trusts(peer) }
     if !is_trusted { return true }
     let hop = match proxies.headers {
-        .Forwarded => proxies.read_forwarded(request.headers, peer)
+        .Forwarded => {
+            let .Some(hop) = proxies.read_forwarded(request.headers, peer) else { return false }
+            move hop
+        }
         .XForwarded { proto, host } => Hop {
             origin: Origin {
                 client: proxies.read_x_forwarded_for(request.headers, peer),
@@ -112,21 +115,19 @@ fn TrustedProxies.read_x_forwarded_for(proxies: TrustedProxies, headers: Headers
     client
 }
 
-/// A line that is not valid ends the search, because a quote of the client could hide what the proxy added to
+/// Returns `None` for a line that is not valid, because a quote of the client could hide what the proxy added to
 /// the same line.
-fn TrustedProxies.read_forwarded(proxies: TrustedProxies, headers: Headers, peer: Option<std.sys.IpAddr>) -> Hop {
+fn TrustedProxies.read_forwarded(proxies: TrustedProxies, headers: Headers, peer: Option<std.sys.IpAddr>) -> Option<Hop> {
     let last = Hop { origin: Origin { client: peer }, host: .None }
     let lines = headers.get_all("forwarded")
     for i in 0..lines.len() {
-        let .Some(hops) = parse_forwarded(lines[lines.len() - 1 - i]) else {
-            return Hop { origin: Origin {}, host: .None }
-        }
+        let .Some(hops) = parse_forwarded(lines[lines.len() - 1 - i]) else { return .None }
         for j in 0..hops.len() {
             last = hops[hops.len() - 1 - j].clone()
-            if !proxies.trusts(last.origin.client) { return move last }
+            if !proxies.trusts(last.origin.client) { return .Some(move last) }
         }
     }
-    last
+    .Some(last)
 }
 
 /// Returns the last entry of a list before the byte `end`, and moves `end` in front of it. It skips empty

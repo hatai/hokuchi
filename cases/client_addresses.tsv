@@ -99,28 +99,28 @@ forwarded	10.0.0.1	forwarded: for=192.0.2.7;	192.0.2.7 http -
 forwarded	10.0.0.1	forwarded: for=192.0.2.7,	192.0.2.7 http -
 forwarded	10.0.0.1	forwarded: ,;for=192.0.2.7	192.0.2.7 http -
 forwarded	10.0.0.1	forwarded: for=192.0.2.7 ; proto=https	192.0.2.7 https -
-forwarded	10.0.0.1	forwarded: for=192.0.2.7;for=192.0.2.8	- http -
-forwarded	10.0.0.1	forwarded: for=192.0.2.7;x=1;X=2	- http -
-forwarded	10.0.0.1	forwarded: for = 192.0.2.7	- http -
-forwarded	10.0.0.1	forwarded: for= 192.0.2.7	- http -
-forwarded	10.0.0.1	forwarded: for=	- http -
-forwarded	10.0.0.1	forwarded: for	- http -
-forwarded	10.0.0.1	forwarded: =1	- http -
-forwarded	10.0.0.1	forwarded: for=192.0.2.7 proto=https	- http -
-forwarded	10.0.0.1	forwarded: for="192.0.2.7	- http -
-forwarded	10.0.0.1	forwarded: for="192.0.2.7\x5c	- http -
-forwarded	10.0.0.1	forwarded: for="192.0.2.7"x	- http -
-forwarded	10.0.0.1	forwarded: for="127.0.0.1, for=192.0.2.7	- http -
-forwarded	10.0.0.1	forwarded: x=", for="[2001:db9::1]"	- http -
-forwarded	10.0.0.1	forwarded: x="\x5c", for=192.0.2.7	- http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;for=192.0.2.8	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;x=1;X=2	400 Bad Request
+forwarded	10.0.0.1	forwarded: for = 192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for= 192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=	400 Bad Request
+forwarded	10.0.0.1	forwarded: for	400 Bad Request
+forwarded	10.0.0.1	forwarded: =1	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7 proto=https	400 Bad Request
+forwarded	10.0.0.1	forwarded: for="192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for="192.0.2.7\x5c	400 Bad Request
+forwarded	10.0.0.1	forwarded: for="192.0.2.7"x	400 Bad Request
+forwarded	10.0.0.1	forwarded: for="127.0.0.1, for=192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: x=", for="[2001:db9::1]"	400 Bad Request
+forwarded	10.0.0.1	forwarded: x="\x5c", for=192.0.2.7	400 Bad Request
 forwarded	10.0.0.1	forwarded: for=192.0.2.7;x="a, b;c=d"	192.0.2.7 http -
 forwarded	10.0.0.1	forwarded: for=192.0.2.7;host=""	192.0.2.7 http\x20
-forwarded	10.0.0.1	forwarded: 192.0.2.7	- http -
-forwarded	10.0.0.1	forwarded: for=192.0.2.7;h\xf6st=1	- http -
-forwarded	10.0.0.1	forwarded: for=\xff	- http -
-forwarded	10.0.0.1	forwarded: for=192.0.2.7;host=a/b	- http -
+forwarded	10.0.0.1	forwarded: 192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;h\xf6st=1	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=\xff	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host=a/b	400 Bad Request
 forwarded	10.0.0.1	forwarded: x="|forwarded: for=192.0.2.7	192.0.2.7 http -
-forwarded	10.0.0.1	forwarded: x="|forwarded: for=10.0.0.2	- http -
+forwarded	10.0.0.1	forwarded: x="|forwarded: for=10.0.0.2	400 Bad Request
 unix-forwarded	unix	forwarded: for=192.0.2.7;proto=https	192.0.2.7 https -
 x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: a/b|host: b.test	400 Bad Request
 x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: evil.test/path?x=|host: b.test	400 Bad Request
@@ -136,6 +136,7 @@ forwarded	10.0.0.1	forwarded: for=192.0.2.7;host="a b/<x>"|host: b.test	400 Bad 
 forwarded	10.0.0.1	forwarded: for=192.0.2.7;host="a/b", for=10.0.0.2;host=a.test	400 Bad Request
 forwarded	10.0.0.1	forwarded: host="a/b", for=192.0.2.7;host=a.test	192.0.2.7 http a.test
 forwarded	10.0.0.1	forwarded: for=192.0.2.7;x0=1;x1=1;x2=1;x3=1;x4=1;x5=1;x6=1;x7=1;x8=1;x9=1;x10=1;x11=1;x12=1;x13=1;x14=1	192.0.2.7 http -
-forwarded	10.0.0.1	forwarded: for=192.0.2.7;x0=1;x1=1;x2=1;x3=1;x4=1;x5=1;x6=1;x7=1;x8=1;x9=1;x10=1;x11=1;x12=1;x13=1;x14=1;x15=1	- http -
-forwarded	10.0.0.1	forwarded: for=192.0.2.7;host=	- http -
-forwarded	10.0.0.1	forwarded: for=192.0.2.7;host="a.test\x5c"	- http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;x0=1;x1=1;x2=1;x3=1;x4=1;x5=1;x6=1;x7=1;x8=1;x9=1;x10=1;x11=1;x12=1;x13=1;x14=1;x15=1	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host=	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host="a.test\x5c"	400 Bad Request
+forwarded	10.0.0.1	forwarded: x=", for=192.0.2.7;host=a.test|host: b.test	400 Bad Request
