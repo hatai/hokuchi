@@ -187,7 +187,7 @@ A Blood server at a TCP port also needs the layer [`hokuchi_remote.Live`](#the-a
 | … with `proto: true` | Also the protocol from `X-Forwarded-Proto` |
 | … with `host: true` | Also the host from `X-Forwarded-Host` |
 
-hokuchi takes the last value of `X-Forwarded-Proto` and `X-Forwarded-Host`. From `Forwarded`, it takes the values that belong to the address of the client. The host replaces the header `host` of the request, so the [host names](./routing.mdx#host-names) of the app use it too. The app refuses an invalid host with the status 400, as the server does with an invalid `Host`. It also refuses an invalid `Forwarded`, because a client could otherwise hide what your proxy added to it.
+hokuchi takes the last value of `X-Forwarded-Proto` and `X-Forwarded-Host`. From `Forwarded`, it takes the values that belong to the address of the client. The host replaces the header `host` of the request, so the [host names](./routing.mdx#host-names) of the app use it too. The app refuses an invalid host with the status 400, as the server does with an invalid `Host`. It also refuses a request if a `Forwarded` that it has to read is invalid, because a client could otherwise hide what your proxy added to it.
 
 ## Connections
 
