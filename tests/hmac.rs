@@ -46,8 +46,9 @@ fn verify(key: &[u8], data: &[u8], tags: &[Vec<u8>; 3]) -> [bool; 3] {
 }
 
 /// Each line has a key, how often it repeats, a text, how often it repeats, and the tags with SHA-256,
-/// SHA-384 and SHA-512. The first seven are the test cases of RFC 4231. It cuts the tags of the fifth
-/// one after 16 bytes. The rest of them, and the other lines, come from the module `hmac` of Python.
+/// SHA-384 and SHA-512. The first seven lines are the test cases of RFC 4231. For the fifth one, the RFC
+/// has only the first 16 bytes of each tag, but this file has the whole tags. Their other bytes, and the
+/// tags of the other lines, come from the module `hmac` of Python.
 #[test]
 fn shared_hmac_cases() {
     for line in include_str!("../cases/hmacs.tsv").lines() {
@@ -67,20 +68,21 @@ fn verify_accepts_only_the_whole_tag() {
     assert_eq!(verify(b"another key", data, &tags), [false; 3]);
     assert_eq!(verify(key, b"session=43", &tags), [false; 3]);
 
-    let changes: [(&str, fn(&mut Vec<u8>)); 5] = [
-        ("a wrong first byte", |tag| tag[0] ^= 1),
-        ("a wrong last byte", |tag| {
-            *tag.last_mut().expect("a byte") ^= 1;
-        }),
-        ("a shorter tag", |tag| tag.truncate(tag.len() - 1)),
-        ("a longer tag", |tag| tag.push(0)),
-        ("an empty tag", Vec::clear),
-    ];
-    for (name, change) in changes {
-        let mut tags = tags.clone();
-        tags.iter_mut().for_each(change);
+    for (i, name) in WRONG_TAGS.iter().enumerate() {
+        let tags = tags.each_ref().map(|tag| wrong_tags(tag)[i].clone());
         assert_eq!(verify(key, data, &tags), [false; 3], "{name}");
     }
+}
+
+const WRONG_TAGS: [&str; 5] = ["first byte", "last byte", "shorter", "longer", "empty"];
+
+/// Returns a wrong tag for each name in [`WRONG_TAGS`].
+fn wrong_tags(tag: &[u8]) -> [Vec<u8>; 5] {
+    let [mut first, mut last] = [tag.to_vec(), tag.to_vec()];
+    first[0] ^= 1;
+    last[tag.len() - 1] ^= 1;
+    let shorter = tag[..tag.len() - 1].to_vec();
+    [first, last, shorter, [tag, &[0]].concat(), Vec::new()]
 }
 
 #[test]

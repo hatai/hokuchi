@@ -40,8 +40,8 @@ macro_rules! hmac {
 /// Nobody has audited this code for security. The key must be random, secret, and at least as long as
 /// the tag. Check a tag with [`verify`](Self::verify) and not with `==`.
 ///
-/// A clone of a value that has the key but no data yet signs another message, without the work for
-/// the key.
+/// To sign several messages with one key, clone a value that has no data yet. The clone starts after the
+/// key, so it does not hash the key again.
 ///
 /// ```
 /// use hokuchi::HmacSha256;
