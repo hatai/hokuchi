@@ -33,6 +33,11 @@ fn shared_base64_cases() {
     }
 }
 
+#[test]
+fn errors_have_a_text() {
+    assert_eq!(InvalidBase64.to_string(), "invalid base64");
+}
+
 /// `scripts/fuzz-editions.mjs` gives these cases to the Blood edition.
 #[test]
 #[ignore = "writes random cases to the folder FUZZ_CASES"]
