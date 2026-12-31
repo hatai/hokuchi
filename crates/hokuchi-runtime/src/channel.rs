@@ -113,9 +113,11 @@ impl<T> Drop for Turn<'_, T> {
 impl<T> Sender<T> {
     /// Sends a value, and waits while the channel is full. The senders that wait get their turns in order.
     ///
-    /// If the receiver is gone, or goes while this waits, the error has the value. If you drop the future while it
-    /// waits, for example with `timeout`, the value is usually not sent. It is sent if the receiver has just
-    /// made room for it.
+    /// Success means that the value is in the channel. If the receiver goes before it takes the value, the value
+    /// is dropped. If the receiver is gone already, or goes while this waits, the error has the value.
+    ///
+    /// If you drop the future while it waits, for example with `timeout`, the value is usually not sent. It is
+    /// sent if the receiver has just made room for it.
     pub async fn send(&self, value: T) -> Result<(), SendError<T>> {
         let mut value = Some(value);
         let mut turn = Turn {
@@ -252,13 +254,14 @@ fn wake(waker: Option<Waker>) {
 /// for example when a fast sender is on another thread.
 fn must_give_way(context: &Context<'_>) -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if let Some(executor) = current()
-        && !executor.spend()
-    {
+    let is_budget_spent = current().is_some_and(|executor| !executor.spend());
+    // The other systems have no executor.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let is_budget_spent = false;
+    if is_budget_spent {
         context.waker().wake_by_ref();
-        return true;
     }
-    false
+    is_budget_spent
 }
 
 /// The error of [`Sender::send`] and [`Sender::try_send`]. It has the value that was not sent.

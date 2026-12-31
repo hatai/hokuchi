@@ -46,7 +46,7 @@ worker.join().expect("no panic")?;
 The number is the capacity: how many values can wait for the receiver. It must be at least 1.
 
 - **A full channel.** `send` waits until the receiver takes a value, so the values do not collect in the memory. The senders get their turns in the order of their calls. `try_send` does not wait, and returns `SendError::Full` with the value.
-- **The receiver is gone.** `send` and `try_send` return `SendError::Closed` with the value, also if the receiver goes while `send` waits. `is_closed` tells a sender this before it makes the next value.
+- **The receiver is gone.** `send` and `try_send` return `SendError::Closed` with the value, also if the receiver goes while `send` waits. `is_closed` tells a sender this before it makes the next value. A value that is in the channel already is dropped with the receiver, although `send` has succeeded.
 - **All senders are gone.** `recv` returns the values that are left, and then `None`.
 - **A dropped future.** If you drop `send` while it waits, for example with `timeout`, it leaves the queue. If you drop `recv`, no value is lost.
 
