@@ -166,8 +166,8 @@ fn is_in_domain(host: str, domain: str) -> bool {
 
 /// Returns the path of a cookie without one: the path of the request up to its last `/`.
 fn folder_of(path: str) -> str {
-    let end = after_last_slash(path)
-    if end <= 1 { "/" } else { "${path[..end - 1]}" }
+    let end = after_last_slash(path).saturating_sub(1)
+    if end == 0 { "/" } else { "${path[..end]}" }
 }
 
 /// Returns the index after the last `/`, or 0.

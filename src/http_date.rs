@@ -309,7 +309,13 @@ mod tests {
     fn shared_cookie_date_cases() {
         for line in include_str!("../cases/cookie_dates.tsv").lines() {
             let (text, expected) = line.split_once('\t').expect(line);
-            let text = text.replace("\"\"", "").replace("\\x09", "\t");
+            let mut parts = text.split("\\x");
+            let mut text = parts.next().unwrap_or_default().replace("\"\"", "");
+            for part in parts {
+                let (hex, rest) = part.split_at(2);
+                text.push(u8::from_str_radix(hex, 16).expect("two hex digits").into());
+                text.push_str(rest);
+            }
             let date = HttpDate::parse_cookie(&text);
             let seconds = date.map_or("-".to_owned(), |date| date.unix_seconds().to_string());
             assert_eq!(seconds, expected, "{line}");

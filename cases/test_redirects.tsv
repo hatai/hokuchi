@@ -33,6 +33,10 @@ GET	localhost	/a/b	302	https:/x	302
 GET	localhost	/a/b	302	mailto:mio@example.com	302
 GET	localhost	/a/b	302	x:y	302
 GET	localhost	/a/b	302	./x:y	GET /a/x:y body text/plain
+GET	localhost	/a/b	302	azAZ09+-.:x	302
+GET	localhost	/a/b	302	x_:y	GET /a/x_:y body text/plain
+GET	localhost	/a/b	302	x~:y	GET /a/x~:y body text/plain
+GET	localhost	/a/b	302	x!:y	GET /a/x!:y body text/plain
 GET	localhost	/a/b	302	1x:y	GET /a/1x:y body text/plain
 GET	localhost	/a/b	302	:x	GET /a/:x body text/plain
 GET	localhost	/a/b	302	/x y	302

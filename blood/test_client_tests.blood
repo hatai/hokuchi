@@ -128,7 +128,8 @@ test "a login works across requests" {
     provide { std.sys.Clock.Live } {
         // Without a limit on redirects, the client returns the first one.
         let client = TestClient.new()
-        assert client.request(mut app, Request.new(.Post, "/login")?).status == Status.FOUND
+        let first = client.request(mut app, Request.new(.Post, "/login")?)
+        assert first.status == Status.FOUND && first.headers.get("location") == .Some("/welcome")
         assert client.cookie("__Host-user") == .Some("mio")
         assert client.cookie("user").is_none()
         assert client.request(mut app, Request.new(.Get, "/")?).body == std.bytes.of_str("mio at 2")
@@ -204,5 +205,21 @@ test "a request keeps its own cookies" {
         request.headers.append("cookie", "a=own")?
         request.remote = .Some(.Unix)
         assert client.request(mut app, move request).body == std.bytes.of_str("a=own|a=kept")
+    }
+}
+
+fn list_hosts(mut c: Context) -> Result<Response, Error> {
+    let hosts: Vec<str> = []
+    for host in c.request().headers.get_all("host") { hosts.push(std.text.from_utf8_lossy(host.to_vec())) }
+    c.text(std.text.join(hosts, "|"))
+}
+
+test "a request without a host goes to localhost" {
+    let app = App.new()
+    app.get("/", { c => list_hosts(mut c) })?
+    provide { std.sys.Clock.Live } {
+        let client = TestClient.new()
+        assert client.request(mut app, Request.new(.Get, "/")?).body == std.bytes.of_str("localhost")
+        assert client.request(mut app, get_url("example.com/")?).body == std.bytes.of_str("example.com")
     }
 }

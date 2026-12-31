@@ -162,6 +162,7 @@ fn a_login_works_across_requests() {
     let mut client = TestClient::new();
     let response = block_on(client.request(&app, request(Method::Post, "/login")));
     assert_eq!(response.status, Status::FOUND);
+    assert_eq!(response.headers.get("location"), Some(&b"/welcome"[..]));
     assert_eq!(client.cookie("__Host-user"), Some("mio"));
     assert_eq!(client.cookie("user"), None);
     let response = block_on(client.request(&app, request(Method::Get, "/")));
@@ -353,4 +354,21 @@ fn write_random_test_client_cases() {
         Some(format!("{start}\t{}\t{found}\n", optional(Some(&location))))
     });
     write_lines("test_redirects.tsv", &lines.collect::<String>());
+}
+
+#[test]
+fn a_request_without_a_host_goes_to_localhost() {
+    let mut app = App::new();
+    app.get("/", async |c| {
+        let hosts: Vec<_> = c.request().headers.get_all("host").collect();
+        c.text(String::from_utf8(hosts.join(&b'|'))?)
+    });
+    let mut client = TestClient::new();
+    let request = Request::new(Method::Get, "/").expect("a valid target");
+    let mut other = request.clone();
+    let response = block_on(client.request(&app, request));
+    assert_eq!(response.body, b"localhost");
+    other.headers.append("host", "example.com").expect("valid");
+    let response = block_on(client.request(&app, other));
+    assert_eq!(response.body, b"example.com");
 }
