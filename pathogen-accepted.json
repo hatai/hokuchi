@@ -70,7 +70,7 @@
       "before": "while from < header.len() {",
       "after": "while from <= header.len() {",
       "reason": "At the end of the header, one more round finds only an empty pair, which has no name.",
-      "key": "1dfd90e1cb0710ff2cfff1d42102f83a"
+      "key": "7fb788bd78993c2368e8510a851cba5a"
     },
     {
       "file": "blood/cookie.blood",

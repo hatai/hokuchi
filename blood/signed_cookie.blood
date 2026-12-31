@@ -1,0 +1,95 @@
+namespace hokuchi
+
+/// The bytes of a tag, because a shorter key would be easier to guess than the tag.
+const MIN_COOKIE_KEY_BYTES: u64 = 32
+
+/// The `.` after the value, and the 32 bytes of the tag in base64.
+const SIGNATURE_CHARS: u64 = 44
+
+/// The secret keys that sign cookies, for `Response.set_signed_cookie` and `Request.signed_cookie`.
+///
+/// A signature shows that the client has not changed the value. It does not hide the value, so the
+/// client can read it. It also does not expire. Everybody who gets the cookie can send it until you
+/// remove the key.
+///
+/// Create the keys once, and keep them in the state of the app.
+pub struct CookieKeys {
+    /// Each one has taken in its key and no data. The first one signs.
+    priv keys: Vec<std.crypto.HmacSha256>
+}
+
+/// The error for a key with fewer than 32 bytes.
+@derive(Copy, Eq)
+pub struct ShortCookieKey {}
+
+/// Takes the key that signs new cookies. It must be random and secret, and have at least 32 bytes.
+pub fn CookieKeys.new(key: [u8]) -> CookieKeys fails { ShortCookieKey } {
+    let keys = CookieKeys { keys: [] }
+    keys.accept(key)?
+    keys
+}
+
+/// Also accepts the cookies that an older key signed. New cookies do not use it.
+///
+/// To replace a key without logging everyone out, pass the new key to `new` and the old one to this
+/// method. Remove the old one when its cookies have expired. If somebody has stolen the old key, remove
+/// it at once.
+pub fn CookieKeys.accept(mut keys: CookieKeys, old_key: [u8]) fails { ShortCookieKey } {
+    if old_key.len() < MIN_COOKIE_KEY_BYTES { fail ShortCookieKey {} }
+    keys.keys.push(std.crypto.HmacSha256.new(old_key))
+}
+
+/// Returns the value, a `.`, and the tag in base64.
+fn CookieKeys.sign(keys: CookieKeys, name: str, value: str) -> str {
+    let tag = cookie_tag(keys.keys[0], name, value)
+    "$value.${std.enc.base64_str(tag, .UrlNoPad)}"
+}
+
+/// Returns whether one of the keys signed the value for this name.
+fn CookieKeys.verify(keys: CookieKeys, name: str, signed: str) -> bool {
+    if signed.len() < SIGNATURE_CHARS { return false }
+    let dot = signed.len() - SIGNATURE_CHARS
+    // A slice that starts inside a character would stop the program, but no character contains a dot.
+    if signed.byte(dot) != '.' { return false }
+    let .Ok(tag) = try std.enc.base64_decode_vec(signed[dot + 1..], .UrlNoPad) else { return false }
+    for key in keys.keys {
+        if std.crypto.ct_eq(tag, cookie_tag(key, name, signed[..dot])) { return true }
+    }
+    false
+}
+
+/// The name is a part of the data, so the tag fits no other cookie. A valid name has no `=`, so two
+/// different cookies never give the same data.
+fn cookie_tag(key: std.crypto.HmacSha256, name: str, value: str) -> [u8; 32] {
+    let hmac = key.fork()
+    hmac.update(name)
+    hmac.update("=")
+    hmac.update(value)
+    hmac.finish()
+}
+
+/// Adds a `Set-Cookie` header with a signature after the value. An error changes nothing.
+///
+/// The client can read the value, but `Request.signed_cookie` notices a change. The signature covers the
+/// name and the value, but not the attributes. It adds 44 characters to the value.
+///
+/// `Response.delete_cookie` also deletes a signed cookie.
+pub fn Response.set_signed_cookie(mut response: Response, cookie: Cookie, keys: CookieKeys) fails { InvalidCookie } {
+    let signed = cookie.clone()
+    signed.value = keys.sign(cookie.name, cookie.value)
+    response.set_cookie(signed)?
+}
+
+/// Returns the value of a cookie from `Response.set_signed_cookie`, without the signature.
+///
+/// It is `.None` if the cookie is missing, if the client changed the value, if the value belongs to a
+/// cookie with another name, or if none of the keys signed it. If the browser sends several cookies with the
+/// name, this returns the first one with a valid signature.
+pub fn Request.signed_cookie(request: Request, name: str, keys: CookieKeys) -> Option<str> {
+    if !is_header_name(name) { return .None }
+    let at = CookiePosition { header: 0, from: 0 }
+    while at.next(request, name) is .Some(signed) {
+        if keys.verify(name, signed) { return .Some(signed[..signed.len() - SIGNATURE_CHARS].clone()) }
+    }
+    .None
+}

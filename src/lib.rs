@@ -49,6 +49,7 @@ mod server;
 mod server_options;
 mod server_timing;
 mod sha;
+mod signed_cookie;
 mod sse_event;
 mod trailing_slash;
 
@@ -101,5 +102,6 @@ pub use server::{Server, ServerHandle, serve};
 pub use server_options::ServerOptions;
 pub use server_timing::server_timing;
 pub use sha::{Sha1, Sha256, Sha384, Sha512};
+pub use signed_cookie::{CookieKeys, ShortCookieKey};
 pub use sse_event::{InvalidSseEvent, SseEvent};
 pub use trailing_slash::{append_trailing_slash, trim_trailing_slash};
