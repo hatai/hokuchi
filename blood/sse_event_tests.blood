@@ -1,0 +1,70 @@
+namespace hokuchi
+
+/// Runs `cases/sse_events.tsv`, which the Rust tests also run.
+/// Each line has fields with a `|` between them, and the text or the error. `-` means no fields.
+test "shared sse event cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/sse_events.tsv")?.lines() {
+            let columns = line.split("\t")
+            let event = SseEvent {}
+            for field in columns[0].split("|") {
+                if field != "-" { set_sse_field(mut event, field)? }
+            }
+            match try event.to_text() {
+                .Ok(text) => { assert text == unescape_text(columns[1])? }
+                .Err(InvalidSseEvent.Event) => { assert columns[1] == "InvalidEvent" }
+                .Err(InvalidSseEvent.Id) => { assert columns[1] == "InvalidId" }
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn set_sse_field(mut event: SseEvent, field: str) fails { NotFound, std.Malformed, std.Overflow } {
+    let end = field.find(":")?
+    let value = unescape_text(field[end + 1..field.len()])?
+    match field[0..end] {
+        "data" => { event.data = value }
+        "event" => { event.event = .Some(value) }
+        "id" => { event.id = .Some(value) }
+        "retry" => { event.retry = .Some(std.num.parse_u64(value)?) }
+        _ => { assert false }
+    }
+}
+
+test "a producer writes events" {
+    let app: App<(), u64> = App.with_state((), AppOptions {})?
+    app.get("/", { c =>
+        c.stream({ c, out =>
+            c.vars += 1
+            match c.vars {
+                1 => out.write_event(SseEvent { data: "one" })
+                2 => {
+                    // An invalid event adds nothing to the piece.
+                    let name = out.write_event(SseEvent { event: .Some("a\nb"), data: "two" })
+                    let id = out.write_event(SseEvent { id: .Some("a\nb"), data: "two" })
+                    if name is .Err(error) { out.write(error.message()) }
+                    if id is .Err(error) { out.write(error.message()) }
+                    .Ok(())
+                }
+                _ => .Ok(())
+            }
+        })
+    })?
+    let response = app.request(Request.new(.Get, "/")?)
+    assert text_of(app.collect(move response, 100)) == "data: one\n\ninvalid event nameinvalid event ID"
+}
+
+@budget(max_heap_allocs: 1)
+fn write_long_event(event: SseEvent) -> u64 {
+    let writer = BodyWriter { piece: [] }
+    let _ = writer.write_event(event)
+    writer.piece.len()
+}
+
+/// The lines go straight to the piece, which grows once.
+test "an event allocates only the piece" {
+    assert write_long_event(SseEvent { data: "0123456789012345678901234567890123456789" }) == 48
+}

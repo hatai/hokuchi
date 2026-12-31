@@ -67,6 +67,71 @@ test "the countdown ends at 1" {
 
 途中でアプリが別のリクエストに応答しても、プロデューサーは自分のリクエストのコンテキストを受け取ります。
 
+## ページにイベントを送る
+
+ページは [`EventSource`](https://developer.mozilla.org/ja/docs/Web/API/EventSource) でレスポンスを受け取り続けることができます。このレスポンスの `content-type` は `text/event-stream` で、本文には Server-Sent Events のイベントが並びます。`out.write_event` は、イベントを 1 つ書きます。
+
+```rust
+use hokuchi::{App, Method, Request, SseEvent};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.get("/orders", async |c| {
+    let mut response = c.stream(async |mut out| {
+        let event = SseEvent { event: Some("order".into()), id: Some("7".into()), ..SseEvent::new("two\nlines") };
+        out.write_event(&event).await
+    })?;
+    response.headers.set("content-type", "text/event-stream")?;
+    Ok(response)
+});
+
+let response = block_on(app.request(Request::new(Method::Get, "/orders")?))?;
+let body = block_on(response.collect(1_000))?.expect("no error");
+assert_eq!(body, b"event: order\nid: 7\ndata: two\ndata: lines\n\n");
+```
+
+Blood 版では、`write_event` の結果をプロデューサーの戻り値にできます。
+
+```blood
+namespace orders
+
+fn send_orders(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.vars = 2
+    let response = c.stream({ c, out =>
+        if c.vars == 0 { return .Ok(()) }
+        c.vars -= 1
+        out.write_event(hokuchi.SseEvent { event: .Some("order"), data: "${c.vars} left" })
+    })?
+    response.headers.append("content-type", "text/event-stream") ?? ()
+    .Ok(response)
+}
+
+test "each order is an event" {
+    let app: hokuchi.App<(), u64> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.get("/orders", { c => send_orders(mut c) })?
+
+    let response = app.request(hokuchi.Request.new(.Get, "/orders")?)
+    if app.collect(move response, 1_000) is .Ok(body) {
+        assert std.text.from_utf8_lossy(body) == "event: order\ndata: 1 left\n\nevent: order\ndata: 0 left\n\n"
+    } else {
+        assert false
+    }
+}
+```
+
+イベントには次のフィールドがあります。
+
+| フィールド | 意味 |
+| --- | --- |
+| `data` | ページに渡す文字列。複数の行にできます。`\r\n` と `\r` は、ページには `\n` として届きます。 |
+| `event` | ページが `addEventListener` で待つ名前。指定しないと `message` になります。 |
+| `id` | ブラウザーは、接続し直すときに、最後に受け取った ID を `last-event-id` ヘッダーで送ります。 |
+| `retry` | ブラウザーが接続し直すまでに待つ時間（ミリ秒）。 |
+
+ユーザーが入力した文字列から、別のイベントが作られることはありません。`data` の改行は、同じイベントの次の行になります。`event` と `id` に改行があると、エラーになります。`id` に NUL がある場合も、ブラウザーがその ID を無視するため、エラーになります。エラーになったイベントは送りません。
+
+レスポンスが終わると、ブラウザーは接続し直します。止めるには、ステータス 204 で応答するか、ページで `EventSource` を閉じてください。
+
 ## 規則
 
 - **長さ。** サーバーは本文をチャンクに分けて送るので、長さが分からなくても構いません。分かっている場合は、`content-length` ヘッダーに設定できます。本文の長さがその値と違うと、サーバーは接続を閉じます。HTTP/1.0 のクライアントはチャンクを扱えないため、接続の終わりが本文の終わりになります。
