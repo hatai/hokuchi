@@ -839,18 +839,27 @@ test "the program skips a call whose time is over" {
 /// after the other, and the program still answers the calls of the last one.
 fn check_calls_at_the_end(port: u16, handle: ServerHandle) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     let clients: Vec<i32> = []
-    for _ in 0..std.tasks.Tasks.width() {
+    let width = std.tasks.Tasks.width()
+    for _ in 0..width {
         let client = connect(port)?
         errdefer std.sys.Net.close_quiet(move client)
         std.sys.Net.send(client, "GET /ask/tea HTTP/1.1\r\n")?
         clients.push(std.os.into_raw(move client))
     }
+    // The server has taken every client before it stops, so no connection opens after this.
+    while handle.count_open() < width { std.sys.Clock.sleep(std.time.millis(1)) }
     handle.stop()
     for raw in clients {
-        let client = std.os.from_raw(raw)
-        defer std.sys.Net.close_quiet(move client)
-        std.sys.Net.send(client, "Host: a\r\n\r\n")?
-        assert receive_all(client)?.ends_with("\r\n\r\n<tea> tea")
+        // A thread ends only after its client has gone. The next client asks when the server has closed this
+        // connection, so every other thread has left before the last client makes its call.
+        let open = handle.count_open()
+        scope {
+            let client = std.os.from_raw(raw)
+            defer std.sys.Net.close_quiet(move client)
+            std.sys.Net.send(client, "Host: a\r\n\r\n")?
+            assert receive_all(client)?.ends_with("\r\n\r\n<tea> tea")
+        }
+        while handle.count_open() >= open { std.sys.Clock.sleep(std.time.millis(1)) }
         // Gives the thread the time to end.
         std.sys.Clock.sleep(std.time.millis(20))
     }
@@ -877,6 +886,19 @@ test "the program answers until the last thread of the server ends" {
             assert ended is .Some(_)
         }
     }
+}
+
+test "only the last one that leaves ends the calls" {
+    let calls: std.sync.Channel<Call<u64>> = std.sync.Channel.unbounded()
+    defer give_up_calls(move calls)
+    // The acceptor and two threads of the server.
+    let running: std.sync.Atomic<u64> = std.sync.Atomic.new(3)
+    leave(running, calls)
+    assert running.load(.Acquire) == 2 && !calls.is_closed()
+    leave(running, calls)
+    assert running.load(.Acquire) == 1 && !calls.is_closed()
+    leave(running, calls)
+    assert running.load(.Acquire) == 0 && calls.is_closed()
 }
 
 /// The second file comes after the call that saves something, so the server keeps it open during the call.
