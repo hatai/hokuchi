@@ -33,6 +33,10 @@ const inBloodStd = {
   LogOutput: "std.Log",
   LogRecord: "std.Log",
   LogValue: "std.log.Field",
+  Sha1: "std.crypto.Sha1",
+  Sha256: "std.crypto.Sha256",
+  Sha384: "std.crypto.Sha384",
+  Sha512: "std.crypto.Sha512",
   ToJson: "std.Json",
 };
 for (const [name, type] of Object.entries(inBloodStd)) {

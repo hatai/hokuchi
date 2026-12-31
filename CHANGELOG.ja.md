@@ -14,6 +14,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Context::valid` は、パス、クエリ、ヘッダー、URL エンコードのフォーム、JSON オブジェクトを型付きの値として読みます。入力が誤っていれば、クライアントはステータス 400 と、誤った値の一覧を受け取ります。`Context::valid_or` では、独自のエラーを返せます。
 - `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` を読みます。`best` は、クライアントが望む形式、言語、圧縮方式を選びます。`vary` は、`Vary` にヘッダーの名前を加えます。
 - ミドルウェア `detect_language` が、パス、クエリ、Cookie、`Accept-Language` を決めた順に調べ、クライアントの言語を判定します。
+- Rust 版：`Sha1`、`Sha256`、`Sha384`、`Sha512` で、ハッシュを計算できます。データは少しずつ渡すこともできます。Blood では、`std.crypto` にある同じ名前の型を使います。どちらの実装も、セキュリティの監査を受けていません。
 - `Context::log` で、レベルとフィールドを持つ記録をログに残せます。残すレベルは `AppOptions::log_levels` で決め、プログラムの部分ごとにも変えられます。ログはテキストか JSON で標準エラー出力に書き出し、リクエストはその完了を待ちません。Rust 版では、`App::log_to` とトレイト `LogOutput` で別の出力先に送れます。Blood 版ではサーバーが `std.Log` に渡し、レイヤー `hokuchi.StderrLog` が書き出します。
 - クライアントに詳細を返さないエラーの原因を、ログに残します。
 - ミドルウェアを追加しました。`logger` はリクエストごとにログを残し、`request_id` はリクエストに ID を付けます。`server_timing` は処理ごとの時間をクライアントに伝え、`cors` は別のオリジンのページにアプリの利用を許可します。`body_limit` は大きすぎる本文を拒否し、`trim_trailing_slash` と `append_trailing_slash` は存在するほうのパスにリダイレクトします。

@@ -7,7 +7,7 @@
 use hokuchi::{
     Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, LogFormat,
     LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
-    RequestParser, Response, Router, SameSite, Status, etag,
+    RequestParser, Response, Router, SameSite, Sha256, Status, etag,
 };
 use std::{
     hint::black_box,
@@ -556,6 +556,17 @@ fn main() {
                 }
             }
             assert_eq!(parser.finish(), Ok(()));
+        }
+        total
+    });
+
+    // Hashes 1 KiB.
+    bench("sha256", |iterations| {
+        let data = "0123456789abcdef".repeat(64);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let hash = Sha256::digest(black_box(&data));
+            total = total.wrapping_add(u64::from(black_box(hash)[0]));
         }
         total
     });

@@ -1,0 +1,87 @@
+---
+title: ハッシュ
+description: SHA-1、SHA-256、SHA-384、SHA-512 を計算する方法と、使ってはいけない場面。
+---
+
+ハッシュは、どんな長さのデータも数十バイトの値に変えます。同じデータからは必ず同じ値ができ、少しでも変えると別の値になります。たとえば、ファイルが変わらずに届いたことを確かめるために使えます。
+
+:::warning
+これらのハッシュの実装は、hokuchi のものも Blood の `std.crypto` のものも、セキュリティの監査を受けていません。コードの誤りが被害につながる場面では、頼らないでください。
+:::
+
+Rust 版の `digest` は、そろっているデータのハッシュを計算し、そのバイト列を返します。
+
+```rust
+use hokuchi::Sha256;
+
+let hash = Sha256::digest("Hello, World!");
+let text: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+assert_eq!(text, "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f");
+```
+
+Blood では標準ライブラリにこれらのハッシュがあるため、hokuchi 独自のものはありません。
+
+```blood
+namespace checksum
+
+test "hash a text" {
+    let hash = std.crypto.sha256("Hello, World!")
+    assert std.enc.hex_str(hash) == "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f"
+}
+```
+
+## データを少しずつ渡す
+
+データが大きい場合や、少しずつ届く場合は、`new` で始めます。届いた部分ごとに `update` を呼び、最後に `finish` を呼びます。どこで区切っても、ハッシュは変わりません。次のハンドラーは、アップロードを[受け取りながら](./uploads.mdx)ハッシュを計算します。
+
+```rust
+use hokuchi::{App, BodyStream, Method, Request, Sha256};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.stream_requests("/checksum");
+app.post("/checksum", async |mut c| {
+    let mut hash = Sha256::new();
+    while let Some(piece) = c.read().await? {
+        hash.update(piece);
+    }
+    let text: String = hash.finish().iter().map(|byte| format!("{byte:02x}")).collect();
+    c.text(text)
+});
+
+let mut request = Request::new(Method::Post, "/checksum")?;
+request.stream = Some(BodyStream::new(async |mut out| {
+    out.write("Hello, ").await?;
+    out.write("World!").await
+}));
+let response = block_on(app.request(request))?;
+assert!(response.body.starts_with(b"dffd6021"));
+```
+
+Blood の型も、名前とメソッドは同じです。
+
+```blood
+namespace upload
+
+test "hash a text in pieces" {
+    let hash = std.crypto.Sha256.new()
+    for piece in ["Hello, ", "World!"] { hash.update(piece) }
+    assert hash.finish() == std.crypto.sha256("Hello, World!")
+}
+```
+
+## ハッシュを選ぶ
+
+| Rust | Blood | バイト数 | 用途 |
+| --- | --- | --- | --- |
+| `Sha256` | `std.crypto.Sha256` | 32 | 通常はこれを使う |
+| `Sha384` | `std.crypto.Sha384` | 48 | プロトコルや形式が求める場合 |
+| `Sha512` | `std.crypto.Sha512` | 64 | プロトコルや形式が求める場合 |
+| `Sha1` | `std.crypto.Sha1` | 20 | WebSocket のように、必要とするプロトコルだけ |
+
+攻撃者は、SHA-1 のハッシュが同じになる 2 つのデータを作れます。データが改ざんされていないことを確かめるために、SHA-1 を使わないでください。
+
+## 使ってはいけない場面
+
+- **パスワード。** これらのハッシュは速く計算できるため、データベースを手に入れた攻撃者は、短い時間で多くのパスワードを試せます。パスワードには、Argon2 のような、専用の遅い関数が必要です。hokuchi にはありません。
+- **署名。** 作成者を証明するために、秘密の値とデータをつなげてハッシュを計算しないでください。SHA-1、SHA-256、SHA-512 では、データとハッシュを見た攻撃者が、秘密の値を知らなくても、データの後ろに書き足して新しいハッシュを計算できます。

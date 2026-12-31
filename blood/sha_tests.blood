@@ -1,0 +1,67 @@
+/// Blood uses the hashes of `std.crypto`. These tests check that they behave like the ones of the Rust
+/// edition.
+namespace hokuchi
+
+/// Returns the SHA-1, SHA-256, SHA-384 and SHA-512 of the data.
+fn digests(data: [u8]) -> [str; 4] {
+    [
+        std.enc.hex_str(std.crypto.sha1(data)),
+        std.enc.hex_str(std.crypto.sha256(data)),
+        std.enc.hex_str(std.crypto.sha384(data)),
+        std.enc.hex_str(std.crypto.sha512(data)),
+    ]
+}
+
+/// Hashes the data in pieces of this size.
+fn digests_of_pieces(data: [u8], size: u64) -> [str; 4] {
+    let sha1 = std.crypto.Sha1.new()
+    let sha256 = std.crypto.Sha256.new()
+    let sha384 = std.crypto.Sha384.new()
+    let sha512 = std.crypto.Sha512.new()
+    let at: u64 = 0
+    while at < data.len() {
+        let end = std.num.min(at + size, data.len())
+        sha1.update(data[at..end])
+        sha256.update(data[at..end])
+        sha384.update(data[at..end])
+        sha512.update(data[at..end])
+        at = end
+    }
+    [
+        std.enc.hex_str(sha1.finish()),
+        std.enc.hex_str(sha256.finish()),
+        std.enc.hex_str(sha384.finish()),
+        std.enc.hex_str(sha512.finish()),
+    ]
+}
+
+/// Runs `cases/hashes.tsv`, which the Rust tests also run.
+/// Each line has a text, how often it repeats, and its SHA-1, SHA-256, SHA-384 and SHA-512.
+test "shared hash cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/hashes.tsv")?.lines() {
+            let columns = line.split("\t")
+            let text = unescape(columns[0])
+            let data = std.bytes.Bytes.new()
+            for _ in 0..std.num.parse_u64(columns[1])? { data.push_bytes(text) }
+            let whole = digests(data)
+            let pieces = digests_of_pieces(data, 100)
+            for i in 0..4u64 {
+                assert whole[i] == columns[i + 2]
+                assert pieces[i] == columns[i + 2]
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "the size of the pieces does not change the hash" {
+    let data = "0123456789".repeat(40)
+    let expected = digests(data)
+    for size in [1u64, 63, 64, 65, 127, 128, 129, 399] {
+        let found = digests_of_pieces(data, size)
+        for i in 0..4u64 { assert found[i] == expected[i] }
+    }
+}

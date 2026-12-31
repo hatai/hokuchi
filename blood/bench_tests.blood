@@ -543,6 +543,17 @@ pub fn bench_multipart_parse(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Hashes 1 KiB.
+pub fn bench_sha256(mut b: std.perf.Bencher) -> u64 {
+    let data = "0123456789abcdef".repeat(64)
+    let total: u64 = 0u64
+    while b.step() {
+        let hash = std.crypto.sha256(data[0..data.len().black_box()])
+        total = total.wrapping_add(hash[0].to_u64().black_box())
+    }
+    total
+}
+
 /// Creates a short text response.
 pub fn bench_response_text(mut b: std.perf.Bencher) -> u64 {
     let bodies = ["Hello, World!", "Not Found"]

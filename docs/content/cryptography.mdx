@@ -1,0 +1,87 @@
+---
+title: Hashes
+description: How to compute SHA-1, SHA-256, SHA-384 and SHA-512, and what they are not for.
+---
+
+A hash turns data of any length into a few bytes. The same data always gives the same hash, and a small change in the data gives another one. You can use it to check that a file arrived without a change, for example.
+
+:::warning
+Nobody has audited these hashes for security, neither the ones of hokuchi nor the ones of `std.crypto` in Blood. Do not rely on them where a mistake in the code would cause harm.
+:::
+
+In Rust, `digest` hashes data that is complete, and returns the bytes of the hash:
+
+```rust
+use hokuchi::Sha256;
+
+let hash = Sha256::digest("Hello, World!");
+let text: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+assert_eq!(text, "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f");
+```
+
+Blood has these hashes in its standard library, so hokuchi adds none of its own:
+
+```blood
+namespace checksum
+
+test "hash a text" {
+    let hash = std.crypto.sha256("Hello, World!")
+    assert std.enc.hex_str(hash) == "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f"
+}
+```
+
+## Hash data in pieces
+
+If the data is large, or arrives in pieces, start with `new`. Then call `update` for each piece, and `finish` at the end. The size of the pieces does not change the hash. This handler hashes an upload [while it arrives](./uploads.mdx):
+
+```rust
+use hokuchi::{App, BodyStream, Method, Request, Sha256};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.stream_requests("/checksum");
+app.post("/checksum", async |mut c| {
+    let mut hash = Sha256::new();
+    while let Some(piece) = c.read().await? {
+        hash.update(piece);
+    }
+    let text: String = hash.finish().iter().map(|byte| format!("{byte:02x}")).collect();
+    c.text(text)
+});
+
+let mut request = Request::new(Method::Post, "/checksum")?;
+request.stream = Some(BodyStream::new(async |mut out| {
+    out.write("Hello, ").await?;
+    out.write("World!").await
+}));
+let response = block_on(app.request(request))?;
+assert!(response.body.starts_with(b"dffd6021"));
+```
+
+In Blood, the types have the same names and methods:
+
+```blood
+namespace upload
+
+test "hash a text in pieces" {
+    let hash = std.crypto.Sha256.new()
+    for piece in ["Hello, ", "World!"] { hash.update(piece) }
+    assert hash.finish() == std.crypto.sha256("Hello, World!")
+}
+```
+
+## Choose a hash
+
+| Rust | Blood | Bytes | Use |
+| --- | --- | --- | --- |
+| `Sha256` | `std.crypto.Sha256` | 32 | The usual choice |
+| `Sha384` | `std.crypto.Sha384` | 48 | For a protocol or a format that asks for it |
+| `Sha512` | `std.crypto.Sha512` | 64 | For a protocol or a format that asks for it |
+| `Sha1` | `std.crypto.Sha1` | 20 | Only for a protocol that needs it, such as WebSocket |
+
+An attacker can build two texts with the same SHA-1 hash. So never use SHA-1 to check that nobody has changed the data.
+
+## What these hashes are not for
+
+- **Passwords.** These hashes are fast, so an attacker who gets your database can try many passwords in a short time. Passwords need a slow function that is made for them, such as Argon2. hokuchi has none.
+- **Signatures.** Do not hash a secret together with the data to prove who wrote it. With SHA-1, SHA-256 and SHA-512, an attacker who sees the data and the hash can add to the data and compute the new hash, without the secret.
