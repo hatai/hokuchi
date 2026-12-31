@@ -1,0 +1,232 @@
+---
+title: Cookies
+description: How to read and set cookies, and how to notice when a client changes one.
+---
+
+A cookie is a small text that the browser keeps for your app, and sends back with each request.
+
+## Read and set cookies
+
+`Request::cookie` returns the value of a cookie. `Response::set_cookie` adds a cookie to a response, and `Response::delete_cookie` deletes it. In Rust:
+
+```rust
+use hokuchi::{App, Cookie, Method, Request, SameSite};
+use hokuchi_runtime::block_on;
+
+fn theme(value: &str) -> Cookie {
+    let mut cookie = Cookie::new("theme", value);
+    cookie.max_age = Some(30 * 24 * 60 * 60);
+    cookie.secure = true;
+    cookie.same_site = Some(SameSite::Lax);
+    cookie
+}
+
+let mut app = App::new();
+app.get("/", async |c| {
+    let theme = c.request().cookie("theme").unwrap_or("light");
+    c.text(theme)
+});
+app.post("/dark", async |c| {
+    let mut response = c.text("It is dark now")?;
+    response.set_cookie(&theme("dark"))?;
+    Ok(response)
+});
+app.post("/reset", async |c| {
+    let mut response = c.text("Back to the default")?;
+    response.delete_cookie(&theme(""))?;
+    Ok(response)
+});
+
+let mut request = Request::new(Method::Get, "/")?;
+request.headers.append("cookie", "theme=dark")?;
+let response = block_on(app.request(request))?;
+assert_eq!(response.body, b"dark");
+```
+
+In Blood:
+
+```blood
+namespace settings
+
+fn theme(move value: str) -> hokuchi.Cookie {
+    let cookie = hokuchi.Cookie.new("theme", value)
+    cookie.max_age = .Some(30 * 24 * 60 * 60)
+    cookie.secure = true
+    cookie.same_site = .Some(.Lax)
+    cookie
+}
+
+fn show(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let theme = c.request().cookie("theme") ?? "light"
+    c.text(theme)
+}
+
+fn choose_dark(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let response = c.text("It is dark now")?
+    if (try response.set_cookie(theme("dark"))).is_err() { return .Err(hokuchi.Error.new("invalid cookie")) }
+    .Ok(response)
+}
+
+fn reset(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let response = c.text("Back to the default")?
+    if (try response.delete_cookie(theme(""))).is_err() { return .Err(hokuchi.Error.new("invalid cookie")) }
+    .Ok(response)
+}
+
+fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/", { c => show(mut c) })?
+    app.post("/dark", { c => choose_dark(mut c) })?
+    app.post("/reset", { c => reset(mut c) })?
+    app
+}
+
+test "the page has the theme of the cookie" {
+    let app = create_app()?
+    let request = hokuchi.Request.new(.Get, "/")?
+    request.headers.append("cookie", "theme=dark")?
+    assert app.request(move request).body == b"dark"
+}
+```
+
+The fields of `Cookie` are the attributes that the browser follows:
+
+| Field | What the browser does |
+| --- | --- |
+| `max_age` | Deletes the cookie after this number of seconds. Without it and `expires`, it does so when it closes |
+| `expires` | Deletes the cookie at this time |
+| `secure` | Sends the cookie only over HTTPS. Most browsers make an exception for `localhost` |
+| `http_only` | Hides the cookie from scripts |
+| `same_site` | Decides which requests from other sites include the cookie |
+| `path` | Sends the cookie only for this path and the paths below it. `Cookie::new` sets `/` |
+| `domain` | Also sends the cookie to the subdomains of this host |
+| `partitioned` | Keeps a separate cookie for each site that embeds your page |
+
+`set_cookie` returns an error for a cookie that the browser would ignore or read in another way, such as a value with a space or a semicolon.
+
+## Sign a cookie
+
+The user can change a cookie in the browser. Sign the cookie if your app has to notice that, for example when it holds the ID of the user. `CookieKeys` holds the secret key for this. `set_signed_cookie` adds a signature after the value. `signed_cookie` checks the signature, and returns the value without it. In Rust:
+
+```rust
+use hokuchi::{App, AppOptions, Cookie, CookieKeys, Method, Request, SameSite};
+use hokuchi_runtime::block_on;
+
+struct State {
+    keys: CookieKeys,
+}
+
+// In your app, read the key from the configuration of the server.
+let keys = CookieKeys::new("only an example of a key, not a secret")?;
+let mut app: App<State> = App::with_state(State { keys }, AppOptions::default());
+app.post("/login", async |c| {
+    // Check the password of the user first.
+    let mut cookie = Cookie::new("__Host-user", "42");
+    cookie.secure = true;
+    cookie.http_only = true;
+    cookie.same_site = Some(SameSite::Lax);
+    let mut response = c.text("Welcome")?;
+    response.set_signed_cookie(&cookie, &c.state().keys)?;
+    Ok(response)
+});
+app.get("/", async |c| {
+    let user = c.request().signed_cookie("__Host-user", &c.state().keys);
+    c.text(user.unwrap_or("nobody"))
+});
+
+let response = block_on(app.request(Request::new(Method::Post, "/login")?))?;
+let header = str::from_utf8(response.headers.get("set-cookie").unwrap_or_default())?;
+let (cookie, _attributes) = header.split_once(';').unwrap_or_default();
+assert!(cookie.starts_with("__Host-user=42."));
+
+let mut request = Request::new(Method::Get, "/")?;
+request.headers.append("cookie", cookie)?;
+assert_eq!(block_on(app.request(request))?.body, b"42");
+
+let mut request = Request::new(Method::Get, "/")?;
+request.headers.append("cookie", cookie.replace("42.", "43."))?;
+assert_eq!(block_on(app.request(request))?.body, b"nobody");
+```
+
+In Blood:
+
+```blood
+namespace login
+
+struct State {
+    keys: hokuchi.CookieKeys
+}
+
+fn log_in(mut c: hokuchi.Context<State>) -> Result<hokuchi.Response, hokuchi.Error> {
+    // Check the password of the user first.
+    let cookie = hokuchi.Cookie.new("__Host-user", "42")
+    cookie.secure = true
+    cookie.http_only = true
+    cookie.same_site = .Some(.Lax)
+    let response = c.text("Welcome")?
+    if (try response.set_signed_cookie(cookie, c.state().keys)).is_err() { return .Err(hokuchi.Error.new("invalid cookie")) }
+    .Ok(response)
+}
+
+fn show(mut c: hokuchi.Context<State>) -> Result<hokuchi.Response, hokuchi.Error> {
+    let user = c.request().signed_cookie("__Host-user", c.state().keys) ?? "nobody"
+    c.text(user)
+}
+
+fn create_app(key: str) -> hokuchi.App<State> fails { hokuchi.InvalidPattern, hokuchi.ShortCookieKey } {
+    let state = State { keys: hokuchi.CookieKeys.new(key)? }
+    let app: hokuchi.App<State> = hokuchi.App.with_state(state, hokuchi.AppOptions {})?
+    app.post("/login", { c => log_in(mut c) })?
+    app.get("/", { c => show(mut c) })?
+    app
+}
+
+test "a changed cookie counts as missing" {
+    // In your app, read the key from the configuration of the server.
+    let app = create_app("only an example of a key, not a secret")?
+    let response = app.request(hokuchi.Request.new(.Post, "/login")?)
+    let header = std.text.from_utf8_lossy(response.headers.get("set-cookie") ?? [])
+    let cookie = header.split(";")[0]
+    assert cookie.starts_with("__Host-user=42.")
+
+    let request = hokuchi.Request.new(.Get, "/")?
+    request.headers.append("cookie", cookie)?
+    assert app.request(move request).body == b"42"
+
+    let changed = hokuchi.Request.new(.Get, "/")?
+    changed.headers.append("cookie", cookie.replace("42.", "43."))?
+    assert app.request(move changed).body == b"nobody"
+}
+```
+
+The signature covers the name and the value, so a signed value does not work in a cookie with another name. It has these limits:
+
+- **It does not hide the value.** The client can read it, so put no secret into the cookie.
+- **It does not expire.** `max_age` only tells the browser when to delete the cookie. Somebody who copied the cookie can send it until you remove the key. If the value must expire, put the time into the value and check it.
+- **It does not show who sent the cookie.** A user can put their own cookie into the browser of another user, who then acts in the wrong account. An attacker who controls another subdomain of your site can do this too. Start the name with `__Host-`, such as `__Host-user`, because the browser then takes the cookie only from your host.
+- **It is an HMAC with SHA-256 from hokuchi, or from `std.crypto` in Blood.** [Nobody has audited](./cryptography.mdx) either one for security.
+
+### Choose a key
+
+The key must be random and secret. `CookieKeys::new` refuses a key with fewer than 32 bytes. `openssl rand -hex 32` prints 64 characters that you can use. Keep the key out of the source code, for example in an environment variable.
+
+### Replace a key
+
+With a new key alone, all users would have to log in again. So pass the new key to `new`, and the old one to `accept`. The new key signs from now on, and both keys are valid. Remove the old key when the cookies that it signed have expired. If somebody has stolen the old key, remove it at once.
+
+```rust
+use hokuchi::CookieKeys;
+
+let mut keys = CookieKeys::new("the new key, only an example of a key")?;
+keys.accept("the old key, only an example of a key")?;
+```
+
+```blood
+namespace keys
+
+fn read_keys() -> hokuchi.CookieKeys fails { hokuchi.ShortCookieKey } {
+    let keys = hokuchi.CookieKeys.new("the new key, only an example of a key")?
+    keys.accept("the old key, only an example of a key")?
+    keys
+}
+```
