@@ -250,12 +250,12 @@ fn WebSocketReader.finish_control(mut reader: WebSocketReader, opcode: u8) -> We
 pub fn WebSocketEvent.to_frame(event: WebSocketEvent) -> Vec<u8> fails { InvalidWebSocket } {
     match event {
         .Message(message) => message.to_frame()
-        .Ping(payload) => control_frame(0x9, [], payload)?
-        .Pong(payload) => control_frame(0xa, [], payload)?
-        .Close(.None) => control_frame(0x8, [], [])?
+        .Ping(payload) => control_frame(0x89, [], payload)?
+        .Pong(payload) => control_frame(0x8a, [], payload)?
+        .Close(.None) => control_frame(0x88, [], [])?
         .Close(.Some(close)) => {
             if !is_close_code(close.code) { fail InvalidWebSocket.Protocol }
-            control_frame(0x8, [(close.code >> 8).to_u8(), (close.code & 0xff).to_u8()], close.reason)?
+            control_frame(0x88, [(close.code >> 8).to_u8(), (close.code & 0xff).to_u8()], close.reason)?
         }
     }
 }
@@ -263,21 +263,22 @@ pub fn WebSocketEvent.to_frame(event: WebSocketEvent) -> Vec<u8> fails { Invalid
 /// Returns the frame that sends this to a client. The same frame can go to many clients.
 pub fn WebSocketMessage.to_frame(message: WebSocketMessage) -> Vec<u8> {
     match message {
-        .Text(text) => websocket_frame(0x1, [], text)
-        .Binary(bytes) => websocket_frame(0x2, [], bytes)
+        .Text(text) => websocket_frame(0x81, [], text)
+        .Binary(bytes) => websocket_frame(0x82, [], bytes)
     }
 }
 
-priv fn control_frame(opcode: u8, start: [u8], rest: [u8]) -> Vec<u8> fails { InvalidWebSocket } {
+priv fn control_frame(first: u8, start: [u8], rest: [u8]) -> Vec<u8> fails { InvalidWebSocket } {
     if start.len() + rest.len() > MAX_CONTROL { fail InvalidWebSocket.Protocol }
-    websocket_frame(opcode, start, rest)
+    websocket_frame(first, start, rest)
 }
 
-/// Returns a frame whose payload has two parts. A server does not mask its frames.
-priv fn websocket_frame(opcode: u8, start: [u8], rest: [u8]) -> Vec<u8> {
+/// Returns a whole message or a control frame, whose payload has two parts. The first byte is the opcode with the bit for
+/// the last frame. A server does not mask its frames.
+priv fn websocket_frame(first: u8, start: [u8], rest: [u8]) -> Vec<u8> {
     let length = start.len() + rest.len()
     let frame: Vec<u8> = Vec.with_capacity(MAX_FRAME_HEAD + length)
-    frame.push(0x80 | opcode)
+    frame.push(first)
     if length < 126 {
         frame.push(length.to_u8())
     } else if length < 0x1_0000 {

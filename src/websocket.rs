@@ -303,14 +303,14 @@ impl WebSocketEvent {
     pub fn to_frame(&self) -> Result<Vec<u8>, InvalidWebSocket> {
         match self {
             Self::Message(message) => Ok(message.to_frame()),
-            Self::Ping(payload) => control_frame(0x9, payload),
-            Self::Pong(payload) => control_frame(0xa, payload),
-            Self::Close(None) => control_frame(0x8, b""),
+            Self::Ping(payload) => control_frame(0x89, payload),
+            Self::Pong(payload) => control_frame(0x8a, payload),
+            Self::Close(None) => control_frame(0x88, b""),
             Self::Close(Some(WebSocketClose { code, .. })) if !is_close_code(*code) => {
                 Err(InvalidWebSocket::Protocol)
             }
             Self::Close(Some(WebSocketClose { code, reason })) => {
-                control_frame(0x8, &[&code.to_be_bytes(), reason.as_bytes()].concat())
+                control_frame(0x88, &[&code.to_be_bytes(), reason.as_bytes()].concat())
             }
         }
     }
@@ -320,23 +320,24 @@ impl WebSocketMessage {
     /// Returns the frame that sends this to a client. The same frame can go to many clients.
     pub fn to_frame(&self) -> Vec<u8> {
         match self {
-            Self::Text(text) => frame(0x1, text.as_bytes()),
-            Self::Binary(bytes) => frame(0x2, bytes),
+            Self::Text(text) => frame(0x81, text.as_bytes()),
+            Self::Binary(bytes) => frame(0x82, bytes),
         }
     }
 }
 
-fn control_frame(opcode: u8, payload: &[u8]) -> Result<Vec<u8>, InvalidWebSocket> {
+fn control_frame(first: u8, payload: &[u8]) -> Result<Vec<u8>, InvalidWebSocket> {
     if payload.len() > MAX_CONTROL {
         return Err(InvalidWebSocket::Protocol);
     }
-    Ok(frame(opcode, payload))
+    Ok(frame(first, payload))
 }
 
-/// A server does not mask its frames.
-fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+/// Returns a whole message or a control frame. The first byte is the opcode with the bit for the last frame. A server
+/// does not mask its frames.
+fn frame(first: u8, payload: &[u8]) -> Vec<u8> {
     let mut frame = Vec::with_capacity(MAX_HEAD + payload.len());
-    frame.push(0x80 | opcode);
+    frame.push(first);
     match payload.len() {
         length @ ..126 => frame.push(length as u8),
         length @ ..=0xffff => {
