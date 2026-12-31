@@ -1,0 +1,167 @@
+namespace hokuchi
+
+/// The bytes 0 to 31.
+fn test_seed() -> [u8; 32] {
+    let seed: [u8; 32] = [0; 32]
+    for i in 0..32 { seed[i] = i.to_u8() }
+    seed
+}
+
+/// `/bytes/:count` answers with so many random bytes as hexadecimal digits.
+fn random_app(seed: Option<[u8; 32]>) -> App fails { InvalidPattern } {
+    let app = App.with_options(AppOptions { random_seed: seed })?
+    app.get("/bytes/:count", { c =>
+        let count = std.num.parse_u64(c.param("count") ?? "") ?? 0
+        c.text(std.enc.hex_str(c.random_bytes(count)?))
+    })?
+    app
+}
+
+fn body_of(mut app: App, path: str) -> str fails { InvalidTarget } {
+    let response = app.request(Request.new(.Get, "$path")?)
+    assert response.status == Status.OK
+    std.text.from_utf8_lossy(response.body)
+}
+
+/// Four blocks from Python, for the seed 0 to 31, a server that started at 0x0102030405060708, its thread
+/// 258 and the request 1:
+///
+/// ```python
+/// text = b"hokuchi random bytes" + struct.pack("<4Q", 0x0102030405060708, 258, 1, block)
+/// hmac.new(bytes(range(32)), text, hashlib.sha256).hexdigest()
+/// ```
+const KNOWN: str = "236d0cbcfb939f2c4a1f80f82f022b7f0abd27b8fe47ffa351dd0558a73ee465c19254f62462ecad3d15067a1a11cebb0d70b206095897ca9d676a15f6204071219f00e47641978950ff8e00fb7765c37b67b79ceec6497552aa617620ef348e3b74b838b03828f91f3d175104d57be396171fe7296e7351380a3f89cf217e6e"
+
+test "the bytes are the start of HMAC-SHA256 blocks" {
+    for count in [0u64, 1, 31, 32, 33, 64, 100, 128] {
+        let app = random_app(.Some(test_seed()))?
+        app.id_source.start = 0x0102030405060708
+        app.id_source.thread = 258
+        assert body_of(mut app, "/bytes/$count")? == KNOWN[..count * 2]
+    }
+}
+
+test "each call starts with a new block" {
+    let app = random_app(.Some(test_seed()))?
+    app.get("/calls", { c =>
+        let parts: Vec<str> = []
+        for count in [1u64, 0, 33, 32] { parts.push(std.enc.hex_str(c.random_bytes(count)?)) }
+        c.text(std.text.join(parts, " "))
+    })?
+    app.id_source.start = 0x0102030405060708
+    app.id_source.thread = 258
+    assert body_of(mut app, "/calls")? == "${KNOWN[..2]}  ${KNOWN[64..130]} ${KNOWN[192..]}"
+}
+
+test "without a seed, the client gets an error without the reason" {
+    let app = random_app(.None)?
+    app.get("/default", { c => c.text(std.enc.hex_str(c.random_bytes(0)?)) })?
+    for path in ["/bytes/0", "/bytes/32"] {
+        let (response, lines) = app.answer(Request.new(.Get, "$path")?)
+        assert response.status == Status.INTERNAL_SERVER_ERROR
+        assert std.text.from_utf8_lossy(response.body) == "500 Internal Server Error"
+        assert lines.len() == 1
+        assert show_line(lines[0]).contains("the app has no AppOptions.random_seed")
+    }
+    let default = App.new()
+    default.get("/", { c => c.text(std.enc.hex_str(c.random_bytes(32)?)) })?
+    assert default.request(Request.new(.Get, "/")?).status == Status.INTERNAL_SERVER_ERROR
+}
+
+test "the bytes depend on the seed, the start of the server, the thread and the request" {
+    let seen: std.Set<str> = std.Set.new()
+    let other_seed = test_seed()
+    other_seed[31] = 0
+    for seed in [test_seed(), other_seed] {
+        for start in 0..3u64 {
+            for thread in 0..3u64 {
+                let app = random_app(.Some(seed))?
+                app.id_source.start = start
+                app.id_source.thread = thread
+                let twin = random_app(.Some(seed))?
+                twin.id_source.start = start
+                twin.id_source.thread = thread
+                for _ in 0..3 {
+                    let bytes = body_of(mut app, "/bytes/32")?
+                    assert body_of(mut twin, "/bytes/32")? == bytes
+                    assert seen.insert(bytes)
+                }
+            }
+        }
+    }
+    assert seen.len() == 54
+}
+
+/// Keeps new random bytes in the values of the request.
+fn draw(mut c: Context<(), Vec<str>>) -> Result<(), Error> {
+    c.vars.push(std.enc.hex_str(c.random_bytes(32)?))
+    .Ok(())
+}
+
+fn show_drawn(c: Context<(), Vec<str>>) -> Result<Response, Error> { c.text(std.text.join(c.vars, " ")) }
+
+fn draw_and_run(mut c: Context<(), Vec<str>>, move next: Next<(), Vec<str>>) -> Result<Response, Error> {
+    draw(mut c)?
+    .Ok(next.run(mut c))
+}
+
+fn draw_and_fail(mut c: Context<(), Vec<str>>) -> Result<Response, Error> {
+    draw(mut c)?
+    .Err(Error.new("an example"))
+}
+
+fn draw_and_show(mut c: Context<(), Vec<str>>) -> Result<Response, Error> {
+    draw(mut c)?
+    show_drawn(c)
+}
+
+/// Has a middleware and an error handler, and every handler also gets random bytes.
+fn drawing_app(seed: Option<[u8; 32]>) -> App<(), Vec<str>> fails { InvalidPattern } {
+    let app: App<(), Vec<str>> = App.with_state((), AppOptions { random_seed: seed })?
+    app.middleware("*", { c, move next => draw_and_run(mut c, move next) })?
+    app.get("/", { c => draw_and_show(mut c) })?
+    app.get("/fail", { c => draw_and_fail(mut c) })?
+    app.get("/stream", { c =>
+        draw(mut c)?
+        c.stream({ c, out =>
+            // The middleware and the handler have two, and the producer gets three more, one for each piece.
+            if c.vars.len() < 5 {
+                draw(mut c)?
+                out.write(if c.vars.len() == 5 { std.text.join(c.vars, " ") } else { " " })
+            }
+            .Ok(())
+        })
+    })?
+    app.post("/read", { c =>
+        draw(mut c)?
+        c.read({ c, move _piece => draw(mut c) }, { c => draw_and_show(mut c) })
+    })?
+    app.on_error({ move _error, c => draw_and_show(mut c) })
+    app
+}
+
+test "no two calls in all requests of an app give the same bytes" {
+    let app = drawing_app(.Some(test_seed()))?
+    // The seed of the mounted app has no meaning.
+    app.route("/inner", drawing_app(.None)?)?
+    let seen: std.Set<str> = std.Set.new()
+    // How many values each request draws. The mounted app adds its own middleware.
+    let requests = [
+        ("/", 2u64), ("/fail", 3), ("/stream", 5), ("/read", 5),
+        ("/inner", 3), ("/inner/fail", 4), ("/inner/stream", 5), ("/inner/read", 6),
+    ]
+    for _ in 0..2 {
+        for (path, count) in requests {
+            let is_upload = path.ends_with("/read")
+            let request = Request.new(if is_upload { .Post } else { .Get }, "$path")?
+            let response = if is_upload { app.request_in_pieces(move request, ["a", "b"]) } else { app.request(move request) }
+            let body = std.text.from_utf8_lossy(app.collect(move response, 10_000)?)
+            let drawn = body.trim().split(" ")
+            assert drawn.len() == count
+            for bytes in drawn {
+                assert bytes.len() == 64
+                assert seen.insert("$bytes")
+            }
+        }
+    }
+}

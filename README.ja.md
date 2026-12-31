@@ -23,6 +23,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | Base64（標準と URL 用の文字） | 動作する | `std.enc` |
 | ハッシュ（SHA-1、SHA-256、SHA-384、SHA-512） | 動作する | `std.crypto` |
 | HMAC（SHA-256、SHA-384、SHA-512）と秘密の値の比較 | 動作する | `std.crypto` |
+| トークンやセッション ID のための、ハンドラーでのランダムなバイト列 | 動作する | 動作する |
 | ルーター | 動作する | 動作する |
 | アプリとハンドラー（サーバーなし） | 動作する | 動作する |
 | ミドルウェアとエラー処理 | 動作する | 動作する |
