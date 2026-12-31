@@ -1,0 +1,84 @@
+---
+title: チャネル
+description: ハンドラー、タスク、スレッドの間で値を渡す方法。
+---
+
+チャネルは、いくつもの送信側から 1 つの受信側へ値を渡します。時間のかかる処理を別のスレッドに渡し、クライアントを待たせたくないときに使います。
+
+## Rust 版
+
+`hokuchi-runtime` クレートの `channel` は、送信側と受信側を返します。次の例では、ハンドラーがメールを書くスレッドに宛先を渡し、すぐに応答します。
+
+```rust
+use hokuchi::{App, AppOptions, Method, Request};
+use hokuchi_runtime::{Sender, block_on, channel};
+use std::thread;
+
+struct State {
+    mails: Sender<String>,
+}
+
+let (mails, mut queue) = channel(100);
+let worker = thread::spawn(|| {
+    block_on(async move {
+        while let Some(address) = queue.recv().await {
+            println!("Write to {address}");
+        }
+    })
+});
+
+let mut app: App<State> = App::with_state(State { mails }, AppOptions::default());
+app.post("/invitations/:address", async |c| {
+    let address = c.param("address").unwrap_or_default().into_owned();
+    c.state().mails.send(address).await?;
+    c.text("The mail is on its way")
+});
+
+let request = Request::new(Method::Post, "/invitations/mio@example.com")?;
+let response = block_on(app.request(request))?;
+assert_eq!(response.body, b"The mail is on its way");
+
+// The last sender goes with the app, and the worker ends.
+drop(app);
+worker.join().expect("no panic")?;
+```
+
+引数の数は容量で、受信側を待てる値の数です。1 以上にしてください。
+
+- **チャネルがいっぱいのとき。** `send` は、受信側が値を受け取るまで待ちます。そのため、値がメモリにたまりません。待っている送信側の順番は、呼び出した順です。`try_send` は待たずに、値の入った `SendError::Full` を返します。
+- **受信側がなくなったとき。** `send` と `try_send` は、値の入った `SendError::Closed` を返します。`send` が待っている間に受信側がなくなった場合も同じです。次の値を作る前に確かめるには、`is_closed` を使います。
+- **送信側がすべてなくなったとき。** `recv` は、残っている値をすべて返してから `None` を返します。
+- **future を破棄したとき。** 待っている `send` を `timeout` などで破棄すると、順番の列から抜けます。`recv` を破棄しても、値は失われません。
+
+どちらの側も、`block_on` の外や、Tokio などの別のランタイムで使えます。
+
+## Blood 版
+
+`std.sync.Channel` を使ってください。Rust 版のチャネルと同じ[テストケース](https://github.com/hatai/hokuchi/blob/main/cases/channels.tsv)に通ることを確かめているため、hokuchi に独自の型はありません。`std.sync.Channel` では、容量 0 は上限なしを表します。
+
+```blood
+namespace mails
+
+fn write_mails(queue: std.sync.Channel<str>) -> u64 {
+    let count: u64 = 0
+    while (try queue.recv()).is_ok() { count += 1 }
+    count
+}
+
+test "a worker takes the mails" {
+    provide { std.tasks.PoolTasks } {
+        let queue: std.sync.Channel<str> = std.sync.Channel.new(100)
+        scope {
+            let worker = fork { write_mails(queue) }
+            for address in ["mio@example.com", "ken@example.com"] {
+                assert queue.send("$address").is_ok()
+            }
+            std.sync.Channel.close(queue)
+            assert std.tasks.Task.join_ok(move worker) == 2
+        }
+        std.sync.Channel.release(move queue)
+    }
+}
+```
+
+Blood 版のハンドラーは、まだチャネルを使えません。アプリの状態は Blood が自動で破棄しますが、チャネルはプログラムが自分で解放しなければなりません。そのため、チャネルを状態に入れるコードは Blood が拒否します。

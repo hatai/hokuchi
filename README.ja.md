@@ -44,6 +44,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | フォルダーのファイルの送信（`ETag`、`Last-Modified`、`Range` に対応） | 動作する | `hokuchi_files` |
 | `index.html`、シングルページアプリ、`Cache-Control`、ダウンロード | 動作する | `hokuchi_files` |
 | Unix ソケットで待ち受けるサーバー | 動作する | `hokuchi_unix` |
+| 送信側が複数、受信側が 1 つの、容量に上限があるチャネル | `hokuchi-runtime` | `std.sync` |
 | SIGTERM と Ctrl+C を受けると、処理中のリクエストを終えてから停止 | 動作する | `hokuchi_signals` |
 | JSON の値と、自分の型での JSON の読み書き | 動作する | `std.json` |
 | JSON のリクエストとレスポンス、字下げ付きの出力 | 動作する | 動作する |

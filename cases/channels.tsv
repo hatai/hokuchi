@@ -1,0 +1,8 @@
+1	send:a|recv|recv	ok|a|empty
+2	send:a|send:b|send:c|recv|send:d|recv|recv|recv	ok|ok|full:c|a|ok|b|d|empty
+1	recv|close|send:a	empty|-|closed:a
+1	send:a|close|send:b	ok|-|closed:b
+2	send:a|end|recv|recv|recv	ok|-|a|closed|closed
+1	end|recv	-|closed
+1	share|end|recv|send:a|end|recv|recv	-|-|empty|ok|-|a|closed
+2	send:a|send:b|close|send:c	ok|ok|-|closed:c
