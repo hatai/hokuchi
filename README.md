@@ -41,6 +41,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Forms with files (`multipart/form-data`), read in pieces | Works | Works |
 | Server settings: time limits, size limits, and a limit on connections | Works | Works |
 | Files from a folder, with `ETag`, `Last-Modified` and `Range` | Works | `hokuchi_files` |
+| `index.html`, single-page apps, `Cache-Control` and downloads | Works | `hokuchi_files` |
 | Server at a Unix socket | Works | `hokuchi_unix` |
 | Server stops on SIGTERM and Ctrl+C after its open requests | Works | `hokuchi_signals` |
 | JSON values, and JSON as your own types | Works | `std.json` |

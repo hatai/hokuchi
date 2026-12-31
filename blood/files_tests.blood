@@ -17,6 +17,10 @@ fn file_app() -> App<(), u64> fails { InvalidPattern } {
         c.status(Status.FORBIDDEN)
         c.file("small.txt")
     })?
+    app.get("/download", { c => c.download("small.txt", "a\"b.txt") })?
+    app.get("/no-download", { c => c.download("missing", "a.txt") })?
+    app.get("/cache/*", { c => c.files("root", FileOptions { prefix: "/cache", cache: .Some({ _name => CacheControl.FOREVER }) }) })?
+    app.all("/site/*", { c => c.files("site", FileOptions { prefix: "/site", cache: .Some({ _name => CacheControl {} }) }) })?
     app.get("/header", { c =>
         let response = c.file("small.txt")?
         response.headers.append("x-a", "1") ?? ()
@@ -79,6 +83,16 @@ test "a path that names no file has the status 404" {
         app.on_error({ move error, c => c.text("${error.message()}") })
         let damaged = ask_for_file(mut app, .Get, "/f/damaged", "", "")?
         assert std.text.from_utf8_lossy(damaged.body) == "the layer for FileSystem has read 200000 bytes instead of 300000"
+    }
+}
+
+test "a folder redirects to its page, and an empty cache policy adds no header" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        let folder = ask_for_file(mut app, .Get, "/site", "", "")?
+        assert folder.status == Status.MOVED_PERMANENTLY && header_of(folder, "location") == "/site/"
+        let page = ask_for_file(mut app, .Get, "/site/", "", "")?
+        assert page.status == Status.OK && page.headers.get("cache-control").is_none()
     }
 }
 
@@ -245,6 +259,98 @@ test "parts count only for the right version and method" {
             let response = app.request_with_files(move request)
             assert response.status.code() == status && std.text.from_utf8_lossy(response.body) == body
             assert response.headers.get("accept-ranges").is_some() == (status == 200 || status == 206)
+        }
+    }
+}
+
+test "a header of a file comes only with a success" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        let forever = "immutable, max-age=31536000"
+        let cases: [(str, str, str, u16, str)] = [
+            ("/cache/ten.txt", "", "", 200, "$forever"),
+            ("/cache/ten.txt", "range", "bytes=0-1", 206, "$forever"),
+            ("/cache/ten.txt", "if-none-match", "*", 304, "$forever"),
+            ("/cache/ten.txt", "if-match", "\"other\"", 412, ""),
+            ("/cache/ten.txt", "range", "bytes=20-", 416, ""),
+            ("/cache/missing", "", "", 404, ""),
+        ]
+        for (path, name, value, status, cache) in cases {
+            let response = ask_for_file(mut app, .Get, path, name, value)?
+            assert response.status.code() == status && header_of(response, "cache-control") == cache
+        }
+        let saved = ask_for_file(mut app, .Get, "/download", "", "")?
+        assert std.text.from_utf8_lossy(saved.body) == "small"
+        assert header_of(saved, "content-disposition") == "attachment; filename=\"a_b.txt\"; filename*=UTF-8''a%22b.txt"
+        let missing = ask_for_file(mut app, .Get, "/no-download", "", "")?
+        assert missing.status == Status.NOT_FOUND && header_of(missing, "content-disposition").is_empty()
+        // The browser saves the file with every status.
+        app.on_error({ move _error, c =>
+            c.status(Status.NOT_FOUND)
+            c.download("small.txt", "a.txt")
+        })
+        let page = ask_for_file(mut app, .Get, "/no-download", "", "")?
+        assert std.text.from_utf8_lossy(page.body) == "small" && page.status == Status.NOT_FOUND
+        assert header_of(page, "content-disposition") == "attachment; filename=\"a.txt\""
+        app.get("/error/*", { c =>
+            c.status(Status.NOT_FOUND)
+            c.files("root", FileOptions { prefix: "/error", cache: .Some({ _name => CacheControl.FOREVER }) })
+        })?
+        assert header_of(ask_for_file(mut app, .Get, "/error/small.txt", "", "")?, "cache-control").is_empty()
+    }
+}
+
+test "a redirect to a folder stays on the host" {
+    provide { std.sys.Host, TestFiles } {
+        let app: App<(), u64> = App.with_state((), AppOptions {})?
+        app.get("*", { c => c.files("root", FileOptions { prefix: "/" }) })?
+        let response = ask_for_file(mut app, .Get, "/sub?a=1&b", "", "")?
+        assert response.status == Status.MOVED_PERMANENTLY && header_of(response, "location") == "/sub/?a=1&b"
+        // A browser would take `sub` for a host.
+        for path in ["//sub", "/\\sub"] {
+            assert ask_for_file(mut app, .Get, path, "", "")?.status == Status.NOT_FOUND
+        }
+    }
+}
+
+/// Each line has the name of a file and the header. The Rust tests run them too.
+test "shared attachment cases" {
+    provide { std.sys.Host } {
+        for line in std.sys.Fs.read_text("../cases/attachments.tsv")?.lines() {
+            let columns = line.split("\t")
+            let name = unescape_text(columns[0])?
+            assert attachment(name) == unescape_text(columns[1])?
+        }
+    }
+}
+
+/// Each line has the fields that are set, or the name of a constant, and the text of the header. The Rust tests
+/// run them too.
+test "shared cache control cases" {
+    provide { std.sys.Host } {
+        for line in std.sys.Fs.read_text("../cases/cache_controls.tsv")?.lines() {
+            let columns = line.split("\t")
+            let cache = CacheControl {}
+            for field in columns[0].split(",") {
+                let parts = field.split("=")
+                let seconds: Option<u64> = if parts.len() > 1 { .Some(std.num.parse_u64(parts[1])?) } else { .None }
+                match parts[0] {
+                    "-" => {}
+                    "always_ask" => { cache = CacheControl.ALWAYS_ASK }
+                    "forever" => { cache = CacheControl.FOREVER }
+                    "private" => { cache.private = true }
+                    "public" => { cache.public = true }
+                    "no_store" => { cache.no_store = true }
+                    "no_cache" => { cache.no_cache = true }
+                    "must_revalidate" => { cache.must_revalidate = true }
+                    "immutable" => { cache.immutable = true }
+                    "max_age" => { cache.max_age = seconds }
+                    "shared_max_age" => { cache.shared_max_age = seconds }
+                    "stale_while_revalidate" => { cache.stale_while_revalidate = seconds }
+                    _ => assert false
+                }
+            }
+            assert cache.to_text() == unescape_text(columns[1])?
         }
     }
 }

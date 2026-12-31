@@ -3,7 +3,9 @@
 mod common;
 
 use common::{columns, escape, optional, random_inputs, unescape, write_lines};
-use hokuchi::{App, FileOptions, Method, Request, Response, Status, pretty_json};
+use hokuchi::{
+    App, CacheControl, Context, FileOptions, Method, Request, Response, Status, pretty_json,
+};
 use hokuchi_runtime::block_on;
 use std::{
     fs::{self, File},
@@ -29,6 +31,7 @@ fn serve(root: impl Into<PathBuf>) -> App {
         async move {
             let options = FileOptions {
                 prefix: "/f".into(),
+                ..FileOptions::default()
             };
             c.files(root, &options).await
         }
@@ -148,6 +151,177 @@ fn shared_file_cases() {
             unescape(body)
         };
         assert_eq!(response.body, expected, "{line}");
+    }
+}
+
+/// Returns an app that sends a folder, and one for a single page.
+fn folder_apps() -> [App; 2] {
+    async fn answer(c: Context, single_page: bool) -> hokuchi::Result {
+        let cache = |name: &str| match name {
+            "index.html" | "sub/index.html" => CacheControl::ALWAYS_ASK,
+            "sub/app.css" => CacheControl::FOREVER,
+            "" => panic!("the folder itself is no file"),
+            _ => CacheControl::default(),
+        };
+        let options = FileOptions {
+            prefix: "/f/".into(),
+            single_page,
+            cache: Some(cache),
+        };
+        c.files("tests/files", &options).await
+    }
+    let mut plain = App::new();
+    plain.get("*", |c| answer(c, false));
+    let mut single_page = App::new();
+    single_page.get("*", |c| answer(c, true));
+    [plain, single_page]
+}
+
+/// Returns the status, the header `Location` or `Cache-Control` and the body for a path.
+fn describe_folder([plain, single_page]: &[App; 2], app: &str, path: &str) -> [String; 3] {
+    let app = if app == "page" { single_page } else { plain };
+    let response = ask(app, Method::Get, path, &[]);
+    let name = match response.status {
+        Status::MOVED_PERMANENTLY => "location",
+        _ => "cache-control",
+    };
+    [
+        response.status.code().to_string(),
+        optional(response.headers.get(name)),
+        escape(&response.body),
+    ]
+}
+
+/// Each line has whether the app is a single page, a path, the status, the header `Location` or `Cache-Control` and
+/// the body. The Blood tests run them too.
+#[test]
+fn shared_folder_cases() {
+    let apps = folder_apps();
+    for line in include_str!("../cases/folders.tsv").lines() {
+        let [app, path, expected @ ..] = columns::<5>(line);
+        assert_eq!(describe_folder(&apps, app, path), expected, "{line}");
+    }
+}
+
+/// `scripts/fuzz-editions.mjs` gives these cases to the Blood edition.
+#[test]
+#[ignore = "writes random cases to the folder FUZZ_CASES"]
+fn write_random_folder_cases() {
+    const PARTS: [&[u8]; 14] = [
+        b"/",
+        b"/f/",
+        b"//",
+        b".",
+        b"..",
+        b"?",
+        b"%2F",
+        b"%2e",
+        b"%",
+        b"sub",
+        b"app.css",
+        b"index.html",
+        b"noending",
+        b"a%20b.txt",
+    ];
+    let apps = folder_apps();
+    let cases = include_str!("../cases/folders.tsv").lines();
+    let inputs: Vec<_> = cases
+        .map(|line| columns::<5>(line)[1].as_bytes().to_vec())
+        .collect();
+    let paths = random_inputs(&inputs, &PARTS).filter_map(|path| {
+        let path = String::from_utf8(path).ok()?;
+        Request::new(Method::Get, &path).is_ok().then_some(path)
+    });
+    let cases = paths.flat_map(|path| {
+        ["plain", "page"].map(|app| {
+            let answer = describe_folder(&apps, app, &path).join("\t");
+            format!("{app}\t{path}\t{answer}\n")
+        })
+    });
+    // The Blood test knows no other escape than the one for a line break.
+    let cases = cases.filter(|line| !line.replace("\\n", "").contains('\\'));
+    write_lines("folders.tsv", &cases.collect::<String>());
+}
+
+#[test]
+fn a_header_of_a_file_comes_only_with_a_success() -> io::Result<()> {
+    let root = folder("headers")?;
+    fs::write(root.join("a.txt"), "0123456789")?;
+    let mut app = App::new();
+    app.get("/cache/*", move |mut c| {
+        let root = root.clone();
+        async move {
+            if c.request().query_string() == Some("error") {
+                c.status(Status::NOT_FOUND);
+            }
+            let options = FileOptions {
+                prefix: "/cache".into(),
+                cache: Some(|_| CacheControl::FOREVER),
+                ..FileOptions::default()
+            };
+            c.files(root, &options).await
+        }
+    });
+    app.get("/download", async |mut c| {
+        if c.request().query_string() == Some("created") {
+            c.status(Status::CREATED);
+        }
+        c.download("tests/files/ten.txt", "a\"b.txt").await
+    });
+    app.get("/missing", async |c| {
+        c.download("tests/files/no", "a").await
+    });
+    let forever = "immutable, max-age=31536000";
+    let name = "attachment; filename=\"a_b.txt\"; filename*=UTF-8''a%22b.txt";
+    let cache = |path: &str, headers: &[(&str, &str)]| {
+        let response = ask(&app, Method::Get, path, headers);
+        (response.status, header(&response, "cache-control"))
+    };
+    let expected = |status, value: &str| (status, value.to_owned());
+    let path = "/cache/a.txt";
+    assert_eq!(cache(path, &[]), expected(Status::OK, forever));
+    let range = ("range", "bytes=0-1");
+    let answer = cache(path, &[range]);
+    assert_eq!(answer, expected(Status::PARTIAL_CONTENT, forever));
+    let answer = cache(path, &[("if-none-match", "*")]);
+    assert_eq!(answer, expected(Status::NOT_MODIFIED, forever));
+    let answer = cache(path, &[("if-match", "\"other\"")]);
+    assert_eq!(answer, expected(Status::PRECONDITION_FAILED, ""));
+    let answer = cache(path, &[("range", "bytes=20-")]);
+    assert_eq!(answer, expected(Status::RANGE_NOT_SATISFIABLE, ""));
+    let answer = cache("/cache/a.txt?error", &[]);
+    assert_eq!(answer, expected(Status::NOT_FOUND, ""));
+    assert_eq!(cache("/cache/b", &[]), expected(Status::NOT_FOUND, ""));
+
+    let response = ask(&app, Method::Get, "/download", &[range]);
+    assert_eq!(response.body, b"01");
+    assert_eq!(header(&response, "content-disposition"), name);
+    let response = ask(&app, Method::Get, "/download?created", &[]);
+    assert_eq!(response.status, Status::CREATED);
+    assert_eq!(header(&response, "content-disposition"), name);
+    let response = ask(&app, Method::Get, "/missing", &[]);
+    assert_eq!(response.status, Status::NOT_FOUND);
+    assert_eq!(header(&response, "content-disposition"), "");
+    Ok(())
+}
+
+#[test]
+fn a_redirect_to_a_folder_stays_on_the_host() {
+    let mut app = App::new();
+    app.get("*", async |c| {
+        let options = FileOptions {
+            prefix: "/".into(),
+            ..FileOptions::default()
+        };
+        c.files("tests/files", &options).await
+    });
+    let response = ask(&app, Method::Get, "/sub?a=1&b", &[]);
+    assert_eq!(response.status, Status::MOVED_PERMANENTLY);
+    assert_eq!(header(&response, "location"), "/sub/?a=1&b");
+    // A browser would take `sub` for a host.
+    for path in ["//sub", "/\\sub"] {
+        let response = ask(&app, Method::Get, path, &[]);
+        assert_eq!(response.status, Status::NOT_FOUND, "{path}");
     }
 }
 
@@ -435,7 +609,7 @@ fn a_link_cannot_leave_the_folder() -> io::Result<()> {
     fs::create_dir(root.join("public-not"))?;
     fs::write(root.join("public-not/secret"), "secret")?;
     fs::write(inner.join("sub/a"), "a")?;
-    symlink("sub/a", inner.join("link"))?;
+    symlink("sub/a", inner.join("link.css"))?;
     symlink("../public-not/secret", inner.join("file"))?;
     symlink("../public-not", inner.join("folder"))?;
     symlink("loop", inner.join("loop"))?;
@@ -445,7 +619,10 @@ fn a_link_cannot_leave_the_folder() -> io::Result<()> {
 
     for root in [inner, root.join("root")] {
         let app = serve(root);
-        assert_eq!(ask(&app, Method::Get, "/f/link", &[]).body, b"a");
+        let response = ask(&app, Method::Get, "/f/link.css", &[]);
+        assert_eq!(response.body, b"a");
+        // The name in the path decides, not the one of the file behind the link.
+        assert_eq!(header(&response, "content-type"), "text/css; charset=UTF-8");
         for path in ["/f/file", "/f/folder/secret", "/f/sub", "/f/socket"] {
             let response = ask(&app, Method::Get, path, &[]);
             assert_eq!(response.status, Status::NOT_FOUND, "{path}");
@@ -513,11 +690,23 @@ fn a_piece_of_a_large_file_has_a_limit() -> hokuchi::Result<()> {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_file_that_the_server_may_not_read_is_missing_for_the_client() {
-    let mut app = serve("/proc/sys/vm");
+    let mut app = App::new();
+    app.get("/:kind/*", async |c| {
+        let kind = c.param("kind").unwrap_or_default();
+        let options = FileOptions {
+            prefix: format!("/{kind}"),
+            single_page: kind == "page",
+            ..FileOptions::default()
+        };
+        c.files("/proc/sys/vm", &options).await
+    });
     app.on_error(async |error, c| c.text(format!("has a cause: {}", error.cause().is_some())));
-    let refused = ask(&app, Method::Get, "/f/compact_memory", &[]);
-    assert_eq!(refused.status, Status::NOT_FOUND);
-    assert_eq!(refused.body, b"has a cause: true");
+    // The page of a single page app does not hide the file either.
+    for path in ["/f/compact_memory", "/page/compact_memory"] {
+        let refused = ask(&app, Method::Get, path, &[]);
+        assert_eq!(refused.status, Status::NOT_FOUND);
+        assert_eq!(refused.body, b"has a cause: true", "{path}");
+    }
     let missing = ask(&app, Method::Get, "/f/nothing", &[]);
     assert_eq!(missing.status, Status::NOT_FOUND);
     assert_eq!(missing.body, b"has a cause: false");

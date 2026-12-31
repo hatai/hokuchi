@@ -28,7 +28,7 @@ fn open_file(query: hokuchi.FileQuery) -> (hokuchi.FileInfo, Option<std.os.Fd>) 
     let fd = std.sys.Fs.open(path, .ReadNonBlock)?
     errdefer std.sys.Net.close_quiet(move fd)
     let data = std.sys.Fs.stat_fd(fd)?
-    let info = hokuchi.FileInfo { path: path, size: data.len, modified: data.modified, content: [] }
+    let info = hokuchi.FileInfo { size: data.len, modified: data.modified, content: [] }
     if data.len > SMALL_SIZE { return (info, .Some(move fd)) }
     info.content = read_file(fd, 0, data.len)?
     std.sys.Net.close_quiet(move fd)
@@ -65,7 +65,7 @@ fn to_error(error: std.sys.IoError) -> hokuchi.Error {
         .NotDir => not_found()
         .IsDir => not_found()
         .Other { code } => if code == std.os.ENAMETOOLONG { not_found() } else { hokuchi.Error.new("$error") }
-        // The log tells why, because the file exists.
+        // The log tells why, because the file may exist: the server cannot read it, or a folder of its path.
         .Denied => not_found().with_cause("$error")
         _ => hokuchi.Error.new("$error")
     }
