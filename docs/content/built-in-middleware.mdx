@@ -281,7 +281,7 @@ async fn find_user(given: &str, token: &str) -> Option<String> {
     constant_time_eq(given, token).then(|| "mio".into())
 }
 
-let token = String::from("only an example of a token"); // Read it from the environment instead.
+let token = String::from("only-an-example-of-a-token"); // Read it from the environment instead.
 let mut app = App::<String, User>::with_state(token, AppOptions::default());
 app.middleware("/api/*", bearer_auth_with("API", async |mut c: Context<String, User>, given| {
     let Some(name) = find_user(&given, c.state()).await else {
