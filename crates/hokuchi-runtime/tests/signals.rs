@@ -12,19 +12,15 @@ use std::{
     thread,
     time::Duration,
 };
-#[cfg(windows)]
-use std::{fs, time::Instant};
 
 const PROGRAM: &str = "HOKUCHI_TEST_PROGRAM";
-/// The file for the messages of a program without another output.
-#[cfg(windows)]
-const FILE: &str = "HOKUCHI_TEST_FILE";
 
-/// The signals of a test, and the exit code of a second one. A process of its own group gets no Ctrl+C on Windows.
+/// The signals of a test, and the exit code of a second one. On Windows, a process of its own group ignores Ctrl+C
+/// until `on_stop_signal` ends that.
 #[cfg(unix)]
 const SIGNALS: [(&str, i32); 2] = [("TERM", 143), ("INT", 130)];
 #[cfg(windows)]
-const SIGNALS: [(&str, i32); 1] = [("BREAK", CONTROL_C_EXIT)];
+const SIGNALS: [(&str, i32); 2] = [("INT", CONTROL_C_EXIT), ("BREAK", CONTROL_C_EXIT)];
 /// `STATUS_CONTROL_C_EXIT`
 #[cfg(windows)]
 const CONTROL_C_EXIT: i32 = 0xc000_013a_u32 as i32;
@@ -74,13 +70,19 @@ impl Program {
     }
 
     #[cfg(windows)]
-    fn send(&self, _signal: &str) -> io::Result<()> {
+    fn send(&self, signal: &str) -> io::Result<()> {
+        const CTRL_C_EVENT: u32 = 0;
         const CTRL_BREAK_EVENT: u32 = 1;
         #[link(name = "kernel32", kind = "raw-dylib")]
         unsafe extern "system" {
             safe fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> i32;
         }
-        match GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.child.id()) {
+        let event = if signal == "INT" {
+            CTRL_C_EVENT
+        } else {
+            CTRL_BREAK_EVENT
+        };
+        match GenerateConsoleCtrlEvent(event, self.child.id()) {
             0 => Err(io::Error::last_os_error()),
             _ => Ok(()),
         }
@@ -142,16 +144,6 @@ fn programs() -> io::Result<()> {
             })?;
             println!("ready");
             thread::sleep(Duration::from_secs(5));
-        }
-        #[cfg(windows)]
-        "window" => {
-            let file = env::var_os(FILE).expect("a file");
-            fs::write(&file, GetConsoleWindow().to_string())?;
-            assert!(receiver.recv().is_ok());
-            fs::write(&file, "stopping")?;
-            // The system would end the process at once if the handler returned.
-            thread::sleep(Duration::from_millis(500));
-            fs::write(&file, "end")?;
         }
         "one left" => {
             // An action can own another one.
@@ -245,13 +237,6 @@ fn signals_do_what_they_did_before_after_the_last_action() -> io::Result<()> {
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     safe fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, is_added: i32) -> i32;
-    safe fn GetConsoleWindow() -> isize;
-}
-
-#[cfg(windows)]
-#[link(name = "user32", kind = "raw-dylib")]
-unsafe extern "system" {
-    safe fn PostMessageW(window: isize, message: u32, first: usize, second: isize) -> i32;
 }
 
 #[cfg(windows)]
@@ -286,41 +271,4 @@ fn a_signal_does_what_it_did_before_after_the_last_action() -> io::Result<()> {
         assert_eq!(program.end()?.code(), Some(code));
     }
     Ok(())
-}
-
-/// Asks again and again for a value, until it is there. Three calls end before nextest stops the test.
-#[cfg(windows)]
-#[track_caller]
-fn wait_for_some<T>(get: impl Fn() -> Option<T>) -> T {
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(2) {
-        if let Some(value) = get() {
-            return value;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    panic!("nothing after 2 seconds");
-}
-
-#[cfg(windows)]
-#[test]
-fn a_program_can_end_itself_after_somebody_closed_its_window() -> io::Result<()> {
-    const WM_CLOSE: u32 = 0x10;
-
-    let file = env::temp_dir().join(format!("hokuchi-window-{}", std::process::id()));
-    let read = || fs::read_to_string(&file).unwrap_or_default();
-    // Only `conhost` itself makes a real window. A new console can belong to Windows Terminal, whose programs
-    // get no message. The program has no other output than this window, so it writes into a file.
-    let mut child = Command::new("conhost.exe")
-        .arg(env::current_exe()?)
-        .args(["--exact", "programs", "--nocapture", "--ignored"])
-        .envs([(PROGRAM, "window".as_ref()), (FILE, file.as_os_str())])
-        .spawn()?;
-    let window = wait_for_some(|| read().parse().ok());
-    assert_ne!(window, 0);
-    assert_ne!(PostMessageW(window, WM_CLOSE, 0, 0), 0);
-    wait_for_some(|| (read() != window.to_string()).then_some(()));
-    wait_for_some(|| (read() == "end").then_some(()));
-    child.wait()?;
-    fs::remove_file(&file)
 }

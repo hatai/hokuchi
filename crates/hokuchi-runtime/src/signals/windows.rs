@@ -18,7 +18,10 @@ const CONTROL_C_EXIT: i32 = 0xc000_013a_u32 as i32;
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
-    fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, is_added: i32) -> i32;
+    safe fn SetConsoleCtrlHandler(
+        handler: Option<extern "system" fn(u32) -> i32>,
+        is_added: i32,
+    ) -> i32;
 }
 
 /// The system keeps the other handlers itself.
@@ -44,8 +47,9 @@ pub fn start() -> io::Result<()> {
                 run(actions);
             }
         })?;
-    // SAFETY: The handler is a function that lives as long as the process, and any thread can call it.
-    if unsafe { SetConsoleCtrlHandler(handle, 1) } == 0 {
+    // The process that started this one can have made it ignore Ctrl+C, and then no handler gets it. The first call
+    // ends that. Nothing tells whether it was so, so `restore` cannot bring it back.
+    if SetConsoleCtrlHandler(None, 0) == 0 || SetConsoleCtrlHandler(Some(handle), 1) == 0 {
         return Err(io::Error::last_os_error());
     }
     SENDER.get_or_init(|| sender);
@@ -79,4 +83,26 @@ extern "system" fn handle(event: u32) -> i32 {
         }
     }
     is_sent.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::on_stop_signal;
+    use std::time::Duration;
+
+    const CTRL_CLOSE_EVENT: u32 = 2;
+
+    /// Only a person or the system can cause this event, so the test calls the handler itself.
+    #[test]
+    fn the_handler_of_a_closed_window_gives_the_program_time() -> io::Result<()> {
+        let (sender, receiver) = mpsc::channel();
+        let _signal = on_stop_signal(move || sender.send(()).expect("a receiver"))?;
+        let handler = thread::spawn(|| handle(CTRL_CLOSE_EVENT));
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(()));
+        // The system would end the process at once if the handler returned.
+        thread::sleep(Duration::from_millis(200));
+        assert!(!handler.is_finished());
+        Ok(())
+    }
 }

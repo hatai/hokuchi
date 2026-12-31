@@ -54,6 +54,7 @@ pub struct StopSignal {
 /// window. After that one, the system ends the process within some seconds, also if it has more to do.
 /// A second signal gives the process the status `0xC000013A`. A console handler that the program adds after its
 /// first call of this function gets the signals first.
+/// If the parent of the process made it ignore Ctrl+C, the first call ends that for good.
 ///
 /// Several parts of a program can each have an action. After the first signal, a new action runs at once.
 /// When the last [`StopSignal`] ends, the signals do again what they did before.
