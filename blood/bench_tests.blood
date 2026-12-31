@@ -557,6 +557,28 @@ pub fn bench_multipart_parse(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Writes 96 bytes as a text of 128 characters, about the length of a token.
+pub fn bench_base64_encode(mut b: std.perf.Bencher) -> u64 {
+    let data = "0123456789abcdef".repeat(6)
+    let total: u64 = 0u64
+    while b.step() {
+        let text = std.enc.base64_str(data[0..data.len().black_box()], .UrlNoPad)
+        total = total.wrapping_add(text.len().black_box())
+    }
+    total
+}
+
+/// Reads the text of `base64_encode`.
+pub fn bench_base64_decode(mut b: std.perf.Bencher) -> u64 {
+    let text = std.enc.base64_str("0123456789abcdef".repeat(6), .UrlNoPad)
+    let total: u64 = 0u64
+    while b.step() {
+        let data = try std.enc.base64_decode_vec(text[0..text.len().black_box()], .UrlNoPad)
+        if data is .Ok(data) { total = total.wrapping_add(data.len().black_box()) }
+    }
+    total
+}
+
 /// Hashes 1 KiB.
 pub fn bench_sha256(mut b: std.perf.Bencher) -> u64 {
     let data = "0123456789abcdef".repeat(64)

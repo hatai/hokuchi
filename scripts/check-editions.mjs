@@ -24,10 +24,12 @@ const comparisons = [
 // Types of std that Blood uses instead of a type of its own. The shared cases check that they behave
 // like the ones in Rust.
 const inBloodStd = {
+  Base64: "std.enc.Base64",
   FromJson: "std.Json",
   HmacSha256: "std.crypto.HmacSha256",
   HmacSha384: "std.crypto.HmacSha384",
   HmacSha512: "std.crypto.HmacSha512",
+  InvalidBase64: "std.Malformed",
   InvalidJson: "std.json.Bad",
   Json: "std.json.Value",
   JsonNumber: "std.json.Number",

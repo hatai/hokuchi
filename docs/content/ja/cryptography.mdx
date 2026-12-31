@@ -1,6 +1,6 @@
 ---
-title: ハッシュと HMAC
-description: SHA-1、SHA-256、SHA-384、SHA-512 を計算する方法、鍵を使ってデータに署名する方法、秘密の値を比べる方法。
+title: ハッシュ、HMAC、base64
+description: SHA-1、SHA-256、SHA-384、SHA-512 を計算する方法、鍵を使ってデータに署名する方法、秘密の値を比べる方法、バイト列を base64 で書く方法。
 ---
 
 ハッシュは、どんな長さのデータも数十バイトの値に変えます。同じデータからは必ず同じ値ができ、少しでも変えると別の値になります。たとえば、ファイルが変わらずに届いたことを確かめるために使えます。
@@ -155,3 +155,47 @@ test "compare a token" {
 
 - **パスワード。** これらのハッシュは速く計算できるため、データベースを手に入れた攻撃者は、短い時間で多くのパスワードを試せます。パスワードには、Argon2 のような、専用の遅い関数が必要です。hokuchi にはありません。
 - **署名。** 作成者を証明するには、[HMAC を使います](#鍵を使ってデータに署名する)。自分で秘密の値とデータをつなげて、ハッシュを計算しないでください。SHA-1、SHA-256、SHA-512 では、データとハッシュを見た攻撃者が、秘密の値を知らなくても、データの後ろに書き足して新しいハッシュを計算できます。
+
+## バイト列をテキストで書く
+
+base64 は、どんなバイト列も、ヘッダーなどのテキストに安全に書ける 64 種類の文字で表します。暗号化ではないため、誰でも元のバイト列に戻せます。Rust 版の `Base64` には、base64 の形式ごとに種類があります。
+
+```rust
+use hokuchi::{Base64, InvalidBase64};
+
+let text = Base64::UrlNoPad.encode([0xfb, 0xff, 0x01, 0x02]);
+assert_eq!(text, "-_8BAg");
+assert_eq!(Base64::UrlNoPad.decode(&text)?, [0xfb, 0xff, 0x01, 0x02]);
+
+// The standard alphabet has `+` and `/` instead, and `=` fills the last group of four characters.
+assert_eq!(Base64::Standard.encode([0xfb, 0xff, 0x01, 0x02]), "+/8BAg==");
+assert_eq!(Base64::Standard.decode("-_8BAg"), Err(InvalidBase64));
+```
+
+Blood では、標準ライブラリに同じ種類があります。
+
+```blood
+namespace token
+
+test "write bytes as text" {
+    let data = [251u8, 255, 1, 2]
+    let text = std.enc.base64_str(data, .UrlNoPad)
+    assert text == "-_8BAg"
+    assert std.enc.base64_decode_vec(text, .UrlNoPad)? == data
+
+    // The standard alphabet has `+` and `/` instead, and `=` fills the last group of four characters.
+    assert std.enc.base64_str(data, .Standard) == "+/8BAg=="
+    assert (try std.enc.base64_decode_vec("-_8BAg", .Standard)).is_err()
+}
+```
+
+どの種類を使うかは、プロトコルや形式によって決まります。
+
+| 種類 | 文字 | パディング | 用途 |
+| --- | --- | --- | --- |
+| `Standard` | `+` と `/` | `=` | Basic 認証など、一般的な形式 |
+| `StandardNoPad` | `+` と `/` | なし | 形式が求める場合 |
+| `Url` | `-` と `_` | `=` | 形式が求める場合 |
+| `UrlNoPad` | `-` と `_` | なし | URL、ファイル名、JWT などのトークン |
+
+どちらの版も、選んだ種類の形式に正確に従わないテキストを拒否します。たとえば、誤ったパディング、もう一方の種類の文字、空白、改行です。最後の文字に、どのバイトにも属さないビットが残っている場合も拒否します。そのため、同じ種類の異なるテキストから、同じバイト列ができることはありません。

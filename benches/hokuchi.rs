@@ -5,9 +5,9 @@
 //! selects the benchmarks whose name contains it.
 
 use hokuchi::{
-    Accept, App, Conditions, Cookie, FieldLimits, Headers, HmacSha256, HttpDate, Json, Limits,
-    LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
-    RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status, etag,
+    Accept, App, Base64, Conditions, Cookie, FieldLimits, Headers, HmacSha256, HttpDate, Json,
+    Limits, LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits,
+    Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status, etag,
 };
 use std::{
     hint::black_box,
@@ -574,6 +574,28 @@ fn main() {
                 }
             }
             assert_eq!(parser.finish(), Ok(()));
+        }
+        total
+    });
+
+    // Writes 96 bytes as a text of 128 characters, about the length of a token.
+    bench("base64_encode", |iterations| {
+        let data = "0123456789abcdef".repeat(6);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let text = Base64::UrlNoPad.encode(black_box(&data));
+            total = total.wrapping_add(black_box(&text).len() as u64);
+        }
+        total
+    });
+
+    // Reads the text of `base64_encode`.
+    bench("base64_decode", |iterations| {
+        let text = Base64::UrlNoPad.encode("0123456789abcdef".repeat(6));
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let data = Base64::UrlNoPad.decode(black_box(&text));
+            total = total.wrapping_add(black_box(&data).as_ref().map_or(0, Vec::len) as u64);
         }
         total
     });
