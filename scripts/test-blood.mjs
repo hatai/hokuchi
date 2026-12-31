@@ -75,8 +75,8 @@ const cases = report.choices.map(({ name, path, refusal, cached, observation }) 
   };
 });
 
-for (const { name, outcome, detail, output, rerun } of cases) {
-  console.log(`${outcome.padEnd(7)} ${name}`);
+for (const { name, outcome, detail, output, rerun, ms } of cases) {
+  console.log(`${outcome.padEnd(7)} ${name}${ms >= 1_000 ? ` (${ms} ms)` : ""}`);
   if (outcome === "failure" || outcome === "error") {
     for (const text of [detail, output, rerun && `rerun: ${rerun}`]) if (text) console.log(text.trimEnd());
   }

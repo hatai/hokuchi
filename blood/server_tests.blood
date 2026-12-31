@@ -120,6 +120,15 @@ fn connect(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError
     std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
 }
 
+/// Starts to connect a client. `connect` also waits for the end of that, and on Windows the 940 clients of one test took
+/// 15 seconds that way.
+fn start_connect(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    match move std.sys.Net.connect_start(std.sys.SocketAddr.localhost(port))? {
+        .Connected { fd } => move fd,
+        .InProgress { fd } => move fd,
+    }
+}
+
 /// Returns everything until the server ends its data.
 fn receive_all(client: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
     let answer = std.bytes.Bytes.with_capacity(0)
@@ -790,11 +799,13 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
 fn connect_to(peer: Peer) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move listener)
-    let client = connect(std.sys.Net.local_port(listener)?)?
+    let client = start_connect(std.sys.Net.local_port(listener)?)?
     errdefer std.sys.Net.close_quiet(move client)
     let stream = std.sys.Net.accept(listener)?
     std.sys.Net.set_nonblocking(stream, true) ?? ()
     peer.give(move stream)
+    std.sys.Net.connect_finish(client)?
+    std.sys.Net.set_nonblocking(client, false)?
     client
 }
 
@@ -1973,7 +1984,7 @@ fn pause(ns: u64) needs { std.sys.Poll } fails { std.sys.IoError } {
 
 /// Connects clients, and waits until the system has put them all at the listener.
 fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    for _ in 0..count { clients.push(std.os.into_raw(connect(port)?)) }
+    for _ in 0..count { clients.push(std.os.into_raw(start_connect(port)?)) }
     pause(100_000_000)?
 }
 
@@ -2052,6 +2063,7 @@ fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<
     assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 67]
     let refused = std.os.from_raw(clients.pop() ?? -1)
     defer std.sys.Net.close_quiet(move refused)
+    std.sys.Net.set_nonblocking(refused, false)?
     assert receive_all(refused)? == ""
     connect_all(mut clients, 1, port)?
     assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 68]
@@ -2180,11 +2192,18 @@ test "the event loop takes one step after another" {
     provide { std.sys.Host } {
         let is_right = true
         for check in 0..28 {
+            let start = std.perf.now_ns()
             run_stepped(check, new_probe()) catch {
                 error => {
                     std.sys.Stdio.eprintln("check $check: $error")
                     is_right = false
                 }
+            }
+            // The clock of the test stands still, so a check that takes long waited for something that did not come.
+            let millis = (std.perf.now_ns() - start) / 1_000_000
+            if millis > 1_500 {
+                std.sys.Stdio.eprintln("check $check: took $millis ms")
+                is_right = false
             }
         }
         assert is_right
