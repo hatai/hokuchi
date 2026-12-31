@@ -14,6 +14,9 @@ Look for these problems first:
 - A test expects the system to buffer a certain amount of data, or to report progress within a short time. Linux and macOS differ here: macOS can hold back 1 MiB before it reports progress. The test needs a wide margin on both.
 - A test compares a measured time with a fixed upper limit. A wrong calculation can stay below it on a machine that has just started, because some clocks count from that start. The test has to measure the time around the call too, and compare with that.
 - A queue drops entries when it is full, but reports the loss only at a moment that a steady load never reaches, such as when the queue is empty.
+- Code clones, wakes or drops a `Waker`, or drops a value of the user, while it holds a lock. All of these can run any code. A waker that owns the other side of a channel then locks it again and waits forever. A `Drop` that panics can also stop the wakes that come after it.
+- A state still holds a waker when the only side that could use it is gone. The waker can own the state, which then never ends.
+- A future returns `Pending` on every poll while the budget of the executor (`spend`) is empty. If another executor runs inside `block_on`, nobody renews the budget, and the future never ends. It has to give way at most once, as `must_give_way` does.
 - `unsafe` code in `crates/hokuchi-runtime` has no `SAFETY` comment, or its comment is wrong.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.
 - An English document changes and its Japanese version does not, or the reverse.
