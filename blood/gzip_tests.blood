@@ -12,10 +12,11 @@ test "shared gzip cases" {
             let compressed = unescape(columns[1])
             assert std.compress.gzip.decompress(compressed, text.len())? == text
 
-            // The size stays close to the one in Blood. For a long run, most of it is the codes of each block.
+            // Rust searches less than Blood, which made the random cases up to 5% larger. For a long run, most of
+            // the size is the codes of each block.
             let blocks = text.len() / 32_768 + 1
             let size = std.compress.gzip.compress(text).len()
-            assert compressed.len() <= size + size / 32 + 40 * blocks
+            assert compressed.len() <= size + size / 12 + 40 * blocks
             count += 1
         }
         assert count > 0

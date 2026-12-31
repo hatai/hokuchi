@@ -5,7 +5,7 @@ const WINDOW: usize = 1 << 15;
 /// The largest number of bytes in a block. It fits in a stored block, and large texts then get new codes when
 /// their content changes.
 pub(super) const BLOCK: usize = 1 << 15;
-/// DEFLATE allows 3, but such a match rarely needs fewer bits than its literals.
+/// DEFLATE allows 3, but such a match saves little, because its distance can need up to 28 bits.
 const MIN_LENGTH: usize = 4;
 const MAX_LENGTH: usize = 258;
 /// The most places that a search compares, so that no text can make it slow.
