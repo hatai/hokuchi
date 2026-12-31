@@ -1,6 +1,6 @@
 ---
 title: Built-in middleware
-description: Logs, request IDs, CORS, CSRF protection, secure headers, limits, redirects and more, which come with hokuchi.
+description: Logs, request IDs, CORS, CSRF protection, secure headers, logins, limits, redirects and more, which come with hokuchi.
 ---
 
 hokuchi brings the middleware that most apps need. Add each one with [`app.middleware`](./middleware.mdx). The order matters, so this is a good start:
@@ -226,7 +226,7 @@ These clients send neither header:
 - Programs such as curl, apps for phones, and other servers. No page can make them send the cookies of a user.
 - Some browsers from before 2020. The middleware does not protect their users.
 
-A page can hide its origin. With the header `Referrer-Policy: no-referrer`, which [`secure_headers`](#protect-users-with-secure-headers) sets, or `same-origin`, its forms for another origin send `Origin: null`, so the list does not help. Set `referrer_policy` to `strict-origin` for the pages with such a form. A middleware for their paths can do that, as the example above does with another header for `/images/*`. Other sites then learn the origin of these pages, but not their paths.
+A page can hide its origin. With the header `Referrer-Policy: no-referrer`, which [`secure_headers`](#protect-users-with-secure-headers) sets, or `same-origin`, its forms for another origin send `Origin: null`, so the list does not help. Never add `null` to the list, because every site can send it. Set `referrer_policy` to `strict-origin` for the pages with such a form. A middleware for their paths can do that, as the example above does with another header for `/images/*`. Other sites then learn the origin of these pages, but not their paths.
 
 Browsers send `Sec-Fetch-Site` only with HTTPS and to `localhost`. With HTTP, only `Origin` remains, and two settings can break your own forms:
 
@@ -240,6 +240,114 @@ These are the differences to Hono:
 - hokuchi checks every request that can change something. Hono checks only the types of a body that a form can send, so it lets JSON through.
 - hokuchi allows a request with neither header. Hono refuses it if the body can come from a form.
 - The list cannot be a function, and there is no option for other values of `Sec-Fetch-Site`.
+
+## Ask for a password or a token
+
+`basic_auth` lets only users with the right password pass. Browsers know this kind of login (Basic authentication) and ask the user themselves, so it needs no page of its own:
+
+```rust
+use hokuchi::{App, basic_auth};
+
+let password = "only an example of a password"; // Read it from the environment instead.
+let mut app = App::new();
+app.middleware("/admin/*", basic_auth("Admin", &[("mio", password)]));
+app.get("/admin/users", async |c| c.text("Users"));
+```
+
+The first argument is the realm, a name for the area that the password is for. Some browsers show it. Without the right password, the client gets the status 401 with the header `WWW-Authenticate`. `c.request().basic_credentials()` returns the name in a handler.
+
+`bearer_auth` does the same for programs, which send a token in the header `Authorization: Bearer TOKEN`. Its list has only tokens, as in `bearer_auth("API", &[token])`. The header `WWW-Authenticate` says what is wrong, with the errors of RFC 6750:
+
+| Request | Status | `error` |
+| --- | --- | --- |
+| No token, or another scheme such as `Basic` | 401 | None |
+| An empty token, or a text that cannot be one | 400 | `invalid_request` |
+| A wrong token | 401 | `invalid_token` |
+
+A token can only have letters, digits, `-`, `.`, `_`, `~`, `+` and `/`, and `=` at its end.
+
+If the users are in a database, `basic_auth_with` and `bearer_auth_with` ask a function. It returns the context to let the request pass, or `None` to refuse it, and it can put the user into `c.vars`:
+
+```rust
+use hokuchi::{App, AppOptions, Context, bearer_auth_with, constant_time_eq};
+
+#[derive(Default)]
+struct User {
+    name: String,
+}
+
+// This can ask a database, for example.
+async fn find_user(given: &str, token: &str) -> Option<String> {
+    constant_time_eq(given, token).then(|| "mio".into())
+}
+
+let token = String::from("only-an-example-of-a-token"); // Read it from the environment instead.
+let mut app = App::<String, User>::with_state(token, AppOptions::default());
+app.middleware("/api/*", bearer_auth_with("API", async |mut c: Context<String, User>, given| {
+    let Some(name) = find_user(&given, c.state()).await else {
+        return Ok(None);
+    };
+    c.vars.name = name;
+    Ok(Some(c))
+}));
+app.get("/api/me", async |c| c.text(&c.vars.name));
+```
+
+In Blood, the function returns `true` or `false`:
+
+```blood
+// This can ask a database, for example.
+fn find_user(given: str, token: str) -> Option<str> {
+    if std.crypto.ct_eq(given, token) { .Some("mio") } else { .None }
+}
+
+fn check_token(mut c: hokuchi.Context<str, str>, move given: str) -> Result<bool, hokuchi.Error> {
+    let .Some(name) = find_user(given, c.state()) else { return .Ok(false) }
+    c.vars = name
+    .Ok(true)
+}
+
+pub fn create_app(token: str) -> hokuchi.App<str, str> fails { hokuchi.InvalidPattern } {
+    let app: hokuchi.App<str, str> = hokuchi.App.with_state("$token", hokuchi.AppOptions {})?
+    app.middleware("/api/*", { c, move next => hokuchi.bearer_auth_with(mut c, move next, "API", check_token) })?
+    app.get("/api/me", { c => c.text("${c.vars}") })?
+    app
+}
+```
+
+In Blood, a closure cannot use a variable around it. So the list of `basic_auth` and `bearer_auth` can only have constants, and these would put the secret into the source code. Keep the secret in the state of the app instead, and compare it with `std.crypto.ct_eq`:
+
+```blood
+fn is_right(mut c: hokuchi.Context<str>, move login: hokuchi.BasicCredentials) -> Result<bool, hokuchi.Error> {
+    let password: view str = c.state()
+    // Both comparisons always run, so the time does not show which names exist.
+    let is_name = std.crypto.ct_eq(login.username, "mio")
+    let is_password = std.crypto.ct_eq(login.password, password)
+    .Ok(is_name && is_password)
+}
+
+pub fn create_app(password: str) -> hokuchi.App<str> fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.with_state("$password", hokuchi.AppOptions {})?
+    app.middleware("/admin/*", { c, move next => hokuchi.basic_auth_with(mut c, move next, "Admin", is_right) })?
+    app.get("/admin/users", { c => c.text("Users") })?
+    app
+}
+```
+
+- **Use both only with HTTPS.** Each request contains the password or the token, so everybody who can read one request can sign in.
+- Do not write a password or a token into the source code. Read it from an environment variable, for example, and do not start if that is missing or empty. With an empty password in its list, `basic_auth` lets everybody pass who knows the name.
+- The lists compare in a time that does not show where a guess is wrong. In your own function, [do the same](./cryptography.mdx#compare-secrets). Do not store passwords as text. [They need a slow hash](./cryptography.mdx#what-these-hashes-are-not-for), which hokuchi does not have.
+- hokuchi does not count wrong guesses. Use long random passwords and tokens.
+- A browser sends the password of `basic_auth` with every request, also for a form of another site. So add [`csrf`](#refuse-forms-of-other-sites-csrf) too.
+- If a token is right but does not allow this request, return the error `insufficient_scope("API", "write")` from the function. The client then gets the status 403 and the scope that it needs.
+- The refusal is an error, so a handler of [`on_error`](./middleware.mdx#errors) can answer it. Its answer needs the header `WWW-Authenticate` too, or a browser does not ask for the password.
+- To accept either of both, [combine them](#combine-middleware) with `some`. The client then gets the header of the last one.
+
+These are the differences to Hono:
+
+- With another scheme, `bearer_auth` answers with 401 instead of 400, as RFC 6750 says. So a browser that sent a password learns that it needs a token.
+- `basic_auth` tells the browser to send UTF-8, so a password can have any character. A name can have any except `:`, which ends the name in every Basic authentication.
+- There are no options for the text of the refusal, for another header, or for another prefix.
 
 ## Limit the body
 
@@ -300,6 +408,71 @@ To answer both paths without a redirect, use the [option `strict`](./routing.mdx
 ## Tell clients the allowed methods
 
 `method_not_allowed` answers 405 when a path has routes, but none for the method, and 204 to `OPTIONS`. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.
+
+## Combine middleware
+
+`some`, `every` and `except` make one middleware out of others:
+
+| Function | What it does |
+| --- | --- |
+| `some(a, b)` | Runs `b` only if `a` refuses the request, so one of them has to accept it. |
+| `every(a, b)` | Accepts the request only if both do. |
+| `except(patterns, a)` | Runs `a` for all paths that match none of the patterns. |
+
+In this app, members can send large comments, and the others only small ones. The checks do not run for the webhook:
+
+```rust
+use hokuchi::{App, AppOptions, Context, Error, Next, Result, Status, body_limit, csrf, every, except, some};
+
+#[derive(Default)]
+struct User {
+    is_member: bool, // A middleware for the login sets it.
+}
+
+async fn is_member(c: Context<(), User>, next: Next<(), User>) -> Result {
+    if !c.vars.is_member {
+        return Err(Error::http(Status::FORBIDDEN, "Only for members"));
+    }
+    Ok(next.run(c).await)
+}
+
+let mut app = App::<(), User>::with_state((), AppOptions::default());
+let checks = every(csrf(&[]), some(is_member, body_limit(10_000)));
+app.middleware("*", except(&["/webhooks/*"], checks));
+app.post("/comments", async |c| c.text("Thanks"));
+```
+
+In Blood, `some` and `every` take a list. A closure adds it, also inside of another one:
+
+```blood
+fn is_small(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    hokuchi.body_limit(mut c, move next, 10_000)
+}
+
+fn check(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    hokuchi.every(mut c, move next, [{ c, move next => hokuchi.csrf(mut c, move next, []) }, is_small])
+}
+
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", { c, move next => hokuchi.except(mut c, move next, ["/webhooks/*"], check) })?
+    app.post("/comments", { c => c.text("Thanks") })?
+    app
+}
+```
+
+- A middleware refuses a request when it returns an error before it calls `next.run`. A response, also one with the status 403, is an answer. `some` then stops.
+- In Blood, a middleware that sends a [file](./files.mdx) or reads the body [in pieces](./uploads.mdx#in-blood) has answered, also if the file is missing or the body is too large. In Rust, such an error refuses the request.
+- Check the size of the body with `body_limit`, or look only at the headers. If a part of `some` reads the body and then refuses the request, the next one gets no body.
+- If all parts of `some` refuse, the client gets the error of the last one.
+- If a part of `every` returns an error, this is the error of all. The changes that the parts before it make to the response are lost.
+- In Rust, `some` and `every` take two. Write `some(a, some(b, c))` for three.
+- The patterns of `except` stand for the whole path, also in an app that is mounted in another one.
+
+These are the differences to Hono:
+
+- A condition is also a middleware, such as `is_member`, and not a function that returns `true` or `false`.
+- In `some(every(a, b), c)`, `a` can return an error after `b` has answered the request. Then `c` runs and its answer counts. Hono runs `c` too, but sends the answer of `b`.
 
 ## Other middleware
 

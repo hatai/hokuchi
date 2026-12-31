@@ -108,7 +108,7 @@ pub fn users_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 
 - A wrong body is not a response by itself, so choose the status for it as above. In Rust, `?` also works, and the handler of `App::on_error` can find the `InvalidJson` with `downcast_ref`.
 - `json` reads the body whatever its `content-type` is.
-- To send a text that is JSON already, for example from another library, use `json_text`. `json` would turn it into a JSON string.
+- To send a text that is JSON already, for example from [serde or another library](./libraries.mdx), use `json_text`. `json` would turn it into a JSON string.
 
 `pretty_json` is middleware that indents JSON responses if the query has the name `pretty`, as in `/users?pretty`. It leaves a body as it is if the body is not valid JSON, is only a part (`content-range`), or would become much longer. With `pretty`, the server ignores the header `Range`, so a client cannot join parts of the text with and without indentation.
 
