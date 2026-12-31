@@ -119,6 +119,8 @@ test "sign and verify a text" {
 }
 ```
 
+To sign a cookie, use [`set_signed_cookie`](./cookies.mdx#sign-a-cookie) instead.
+
 For data in pieces, call `update` for each piece. In Blood, `std.crypto.HmacSha256` has the methods `new`, `update` and `finish` for this. If you sign many messages with one key, prepare it once with `new`. Then use a `clone` of the value for each message, or a `fork` in Blood.
 
 `HmacSha384` and `HmacSha512` work in the same way. In Blood, the functions have names such as `hmac_sha512` and `hmac_sha512_verify`.
