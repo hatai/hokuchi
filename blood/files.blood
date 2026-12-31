@@ -172,7 +172,7 @@ fn Context.wait_for_file<S: std.Storable, V: std.Storable>(mut context: Context<
     let response = Response.new(context.response_status)
     response.stream = .Some(BodyStream { id: context.readers.len(), kind: .File })
     response.file = .Some(choices)
-    context.readers.push(Reader { way: .File, form: .None, finish: { c => send_file(mut c) }, params: context.params.clone(), status: context.response_status, on_error: .None })
+    context.readers.push(Reader { way: .File, form: .None, finish: .Handler({ c => send_file(mut c) }), params: context.params.clone(), status: context.response_status, on_error: .None, part_of: context.part_of })
     .Ok(response)
 }
 

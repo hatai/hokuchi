@@ -41,6 +41,14 @@ pub struct ServerOptions {
     /// How long a server that stops waits for the requests that it still answers. The default is 30
     /// seconds.
     pub stop_time: std.time.Duration = std.time.seconds(30)
+    /// How many calls the program of `Server.run_with_calls` can answer at the same time. Each one is a task that
+    /// runs the program, so a program that opens a database has this many connections to it. 0 counts as 1. The
+    /// default is 4.
+    pub program_tasks: u64 = 4
+    /// How long a request waits for each of its calls, also while all tasks of the program are busy. After that, it
+    /// gets an error with the status 504, and the program skips a call that has not started. The default is 30
+    /// seconds.
+    pub call_time: std.time.Duration = std.time.seconds(30)
 }
 
 /// Returns the time after this duration, on a clock that counts nanoseconds.
@@ -54,3 +62,6 @@ fn ServerOptions.extend(options: ServerOptions, deadline: u64, count: u64, now: 
     // The deadline can have passed while a handler computed and nobody looked at the connection.
     std.num.max(deadline, now).saturating_add(given)
 }
+
+/// Returns how many tasks run the program.
+fn ServerOptions.callers(options: ServerOptions) -> u64 { std.num.max(options.program_tasks, 1) }

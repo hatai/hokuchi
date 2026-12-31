@@ -1,6 +1,6 @@
 ---
 title: データベースなどのクライアント
-description: データベースのクライアントなど、Tokio を必要とするライブラリをハンドラーから呼び出す方法と、そのコスト。
+description: ハンドラーからデータベースなどのクライアントを呼び出す方法と、そのコスト。Rust 版では Tokio を使い、Blood 版ではプログラムに処理を任せます。
 ---
 
 [sqlx](https://docs.rs/sqlx) など、Rust の非同期ライブラリの多くは [Tokio](https://tokio.rs) を必要とします。hokuchi は[独自のランタイム](./runtime.mdx)を持つため、ハンドラーの中でそれらを直接 await することはできません。サーバーと並べて Tokio のランタイムを起動し、そこに処理を渡してください。
@@ -91,31 +91,130 @@ app.get("/books/:id", async |mut c| {
 
 ## Blood の場合
 
-`App` のハンドラーからは、まだデータベースを呼び出せません。`bsqlite` や `pg` などの Blood のデータベース用パッケージは、`std.sys.Fs` や `std.sys.Net` などのサービスを必要とします。`App` はハンドラーを保存しますが、Blood 0.0.26 には、サービスを必要とする関数を保存するための型がありません。
-
-[`Router`](./routing.mdx) は、関数ではなく好きな値を保存するため、この制限を受けません。ルートの enum を保存し、`match` の中でデータベースを呼び出してください。次の関数はファイルを読みます。ファイルを読むときも、同じようにサービスが必要です。
+`App` のハンドラーは、サービスを使えません。Blood 0.0.26 には、サービスを必要とする関数を保存する型がないためです。`bsqlite` や `pg` など、Blood のデータベースパッケージは `std.sys.Fs` や `std.sys.Net` などのサービスを必要とします。そこで、ハンドラーは `c.call` で、プログラムに呼び出しを頼みます。
 
 ```blood
 namespace example
 
-enum Route {
-    Book
+/// The values of a request. The handler writes `id`, and the program writes `title`.
+@derive(Default)
+struct Vars {
+    id: i64
+    title: Option<str>
 }
 
-fn answer(router: hokuchi.Router<Route>, request: hokuchi.Request) -> hokuchi.Response needs { std.sys.Fs } {
-    match router.find(request.method, request.path()) {
-        .Some(found) => match found.handler {
-            .Book => {
-                let text: Option<str> = try std.sys.Fs.read_text("book.txt")
-                match text {
-                    .Some(text) => hokuchi.Response.text(text)
-                    .None => hokuchi.Response.new(hokuchi.Status.INTERNAL_SERVER_ERROR)
-                }
-            }
+fn show_book(mut c: hokuchi.Context<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.vars.id = c.valid({ input => input.param<i64>("id") })?
+    c.call({ c =>
+        let .Some(title) = c.vars.title.clone() else {
+            return .Err(hokuchi.Error.http(hokuchi.Status.NOT_FOUND, "no such book"))
         }
-        .None => hokuchi.Response.new(hokuchi.Status.NOT_FOUND)
+        c.text(title)
+    })
+}
+
+fn app() -> hokuchi.App<(), Vars> fails { hokuchi.InvalidPattern } {
+    let app: hokuchi.App<(), Vars> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.get("/books/:id", show_book)?
+    app
+}
+
+fn find_title(mut db: bsqlite.Database, mut vars: Vars) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT title FROM books WHERE id = ?1", [.Int(vars.id)])?
+    if rows.cell(0, 0) is .Some(.Text(title)) { vars.title = .Some(std.text.from_utf8_lossy(title)) }
+}
+
+/// Opens the database, and answers the calls of the handlers. The server runs this again after an error.
+fn use_database(calls: hokuchi.Calls<Vars>) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open("books.db")?
+    defer bsqlite.Database.close(move db)
+    calls.each({ mut vars => or_error(try find_title(mut db, mut vars)) })
+}
+
+fn or_error(result: Result<(), bsqlite.Error>) -> Result<(), hokuchi.Error> {
+    match result {
+        .Ok(_) => .Ok(())
+        .Err(error) => .Err(hokuchi.Error.new("the database failed: $error"))
+    }
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
+        hokuchi.serve_with_calls({ => try app() }, std.sys.SocketAddr.localhost(3000), { calls => or_error(try use_database(calls)) })?
     }
 }
 ```
 
-hokuchi のサーバーが受け取るのは `App` だけです。そのため、このようなプログラムでは、`RequestParser` でリクエストを読み、応答を書き込むループも自分で書く必要があります。
+1. ハンドラーは、知りたいことを `c.vars` に書き、`c.call` を返します。
+2. プログラムは専用のタスクで動きます。そこでは、`main` が用意したすべてのサービスを使えます。`calls.each` は、リクエストの値を 1 件ずつ渡します。
+3. `c.call` に渡した関数が、ハンドラーのコンテキストを再び受け取ります。プログラムが書いた値も入っています。この関数は応答を返すか、もう一度呼び出します。
+
+遅いクエリがあっても、同じスレッドのほかの接続は止まりません。プログラムがリクエストに対してエラーを返すと、ハンドラーのエラーと同じようにクライアントに届きます。
+
+`hokuchi.Error.new` のエラーの後は、`calls.each` も終わり、サーバーがプログラムをもう一度動かします。そのため、データベースとの接続が切れても、プログラムは新しい接続を開きます。`hokuchi.Error.http` のエラーの後は、同じ接続のまま続けます。存在しない本を求められたときなど、クライアントの間違いにはこちらを使ってください。
+
+プログラムがデータベースを開けないと、その理由がログに残ります。待っている呼び出しがある間、サーバーは 500 ミリ秒ごとに試し直します。それらの呼び出しには、そのエラーが返ります。ただし、プログラムの別のタスクが動いていれば、そのタスクが応答します。
+
+`ServerOptions.program_tasks` は、プログラムを動かすタスクの数です。データベースへの接続はタスクごとに 1 つで、既定値は 4 です。
+
+リクエストは、呼び出しごとに `ServerOptions.call_time` の時間だけ待ちます。既定値は 30 秒です。その時間を過ぎると、クライアントにはステータス 504 が返り、プログラムはまだ始めていない呼び出しを飛ばします。サーバーは、実行中の呼び出しを途中で止められません。サーバーを止めるときも、その呼び出しが終わるまで待ちます。そのため、クエリにも、データベースを開く処理にも、時間の制限を付けてください。このとき、リクエストの値はまだプログラムにあります。そのため、エラーハンドラーから見た `c.vars` は既定値になり、`c.call_after` は動きません。
+
+シグナルでも停止するには、`hokuchi_signals.serve_with_calls` を使ってください。
+
+クエリの種類が複数ある場合は、`Vars` に enum を持たせます。[`integrations/blood-bsqlite`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-bsqlite) は、この方法で本を読み書きします。CI がビルドし、応答を確かめています。
+
+### ミドルウェアで使う
+
+`c.call_before` は、リクエストの残りの処理の前にプログラムを呼び出します。たとえば、クライアントごとのリクエスト数を数えたり、セッションを読み込んだりできます。
+
+```blood
+namespace example
+
+@derive(Default)
+struct Vars {
+    count: u64
+}
+
+/// The program adds 1 to the counter of the client, and writes the sum into `count`.
+fn limit(mut c: hokuchi.Context<(), Vars>, move next: hokuchi.Next<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.call_before(move next, { c, move next =>
+        if c.vars.count > 100 { return .Err(hokuchi.Error.http(hokuchi.Status.TOO_MANY_REQUESTS, "too many requests")) }
+        .Ok(next.run(mut c))
+    })
+}
+```
+
+`c.call_after` は、応答ができた後に呼び出します。たとえば、セッションを保存できます。クライアントに応答が届くのは、その後です。[`every`](./built-in-middleware.mdx#ミドルウェアを組み合わせる) の中では、後のミドルウェアがエラーを返すと動きません。拒否したことも記録するミドルウェアは、`every` の外側に追加してください。
+
+リクエストが待っている間、外側のミドルウェアは本文のない応答を受け取ります。ステータスがわかるのは、ハンドラーがすでに応答している場合だけです。外側のミドルウェアはヘッダーを追加できますが、たとえば `logger` は、プログラムが答える前にログを書きます。
+
+### テストで使う
+
+`app.request` にはプログラムがないため、呼び出しを行うハンドラーの応答はステータス 500 になります。`app.request_with_calls` には、プログラムを渡せます。
+
+```blood
+namespace example
+
+@derive(Default)
+struct Vars {
+    title: str
+}
+
+fn show_book(mut c: hokuchi.Context<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.call({ c => c.text(c.vars.title.clone()) })
+}
+
+test "a book has a title" {
+    let app: hokuchi.App<(), Vars> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.get("/book", show_book)?
+    let response = app.request_with_calls(hokuchi.Request.new(.Get, "/book")?, { mut vars =>
+        vars.title = "Tea"
+        .Ok(())
+    })
+    assert response.body == b"Tea"
+}
+```
+
+### Blood 版でのコスト
+
+リクエストの値が、別のスレッドとの間を往復します。4 コアのクラウドのマシンでの[測定](https://github.com/hatai/hokuchi/issues/607)では、空の呼び出しを行うリクエストの CPU 時間は約 24 µs、呼び出しのないリクエストは約 8 µs でした。`bsqlite` で ID から 1 件を探すクエリを加えると、さらに約 3 µs かかりました。プログラムのないサーバーでは、タスクは増えません。

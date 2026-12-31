@@ -781,6 +781,8 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
             24 => check_files(app, mut event_loop, inbox, peer, probe)?
             25 => check_file_at_the_end(app, mut event_loop, inbox, peer, probe)?
             26 => check_remote(app, mut event_loop, inbox, peer)?
+            28 => check_file_of_call(app, mut event_loop, inbox, peer, probe)?
+            29 => check_call_time(app, mut event_loop, inbox, peer)?
             _ => check_options(app, mut event_loop, inbox, peer, probe)?
         }
     }
@@ -1387,7 +1389,8 @@ layer TestFiles: FileSystem needs { std.sys.Net } {
     }
 
     fn read(file: std.os.Fd, start: u64, count: u64) -> Vec<u8> fails { Error } {
-        let _ = file
+        // The descriptor must still be the one from `open`.
+        let _ = std.sys.Net.local_port(file) catch { error => fail Error.new("$error") }
         digits(start, std.num.min(count, 200_000 - start))
     }
 }
@@ -1400,7 +1403,7 @@ fn digits(start: u64, count: u64) -> Vec<u8> {
 
 /// Does all jobs for files that wait, and gives the results to the event loop. Returns how many there were.
 fn do_jobs(app: (move Work) -> Response, mut event_loop: EventLoop, jobs: std.sync.Channel<FileJob>, answers: std.sync.Channel<FileAnswer>, sender: FileSender) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    event_loop.send_jobs(jobs, sender)
+    event_loop.send_jobs(jobs, sender, app)
     let count: u64 = 0
     while move jobs.try_recv() is .Ok(job) {
         count += 1
@@ -1470,7 +1473,7 @@ fn check_files(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: s
     std.sys.Net.send(client, get_file("large"))?
     event_loop.turn(app, inbox)?
     assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
-    event_loop.send_jobs(jobs, sender)
+    event_loop.send_jobs(jobs, sender, app)
     assert jobs.len() == 1
     closes = send_and_count(client, HELLO, probe)?
     event_loop.turn(app, inbox)?
@@ -1533,7 +1536,7 @@ fn check_files(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: s
     // The connection can end before its file is there, for example when the server stops.
     let index = event_loop.free[event_loop.free.len() - 1]
     visit(app, mut event_loop, inbox, peer, get_file("large"))?
-    event_loop.send_jobs(jobs, sender)
+    event_loop.send_jobs(jobs, sender, app)
     assert jobs.len() == 1 && event_loop.slots[index].phase == .Open
     event_loop.end_connection(index, app)
     let ended = probe.closes.load(.Acquire)
@@ -1555,10 +1558,10 @@ fn check_file_at_the_end(app: (move Work) -> Response, mut event_loop: EventLoop
     std.sys.Net.send(gone, get_file("large"))?
     event_loop.turn(app, inbox)?
     assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
-    event_loop.send_jobs(jobs, sender)
+    event_loop.send_jobs(jobs, sender, app)
     // More data from the client must not start a second job for the same piece.
     event_loop.advance(event_loop.token(0), app)
-    event_loop.send_jobs(jobs, sender)
+    event_loop.send_jobs(jobs, sender, app)
     assert jobs.len() == 1
     let closes = probe.closes.load(.Acquire)
     event_loop.end_connection(0, app)

@@ -211,6 +211,8 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 | `close_time` | 2 seconds | The wait for the client to close too |
 | `first_request_time` | 1 second | The wait for the first request of a new client when the server [stops](#stop-a-server) |
 | `stop_time` | 30 seconds | The time for the open requests when the server stops |
+| `program_tasks` | 4 | Only in Blood: how many tasks [answer the calls of the handlers](./databases.mdx#in-blood) |
+| `call_time` | 30 seconds | Only in Blood: the time for each of these calls. After it, the client gets the status 504 |
 
 A handler gets the whole body in memory, so a larger `limits.body` lets each client use more memory. For large files, [read the body in pieces](./uploads.mdx) instead.
 

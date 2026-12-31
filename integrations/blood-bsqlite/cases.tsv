@@ -1,0 +1,10 @@
+{url}/books/1	Cooking
+--write-out \n%{http_code} {url}/books/2	no such book\n404
+--write-out \n%{http_code} --data {"title":"Tea's"} {url}/books	/books/2\n201
+{url}/books/2	Tea's
+--write-out \n%{http_code} --data {"title":"Tea's"} {url}/books	500 Internal Server Error\n500
+{url}/books/2	Tea's
+--write-out \n%{http_code} {url}/books/abc	{"title":"Bad Request","status":400,"detail":"Invalid input: path id: expected an integer from -9223372036854775808 to 9223372036854775807","errors":[{"in":"path","name":"id","expected":"an integer from -9223372036854775808 to 9223372036854775807"}]}\n400
+--write-out \n%{http_code} --data {"title":5} {url}/books	{"title":"Bad Request","status":400,"detail":"Invalid input: json title: expected a text","errors":[{"in":"json","name":"title","expected":"a text"}]}\n400
+--write-out \n%{http_code} --data {} {url}/books	{"title":"Bad Request","status":400,"detail":"Invalid input: json title: expected a text","errors":[{"in":"json","name":"title","expected":"a text"}]}\n400
+--write-out \n%{http_code} --data {"title": {url}/books	{"title":"Bad Request","status":400,"detail":"Invalid input: json: expected a JSON object","errors":[{"in":"json","name":"","expected":"a JSON object"}]}\n400

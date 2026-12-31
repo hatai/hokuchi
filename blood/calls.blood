@@ -1,0 +1,147 @@
+namespace hokuchi
+
+/// Lets the program do work that needs a service, such as a query to a database, and then calls `finish` for the
+/// response.
+///
+/// A handler cannot use a service of Blood, because an `App` can only store functions without `needs`. So the
+/// handler writes into `Context.vars` what it wants to know, and returns this response. The function that
+/// `Server.run_with_calls` has got reads that, does the work in another task, and writes the result into the same
+/// values. Then `finish` gets the context of the handler with them. Meanwhile, the thread serves its other
+/// connections. If the work fails, `finish` does not run, and the client gets the error like one of the handler.
+///
+/// `finish` can call again. As for `Context.read`, middleware returns before the answer is there.
+///
+/// ```
+/// struct Vars { id: u64, title: str }
+///
+/// fn show_book(mut c: hokuchi.Context<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.vars.id = c.valid({ input => input.param<u64>("id") })?
+///     c.call({ c => c.text(c.vars.title.clone()) })
+/// }
+/// ```
+pub fn Context.call<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, finish: fn(mut Context<S, V>) -> Result<Response, Error>) -> Result<Response, Error> {
+    .Ok(context.wait_for_program(.Handler(finish)))
+}
+
+fn Context.wait_for_program<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move finish: Continuation<S, V>) -> Response {
+    let response = Response.new(context.response_status)
+    response.stream = .Some(BodyStream { id: context.readers.len(), kind: .Call })
+    context.readers.push(Reader { way: .Call, form: .None, finish: finish, params: context.params.clone(), status: context.response_status, on_error: .None, part_of: context.part_of })
+    response
+}
+
+/// Does the same as `call` for a middleware, which then goes on with `then`.
+///
+/// ```
+/// struct Vars { user: str }
+///
+/// fn sign_in(mut c: hokuchi.Context<(), Vars>, move next: hokuchi.Next<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.call_before(move next, { c, move next =>
+///         if c.vars.user.is_empty() { return .Err(hokuchi.Error.http(hokuchi.Status.UNAUTHORIZED, "Sign in first")) }
+///         .Ok(next.run(mut c))
+///     })
+/// }
+/// ```
+pub fn Context.call_before<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, then: fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>) -> Result<Response, Error> {
+    let response = context.wait_for_program(.Middleware(then, move next))
+    context.readers[context.readers.len() - 1].part_error = std.mem.take(mut context.part_error)
+    .Ok(response)
+}
+
+/// Lets the program do work after the response is ready, such as to store a session, and before the client gets it.
+///
+/// `ask` writes into `Context.vars` what the program must do, and returns whether there is anything. It can also
+/// change the response. It does not run after a call that took too long, because the program still has the values.
+/// Otherwise it runs when the response is final, also if the handler calls or reads a body. In a part of `every`, it
+/// does not run if a part inside of it returns an error.
+pub fn Context.call_after<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move response: Response, ask: fn(mut Context<S, V>, mut Response) -> bool) -> Result<Response, Error> {
+    let ready = move response
+    // `every` throws this response away.
+    if context.part_error.is_some() { return .Ok(ready) }
+    let step = AfterStep { ask: ask, params: context.params.clone(), status: context.response_status, part_of: context.part_of }
+    if context.reader_of(ready) is .Some(index) {
+        let last = context.readers[index].last_stage()
+        ready.headers.set_stage(if context.readers[index].marked is .None { 1 } else { last + 1 })
+        step.stage = last + 2
+        context.readers[index].after.push(step)
+        return .Ok(ready)
+    }
+    .Ok(context.run_after(move ready, step))
+}
+
+/// Returns the reader that the response waits for.
+fn Context.reader_of<S, V>(context: Context<S, V>, response: Response) -> Option<u64> {
+    if response.stream is .Some(stream) && stream.is_waiting() && stream.id < context.readers.len() { .Some(stream.id) } else { .None }
+}
+
+fn Context.run_after<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move response: Response, step: AfterStep<S, V>) -> Response {
+    let ready = move response
+    // Another step can have changed them.
+    context.params = step.params.clone()
+    context.response_status = step.status
+    context.part_of = step.part_of
+    let ask = step.ask
+    if !ask(mut context, mut ready) { return ready }
+    let status = ready.status
+    let waiting = context.wait_for_program(.Respond(ready))
+    // Middleware such as `logger` looks at the status.
+    waiting.status = status
+    let index = context.readers.len() - 1
+    context.readers[index].stage = step.stage
+    context.readers[index].on_error = step.on_error.clone()
+    waiting
+}
+
+/// Puts the values back into the context.
+fn App.take_call<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move answer: CallAnswer<V>) {
+    let CallAnswer { stream, vars, result } = move answer
+    // The client can be gone.
+    let .Some(upload) = app.uploads.remove(stream.id) else { return }
+    upload.context.vars = move vars
+    upload.has_vars = true
+    upload.called = .Some(result)
+    app.uploads.insert(stream.id, move upload)
+}
+
+/// Handles a request in memory like `App.request`, and also does the work for the calls of the handler.
+///
+/// ```
+/// let response = app.request_with_calls(move request) { mut vars =>
+///     vars.title = "Tea"
+///     .Ok(())
+/// }
+/// ```
+pub fn App.request_with_calls<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request, work: (mut V) -> Result<(), Error>) -> Response {
+    let (response, _) = app.answer(move request)
+    while response.stream is .Some(stream) && stream.kind == .Call {
+        let .Some(upload) = app.uploads.remove(stream.id) else { break }
+        upload.called = .Some(work(mut upload.context.vars))
+        app.uploads.insert(stream.id, move upload)
+        let (next, _) = app.finish_call(stream)
+        response = next
+    }
+    app.give_up_waiting(move response)
+}
+
+/// Creates the response to a request in memory that waits for a file or for the program, but has neither.
+fn App.give_up_waiting<S: std.Storable, V: std.Storable>(mut app: App<S, V>, move waiting: Response) -> Response {
+    let response = move waiting
+    while response.stream is .Some(stream) && stream.is_waiting() {
+        let error = if stream.kind == .File { no_file_system() } else { no_program() }
+        let (next, _) = app.finish_upload(stream, .Some(error))
+        response = next
+    }
+    response
+}
+
+fn no_program() -> Error { Error.new("Context.call needs a program, such as the one of Server.run_with_calls") }
+
+/// Goes on with a request after its call.
+fn App.finish_call<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream) -> (Response, Vec<LogLine>) {
+    let called: Result<(), Error> = .Err(no_program())
+    if app.uploads.remove(stream.id) is .Some(upload) {
+        called = std.mem.replace(mut upload.called, .None) ?? called
+        app.uploads.insert(stream.id, move upload)
+    }
+    app.finish_upload(stream, if called is .Err(error) { .Some(error) } else { .None })
+}

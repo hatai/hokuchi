@@ -12,6 +12,7 @@ Look for these problems first:
 - Middleware in Blood replaces or removes a header, but a document says that this works for every response. The response after `Context.read` or `Context.collect` comes later and keeps its own headers.
 - Code that matches a path itself ignores an option of the app, such as `AppOptions::strict`, so it disagrees with the routes.
 - Code that runs other middleware works only alone. Check it inside itself, around a response that comes later in Blood, and with a part that runs the rest twice.
+- Middleware in Blood uses the status or the body of the response from `next.run`. A response that waits, such as after `Context.read`, `Context.file` or `Context.call`, has the status 200 and no body yet. `Context.call_after` gives the final response.
 - A test case is missing for new behavior. Shared cases are in `cases/*.tsv`.
 - A test expects a connection or data right after the other side sent it. It can arrive a moment later, on macOS and on a busy Linux machine, so the test has to wait or try again. This also holds for a test that stops the server right after a client sent its request. It also holds for the log, because a Blood server writes the records after its answer, and loses them if a signal ends it before.
 - A program in `integrations/` turns the message of a library into an answer, but its `cases.tsv` shows only one kind of error. Readers copy that code, so look for a case for each kind, such as a wrong type, a missing field, and broken syntax.

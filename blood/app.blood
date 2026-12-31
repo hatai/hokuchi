@@ -3,9 +3,9 @@ namespace hokuchi
 /// A web app: routes and their handlers.
 ///
 /// A handler takes a `Context` and returns a `Result<Response, Error>`. Blood can only store a
-/// function that captures nothing and needs no capability, so a handler has no I/O. Use a `Router` for
-/// that, with an enum of your routes as the handler type. See `Router` for the patterns and for the
-/// route that wins when several match.
+/// function that captures nothing and needs no capability, so a handler has no I/O. `Context.call` lets
+/// your program do that for it. See `Router` for the patterns and for the route that wins when several
+/// match.
 ///
 /// `S` is the type of the state that all handlers share, and `V` is the type of the values that belong
 /// to one request. `App.with_state` describes both.
@@ -362,11 +362,11 @@ pub fn App.not_found<S, V>(mut app: App<S, V>, handler: fn(mut Context<S, V>) ->
 /// `content-length`, but no body. An error becomes the response of `Error.into_response`, unless
 /// `on_error` sets a handler for it. Only the server gives the log to `std.Log`.
 ///
-/// It cannot read files, so `Context.file` fails here. `App.request_with_files` can.
+/// It cannot read files, so `Context.file` fails here. `App.request_with_files` can. It also has no program for
+/// `Context.call`, but `App.request_with_calls` has.
 pub fn App.request<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> Response {
     let (response, _) = app.answer(move request)
-    while response.file is .Some(_) { response = app.finish_file(response, .Err(no_file_system())) }
-    response
+    if response.stream is .Some(_) { app.give_up_waiting(move response) } else { response }
 }
 
 /// Handles a request in memory like `App.request`, but gives the app the body in these pieces, as the server does
@@ -386,8 +386,7 @@ pub fn App.request_in_pieces<S: std.Storable, V: std.Default + std.Storable>(mut
         let (last, _) = app.finish_upload(stream, .None)
         response = last
     }
-    while response.file is .Some(_) { response = app.finish_file(response, .Err(no_file_system())) }
-    response
+    if response.stream is .Some(_) { app.give_up_waiting(move response) } else { response }
 }
 
 /// Gives a context what only one can have at a time, before a handler runs.

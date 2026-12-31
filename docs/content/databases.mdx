@@ -1,6 +1,6 @@
 ---
 title: Databases and other clients
-description: How a handler calls a library that needs Tokio, such as a database client, and what that costs.
+description: How a handler calls a database or another client, with Tokio in Rust and with a program of its own in Blood, and what that costs.
 ---
 
 Most async libraries for Rust, such as [sqlx](https://docs.rs/sqlx), need [Tokio](https://tokio.rs). hokuchi has a [runtime of its own](./runtime.mdx), so a handler cannot await them directly. Start a Tokio runtime next to the server, and send the work to it.
@@ -91,31 +91,130 @@ The task and its result move between two threads. In [our measurement](https://g
 
 ## In Blood
 
-A handler of an `App` cannot call a database yet. The database packages of Blood, such as `bsqlite` and `pg`, need services like `std.sys.Fs` or `std.sys.Net`. An `App` stores its handlers, and Blood 0.0.26 has no type for a stored function that needs a service.
-
-A [`Router`](./routing.mdx) has no such limit, because it stores a value of your choice instead of a function. Store an enum of your routes, and call the database in the `match`. This function reads a file, which needs a service in the same way:
+A handler of an `App` cannot use a service, because Blood 0.0.26 has no type for a stored function that needs one. The database packages of Blood, such as `bsqlite` and `pg`, need services like `std.sys.Fs` or `std.sys.Net`. So a handler asks your program to call them, with `c.call`:
 
 ```blood
 namespace example
 
-enum Route {
-    Book
+/// The values of a request. The handler writes `id`, and the program writes `title`.
+@derive(Default)
+struct Vars {
+    id: i64
+    title: Option<str>
 }
 
-fn answer(router: hokuchi.Router<Route>, request: hokuchi.Request) -> hokuchi.Response needs { std.sys.Fs } {
-    match router.find(request.method, request.path()) {
-        .Some(found) => match found.handler {
-            .Book => {
-                let text: Option<str> = try std.sys.Fs.read_text("book.txt")
-                match text {
-                    .Some(text) => hokuchi.Response.text(text)
-                    .None => hokuchi.Response.new(hokuchi.Status.INTERNAL_SERVER_ERROR)
-                }
-            }
+fn show_book(mut c: hokuchi.Context<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.vars.id = c.valid({ input => input.param<i64>("id") })?
+    c.call({ c =>
+        let .Some(title) = c.vars.title.clone() else {
+            return .Err(hokuchi.Error.http(hokuchi.Status.NOT_FOUND, "no such book"))
         }
-        .None => hokuchi.Response.new(hokuchi.Status.NOT_FOUND)
+        c.text(title)
+    })
+}
+
+fn app() -> hokuchi.App<(), Vars> fails { hokuchi.InvalidPattern } {
+    let app: hokuchi.App<(), Vars> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.get("/books/:id", show_book)?
+    app
+}
+
+fn find_title(mut db: bsqlite.Database, mut vars: Vars) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT title FROM books WHERE id = ?1", [.Int(vars.id)])?
+    if rows.cell(0, 0) is .Some(.Text(title)) { vars.title = .Some(std.text.from_utf8_lossy(title)) }
+}
+
+/// Opens the database, and answers the calls of the handlers. The server runs this again after an error.
+fn use_database(calls: hokuchi.Calls<Vars>) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open("books.db")?
+    defer bsqlite.Database.close(move db)
+    calls.each({ mut vars => or_error(try find_title(mut db, mut vars)) })
+}
+
+fn or_error(result: Result<(), bsqlite.Error>) -> Result<(), hokuchi.Error> {
+    match result {
+        .Ok(_) => .Ok(())
+        .Err(error) => .Err(hokuchi.Error.new("the database failed: $error"))
+    }
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
+        hokuchi.serve_with_calls({ => try app() }, std.sys.SocketAddr.localhost(3000), { calls => or_error(try use_database(calls)) })?
     }
 }
 ```
 
-The server of hokuchi takes only an `App`, so such a program also needs its own loop that reads requests with `RequestParser` and writes the responses.
+1. The handler writes into `c.vars` what it wants to know, and returns `c.call`.
+2. Your program runs in tasks of its own. There it can use every service that `main` provides. `calls.each` gives it the values of one request after the other.
+3. The function in `c.call` gets the context of the handler again, with the values that the program has written. It returns the response, or calls again.
+
+A slow query does not stop the other connections of the thread. If the program returns an error for a request, the client gets it like an error of the handler.
+
+After `hokuchi.Error.new`, `calls.each` also returns, and the server runs the program again. So a program that has lost its database opens a new connection. After `hokuchi.Error.http`, the program goes on with the same connection. Use it for the mistakes of a client, such as a book that does not exist.
+
+If the program cannot open the database, the log says why. While calls wait, the server tries again every 500 milliseconds. These calls get the error, unless another task of the program still works.
+
+`ServerOptions.program_tasks` says how many tasks run the program. Each one has its own connection to the database, and the default is 4.
+
+A request waits for each of its calls for `ServerOptions.call_time`, which is 30 seconds by default. After that, the client gets the status 504, and the program skips the call if it has not started. The server cannot end a call that is running, and it waits for that call when it stops. So give your queries a time limit too, and also the attempt to open the database. The program still has the values of such a request, so the error handlers find the default values in `c.vars`, and no `c.call_after` runs.
+
+To stop on signals too, use `hokuchi_signals.serve_with_calls`.
+
+An app with several kinds of queries keeps an enum in `Vars`. [`integrations/blood-bsqlite`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-bsqlite) reads and writes books that way. CI builds it and checks its answers.
+
+### In a middleware
+
+`c.call_before` calls the program before the rest of the request, for example to count the requests of a client or to load a session:
+
+```blood
+namespace example
+
+@derive(Default)
+struct Vars {
+    count: u64
+}
+
+/// The program adds 1 to the counter of the client, and writes the sum into `count`.
+fn limit(mut c: hokuchi.Context<(), Vars>, move next: hokuchi.Next<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.call_before(move next, { c, move next =>
+        if c.vars.count > 100 { return .Err(hokuchi.Error.http(hokuchi.Status.TOO_MANY_REQUESTS, "too many requests")) }
+        .Ok(next.run(mut c))
+    })
+}
+```
+
+`c.call_after` calls it when the response is ready, for example to store a session. The client gets the response after that. As a part of [`every`](./built-in-middleware.mdx#combine-middleware), it does not run if a part after it returns an error, so a middleware that records refusals has to be outside.
+
+While a request waits, the middleware outside gets a response without a body. Its status is known only if the handler has already answered. That middleware can add headers, but `logger`, for example, writes its line before the program has answered.
+
+### In a test
+
+`app.request` has no program, so a handler that calls gets the status 500. `app.request_with_calls` takes one:
+
+```blood
+namespace example
+
+@derive(Default)
+struct Vars {
+    title: str
+}
+
+fn show_book(mut c: hokuchi.Context<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.call({ c => c.text(c.vars.title.clone()) })
+}
+
+test "a book has a title" {
+    let app: hokuchi.App<(), Vars> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.get("/book", show_book)?
+    let response = app.request_with_calls(hokuchi.Request.new(.Get, "/book")?, { mut vars =>
+        vars.title = "Tea"
+        .Ok(())
+    })
+    assert response.body == b"Tea"
+}
+```
+
+### What it costs in Blood
+
+The values of the request move to another thread and back. In [our measurement](https://github.com/hatai/hokuchi/issues/607) on a cloud machine with 4 cores, a request with an empty call needed about 24 µs of CPU time, and one without a call about 8 µs. A query by ID with `bsqlite` added about 3 µs. A server without a program starts no more tasks.

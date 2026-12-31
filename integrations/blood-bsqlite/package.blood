@@ -1,0 +1,10 @@
+/// Reads and writes books in an SQLite database. `mise run test:integrations` builds and runs it.
+/// To use it elsewhere, install hokuchi as the guide describes.
+Package {
+    name: "hokuchi_with_bsqlite"
+    entry: "hokuchi_with_bsqlite.main"
+    deps: [
+        Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

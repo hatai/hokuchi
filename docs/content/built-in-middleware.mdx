@@ -463,6 +463,7 @@ pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 
 - A middleware refuses a request when it returns an error before it calls `next.run`. A response, also one with the status 403, is an answer. `some` then stops.
 - In Blood, a middleware that sends a [file](./files.mdx) or reads the body [in pieces](./uploads.mdx#in-blood) has answered, also if the file is missing or the body is too large. In Rust, such an error refuses the request.
+- In Blood, a middleware that returns `c.call_before` also answers, so `some` stops there. If the program or the function in it refuses the request later, the client gets that error.
 - Check the size of the body with `body_limit`, or look only at the headers. If a part of `some` reads the body and then refuses the request, the next one gets no body.
 - If all parts of `some` refuse, the client gets the error of the last one.
 - If a part of `every` returns an error, this is the error of all. The changes that the parts before it make to the response are lost.

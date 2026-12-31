@@ -19,13 +19,15 @@ enum StreamKind {
     Request
     /// The app waits for a file. The response comes after that.
     File
+    /// The program works for the app. The response comes after that.
+    Call
     /// The rest of the body is the rest of the file.
     Content
 }
 
 /// Returns whether the app has no response yet.
 fn BodyStream.is_waiting(stream: BodyStream) -> bool {
-    stream.kind == .Request || stream.kind == .File
+    stream.kind == .Request || stream.kind == .File || stream.kind == .Call
 }
 
 /// Takes the next piece of a response body. The producer of `Context.stream` gets it.
@@ -85,13 +87,44 @@ pub fn Context.stream<S, V>(mut context: Context<S, V>, producer: fn(mut Context
 struct Reader<S, V> {
     way: ReadWay<S, V>
     form: Option<Multipart>
-    finish: fn(mut Context<S, V>) -> Result<Response, Error>
+    finish: Continuation<S, V>
     params: Vec<RouteParam>
     status: Status
     /// The error handlers of the step that reads. They are unknown until it returns.
     on_error: Option<Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>>
-    /// Whether the headers of its step are known. All later ones are from middleware around it.
-    has_headers: bool = false
+    /// The headers of this stage and of those before it belong to the response that `finish` returns.
+    stage: u64 = 1
+    /// How long `after` was when the last headers got their stage. Later headers are from middleware around it.
+    marked: Option<u64> = .None
+    /// The steps that wait for the final response.
+    after: Vec<AfterStep<S, V>> = []
+    /// The `every` whose part waits, as in `Context.part_of`.
+    part_of: u64 = 0
+    /// The error of a later part, if this one asks after it. It counts unless the rest runs again.
+    part_error: Option<Error> = .None
+}
+
+/// Returns the stage of the headers after the last step. The first stage is the one of the reader. Each step has one for
+/// the headers before it, and one for those that its middleware sets after it.
+fn Reader.last_stage<S, V>(reader: Reader<S, V>) -> u64 { 2 * reader.after.len() + 1 }
+
+/// A middleware that has called `Context.call_after`.
+struct AfterStep<S, V> {
+    ask: fn(mut Context<S, V>, mut Response) -> bool
+    params: Vec<RouteParam>
+    status: Status
+    on_error: Option<Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>> = .None
+    stage: u64 = 1
+    /// The `every` whose part has added it, as in `Context.part_of`.
+    part_of: u64 = 0
+}
+
+/// What the app does after the wait.
+enum Continuation<S, V> {
+    Handler(fn(mut Context<S, V>) -> Result<Response, Error>)
+    Middleware(fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>, Next<S, V>)
+    /// The response is ready since before the wait.
+    Respond(Response)
 }
 
 @derive(Copy)
@@ -102,6 +135,8 @@ enum ReadWay<S, V> {
     Form(fn(mut Context<S, V>, move MultipartEvent) -> Result<(), Error>),
     /// It waits for a file, not for the request.
     File,
+    /// It waits for the program.
+    Call,
 }
 
 /// A request whose body the app still reads.
@@ -111,6 +146,10 @@ struct Upload<S, V> {
     context: Context<S, V>
     /// The headers that middleware has added before the answer was there.
     headers: Headers
+    /// What the program has said about the call.
+    called: Option<Result<(), Error>> = .None
+    /// Whether the context has its values. The program has them during a call.
+    has_vars: bool = true
 }
 
 /// Reads the request body in pieces, and then calls `finish` for the response.
@@ -203,7 +242,7 @@ fn form_error(error: InvalidMultipart) -> Error {
 }
 
 fn Context.start_reader<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, way: ReadWay<S, V>, move form: Option<Multipart>, finish: fn(mut Context<S, V>) -> Result<Response, Error>) -> Result<Response, Error> {
-    let reader = Reader { way: way, form: form, finish: finish, params: context.params.clone(), status: context.response_status, on_error: .None }
+    let reader = Reader { way: way, form: form, finish: .Handler(finish), params: context.params.clone(), status: context.response_status, on_error: .None, part_of: context.part_of }
     if context.request.is_streamed {
         let response = Response.new(context.response_status)
         response.stream = .Some(BodyStream { id: context.readers.len(), kind: .Request })
@@ -246,7 +285,7 @@ fn Reader.take<S, V>(mut reader: Reader<S, V>, mut context: Context<S, V>, move 
             reader.form = .Some(form)
             read_all
         }
-        .File => .Ok(())
+        .File | .Call => .Ok(())
     }
 }
 
@@ -266,20 +305,29 @@ fn own_unit(mut result: Result<(), Error>) -> Result<(), Error> from {} {
 /// Tells the reader of a step which error handlers it has.
 fn Context.keep_handlers<S, V>(mut context: Context<S, V>, handlers: [fn(move Error, mut Context<S, V>) -> Result<Response, Error>]) {
     let count = context.readers.len()
-    if count > 0 && context.readers[count - 1].on_error.is_none() { context.readers[count - 1].on_error = .Some(handlers.to_vec()) }
+    if count == 0 { return }
+    let own = handlers.to_vec()
+    if context.readers[count - 1].on_error.is_none() { context.readers[count - 1].on_error = .Some(own.clone()) }
+    // A middleware can call twice after the rest.
+    for i in 0..context.readers[count - 1].after.len() {
+        if context.readers[count - 1].after[i].on_error.is_none() { context.readers[count - 1].after[i].on_error = .Some(own.clone()) }
+    }
 }
 
-/// Marks the headers of the step that reads. The client gets them only if there is no error, as in Rust, where
+/// Marks the headers of a step that waits. The client gets them only if there is no error, as in Rust, where
 /// the handler returns before it sets them.
 fn Context.keep_headers<S, V>(mut context: Context<S, V>, mut response: Response) {
     let .Some(stream) = response.stream else { return }
-    if stream.id >= context.readers.len() || context.readers[stream.id].has_headers { return }
-    context.readers[stream.id].has_headers = true
-    response.headers.set_pending()
+    if stream.id >= context.readers.len() { return }
+    let steps = context.readers[stream.id].after.len()
+    let marked = context.readers[stream.id].marked
+    if marked == .Some(steps) { return }
+    context.readers[stream.id].marked = .Some(steps)
+    response.headers.set_stage(if marked is .None { 1 } else { context.readers[stream.id].last_stage() })
 }
 
 /// What the server asks an app for.
-enum Work {
+linear enum Work {
     Request(Request)
     /// The next piece of a body.
     Piece(BodyStream)
@@ -289,6 +337,10 @@ enum Work {
     Finish(BodyStream, Option<Status>)
     /// The file for a response, or why there is none.
     Opened(BodyStream, Result<FoundFile, Error>)
+    /// The connection with this token waits for the program.
+    Call(BodyStream, u64, FileSender)
+    /// The program has done its work.
+    Called(BodyStream)
     /// The rest of a file cannot be read.
     Lost(Error)
     /// The client of a body is gone.
@@ -317,6 +369,11 @@ fn App.answer_work<S: std.Storable, V: std.Default + std.Storable>(mut app: App<
             .Err(_) => Response.new(Status.INTERNAL_SERVER_ERROR)
         }
         .Opened(stream, result) => add_to(mut lines, app.open_file(stream, move result))
+        .Call(stream, _, sender) => {
+            FileSender.release(move sender)
+            add_to(mut lines, app.finish_call(stream))
+        }
+        .Called(stream) => add_to(mut lines, app.finish_call(stream))
         .Lost(error) => {
             add_lost(mut lines, error)
             Response.new(Status.INTERNAL_SERVER_ERROR)
@@ -386,24 +443,75 @@ fn App.read_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: 
 /// Creates the response after the body of the request.
 fn App.finish_upload<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move failure: Option<Error>) -> (Response, Vec<LogLine>) {
     let .Some(upload) = app.uploads.remove(stream.id) else { return (Response.new(Status.INTERNAL_SERVER_ERROR), []) }
-    let Upload { reader, context, headers } = move upload
+    let Upload { reader, context, headers, has_vars, .. } = move upload
     let ended: Result<(), Error> = if failure is .Some(error) { .Err(error) } else { reader.end() }
-    let Reader { finish, on_error, .. } = move reader
+    let Reader { way, finish, on_error, stage, after, part_of, part_error, .. } = move reader
+    // A step without the values could store empty ones. The headers after it can say that it has succeeded.
+    if !has_vars {
+        for step in after { headers.remove_stage(step.stage) }
+        after = []
+    }
     app.lend(mut context)
-    context.request.is_streamed = false
+    // Nobody has read the body before a call.
+    if !(way is .Call) { context.request.is_streamed = false }
+    context.part_of = part_of
+    context.part_error = part_error
     let result: Result<Response, Error> = match move ended {
         .Err(error) => .Err(error)
         .Ok(_) => {
-            let returned = finish(mut context)
-            own(mut returned)
+            match move finish {
+                .Handler(run) => {
+                    let returned = run(mut context)
+                    own(mut returned)
+                }
+                .Middleware(run, next) => {
+                    let returned = run(mut context, move next)
+                    own(mut returned)
+                }
+                .Respond(response) => .Ok(response)
+            }
         }
     }
-    if result.is_err() { headers.remove_pending() }
+    // `every` has returned already, so nobody else takes the error of a later part.
+    if std.mem.take(mut context.part_error) is .Some(error) { result = .Err(error) }
+    if result.is_err() {
+        let _ = headers.take_stages(stage)
+        // The changes of the parts around this one are lost, as `every` says.
+        let kept: Vec<AfterStep<S, V>> = []
+        for step in after {
+            if step.part_of == 0 || step.part_of != part_of {
+                kept.push(step.clone())
+                continue
+            }
+            headers.remove_stage(step.stage - 1)
+            headers.remove_stage(step.stage)
+        }
+        after = kept
+    }
     // This handler can wait for something else, such as a file after a form.
     context.keep_handlers(on_error ?? [])
     let response = respond_to(move result, on_error ?? [], mut context)
+    if context.reader_of(response) is .Some(index) {
+        // An error of a step inside this one is not an error of this one, so its headers wait longer.
+        let marked = context.readers[index].marked
+        let is_inside = marked.is_some()
+        let stages = context.readers[index].last_stage()
+        headers.delay(if is_inside { 0 } else { stage }, stages)
+        // This step has set them after the step inside, or after its own call at the end.
+        let has_called = marked is .Some(steps) && context.readers[index].after.len() > steps
+        if is_inside { response.headers.set_stage(if has_called { stages } else { stage + stages }) }
+        for i in 0..after.len() { after[i].stage += stages }
+    }
     context.keep_headers(mut response)
-    response.headers.add_missing(headers)
+    for step in after {
+        if context.reader_of(response) is .Some(index) {
+            context.readers[index].after.push(step.clone())
+        } else {
+            response.headers.add_missing(headers.take_stages(step.stage), false)
+            response = context.run_after(move response, step)
+        }
+    }
+    response.headers.add_missing(headers, response.stream is .Some(next) && next.is_waiting())
     app.complete(move response, move context)
 }
 
