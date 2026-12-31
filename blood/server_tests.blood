@@ -864,11 +864,11 @@ fn check_remote(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: 
         std.sys.Net.send(client, HELLO)?
         event_loop.handle.add_connection()
         event_loop.turn(app, inbox)?
+        assert event_loop.slots.len() == 1 && event_loop.free.len() == 1 && event_loop.handle.count_open() == 0
         // The server closes while the request is unread, so the client can get an error instead of the end.
         let answer: Option<str> = try receive_all(client)
         assert (answer ?? "") == ""
     }
-    assert event_loop.slots.len() == 1 && event_loop.free.len() == 1 && event_loop.handle.count_open() == 0
 }
 
 /// Many clients come at once, and then the server stops. The time to stop begins in the same turn.
