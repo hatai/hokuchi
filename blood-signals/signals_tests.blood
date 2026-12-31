@@ -7,7 +7,7 @@ fn invalid_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 /// Returns whether a server that cannot build its app reports that.
-fn has_pattern_error() -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process, hokuchi.FileSystem, std.Log } fails { std.sys.IoError, hokuchi.InvalidPattern } {
+fn has_pattern_error() -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process, hokuchi.FileSystem, hokuchi.RemoteAddresses, std.Log } fails { std.sys.IoError, hokuchi.InvalidPattern } {
     try {
         serve({ => try invalid_app() }, std.sys.SocketAddr.localhost(0))?
         false
@@ -18,7 +18,7 @@ fn has_pattern_error() -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Pol
 }
 
 test "a server that ends without a signal does not wait for one" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, hokuchi.Defaults } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
         defer hokuchi.ServerHandle.release(move handle)
@@ -28,5 +28,5 @@ test "a server that ends without a signal does not wait for one" {
 }
 
 test "a server reports a pattern that its app cannot have" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, hokuchi.NoFiles } { assert has_pattern_error()? }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, hokuchi.Defaults } { assert has_pattern_error()? }
 }

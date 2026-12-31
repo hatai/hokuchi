@@ -86,7 +86,7 @@ pub use method_override::MethodOverride;
 pub use middleware::{Next, method_not_allowed};
 pub use multipart::{InvalidMultipart, Multipart, MultipartEvent, MultipartLimits, Part};
 pub use problem::{Problem, problem_details};
-pub use request::{InvalidTarget, Request};
+pub use request::{InvalidTarget, Remote, Request};
 pub use request_id::request_id;
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};

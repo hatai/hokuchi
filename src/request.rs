@@ -2,7 +2,7 @@ use crate::{
     BodyStream, FromJson, Headers, InvalidJson, Method, from_json,
     percent::{decode, decodes_to},
 };
-use std::{borrow::Cow, error::Error, fmt};
+use std::{borrow::Cow, error::Error, fmt, net::SocketAddr};
 
 /// An HTTP request.
 ///
@@ -25,8 +25,39 @@ pub struct Request {
     /// The body of a request for a path of [`App::stream_requests`](crate::App::stream_requests).
     /// [`Context::read`](crate::Context::read) reads it.
     pub stream: Option<BodyStream>,
+    /// Where the connection comes from. Behind a proxy, this is the proxy. It is `None` without a server, but
+    /// a test can set it.
+    ///
+    /// ```
+    /// use hokuchi::{App, Method, Remote, Request};
+    /// use hokuchi_runtime::block_on;
+    ///
+    /// let mut app = App::new();
+    /// app.get("/", async |c| match c.request().remote {
+    ///     Some(Remote::Tcp(address)) => c.text(format!("{} at port {}", address.ip(), address.port())),
+    ///     Some(Remote::Unix) => c.text("a program on this machine"),
+    ///     None => c.text("nobody"),
+    /// });
+    ///
+    /// let mut request = Request::new(Method::Get, "/")?;
+    /// request.remote = Some(Remote::Tcp("192.0.2.1:50000".parse()?));
+    /// let response = block_on(app.request(request))?;
+    /// assert_eq!(response.body, b"192.0.2.1 at port 50000");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub remote: Option<Remote>,
     target: String,
     path_len: usize,
+}
+
+/// The other side of a connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Remote {
+    /// An IP address and a port. If the server listens at an IPv6 address such as `[::]`, the system can
+    /// report an IPv4 client as `::ffff:192.0.2.1`.
+    Tcp(SocketAddr),
+    /// A program on the same machine, which has connected to the Unix socket of the server.
+    Unix,
 }
 
 impl Request {
@@ -49,6 +80,7 @@ impl Request {
             headers: self.headers.clone(),
             body: Vec::new(),
             stream: None,
+            remote: self.remote,
             target: self.target.clone(),
             path_len: self.path_len,
         }
@@ -79,6 +111,7 @@ impl Request {
             headers: Headers::new(),
             body: Vec::new(),
             stream: None,
+            remote: None,
             target,
             path_len,
         })

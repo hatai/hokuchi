@@ -160,7 +160,7 @@ Three rules apply to every change:
 A tag publishes both editions. The Blood edition is the tag itself, because Blood installs it from Git. The workflow in `.github/workflows/release.yml` publishes the crates and the [GitHub Release](https://github.com/hatai/hokuchi/releases). Nobody can replace a published version, on crates.io or on GitHub.
 
 1. Open a pull request that prepares the release:
-   - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml`, `blood/package.blood`, `blood-files/package.blood`, `blood-signals/package.blood` and `blood-unix/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
+   - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml`, `blood/package.blood`, `blood-files/package.blood`, `blood-remote/package.blood`, `blood-signals/package.blood` and `blood-unix/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
    - Run `for file in integrations/*/Cargo.toml; do cargo update --workspace --manifest-path "$file"; done` to update the `Cargo.lock` of each program there.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
    - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.

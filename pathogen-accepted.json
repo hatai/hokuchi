@@ -307,14 +307,6 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "write_deadline: 0,",
-      "after": "write_deadline: 1,",
-      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
-      "key": "1985f82eb70fa5473a14a38cd85c2145"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
       "before": "FileState { fd: -1, sections: [], choices: .None, is_waiting: false, needs_job: false }",
       "after": "FileState { fd: -2, sections: [], choices: .None, is_waiting: false, needs_job: false }",
       "reason": "each negative number means no file",
@@ -323,10 +315,18 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "reason": "The app gives the request its number later, and nobody reads this one.",
-      "key": "4d6cef64e370fe70f736c0560011d584"
+      "before": "write_deadline: 0,",
+      "after": "write_deadline: 1,",
+      "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
+      "key": "4cbc76230e16aae25ade811fd683721b"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "FallbackOperator",
+      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
+      "after": "errdefer ()",
+      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
+      "key": "4d27b5c30d77350f76fd29c1b7e0aee2"
     },
     {
       "file": "blood/server.blood",
@@ -343,14 +343,6 @@
       "after": "if !(framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
       "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
       "key": "7d210764d938998b65986318bcd367fb"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "BooleanLiteral",
-      "before": "false",
-      "after": "true",
-      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
-      "key": "8e0a75dbf9094286f902995a0a2a0940"
     },
     {
       "file": "blood/server.blood",
@@ -418,11 +410,11 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "FallbackOperator",
-      "before": "errdefer std.sys.Poll.close(mut poller) ?? ()",
-      "after": "errdefer ()",
-      "reason": "No test can make the waker fail after the poller opens. The line only closes the poller then.",
-      "key": "d0b65ad012dda8eb201a8b989611c2f6"
+      "mutator": "IntegerLiteral",
+      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "reason": "The app gives the request its number later, and nobody reads this one.",
+      "key": "cd47b6d96e78c5e4d6db7118375681de"
     },
     {
       "file": "blood/server.blood",
@@ -455,6 +447,14 @@
       "after": "return false",
       "reason": "the rest of the answer ends the loop too",
       "key": "ebae7e1ac34069c646357fd42f145bfe"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "BooleanLiteral",
+      "before": "false",
+      "after": "true",
+      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
+      "key": "ee29c8ea4f18c2011b56a47927181b41"
     },
     {
       "file": "blood/server.blood",

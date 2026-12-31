@@ -104,7 +104,8 @@ run = [
   # "blood lint" accepts dbg, which is only for debugging.
   "! git grep -nE --untracked '(^|[^[:alnum:]_])dbg *[(]' -- ':/*.blood'",
   # Only the server and the log do I/O. The rest stays pure, so that it needs no capabilities.
-  "! grep -l 'std\\.sys\\.' $(ls *.blood | grep -vE '^(server|log)\\.blood$|_tests\\.blood$')",
+  # These types only hold data.
+  "! grep -n 'std\\.sys\\.' $(ls *.blood | grep -vE '^(server|log)\\.blood$|_tests\\.blood$') | sed -E 's/std\\.sys\\.(IoError|IpAddr|Ipv4Addr|Ipv6Addr|SocketAddr)//g' | grep 'std\\.sys\\.'",
 ]
 
 [tasks."format:rust"]

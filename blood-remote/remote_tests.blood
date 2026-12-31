@@ -1,0 +1,63 @@
+namespace hokuchi_remote
+
+fn remote_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/", { c =>
+        c.text(if c.request().remote is .Some(.Tcp(address)) { "$address" } else { "nobody" })
+    })?
+    app
+}
+
+/// Asks a server for the address of the client, and compares it with the right one.
+fn is_known(address: std.sys.SocketAddr) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = std.sys.Net.connect(address, .None)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while std.sys.Net.recv_upto(client, mut answer, 4_096)? > 0 {}
+    let expected = address.with_port(std.sys.Net.local_port(client)?)
+    std.text.from_utf8_lossy(answer.view_of()).ends_with("\r\n\r\n$expected")
+}
+
+fn run_and_check(start: std.sys.SocketAddr) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, hokuchi.FileSystem, hokuchi.RemoteAddresses, std.Log } fails { std.sys.IoError, std.tasks.NoError } {
+    let server = hokuchi.Server.bind(start)?
+    let address = start.with_port(server.local_port())
+    let handle = server.handle()
+    defer hokuchi.ServerHandle.release(move handle)
+    scope {
+        let checks = fork {
+            let result: Option<bool> = try is_known(address)
+            handle.stop()
+            result ?? false
+        }
+        let ended: Option<()> = try hokuchi.Server.run(move server, { => try remote_app() })
+        assert std.tasks.Task.join(move checks)?
+        assert ended is .Some(_)
+    }
+}
+
+/// Some machines have no IPv6.
+fn has_ipv6() -> bool needs { std.sys.Net } {
+    match move (try std.sys.Net.listen(std.sys.SocketAddr.localhost_v6(0), std.sys.ListenOptions {})) {
+        .Ok(listener) => {
+            std.sys.Net.close_quiet(move listener)
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+test "a handler gets the address of its client" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, hokuchi.NoFiles, Live } {
+        run_and_check(std.sys.SocketAddr.localhost(0))?
+        if has_ipv6() { run_and_check(std.sys.SocketAddr.localhost_v6(0))? }
+    }
+}
+
+test "a socket without a client is an error" {
+    provide { std.sys.Host, Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        assert (try hokuchi.RemoteAddresses.find(listener)) is .Err(_)
+    }
+}
