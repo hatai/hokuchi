@@ -44,7 +44,7 @@ These are the requests per second of both versions, measured in the same rounds 
 | Blood | 1 | 131,541 (106,453 to 151,632) | 140,591 (97,481 to 146,849) | Within the noise |
 | Blood | 2 | 288,811 (267,872 to 310,117) | 288,066 (273,338 to 295,551) | Within the noise |
 
-The Rust edition got slower: its ranges do not overlap. We have not found the cause yet.
+The Rust edition got slower: its ranges do not overlap. About half of the difference on two CPUs came with the change that lets a handler [read the body in pieces](https://github.com/hatai/hokuchi/pull/581). We have not found one cause for the rest.
 
 Version 0.2.0 was not released yet at the time. The measurement used the commit [`d19e544`](https://github.com/hatai/hokuchi/commit/d19e544bc7a1fb7fbae7c5b728d888b3bff888ee) of `main`.
 
