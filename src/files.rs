@@ -108,7 +108,7 @@ fn not_found() -> Error {
 /// Returns the real path of a file, which is in the folder also after all symbolic links.
 fn resolve(root: &Path, path: &str) -> io::Result<PathBuf> {
     // The system would ignore the last `/` or not.
-    if path.is_empty() || path.ends_with('/') {
+    if path.ends_with('/') {
         return Err(io::ErrorKind::IsADirectory.into());
     }
     let real = root.join(path).canonicalize()?;
