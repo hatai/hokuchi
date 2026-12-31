@@ -1,0 +1,145 @@
+/// Blood uses the HMAC of `std.crypto`. These tests check that it behaves like the one of the Rust
+/// edition.
+namespace hokuchi
+
+/// Returns the tags of the data with SHA-256, SHA-384 and SHA-512.
+fn sign(key: [u8], data: [u8]) -> [str; 3] {
+    [
+        std.enc.hex_str(std.crypto.hmac_sha256(key, data)),
+        std.enc.hex_str(std.crypto.hmac_sha384(key, data)),
+        std.enc.hex_str(std.crypto.hmac_sha512(key, data)),
+    ]
+}
+
+/// Signs the data in pieces of this size.
+fn sign_pieces(key: [u8], data: [u8], size: u64) -> [str; 3] {
+    let sha256 = std.crypto.HmacSha256.new(key)
+    let sha384 = std.crypto.HmacSha384.new(key)
+    let sha512 = std.crypto.HmacSha512.new(key)
+    let at: u64 = 0
+    while at < data.len() {
+        let end = std.num.min(at + size, data.len())
+        sha256.update(data[at..end])
+        sha384.update(data[at..end])
+        sha512.update(data[at..end])
+        at = end
+    }
+    [
+        std.enc.hex_str(sha256.finish()),
+        std.enc.hex_str(sha384.finish()),
+        std.enc.hex_str(sha512.finish()),
+    ]
+}
+
+fn repeat_bytes(bytes: [u8], count: u64) -> std.bytes.Bytes {
+    let all = std.bytes.Bytes.new()
+    for _ in 0..count { all.push_bytes(bytes) }
+    all
+}
+
+/// Runs `cases/hmacs.tsv`, which the Rust tests also run.
+/// Each line has a key, how often it repeats, a text, how often it repeats, and the tags with SHA-256,
+/// SHA-384 and SHA-512. `tests/hmac.rs` says where they come from.
+test "shared HMAC cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/hmacs.tsv")?.lines() {
+            let columns = line.split("\t")
+            let key = repeat_bytes(unescape(columns[0]), std.num.parse_u64(columns[1])?)
+            let data = repeat_bytes(unescape(columns[2]), std.num.parse_u64(columns[3])?)
+            let whole = sign(key, data)
+            let pieces = sign_pieces(key, data, 7)
+            for i in 0..3u64 {
+                assert whole[i] == columns[i + 4]
+                assert pieces[i] == columns[i + 4]
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "verify accepts only the whole tag" {
+    let key = "a key"
+    let data = "session=42"
+    let sha256 = std.crypto.hmac_sha256(key, data).to_vec()
+    let sha384 = std.crypto.hmac_sha384(key, data).to_vec()
+    let sha512 = std.crypto.hmac_sha512(key, data).to_vec()
+    assert std.crypto.hmac_sha256_verify(key, data, sha256)
+    assert std.crypto.hmac_sha384_verify(key, data, sha384)
+    assert std.crypto.hmac_sha512_verify(key, data, sha512)
+    assert !std.crypto.hmac_sha256_verify("another key", data, sha256)
+    assert !std.crypto.hmac_sha256_verify(key, "session=43", sha256)
+    for wrong in wrong_tags(sha256) { assert !std.crypto.hmac_sha256_verify(key, data, wrong) }
+    for wrong in wrong_tags(sha384) { assert !std.crypto.hmac_sha384_verify(key, data, wrong) }
+    for wrong in wrong_tags(sha512) { assert !std.crypto.hmac_sha512_verify(key, data, wrong) }
+}
+
+/// Returns the tag with a wrong first byte, with a wrong last byte, one that is shorter, one that is
+/// longer, and an empty one.
+fn wrong_tags(tag: [u8]) -> Vec<Vec<u8>> {
+    let first = tag.to_vec()
+    first[0] = first[0] ^ 1
+    let last = tag.to_vec()
+    last[tag.len() - 1] = last[tag.len() - 1] ^ 1
+    let longer = tag.to_vec()
+    longer.push(0)
+    [first, last, tag[0..tag.len() - 1].to_vec(), longer, []]
+}
+
+test "a fork signs another message with the same key" {
+    let hmac = std.crypto.HmacSha256.new("a key")
+    for text in ["first", "second"] {
+        let fork = hmac.fork()
+        fork.update(text)
+        assert fork.finish() == std.crypto.hmac_sha256("a key", text)
+    }
+}
+
+test "ct_eq compares all bytes" {
+    assert std.crypto.ct_eq("", "")
+    assert std.crypto.ct_eq("secret", "secret")
+    assert !std.crypto.ct_eq("secret", "Secret")
+    assert !std.crypto.ct_eq("secret", "secreT")
+    assert !std.crypto.ct_eq("secret", "secre")
+    assert !std.crypto.ct_eq("secret", "")
+    assert !std.crypto.ct_eq("ab", "ba")
+}
+
+/// Returns whether a difference in the first byte takes about as long as one in the last byte. It
+/// compares the two times only with each other, because a busy machine makes both of them longer.
+fn is_constant(equal: ([u8], [u8]) -> bool) -> bool needs { std.sys.Clock } {
+    let secret: Vec<u8> = Vec.filled(256 * 1024, 7)
+    let first = secret.clone()
+    first[0] = 8
+    let last = secret.clone()
+    last[last.len() - 1] = 8
+    let first_time = std.u64.MAX
+    let last_time = std.u64.MAX
+    for _ in 0..20 {
+        first_time = std.num.min(first_time, time_of(equal, secret, first))
+        last_time = std.num.min(last_time, time_of(equal, secret, last))
+    }
+    std.num.max(first_time, last_time) < std.num.min(first_time, last_time) * 4
+}
+
+/// Returns the nanoseconds that it takes to compare a secret with a wrong guess.
+fn time_of(equal: ([u8], [u8]) -> bool, secret: [u8], guess: [u8]) -> u64 needs { std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    assert !equal(secret, guess)
+    std.sys.Clock.now() - start
+}
+
+/// An early exit makes one of the two times many times shorter, as `==` shows.
+test "the time does not show where secrets differ" {
+    provide { std.sys.Host } {
+        let ct_eq_is_constant = false
+        let operator_is_constant = true
+        for _ in 0..5 {
+            ct_eq_is_constant = ct_eq_is_constant || is_constant(std.crypto.ct_eq)
+            operator_is_constant = operator_is_constant && is_constant { a, b => a == b }
+        }
+        assert ct_eq_is_constant
+        assert !operator_is_constant
+    }
+}

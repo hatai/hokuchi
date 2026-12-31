@@ -568,6 +568,18 @@ pub fn bench_sha256(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Signs the value of a cookie.
+pub fn bench_hmac_sha256(mut b: std.perf.Bencher) -> u64 {
+    let key = "0123456789abcdef0123456789abcdef"
+    let value = "session=0123456789abcdef0123456789abcdef"
+    let total: u64 = 0u64
+    while b.step() {
+        let tag = std.crypto.hmac_sha256(key[0..key.len().black_box()], value[0..value.len().black_box()])
+        total = total.wrapping_add(tag[0].to_u64().black_box())
+    }
+    total
+}
+
 /// Creates a short text response.
 pub fn bench_response_text(mut b: std.perf.Bencher) -> u64 {
     let bodies = ["Hello, World!", "Not Found"]

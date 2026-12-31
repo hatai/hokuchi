@@ -21,6 +21,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | パス、クエリ、Cookie、ヘッダーからの言語の判定 | 動作する | 動作する |
 | Cookie | 動作する | 動作する |
 | ハッシュ（SHA-1、SHA-256、SHA-384、SHA-512） | 動作する | `std.crypto` |
+| HMAC（SHA-256、SHA-384、SHA-512）と秘密の値の比較 | 動作する | `std.crypto` |
 | ルーター | 動作する | 動作する |
 | アプリとハンドラー（サーバーなし） | 動作する | 動作する |
 | ミドルウェアとエラー処理 | 動作する | 動作する |

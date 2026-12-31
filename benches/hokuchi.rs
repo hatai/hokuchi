@@ -5,8 +5,8 @@
 //! selects the benchmarks whose name contains it.
 
 use hokuchi::{
-    Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, LogFormat,
-    LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
+    Accept, App, Conditions, Cookie, FieldLimits, Headers, HmacSha256, HttpDate, Json, Limits,
+    LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
     RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status, etag,
 };
 use std::{
@@ -585,6 +585,19 @@ fn main() {
         for _ in 0..iterations {
             let hash = Sha256::digest(black_box(&data));
             total = total.wrapping_add(u64::from(black_box(hash)[0]));
+        }
+        total
+    });
+
+    // Signs the value of a cookie.
+    bench("hmac_sha256", |iterations| {
+        let key = "0123456789abcdef0123456789abcdef";
+        let value = "session=0123456789abcdef0123456789abcdef";
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut hmac = HmacSha256::new(black_box(key));
+            hmac.update(black_box(value));
+            total = total.wrapping_add(u64::from(black_box(hmac.finish())[0]));
         }
         total
     });

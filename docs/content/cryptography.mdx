@@ -1,12 +1,12 @@
 ---
-title: Hashes
-description: How to compute SHA-1, SHA-256, SHA-384 and SHA-512, and what they are not for.
+title: Hashes and HMAC
+description: How to compute SHA-1, SHA-256, SHA-384 and SHA-512, sign data with a key, and compare secrets.
 ---
 
 A hash turns data of any length into a few bytes. The same data always gives the same hash, and a small change in the data gives another one. You can use it to check that a file arrived without a change, for example.
 
 :::warning
-Nobody has audited these hashes for security, neither the ones of hokuchi nor the ones of `std.crypto` in Blood. Do not rely on them where a mistake in the code would cause harm.
+Nobody has audited the code on this page for security, neither the hashes, the HMAC and the comparison of hokuchi nor the ones of `std.crypto` in Blood. Do not rely on it where a mistake in the code would cause harm.
 :::
 
 In Rust, `digest` hashes data that is complete, and returns the bytes of the hash:
@@ -81,7 +81,77 @@ test "hash a text in pieces" {
 
 An attacker can build two texts with the same SHA-1 hash. So never use SHA-1 to check that nobody has changed the data.
 
+## Sign data with a key
+
+A server can give data to a client and later check that the data comes back without a change. For this, the server signs the data with a key that only it knows. The signature is an HMAC, which is a hash of the key and the data, and this page calls it a tag. Without the key, nobody can compute the tag of other data.
+
+The key must be random and at least as long as the hash, so 32 bytes or more for `HmacSha256`. For example, `openssl rand -hex 32` prints 64 characters that you can use as the key. Keep the key secret, and out of the source code. `new` also accepts a short or an empty key, so check that your configuration has one.
+
+In Rust, `update` adds the data. `finish` returns the tag, and `verify` checks one:
+
+```rust
+use hokuchi::HmacSha256;
+
+let key = "only an example of a key";
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=42");
+let tag = hmac.finish();
+
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=42");
+assert!(hmac.verify(tag));
+
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=43");
+assert!(!hmac.verify(tag));
+```
+
+In Blood, there is one function for each step:
+
+```blood
+namespace signing
+
+test "sign and verify a text" {
+    let key = "only an example of a key"
+    let tag = std.crypto.hmac_sha256(key, "user=42")
+    assert std.crypto.hmac_sha256_verify(key, "user=42", tag)
+    assert !std.crypto.hmac_sha256_verify(key, "user=43", tag)
+}
+```
+
+For data in pieces, call `update` for each piece. In Blood, `std.crypto.HmacSha256` has the methods `new`, `update` and `finish` for this. If you sign many messages with one key, prepare it once with `new`. Then use a `clone` of the value for each message, or a `fork` in Blood.
+
+`HmacSha384` and `HmacSha512` work in the same way. In Blood, the functions have names such as `hmac_sha512` and `hmac_sha512_verify`.
+
+The tag does not hide the data, so the client can read it. The tag also stays valid as long as you use the key. If the data must expire, put the time into the data that you sign, and check it.
+
+### Compare secrets
+
+Do not compare a tag, or another secret such as an API token, with `==`. It can stop at the first byte that differs. An attacker who measures the time of many requests can then guess the secret byte by byte. `verify` avoids this. For other secrets, use `constant_time_eq`:
+
+```rust
+use hokuchi::constant_time_eq;
+
+let secret = "only an example of a token";
+assert!(constant_time_eq(secret, "only an example of a token"));
+assert!(!constant_time_eq(secret, "a guess"));
+```
+
+In Blood, use `std.crypto.ct_eq`, and pass the text from the client first:
+
+```blood
+namespace secrets
+
+test "compare a token" {
+    let secret = "only an example of a token"
+    assert std.crypto.ct_eq("only an example of a token", secret)
+    assert !std.crypto.ct_eq("a guess", secret)
+}
+```
+
+The time does not show where the values differ, but it can show how long the secret is.
+
 ## What these hashes are not for
 
 - **Passwords.** These hashes are fast, so an attacker who gets your database can try many passwords in a short time. Passwords need a slow function that is made for them, such as Argon2. hokuchi has none.
-- **Signatures.** Do not hash a secret together with the data to prove who wrote it. With SHA-1, SHA-256 and SHA-512, an attacker who sees the data and the hash can add to the data and compute the new hash, without the secret.
+- **Signatures.** To prove who wrote the data, [use HMAC](#sign-data-with-a-key). Do not hash a secret together with the data yourself. With SHA-1, SHA-256 and SHA-512, an attacker who sees the data and the hash can add to the data and compute the new hash, without the secret.

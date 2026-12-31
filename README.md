@@ -21,6 +21,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Detecting the language from the path, the query, a cookie or the header | Works | Works |
 | Cookies | Works | Works |
 | Hashes: SHA-1, SHA-256, SHA-384 and SHA-512 | Works | `std.crypto` |
+| HMAC with SHA-256, SHA-384 and SHA-512, and a comparison for secrets | Works | `std.crypto` |
 | Router | Works | Works |
 | App and handlers, without a server | Works | Works |
 | Middleware and error handling | Works | Works |
