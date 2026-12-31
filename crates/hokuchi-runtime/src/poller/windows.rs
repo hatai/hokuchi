@@ -207,7 +207,8 @@ impl Selector {
 /// one tick of its clock early. A time that is too long for it ends early too, because `INFINITE` would never end.
 fn to_milliseconds(timeout: Option<Duration>) -> u32 {
     timeout.map_or(INFINITE, |timeout| {
-        u32::try_from(timeout.as_nanos().div_ceil(1_000_000)).unwrap_or(INFINITE - 1)
+        let time = timeout.as_nanos().div_ceil(1_000_000);
+        u32::try_from(time).unwrap_or(INFINITE).min(INFINITE - 1)
     })
 }
 
@@ -274,6 +275,8 @@ mod tests {
     fn a_long_time_still_ends() {
         assert_eq!(to_milliseconds(None), INFINITE);
         assert_eq!(to_milliseconds(Some(Duration::MAX)), INFINITE - 1);
+        let same_number = Duration::from_millis(INFINITE.into());
+        assert_eq!(to_milliseconds(Some(same_number)), INFINITE - 1);
         assert_eq!(to_milliseconds(Some(Duration::from_micros(1001))), 2);
         assert_eq!(to_milliseconds(Some(Duration::ZERO)), 0);
     }
