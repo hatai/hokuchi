@@ -7,8 +7,7 @@
 use hokuchi::{
     Accept, App, Base64, Conditions, Cookie, FieldLimits, Headers, HmacSha256, HttpDate, Json,
     Limits, LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits,
-    Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status, WebSocketEvent,
-    WebSocketMessage, WebSocketReader, etag,
+    Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status, etag,
 };
 use hokuchi_runtime::channel;
 use std::{
@@ -500,7 +499,7 @@ fn main() {
     // Reads a chat message and writes it back.
     bench("websocket_echo", |iterations| {
         let frame = client_frame("{\"user\":\"Mio\",\"text\":\"Hello\"}".as_bytes());
-        let mut reader = WebSocketReader::new(1024);
+        let mut reader = hokuchi::WebSocketReader::new(1024);
         let mut total = 0u64;
         for _ in 0..iterations {
             if let Ok(Some(event)) = reader.read(&mut black_box(&frame[..]))
@@ -515,12 +514,12 @@ fn main() {
     // Reads a message of 64 KiB in the pieces that the server gets.
     bench("websocket_read_large", |iterations| {
         let frame = client_frame("0123456789abcdef".repeat(4096).as_bytes());
-        let mut reader = WebSocketReader::new(1 << 20);
+        let mut reader = hokuchi::WebSocketReader::new(1 << 20);
         let mut total = 0u64;
         for _ in 0..iterations {
             for mut piece in black_box(&frame).chunks(8192) {
-                if let Ok(Some(WebSocketEvent::Message(message))) = reader.read(&mut piece)
-                    && let WebSocketMessage::Text(text) = black_box(&message)
+                if let Ok(Some(hokuchi::WebSocketEvent::Message(message))) = reader.read(&mut piece)
+                    && let hokuchi::WebSocketMessage::Text(text) = black_box(&message)
                 {
                     total = total.wrapping_add(text.len() as u64);
                 }
