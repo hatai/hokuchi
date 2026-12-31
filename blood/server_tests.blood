@@ -868,27 +868,30 @@ test "a server does not start if it cannot tell what its socket is" {
     }
 }
 
-/// Returns the answer to a request from a new connection.
+/// Returns the answer to a request from a new connection. The client is gone after it.
 fn ask_who(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, inbox, peer)?
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.send(client, "GET /who HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
     event_loop.turn(app, inbox)?
     let answer = receive_all(client)?
-    event_loop.turn(app, inbox)?
     "${answer.split("\r\n\r\n")[1]}"
 }
 
 /// A connection in a slot of another one does not get the address of that one.
 fn check_remote(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    // After each client, the next turn closes its connection.
     let address = std.sys.SocketAddr.localhost(1234)
     provide { TestAddresses(.Some(address)) } {
         assert ask_who(app, mut event_loop, inbox, peer)? == "127.0.0.1:1234"
+        event_loop.turn(app, inbox)?
     }
     provide { TestAddresses(.None) } {
         assert ask_who(app, mut event_loop, inbox, peer)? == "nobody"
+        event_loop.turn(app, inbox)?
         event_loop.is_unix = true
         assert ask_who(app, mut event_loop, inbox, peer)? == "a Unix socket"
+        event_loop.turn(app, inbox)?
         event_loop.is_unix = false
     }
     provide { LostAddresses } {
