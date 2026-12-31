@@ -13,12 +13,12 @@ use std::sync::Mutex;
 type Shop = Mutex<Vec<Book>>;
 
 #[derive(Clone, Deserialize, Serialize, Template, Validate)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 #[template(path = "book.html")]
 struct Book {
     #[garde(length(min = 1, max = 100))]
     title: String,
-    #[garde(range(min = 1), rename("pageCount"))]
+    #[garde(range(min = 1))]
     page_count: u32,
     #[garde(length(max = 5), inner(length(min = 1)))]
     #[serde(default)]

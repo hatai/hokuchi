@@ -27,12 +27,12 @@ hokuchi には依存関係がありませんが、プログラムでほかのラ
 
 ```rs
 #[derive(Clone, Deserialize, Serialize, Template, Validate)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 #[template(path = "book.html")]
 struct Book {
     #[garde(length(min = 1, max = 100))]
     title: String,
-    #[garde(range(min = 1), rename("pageCount"))]
+    #[garde(range(min = 1))]
     page_count: u32,
     #[garde(length(max = 5), inner(length(min = 1)))]
     #[serde(default)]
@@ -71,8 +71,8 @@ fn json_body<T: DeserializeOwned>(input: &mut Input<'_>, request: &Request) -> O
 {
   "title": "Bad Request",
   "status": 400,
-  "detail": "Invalid input: json pageCount: expected u32 at line 1 column 30",
-  "errors": [{ "in": "json", "name": "pageCount", "expected": "u32 at line 1 column 30" }]
+  "detail": "Invalid input: json page_count: expected u32 at line 1 column 31",
+  "errors": [{ "in": "json", "name": "page_count", "expected": "u32 at line 1 column 31" }]
 }
 ```
 
@@ -115,7 +115,7 @@ where
 }
 ```
 
-クライアントは、守られていない規則をまとめて受け取ります。garde はフィールドを Rust の名前で呼ぶため、上の型では `rename` に JSON の名前を書いています。
+クライアントは、守られていない規則をまとめて受け取ります。garde はフィールドを Rust の名前で呼びます。serde で JSON の名前を変えている場合も、クライアントには Rust の名前が伝わります。
 
 ## テンプレート
 
@@ -173,6 +173,6 @@ fn preview(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
 プログラムの全体は [`integrations/blood-md`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-md) にあります。
 
 - **JSON:** `std.Json` を derive し、[`c.request().json`](./json.mdx) と `c.json` を使います。
-- **テンプレートと検証:** Blood 0.0.26 の公式パッケージには、どちらもありません。パッケージ `html` は、エスケープした HTML を組み立てます。
+- **テンプレートと検証:** Blood 0.0.26 の公式パッケージには、どちらもありません。パッケージ `html` で、テキストを HTML 用にエスケープできます。
 - **エラー:** ハンドラーは `hokuchi.Error` を返すので、ほかのエラーはテキストにして `hokuchi.Error.new` に渡します。
 - **データベース:** `pg` のようにサービスを必要とするパッケージは、ハンドラーから呼べません。サービスを必要とする関数を、アプリに登録できないためです。

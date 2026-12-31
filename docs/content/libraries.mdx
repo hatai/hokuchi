@@ -27,12 +27,12 @@ The Rust examples on this page come from [`integrations/bookshop`](https://githu
 
 ```rs
 #[derive(Clone, Deserialize, Serialize, Template, Validate)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 #[template(path = "book.html")]
 struct Book {
     #[garde(length(min = 1, max = 100))]
     title: String,
-    #[garde(range(min = 1), rename("pageCount"))]
+    #[garde(range(min = 1))]
     page_count: u32,
     #[garde(length(max = 5), inner(length(min = 1)))]
     #[serde(default)]
@@ -71,8 +71,8 @@ Call it in [`c.valid`](./validation.mdx). The answer then has the same form as f
 {
   "title": "Bad Request",
   "status": 400,
-  "detail": "Invalid input: json pageCount: expected u32 at line 1 column 30",
-  "errors": [{ "in": "json", "name": "pageCount", "expected": "u32 at line 1 column 30" }]
+  "detail": "Invalid input: json page_count: expected u32 at line 1 column 31",
+  "errors": [{ "in": "json", "name": "page_count", "expected": "u32 at line 1 column 31" }]
 }
 ```
 
@@ -115,7 +115,7 @@ where
 }
 ```
 
-The client gets all broken rules at once. garde names a field as Rust does, so `rename` in the type above repeats the name in JSON.
+The client gets all broken rules at once. garde names a field as Rust does. If serde renames it for JSON, the client sees the name in Rust.
 
 ## Templates
 
@@ -173,6 +173,6 @@ fn preview(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
 [`integrations/blood-md`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-md) has the whole program.
 
 - **JSON:** derive `std.Json`, and use [`c.request().json`](./json.mdx) and `c.json`.
-- **Templates and validation:** Blood 0.0.26 has no package of its own for either. The package `html` builds HTML and escapes it.
+- **Templates and validation:** Blood 0.0.26 has no package of its own for either. The package `html` escapes text for HTML.
 - **Errors:** a handler returns a `hokuchi.Error`, so give the text of another error to `hokuchi.Error.new`.
 - **Databases:** a package that needs a service, such as `pg`, cannot run in a handler, because an app cannot store a function that needs one.

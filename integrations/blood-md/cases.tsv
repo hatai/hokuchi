@@ -1,2 +1,3 @@
 --data {"text":"*Hi*,\u0020<b>"} {url}/preview	<p><em>Hi</em>, &lt;b&gt;</p>\n
 --write-out \n%{http_code} --data {"text":""} {url}/preview	{"title":"Bad Request","status":400,"detail":"Invalid input: json text: expected a text that is not blank","errors":[{"in":"json","name":"text","expected":"a text that is not blank"}]}\n400
+--data {"text":"<script>x</script>\n\n[a](javascript:x)"} {url}/preview	<p>&lt;script&gt;x&lt;/script&gt;</p>\n<p>a</p>\n
