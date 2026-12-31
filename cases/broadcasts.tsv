@@ -1,0 +1,6 @@
+2	receiver|send:a|receiver|send:b|recv:0|recv:0|recv:0|recv:1|recv:1	-|-|-|-|a|b|empty|b|empty
+2	receiver|send:a|send:b|send:c|recv:0|recv:0|recv:0|recv:0	-|-|-|-|missed:1|b|c|empty
+1	receiver|recv:0|send:a|recv:0|send:b|send:c|send:d|recv:0|recv:0|send:e|recv:0|recv:0	-|empty|-|a|-|-|-|missed:2|d|-|e|empty
+3	send:a|send:b|receiver|recv:0|send:c|send:d|send:e|recv:0|send:f|recv:0|recv:0|recv:0	-|-|-|empty|-|-|-|c|-|d|e|f
+2	receiver|send:a|send:b|recv:0|send:c|send:d|send:e|send:f|recv:0|recv:0|recv:0	-|-|-|a|-|-|-|-|missed:3|e|f
+2	receiver|send:a|send:b|send:c|send:d|recv:0|send:e|recv:0|recv:0|recv:0	-|-|-|-|-|missed:2|-|missed:1|d|e

@@ -52,6 +52,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | Unix ソケットで待ち受けるサーバー | 動作する | `hokuchi_unix` |
 | Linux と macOS に加えて Windows で動くサーバー | 動作する | 動作する（Blood の Windows 対応は実験的） |
 | 送信側が複数、受信側が 1 つの、容量に上限があるチャネル | 動作する | `std.sync`。ハンドラーでは使えない |
+| 送信側も受信側も複数のブロードキャスト | 動作する | 動作する。メッセージを待つことはできない |
 | SIGTERM と Ctrl+C を受けると、処理中のリクエストを終えてから停止 | 動作する | `hokuchi_signals` |
 | JSON の値と、自分の型での JSON の読み書き | 動作する | `std.json` |
 | JSON のリクエストとレスポンス、字下げ付きの出力 | 動作する | 動作する |
