@@ -70,13 +70,16 @@ impl Deflate {
         self.tokens.clear();
         let mut at = start;
         while at < text.len() {
-            let Some(mut found) = self.find_match(text, at, first, MIN_LENGTH - 1) else {
+            let Some(mut found) = self.find_match(text, at, first, MIN_LENGTH - 1, MAX_TRIES)
+            else {
                 self.tokens.push(Token::Literal(text[at]));
                 at += 1;
                 continue;
             };
             // A longer match one byte later is worth a literal.
-            while let Some(longer) = self.find_match(text, at + 1, first, found.length.into()) {
+            while let Some(longer) =
+                self.find_match(text, at + 1, first, found.length.into(), MAX_LONGER_TRIES)
+            {
                 self.tokens.push(Token::Literal(text[at]));
                 at += 1;
                 found = longer;
@@ -93,8 +96,16 @@ impl Deflate {
         self.out.finish()
     }
 
-    /// Finds a match of more than `length` bytes for the text at `at`. `first` is the position of `text[0]`.
-    fn find_match(&mut self, text: &[u8], at: usize, first: u16, length: usize) -> Option<Match> {
+    /// Finds a match of more than `length` bytes for the text at `at`, and compares at most `tries` places.
+    /// `first` is the position of `text[0]`.
+    fn find_match(
+        &mut self,
+        text: &[u8],
+        at: usize,
+        first: u16,
+        length: usize,
+        tries: usize,
+    ) -> Option<Match> {
         let position = first.wrapping_add(at as u16);
         self.add_positions(text, at, position);
 
@@ -112,11 +123,6 @@ impl Deflate {
         let mut found = None;
         let mut last_distance = 0;
         let reach = WINDOW.min(at);
-        let tries = if length < MIN_LENGTH {
-            MAX_TRIES
-        } else {
-            MAX_LONGER_TRIES
-        };
         for _ in 0..tries {
             let distance = position.wrapping_sub(candidate);
             // The places get older. An empty place or one that was used again ends the search.
@@ -125,19 +131,18 @@ impl Deflate {
             }
             last_distance = distance;
             let from = at - usize::from(distance);
-            if word(text, from + end) == end_word {
-                let common = common_length(&text[from..from + limit], rest);
-                if common > end + 3 {
-                    found = Some(Match {
-                        length: common as u16,
-                        distance,
-                    });
-                    if common >= enough {
-                        break;
-                    }
-                    end = common - 3;
-                    end_word = word(rest, end);
+            if word(text, from + end) == end_word && text[from..from + end] == rest[..end] {
+                let same = end + 4;
+                let common = same + common_length(&text[from + same..from + limit], &rest[same..]);
+                found = Some(Match {
+                    length: common as u16,
+                    distance,
+                });
+                if common >= enough {
+                    break;
                 }
+                end = common - 3;
+                end_word = word(rest, end);
             }
             candidate = self.older[usize::from(candidate) & mask];
         }

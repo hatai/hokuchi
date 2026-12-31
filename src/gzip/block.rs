@@ -78,6 +78,7 @@ impl Counts {
 }
 
 /// A symbol for a range of lengths or distances. The extra bits say which one of them it is.
+#[derive(Clone, Copy)]
 struct Symbol {
     number: usize,
     extra: u32,
@@ -186,10 +187,10 @@ struct Header {
 
 impl Header {
     fn of(codes: &Codes) -> Self {
-        let mut lengths = [0; LITERALS + DISTANCES];
-        let literals = copy_lengths(&codes.literals, &mut lengths);
-        let distances = copy_lengths(&codes.distances, &mut lengths[literals..]);
-        let symbols = repeat_lengths(&lengths[..literals + distances]);
+        let mut lengths = Vec::new();
+        let literals = push_lengths(&codes.literals, &mut lengths);
+        let distances = push_lengths(&codes.distances, &mut lengths);
+        let symbols = repeat_lengths(&lengths);
         let mut counts = [0; 19];
         for symbol in &symbols {
             counts[symbol.number] += 1;
@@ -230,49 +231,52 @@ impl Header {
     }
 }
 
-/// Copies the lengths up to the last one that is not 0, and returns their number.
-fn copy_lengths(codes: &[Code], lengths: &mut [u32]) -> usize {
-    let mut used = 0;
-    for (index, code) in codes.iter().enumerate() {
-        lengths[index] = code.length;
-        if code.length > 0 {
-            used = index + 1;
-        }
+/// Adds the lengths up to the last one that is not 0, and returns their number.
+fn push_lengths(codes: &[Code], lengths: &mut Vec<u32>) -> usize {
+    let mut count = codes.len();
+    while codes[count - 1].length == 0 {
+        count -= 1;
     }
-    used
+    for code in &codes[..count] {
+        lengths.push(code.length);
+    }
+    count
 }
 
 /// Replaces repeated lengths with the symbols from 16 to 18.
 fn repeat_lengths(lengths: &[u32]) -> Vec<Symbol> {
     let mut symbols = Vec::with_capacity(lengths.len());
-    let mut at = 0;
-    while at < lengths.len() {
-        let length = lengths[at];
-        let mut run = 1;
-        while lengths.get(at + run) == Some(&length) {
-            run += 1;
+    for run in lengths.chunk_by(|left, right| left == right) {
+        let length = run[0];
+        let single = Symbol {
+            number: length as usize,
+            extra: 0,
+            extra_bits: 0,
+        };
+        let mut repeated = run;
+        let mut most = 138;
+        if length > 0 {
+            // Such a length has to occur once before a symbol can repeat it.
+            symbols.push(single);
+            repeated = &run[1..];
+            most = 6;
         }
-        at += run;
-        let mut left = run as u32;
-        while left > 0 {
-            // A length other than 0 has to occur once before a symbol can repeat it.
-            let is_repeated = length == 0 || left < run as u32;
-            let (number, least, most, extra_bits) = if !is_repeated || left < 3 {
-                (length as usize, 1, 1, 0)
-            } else if length > 0 {
-                (16, 3, 6, 2)
-            } else if left < 11 {
-                (17, 3, 10, 3)
-            } else {
-                (18, 11, 138, 7)
+        for part in repeated.chunks(most) {
+            let count = part.len() as u32;
+            let (number, least, extra_bits) = match (length, count) {
+                (_, ..3) => {
+                    symbols.extend(part.iter().map(|_| single));
+                    continue;
+                }
+                (1.., _) => (16, 3, 2),
+                (0, ..11) => (17, 3, 3),
+                (0, _) => (18, 11, 7),
             };
-            let count = left.min(most);
             symbols.push(Symbol {
                 number,
                 extra: count - least,
                 extra_bits,
             });
-            left -= count;
         }
     }
     symbols

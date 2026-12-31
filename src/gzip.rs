@@ -15,8 +15,8 @@ const HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
 
 /// Compresses data in the gzip format.
 ///
-/// The same data always gives the same output. Data that does not get smaller, such as an image, grows by
-/// 5 bytes for each 32 KiB, and by the 18 bytes that every output has.
+/// The same data always gives the same output. Data that cannot get smaller, such as most images, grows by
+/// at most 5 bytes for each 32 KiB that it starts, and by the 18 bytes of the format.
 ///
 /// ```
 /// let text = "Mother of pearl. ".repeat(100);
@@ -31,8 +31,7 @@ pub fn gzip(bytes: &[u8]) -> Vec<u8> {
     gzip.finish()
 }
 
-/// Compresses a text that can come in pieces. Its size does not depend on the size of the text, except for
-/// the output.
+/// Compresses a text that can come in pieces. Apart from the output, a longer text needs no more memory.
 struct Gzip {
     deflate: Deflate,
     checksum: u32,
