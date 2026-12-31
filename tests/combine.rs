@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{block_on, columns};
+use common::{block_on, columns, random_inputs, write_lines};
 use hokuchi::{
     App, AppOptions, Context, Error, Method, Next, Request, Result, Status, every, except,
     server_timing, some,
@@ -69,31 +69,55 @@ fn app() -> App<(), Log> {
     app
 }
 
+const CASES: &str = include_str!("../cases/combine.tsv");
+
+/// Returns the status, the values of `x-after` and the body, or `None` if the target is not valid.
+fn answer(app: &App<(), Log>, target: &str) -> Option<[String; 3]> {
+    let request = Request::new(Method::Get, target).ok()?;
+    let response = block_on(app.request(request));
+    let values = response.headers.get_all("x-after");
+    let values: Vec<_> = values.map(String::from_utf8_lossy).collect();
+    let values = if values.is_empty() {
+        "-".to_owned()
+    } else {
+        values.join(", ")
+    };
+    let body = String::from_utf8_lossy(&response.body);
+    let status = response.status.code().to_string();
+    Some([status, values, body.trim_end().to_owned()])
+}
+
 /// Each line has the target with the actions, the status, the header that each part adds after the handler,
 /// and the body with the parts that ran. The answers are the ones of Hono 5.0.7, except where a part fails
 /// after the next part of `every` has answered. Hono then runs the next part of `some`, but sends that answer.
 #[test]
 fn shared_combine_cases() {
     let app = app();
-    for line in include_str!("../cases/combine.tsv").lines() {
+    for line in CASES.lines() {
         let [target, status, after, body] = columns(line);
-        let request = Request::new(Method::Get, target).expect("a valid target");
-        let response = block_on(app.request(request));
-        let values = response.headers.get_all("x-after");
-        let values: Vec<_> = values.map(String::from_utf8_lossy).collect();
-        let values = if values.is_empty() {
-            "-".to_owned()
-        } else {
-            values.join(", ")
-        };
-        let text = String::from_utf8_lossy(&response.body);
-        let answer = (response.status.code().to_string(), values, text.trim_end());
-        assert_eq!(
-            answer,
-            (status.to_owned(), after.to_owned(), body),
-            "{line}"
-        );
+        let found = answer(&app, target).expect("a valid target");
+        assert_eq!(found, [status, after, body], "{line}");
     }
+}
+
+#[test]
+#[ignore = "writes random cases to the folder FUZZ_CASES"]
+fn write_random_combine_cases() {
+    const PARTS: [&[u8]; 12] = [
+        b"&", b"a=", b"b=", b"c=", b"d=", b"refuse", b"answer", b"fail", b"/", b"/public", b"%2F",
+        b"?",
+    ];
+    let targets = CASES.lines().map(|line| columns::<4>(line)[0].into());
+    let targets: Vec<_> = targets.collect();
+    let app = app();
+    let mut text = String::new();
+    for target in random_inputs(&targets, &PARTS) {
+        let target = str::from_utf8(&target).expect("the parts are ASCII");
+        if let Some([status, after, body]) = answer(&app, target) {
+            text += &format!("{target}\t{status}\t{after}\t{body}\n");
+        }
+    }
+    write_lines("combine.tsv", &text);
 }
 
 #[test]
