@@ -1,0 +1,23 @@
+namespace hokuchi_with_md
+
+/// Shows how the text of a note will look. `md` escapes HTML in the text and refuses links to scripts.
+fn preview(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let note = c.valid({ input =>
+        let text = input.json<str>("text")?
+        if text.trim().is_empty() { input.refuse(.Json, "text", "a text that is not blank") }
+        .Some(text)
+    })?
+    c.html(md.to_html(note))
+}
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.post("/preview", preview)?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
