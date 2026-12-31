@@ -73,6 +73,7 @@ for (const [index, file] of GUIDES.entries()) {
 
 // Each name in the newest section, such as `App::stream_requests`, is also in the code of a guide of each language.
 // A new feature without a guide would otherwise go unnoticed. Names under "Changed" can be old ones.
+// Only the last part of a name counts, because a guide writes `app.stream_requests`.
 for (const [sections, folder] of [[english, "docs/content"], [japanese, "docs/content/ja"]]) {
   const guides = globSync(`${folder}/*.mdx`).map((file) => readFileSync(file, "utf8"));
   const code = guides.flatMap((guide) => guide.match(/^```[^]*?^```$|`[^`\n]+`/gm) ?? []).join("\n");
