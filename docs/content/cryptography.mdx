@@ -1,0 +1,201 @@
+---
+title: Hashes, HMAC and base64
+description: How to compute SHA-1, SHA-256, SHA-384 and SHA-512, sign data with a key, compare secrets, and write bytes as base64.
+---
+
+A hash turns data of any length into a few bytes. The same data always gives the same hash, and a small change in the data gives another one. You can use it to check that a file arrived without a change, for example.
+
+:::warning
+Nobody has audited the code on this page for security, neither the hashes, the HMAC and the comparison of hokuchi nor the ones of `std.crypto` in Blood. Do not rely on it where a mistake in the code would cause harm.
+:::
+
+In Rust, `digest` hashes data that is complete, and returns the bytes of the hash:
+
+```rust
+use hokuchi::Sha256;
+
+let hash = Sha256::digest("Hello, World!");
+let text: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+assert_eq!(text, "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f");
+```
+
+Blood has these hashes in its standard library, so hokuchi adds none of its own:
+
+```blood
+namespace checksum
+
+test "hash a text" {
+    let hash = std.crypto.sha256("Hello, World!")
+    assert std.enc.hex_str(hash) == "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f"
+}
+```
+
+## Hash data in pieces
+
+If the data is large, or arrives in pieces, start with `new`. Then call `update` for each piece, and `finish` at the end. The size of the pieces does not change the hash. This handler hashes an upload [while it arrives](./uploads.mdx):
+
+```rust
+use hokuchi::{App, BodyStream, Method, Request, Sha256};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.stream_requests("/checksum");
+app.post("/checksum", async |mut c| {
+    let mut hash = Sha256::new();
+    while let Some(piece) = c.read().await? {
+        hash.update(piece);
+    }
+    let text: String = hash.finish().iter().map(|byte| format!("{byte:02x}")).collect();
+    c.text(text)
+});
+
+let mut request = Request::new(Method::Post, "/checksum")?;
+request.stream = Some(BodyStream::new(async |mut out| {
+    out.write("Hello, ").await?;
+    out.write("World!").await
+}));
+let response = block_on(app.request(request))?;
+assert!(response.body.starts_with(b"dffd6021"));
+```
+
+In Blood, the types have the same names and methods:
+
+```blood
+namespace upload
+
+test "hash a text in pieces" {
+    let hash = std.crypto.Sha256.new()
+    for piece in ["Hello, ", "World!"] { hash.update(piece) }
+    assert hash.finish() == std.crypto.sha256("Hello, World!")
+}
+```
+
+## Choose a hash
+
+| Rust | Blood | Bytes | Use |
+| --- | --- | --- | --- |
+| `Sha256` | `std.crypto.Sha256` | 32 | The usual choice |
+| `Sha384` | `std.crypto.Sha384` | 48 | For a protocol or a format that asks for it |
+| `Sha512` | `std.crypto.Sha512` | 64 | For a protocol or a format that asks for it |
+| `Sha1` | `std.crypto.Sha1` | 20 | Only for a protocol that needs it, such as WebSocket |
+
+An attacker can build two texts with the same SHA-1 hash. So never use SHA-1 to check that nobody has changed the data.
+
+## Sign data with a key
+
+A server can give data to a client and later check that the data comes back without a change. For this, the server signs the data with a key that only it knows. The signature is an HMAC, which is a hash of the key and the data, and this page calls it a tag. Without the key, nobody can compute the tag of other data.
+
+The key must be random and at least as long as the hash, so 32 bytes or more for `HmacSha256`. For example, `openssl rand -hex 32` prints 64 characters that you can use as the key. Keep the key secret, and out of the source code. `new` also accepts a short or an empty key, so check that your configuration has one.
+
+In Rust, `update` adds the data. `finish` returns the tag, and `verify` checks one:
+
+```rust
+use hokuchi::HmacSha256;
+
+let key = "only an example of a key";
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=42");
+let tag = hmac.finish();
+
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=42");
+assert!(hmac.verify(tag));
+
+let mut hmac = HmacSha256::new(key);
+hmac.update("user=43");
+assert!(!hmac.verify(tag));
+```
+
+In Blood, there is one function for each step:
+
+```blood
+namespace signing
+
+test "sign and verify a text" {
+    let key = "only an example of a key"
+    let tag = std.crypto.hmac_sha256(key, "user=42")
+    assert std.crypto.hmac_sha256_verify(key, "user=42", tag)
+    assert !std.crypto.hmac_sha256_verify(key, "user=43", tag)
+}
+```
+
+For data in pieces, call `update` for each piece. In Blood, `std.crypto.HmacSha256` has the methods `new`, `update` and `finish` for this. If you sign many messages with one key, prepare it once with `new`. Then use a `clone` of the value for each message, or a `fork` in Blood.
+
+`HmacSha384` and `HmacSha512` work in the same way. In Blood, the functions have names such as `hmac_sha512` and `hmac_sha512_verify`.
+
+The tag does not hide the data, so the client can read it. The tag also stays valid as long as you use the key. If the data must expire, put the time into the data that you sign, and check it.
+
+### Compare secrets
+
+Do not compare a tag, or another secret such as an API token, with `==`. It can stop at the first byte that differs. An attacker who measures the time of many requests can then guess the secret byte by byte. `verify` avoids this. For other secrets, use `constant_time_eq`:
+
+```rust
+use hokuchi::constant_time_eq;
+
+let secret = "only an example of a token";
+assert!(constant_time_eq(secret, "only an example of a token"));
+assert!(!constant_time_eq(secret, "a guess"));
+```
+
+In Blood, use `std.crypto.ct_eq`, and pass the text from the client first:
+
+```blood
+namespace secrets
+
+test "compare a token" {
+    let secret = "only an example of a token"
+    assert std.crypto.ct_eq("only an example of a token", secret)
+    assert !std.crypto.ct_eq("a guess", secret)
+}
+```
+
+The time does not show where the values differ, but it can show how long the secret is.
+
+## What these hashes are not for
+
+- **Passwords.** These hashes are fast, so an attacker who gets your database can try many passwords in a short time. Passwords need a slow function that is made for them, such as Argon2. hokuchi has none.
+- **Signatures.** To prove who wrote the data, [use HMAC](#sign-data-with-a-key). Do not hash a secret together with the data yourself. With SHA-1, SHA-256 and SHA-512, an attacker who sees the data and the hash can add to the data and compute the new hash, without the secret.
+
+## Write bytes as text
+
+Base64 writes any bytes with 64 characters that are safe in text, such as in a header. It is not encryption, because everybody can decode the text. In Rust, `Base64` has a variant for each form of base64:
+
+```rust
+use hokuchi::{Base64, InvalidBase64};
+
+let text = Base64::UrlNoPad.encode([0xfb, 0xff, 0x01, 0x02]);
+assert_eq!(text, "-_8BAg");
+assert_eq!(Base64::UrlNoPad.decode(&text)?, [0xfb, 0xff, 0x01, 0x02]);
+
+// The standard alphabet has `+` and `/` instead, and `=` fills the last group of four characters.
+assert_eq!(Base64::Standard.encode([0xfb, 0xff, 0x01, 0x02]), "+/8BAg==");
+assert_eq!(Base64::Standard.decode("-_8BAg"), Err(InvalidBase64));
+```
+
+In Blood, the standard library has the same variants:
+
+```blood
+namespace token
+
+test "write bytes as text" {
+    let data = [251u8, 255, 1, 2]
+    let text = std.enc.base64_str(data, .UrlNoPad)
+    assert text == "-_8BAg"
+    assert std.enc.base64_decode_vec(text, .UrlNoPad)? == data
+
+    // The standard alphabet has `+` and `/` instead, and `=` fills the last group of four characters.
+    assert std.enc.base64_str(data, .Standard) == "+/8BAg=="
+    assert (try std.enc.base64_decode_vec("-_8BAg", .Standard)).is_err()
+}
+```
+
+The protocol or the format decides which variant you need:
+
+| Variant | Characters | Padding | Use |
+| --- | --- | --- | --- |
+| `Standard` | `+` and `/` | `=` | The usual form, such as in basic authentication |
+| `StandardNoPad` | `+` and `/` | None | For a format that asks for it |
+| `Url` | `-` and `_` | `=` | For a format that asks for it |
+| `UrlNoPad` | `-` and `_` | None | URLs, file names, and tokens such as JWT |
+
+Both editions refuse a text that is not exactly in the chosen variant: wrong padding, a character of the other alphabet, a space, or a line break. They also refuse a last character with bits that belong to no byte. So two different texts of one variant never decode to the same bytes.
