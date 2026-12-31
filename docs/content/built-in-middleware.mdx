@@ -1,6 +1,6 @@
 ---
 title: Built-in middleware
-description: Logs, request IDs, CORS, limits, redirects and more, which come with hokuchi.
+description: Logs, request IDs, CORS, secure headers, limits, redirects and more, which come with hokuchi.
 ---
 
 hokuchi brings the middleware that most apps need. Add each one with [`app.middleware`](./middleware.mdx). The order matters, so this is a good start:
@@ -126,6 +126,79 @@ These are the differences to Hono:
 - There is no default. You choose who can read the answers.
 - An `OPTIONS` request that is not a preflight request goes on to your handler.
 - A list of origins cannot be a function.
+
+## Protect users with secure headers
+
+`secure_headers` sets headers that tell the browser to be careful with your pages. The names and the values are the same as in Hono:
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("*", secure_headers(SecureHeaders {
+    x_frame_options: Some("DENY".into()),
+    permissions_policy: Some("camera=(), geolocation=(self)".into()),
+    ..SecureHeaders::default()
+}));
+app.get("/", async |c| c.text("Hello"));
+```
+
+In Blood, name only the fields that you change:
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", { c, move next =>
+        hokuchi.secure_headers(mut c, move next, hokuchi.SecureHeaders { x_frame_options: .Some("DENY") })
+    })?
+    app.get("/", { c => c.text("Hello") })?
+    app
+}
+```
+
+Each of these headers has a field in `SecureHeaders` with its name, and `None` leaves the header out:
+
+| Header | Default | What it prevents |
+| --- | --- | --- |
+| `Cross-Origin-Resource-Policy` | `same-origin` | A page of another origin loads your response as an image or a script, and reads it through a leak of the processor (Spectre). |
+| `Cross-Origin-Opener-Policy` | `same-origin` | A page of another origin that opened yours watches its window or sends it elsewhere. |
+| `Origin-Agent-Cluster` | `?1` | A page of another subdomain shares a process with yours. This is only a wish to the browser. |
+| `Referrer-Policy` | `no-referrer` | Another site learns the URL of your page, which can hold a secret, from a link or an image. |
+| `Strict-Transport-Security` | `max-age=15552000; includeSubDomains` | Someone in the network sends the browser to HTTP, and then reads and changes everything. |
+| `X-Content-Type-Options` | `nosniff` | The browser takes an upload with a harmless type for a script or a page. |
+| `X-DNS-Prefetch-Control` | `off` | Others in the network see the hosts of the links on a page, although nobody clicked them. |
+| `X-Download-Options` | `noopen` | Internet Explorer 8 opens a download as a page of your site. |
+| `X-Frame-Options` | `SAMEORIGIN` | Another site shows your page in an invisible frame and tricks the user into a click (clickjacking). |
+| `X-Permitted-Cross-Domain-Policies` | `none` | Flash and Acrobat read data of your site for a document of another one. |
+| `X-XSS-Protection` | `0` | An attacker abuses the filter of old browsers, which this turns off. |
+| `Cross-Origin-Embedder-Policy` | None | The page loads a file of another site that does not allow it. |
+| `Permissions-Policy` | None | A script or a frame in your page uses the camera, the location or another feature. |
+
+Some defaults stop things that a site may need:
+
+- `Strict-Transport-Security` also covers all subdomains, for 180 days. Remove `includeSubDomains` if one of them has no HTTPS. Browsers ignore the header without HTTPS.
+- If other sites show your images, set `cross_origin_resource_policy` to `cross-origin` for their paths, as in the next example.
+- If your page signs users in with a window of another site, set `cross_origin_opener_policy` to `same-origin-allow-popups`.
+
+The headers replace the ones of the handler and of the middleware that you add later. So add the settings for a single path first:
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("/images/*", secure_headers(SecureHeaders {
+    cross_origin_resource_policy: Some("cross-origin".into()),
+    ..SecureHeaders::default()
+}));
+app.middleware("*", secure_headers(SecureHeaders::default()));
+app.get("/images/:name", async |c| c.text("An image"));
+```
+
+With `overwrite: false`, a header that the response already has stays. The middleware also removes `X-Powered-By`, unless `remove_powered_by` is `false`.
+
+In Blood, a response to a body that the handler [reads in pieces](./uploads.mdx#in-blood) does not exist yet when the middleware runs. Its own headers then stay, also `X-Powered-By`.
+
+Unlike Hono, hokuchi takes `Permissions-Policy` as text. It has no options for `Content-Security-Policy`, `Reporting-Endpoints` and `Report-To` yet. A handler or a middleware of your own can set them.
 
 ## Limit the body
 

@@ -4,7 +4,9 @@
 mod common;
 
 use common::KeptLog;
-use hokuchi::{App, LogLevel, LogOutput, LogRecord, LogValue, Server, ServerHandle};
+use hokuchi::{
+    App, Error, LogBridge, LogLevel, LogOutput, LogRecord, LogValue, Server, ServerHandle,
+};
 use std::{
     cell::RefCell,
     io::{self, Read, Write},
@@ -68,6 +70,10 @@ struct Running {
 fn start(output: impl LogOutput + 'static) -> io::Result<Running> {
     let mut app = App::new();
     app.log_to(output);
+    start_app(app)
+}
+
+fn start_app(mut app: App) -> io::Result<Running> {
     app.get("/:count", async |c| {
         let count: u32 = c.param("count").unwrap_or_default().parse()?;
         for index in 0..count {
@@ -90,6 +96,13 @@ fn start(output: impl LogOutput + 'static) -> io::Result<Running> {
 
 impl Running {
     fn get(&self, path: &str) -> io::Result<()> {
+        let answer = self.read(path)?;
+        assert!(answer.ends_with("done"), "{answer}");
+        Ok(())
+    }
+
+    /// Returns all that the server sends.
+    fn read(&self, path: &str) -> io::Result<String> {
         let mut client = TcpStream::connect(self.address)?;
         client.set_read_timeout(Some(Duration::from_secs(60)))?;
         write!(
@@ -98,8 +111,7 @@ impl Running {
         )?;
         let mut answer = String::new();
         client.read_to_string(&mut answer)?;
-        assert!(answer.ends_with("done"), "{answer}");
-        Ok(())
+        Ok(answer)
     }
 
     /// Stops the server, and returns how long that took.
@@ -233,5 +245,54 @@ fn an_output_that_panics_loses_only_that_record() -> io::Result<()> {
     server.get("/2")?;
     assert!(server.stop()? < LIMIT);
     assert_eq!(log.take(), ["info test a record index=1"; 2]);
+    Ok(())
+}
+
+thread_local!(static SPAN: RefCell<&'static str> = const { RefCell::new("no span") });
+
+/// Stands for a library such as `tracing`, which knows the span of the thread. It panics for the target
+/// `broken`.
+struct Library(KeptLog);
+
+impl LogBridge for Library {
+    fn allows(&self, _: LogLevel, _: &str) -> bool {
+        true
+    }
+
+    fn write(&self, record: &LogRecord) {
+        let mut record = record.clone();
+        record.fields = vec![("span", SPAN.with_borrow(|span| *span).into())];
+        self.0.write(&record);
+        assert_eq!(record.target, "test", "a panic on purpose");
+    }
+}
+
+#[test]
+fn a_logging_library_gets_a_record_in_the_thread_of_the_request() -> io::Result<()> {
+    let log = KeptLog::default();
+    let mut app = App::new();
+    app.log_with(Library(log.clone()));
+    app.middleware("*", async |c, next| {
+        SPAN.set("a request");
+        let response = next.run(c).await;
+        SPAN.set("no span");
+        Ok(response)
+    });
+    app.get("/stream", async |c| {
+        c.stream(async |_| Err(Error::new("failed")))
+    });
+    let server = start_app(app)?;
+    server.get("/1")?;
+    // The library has the record before the client has the answer.
+    assert_eq!(log.take(), ["info test a record span=\"a request\""]);
+
+    // The server itself logs this one, and goes on after the library panicked.
+    for _ in 0..2 {
+        server.read("/stream")?;
+        let line = "error hokuchi response body ended early span=\"no span\"";
+        assert_eq!(log.take(), [line]);
+    }
+    server.get("/1")?;
+    assert!(server.stop()? < LIMIT);
     Ok(())
 }

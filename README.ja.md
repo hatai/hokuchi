@@ -30,6 +30,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | レベルとフィールドを持つログ（テキストか JSON） | 動作する | 動作する |
 | パスの下へのアプリのマウント | 動作する | 動作する |
 | 405 と `Allow` を返し、`OPTIONS` に応答するミドルウェア | 動作する | 動作する |
+| セキュリティ関連のヘッダーのミドルウェア | 動作する | 動作する |
 | アプリのオプション（ベースパス、末尾の `/` の無視） | 動作する | 動作する |
 | フォームからの `PUT`、`PATCH`、`DELETE` の送信 | 動作する | 動作する |
 | ハンドラーの時間の制限 | 動作する | ハンドラーは待てない |
@@ -37,6 +38,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | HTTP/1.1 のパーサーとシリアライザー（通信なし） | 動作する | 動作する |
 | HTTP/1.1 サーバー | 動作する | 動作する |
 | ハンドラーが少しずつ送るレスポンスの本文 | 動作する | 動作する |
+| レスポンスの本文に少しずつ書く Server-Sent Events | 動作する | 動作する |
 | ハンドラーが少しずつ読むリクエストの本文と `Expect: 100-continue` | 動作する | 動作する |
 | ファイル付きのフォーム（`multipart/form-data`）を少しずつ読む機能 | 動作する | 動作する |
 | サーバーの設定（制限時間、大きさの上限、接続数の上限） | 動作する | 動作する |
@@ -44,6 +46,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | `index.html`、シングルページアプリ、`Cache-Control`、ダウンロード | 動作する | `hokuchi_files` |
 | Unix ソケットで待ち受けるサーバー | 動作する | `hokuchi_unix` |
 | Linux と macOS に加えて Windows で動くサーバー | 動作する | 動作する（Blood の Windows 対応は実験的） |
+| 送信側が複数、受信側が 1 つの、容量に上限があるチャネル | 動作する | `std.sync`。ハンドラーでは使えない |
 | SIGTERM と Ctrl+C を受けると、処理中のリクエストを終えてから停止 | 動作する | `hokuchi_signals` |
 | JSON の値と、自分の型での JSON の読み書き | 動作する | `std.json` |
 | JSON のリクエストとレスポンス、字下げ付きの出力 | 動作する | 動作する |
@@ -74,7 +77,7 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 | `crates/hokuchi-runtime/` | Rust 版の非同期ランタイム。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
 | `examples/` | 動くアプリの例。どれも Rust 版と Blood 版がある |
-| `integrations/` | データベースのクライアントなど、ほかのライブラリと hokuchi を組み合わせるプログラム。公開する crate には含まれない |
+| `integrations/` | データベースのクライアントやログのライブラリなど、ほかのライブラリと hokuchi を組み合わせるプログラム。公開する crate には含まれない |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |
 
 ## 開発に参加する

@@ -67,6 +67,8 @@ pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 
 それより低いレベルの記録は、メッセージとフィールドをコピーする前に捨てます。ベンチマーク `app_log_disabled` では、どちらの版でもプロセッサーの約 65 命令で済んだので、呼び出しをコードに残しておけます。フィールドに渡す値の計算には、別に時間がかかります。hokuchi 自身の記録のターゲットは `hokuchi` です。
 
+レベルは、[ログのライブラリ](#ログのライブラリ)に任せることもできます。
+
 別のアプリに[マウントした](./routing.mdx)アプリは、マウント先のレベルと出力先に従います。
 
 ## テキストと JSON
@@ -92,7 +94,7 @@ hokuchi は秘密の値を隠しません。パスワードやトークンをメ
 
 ## ほかの出力先
 
-Rust 版では、`LogOutput` を実装すると、ファイルや、使っているログのライブラリに記録を送れます。
+Rust 版では、`LogOutput` を実装すると、ファイルなど別の場所に記録を送れます。
 
 ```rust
 use hokuchi::{App, LogFormat, LogOutput, LogRecord};
@@ -110,11 +112,128 @@ let mut app = App::new();
 app.log_to(FileLog(File::create("app.log")?));
 ```
 
-Blood 版では、hokuchi は記録を `std.Log` に渡します。パッケージのものも含めて、`std.Log` のレイヤーなら何でも使えます。`std.Log.Null` はすべての記録を捨てます。
+Blood 版では、[`std.Log` のレイヤー](#blood-版の-stdlog-のレイヤー)を選びます。
+
+## ログのライブラリ
+
+プログラムですでにログのライブラリを使っていて、sqlx などほかのライブラリもそこに書き出していることがあります。hokuchi の記録も、同じログに加えられます。追加の crate や feature の指定は要らず、プログラムに数行を書くだけです。
+
+Rust 版では、`LogBridge` を実装し、`log_to` の代わりに `log_with` に渡します。次の例は、crate の [log](https://docs.rs/log) につなぎます。
+
+```rs
+struct LogCrate;
+
+impl LogBridge for LogCrate {
+    fn allows(&self, level: LogLevel, target: &str) -> bool {
+        log::log_enabled!(target: target, level_of(level))
+    }
+
+    fn write(&self, record: &LogRecord) {
+        log::log!(target: record.target, level_of(record.level), "{record}");
+    }
+}
+
+fn level_of(level: LogLevel) -> log::Level {
+    match level {
+        LogLevel::Trace => log::Level::Trace,
+        LogLevel::Debug => log::Level::Debug,
+        LogLevel::Info => log::Level::Info,
+        LogLevel::Warn => log::Level::Warn,
+        LogLevel::Error => log::Level::Error,
+    }
+}
+```
+
+これで、アプリの記録は、用意したロガーに届きます。ここでは [env_logger](https://docs.rs/env_logger) を使います。
+
+```rs
+env_logger::Builder::new()
+    .parse_filters("info,orders=debug")
+    .init();
+
+let mut app = App::new();
+app.log_with(LogCrate);
+```
+
+出力先（`LogOutput`）とは、次の 3 点が違います。
+
+- **記録は、リクエストのスレッドにすぐ届きます。** 待つ処理を書くと、同じスレッドのほかの接続も止まります。書き出しに時間がかかる場合は、ライブラリの側で別のスレッドに任せてください。
+- **レベルはライブラリが決めます。** オプション `log_levels` は使われません。ライブラリが求めない記録は、作られません。
+- **メッセージとフィールドは、`order created id=7` のような 1 つのテキストになります。** これは `LogRecord` の `Display` で、テキスト形式と同じ規則でエスケープします。フィールドを 1 つずつ受け取れるライブラリでは、`record.fields` を使ってください。
+
+プログラムの全体は [`integrations/log`](https://github.com/hatai/hokuchi/tree/main/integrations/log) にあります。
+
+### tracing の span
+
+[tracing](https://docs.rs/tracing) では、ターゲットとフィールドの名前がコンパイル時に決まっている必要がありますが、hokuchi の記録では実行時に決まります。`tracing-subscriber` は crate の `log` の記録も集めるので、上の `LogBridge` をそのまま使い、`tracing-subscriber` はいつもどおりに設定してください。次のプログラムでは、この型を `Tracing` と呼びます。
+
+リクエストごとの span は、ミドルウェアで開きます。
+
+```rs
+async fn request_span(c: Context<State>, next: Next<State>) -> hokuchi::Result {
+    let id = c.request().headers.get("x-request-id").unwrap_or_default();
+    let span = tracing::info_span!("request", id = %String::from_utf8_lossy(id));
+    Ok(next.run(c).instrument(span).await)
+}
+```
+
+ID を決める `request_id` より後、span に入れたい記録を残すミドルウェアより前に追加します。
+
+```rs
+app.log_with(Tracing);
+app.middleware("*", request_id);
+app.middleware("*", request_span);
+app.middleware("*", logger);
+```
+
+ハンドラーが [Tokio](./databases.mdx) に処理を渡すときは、span も一緒に渡します。
+
+```rs
+// The thread of Tokio does not know the span, so the query takes it along.
+let title = c.state().tokio.spawn(query.in_current_span()).await??;
+```
+
+これで、hokuchi、ハンドラー、sqlx の記録が、どれも同じリクエストを示します。sqlx の記録のフィールドは、一部を省いています。
+
+```text
+2026-01-02T03:04:05.678901Z  INFO request{id=a-1}: books: from hokuchi request_id=a-1
+2026-01-02T03:04:05.678955Z  INFO request{id=a-1}: hokuchi_with_tracing: from the handler shelf=3
+2026-01-02T03:04:05.679102Z DEBUG request{id=a-1}: sqlx::query: summary="SELECT 'Kokoro'" rows_returned=1
+2026-01-02T03:04:05.679388Z  INFO request{id=a-1}: hokuchi: request method=GET path=/books/1 status=200 duration_ms=0.487 request_id=a-1
+```
+
+ハンドラーでは、`c.log` と `tracing` のマクロのどちらも使えます。フィールドを分けたまま残せるのは `tracing` のマクロだけです。[ストリーム](./streaming.mdx)の本文が途中で終わったときは、ハンドラーが終わった後にサーバーが記録するため、span の外になります。その記録にも、フィールド `request_id` は付きます。
+
+プログラムの全体は [`integrations/tracing`](https://github.com/hatai/hokuchi/tree/main/integrations/tracing) にあります。
+
+### Blood 版の std.Log のレイヤー
+
+Blood 版では、hokuchi は記録を `std.Log` に渡します。パッケージのものも含めて、`std.Log` のレイヤーなら何でも使えます。次のプログラムは、Blood の開発元が作るパッケージ `log` を使います。`blood pkg add log --caps=Clock,Env,Fs,Stdio` で追加してください。
+
+```blood
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    // The filter below decides about the levels, so hokuchi passes everything to it.
+    let app = hokuchi.App.with_options(hokuchi.AppOptions { log_levels: hokuchi.LogLevels.new(.Trace) })?
+    app.middleware("*", hokuchi.logger)?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    let stderr = log.Stderr.Config { min_level: .Trace }
+    let levels = log.Filter.Spec.parse("info,orders=debug")
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(stderr), log.Filter.By(move levels), hokuchi.NoFiles } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+`log_levels` は、レイヤーより先に働きます。`.Trace` にするとすべての記録が通り、レイヤーのフィルターだけで決められます。ただし、hokuchi はフィルターに渡す前に記録を作ります。誰も読まない記録をハンドラーがたくさん残す場合は、もっと高いレベルにしてください。`std.Log.Null` はすべての記録を捨てます。
+
+プログラムの全体は [`integrations/blood-log`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-log) にあります。
 
 ## 遅い出力先
 
-リクエストは出力を待ちません。Rust 版ではサーバーのスレッドが、Blood 版ではタスクが記録を書き出します。10,000 件までの記録が順番を待てます。出力が遅く、それより多くの記録が届くと、hokuchi は記録を捨て、その件数を `warn hokuchi log records lost count=12` のようにログに残します。
+リクエストは出力を待ちません。ただし、Rust 版の[ログのライブラリ](#ログのライブラリ)は例外です。Rust 版ではサーバーのスレッドが、Blood 版ではタスクが記録を書き出します。10,000 件までの記録が順番を待てます。出力が遅く、それより多くの記録が届くと、hokuchi は記録を捨て、その件数を `warn hokuchi log records lost count=12` のようにログに残します。
 
 - Rust 版のサーバーは、停止するときに残りの記録を書き出します。ただし、待つのは最大 2 秒です。
 - Blood 版のサーバーは、すべての記録を書き出してから終わります。

@@ -30,6 +30,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Logs with levels and fields, as text or JSON | Works | Works |
 | Mounting an app under a path | Works | Works |
 | Middleware that answers with 405 and `Allow`, and answers `OPTIONS` | Works | Works |
+| Middleware for secure headers | Works | Works |
 | App options: a base path, and a `/` at the end that does not count | Works | Works |
 | Forms that send `PUT`, `PATCH` and `DELETE` | Works | Works |
 | Time limit for handlers | Works | Handlers cannot wait |
@@ -37,6 +38,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
 | HTTP/1.1 server | Works | Works |
 | Response bodies that a handler sends in pieces | Works | Works |
+| Server-sent events that a handler writes in the pieces of a response | Works | Works |
 | Request bodies that a handler reads in pieces, and `Expect: 100-continue` | Works | Works |
 | Forms with files (`multipart/form-data`), read in pieces | Works | Works |
 | Server settings: time limits, size limits, and a limit on connections | Works | Works |
@@ -44,6 +46,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | `index.html`, single-page apps, `Cache-Control` and downloads | Works | `hokuchi_files` |
 | Server at a Unix socket | Works | `hokuchi_unix` |
 | Server on Windows, next to Linux and macOS | Works | Works, as far as Blood supports Windows |
+| Channels with a limit, from many senders to one receiver | Works | `std.sync`, but not in handlers |
 | Server stops on SIGTERM and Ctrl+C after its open requests | Works | `hokuchi_signals` |
 | JSON values, and JSON as your own types | Works | `std.json` |
 | JSON requests and responses, also with indentation | Works | Works |
@@ -74,7 +77,7 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 | `crates/hokuchi-runtime/` | The async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
 | `examples/` | Apps that work, each in Rust and in Blood |
-| `integrations/` | Programs that use hokuchi with other libraries, such as a database client. They are not part of the crates. |
+| `integrations/` | Programs that use hokuchi with other libraries, such as a database client or a logging library. They are not part of the crates. |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
 
 ## Work on hokuchi

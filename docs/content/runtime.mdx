@@ -8,7 +8,7 @@ The Rust edition has its own async runtime, the crate `hokuchi-runtime`. The Blo
 The [server](./server.mdx) uses this runtime, so an app needs no code for it. The runtime has tasks, timers, TCP sockets, and an action for the signals that stop a program. All of it works on Linux, macOS, and Windows 11 or Windows Server 2022 and later.
 
 :::note
-A handler of an app cannot await these parts. Its future must be `Send`, and the futures of the runtime are not. To wait for a database or another client in a handler, [use Tokio next to the server](./databases.mdx).
+A handler of an app can await `sleep`, `timeout`, `unblock` and [channels](./channels.mdx). It cannot await sockets and tasks, because its future must be `Send`, and theirs are not. To wait for a database or another client in a handler, [use Tokio next to the server](./databases.mdx).
 :::
 
 ## A task stays on its thread

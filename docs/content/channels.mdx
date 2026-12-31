@@ -1,0 +1,84 @@
+---
+title: Channels
+description: How to pass values between handlers, tasks and threads.
+---
+
+A channel passes values from any number of senders to one receiver. Use it to give work to another thread, so that a client does not wait for it.
+
+## In Rust
+
+`channel` of the crate `hokuchi-runtime` returns both sides. In this example, the handler gives an address to a thread that writes mails, and answers at once:
+
+```rust
+use hokuchi::{App, AppOptions, Method, Request};
+use hokuchi_runtime::{Sender, block_on, channel};
+use std::thread;
+
+struct State {
+    mails: Sender<String>,
+}
+
+let (mails, mut queue) = channel(100);
+let worker = thread::spawn(|| {
+    block_on(async move {
+        while let Some(address) = queue.recv().await {
+            println!("Write to {address}");
+        }
+    })
+});
+
+let mut app: App<State> = App::with_state(State { mails }, AppOptions::default());
+app.post("/invitations/:address", async |c| {
+    let address = c.param("address").unwrap_or_default().into_owned();
+    c.state().mails.send(address).await?;
+    c.text("The mail is on its way")
+});
+
+let request = Request::new(Method::Post, "/invitations/mio@example.com")?;
+let response = block_on(app.request(request))?;
+assert_eq!(response.body, b"The mail is on its way");
+
+// The last sender goes with the app, and the worker ends.
+drop(app);
+worker.join().expect("no panic")?;
+```
+
+The number is the capacity: how many values can wait for the receiver. It must be at least 1.
+
+- **A full channel.** `send` waits until the receiver takes a value, so the values do not collect in the memory. The senders get their turns in the order of their calls. `try_send` does not wait, and returns `SendError::Full` with the value.
+- **The receiver is gone.** `send` and `try_send` return `SendError::Closed` with the value, also if the receiver goes while `send` waits for room. `is_closed` tells a sender this before it makes the next value. A value that is in the channel already is dropped with the receiver, although `send` has succeeded.
+- **All senders are gone.** `recv` returns the values that are left, and then `None`.
+- **A dropped future.** If you drop `send` while it waits, for example with `timeout`, it leaves the queue. If you drop `recv`, no value is lost.
+
+Both sides also work outside `block_on` and with another runtime, such as Tokio.
+
+## In Blood
+
+Use `std.sync.Channel`, which passes the same [test cases](https://github.com/hatai/hokuchi/blob/main/cases/channels.tsv) as the channel for Rust. hokuchi has no type of its own for this. A capacity of 0 means no limit there:
+
+```blood
+namespace mails
+
+fn write_mails(queue: std.sync.Channel<str>) -> u64 {
+    let count: u64 = 0
+    while (try queue.recv()).is_ok() { count += 1 }
+    count
+}
+
+test "a worker takes the mails" {
+    provide { std.tasks.PoolTasks } {
+        let queue: std.sync.Channel<str> = std.sync.Channel.new(100)
+        scope {
+            let worker = fork { write_mails(queue) }
+            for address in ["mio@example.com", "ken@example.com"] {
+                assert queue.send("$address").is_ok()
+            }
+            std.sync.Channel.close(queue)
+            assert std.tasks.Task.join_ok(move worker) == 2
+        }
+        std.sync.Channel.release(move queue)
+    }
+}
+```
+
+A handler in Blood cannot use a channel yet. Blood drops the state of an app by itself, but a program must release a channel in its code, so Blood refuses a channel in the state.

@@ -39,6 +39,9 @@ const signalCases = (edition) => {
   ];
 };
 
+/** A server that hangs must not stop this check too. */
+const atMost10Seconds = (promise, otherwise) => Promise.race([promise, sleep(10_000, otherwise, { ref: false })]);
+
 /** Returns what a server does on signals while it has received only the start of a request. */
 const stop = async (server, ...signals) => {
   const exit = once(server, "exit");
@@ -52,9 +55,8 @@ const stop = async (server, ...signals) => {
     await sleep(300);
   }
   client.end("\r\n");
-  const answer = await text(client).catch(() => "");
-  // A server that does not end must not stop this check too.
-  const [code] = await Promise.race([exit, sleep(10_000, ["none after 10 seconds"], { ref: false })]);
+  const answer = await atMost10Seconds(text(client).catch(() => ""), "no answer after 10 seconds");
+  const [code] = await atMost10Seconds(exit, ["none after 10 seconds"]);
   return `${answer.split("\r\n")[0]}, status ${code}`;
 };
 
