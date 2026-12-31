@@ -1405,6 +1405,10 @@ fn check_file_at_the_end(app: (move Work) -> Response, mut event_loop: EventLoop
     event_loop.turn(app, inbox)?
     assert do_jobs(app, mut event_loop, jobs, answers, sender) == 1
     event_loop.send_jobs(jobs, sender)
+    // More data from the client must not start a second job for the same piece.
+    event_loop.advance(event_loop.token(0), app)
+    event_loop.send_jobs(jobs, sender)
+    assert jobs.len() == 1
     let closes = probe.closes.load(.Acquire)
     event_loop.end_connection(0, app)
     assert jobs.len() == 1 && probe.closes.load(.Acquire) == closes + 1

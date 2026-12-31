@@ -837,7 +837,8 @@ fn new_connection(generation: u64, options: ServerOptions) -> Connection {
 
 /// Reads, answers and writes. It returns `false` when the connection is over.
 fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>, options: ServerOptions, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
-    // The client sends something, or is gone. The server notices that later.
+    // The client sends something, or is gone. The server notices that later. While the task reads a piece, it has
+    // the descriptor, so a second job would fail.
     if connection.file.is_waiting { return true }
     if !connection.is_answering() {
         buffer.clear()
