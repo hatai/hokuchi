@@ -52,6 +52,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Server at a Unix socket | Works | `hokuchi_unix` |
 | Server on Windows, next to Linux and macOS | Works | Works, as far as Blood supports Windows |
 | Channels with a limit, from many senders to one receiver | Works | `std.sync`, but not in handlers |
+| Broadcasts, from many senders to many receivers | Works | Works, but cannot wait for a message |
 | Server stops on SIGTERM and Ctrl+C after its open requests | Works | `hokuchi_signals` |
 | JSON values, and JSON as your own types | Works | `std.json` |
 | JSON requests and responses, also with indentation | Works | Works |
