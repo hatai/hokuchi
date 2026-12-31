@@ -11,8 +11,37 @@ pub struct Request {
     body: Vec<u8>
     /// Whether the body comes after the request. `Context.read` reads it.
     priv is_streamed: bool = false
+    /// Where the connection comes from. Behind a proxy, this is the proxy. It is `None` without a server, but
+    /// a test can set it. A server needs the layer `hokuchi_remote.Live` to know the address of a client.
+    remote: Option<Remote> = .None
     priv target: str
     priv path_len: u64
+}
+
+/// The other side of a connection.
+@derive(Copy, Eq)
+pub enum Remote {
+    /// An IP address and a port. If the server listens at an IPv6 address such as `[::]`, the system can
+    /// report an IPv4 client as `::ffff:192.0.2.1`.
+    Tcp(std.sys.SocketAddr)
+    /// A program on the same machine, which has connected to the Unix socket of the server.
+    Unix
+}
+
+/// Finds the addresses of the clients.
+///
+/// The layer `hokuchi_remote.Live` asks the system for them. It is in a package of its own, because `std` of
+/// Blood 0.0.26 cannot do that, and Blood would otherwise ask every app to allow calls of C functions. The default
+/// finds none.
+pub shareable service RemoteAddresses default NoAddresses {
+    /// Returns the address of the client, or `None` if the layer knows none. After an error, the server closes the
+    /// connection.
+    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> fails { std.sys.IoError };
+}
+
+/// Finds no address, so `Request.remote` is `None` for the clients of a TCP server.
+pub layer NoAddresses: RemoteAddresses {
+    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> fails { std.sys.IoError } { .None }
 }
 
 /// The error for a request target that is not a path.

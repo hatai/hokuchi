@@ -1,6 +1,6 @@
 ---
 title: 標準のミドルウェア
-description: hokuchi に含まれる、ログ、リクエスト ID、CORS、制限、リダイレクトなどのミドルウェアを説明します。
+description: hokuchi に含まれる、ログ、リクエスト ID、CORS、CSRF 対策、セキュリティ関連のヘッダー、制限、リダイレクトなどのミドルウェアを説明します。
 ---
 
 hokuchi には、多くのアプリに必要なミドルウェアが含まれています。それぞれ [`app.middleware`](./middleware.mdx) で追加します。順番に意味があるので、次の並びから始めるとよいでしょう。
@@ -118,7 +118,7 @@ app.delete("/api/users/:id", async |c| c.text("Deleted"));
 
 ブラウザは、`DELETE` のようにフォームからは送れないリクエストの前に、プリフライトリクエストで許可を確かめます。ミドルウェアがステータス 204 で応答し、ハンドラーは実行されません。
 
-CORS はアプリを保護しません。フォームから送れるリクエストは、どのページからでもハンドラーに届きます。ブラウザがレスポンスを隠すだけです。
+CORS はアプリを保護しません。フォームから送れるリクエストは、どのページからでもハンドラーに届きます。ブラウザがレスポンスを隠すだけです。[`csrf`](#別のサイトのフォームを拒否するcsrf) を使うと拒否できます。
 
 Hono との違いは次のとおりです。
 
@@ -126,6 +126,120 @@ Hono との違いは次のとおりです。
 - 初期値はありません。レスポンスを読めるページを自分で選びます。
 - プリフライトリクエストではない `OPTIONS` は、ハンドラーに渡します。
 - オリジンの一覧に関数は使えません。
+
+## セキュリティ関連のヘッダーでユーザーを守る
+
+`secure_headers` は、ページを安全に扱うようブラウザに指示するヘッダーを設定します。ヘッダーの名前と値は Hono と同じです。
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("*", secure_headers(SecureHeaders {
+    x_frame_options: Some("DENY".into()),
+    permissions_policy: Some("camera=(), geolocation=(self)".into()),
+    ..SecureHeaders::default()
+}));
+app.get("/", async |c| c.text("Hello"));
+```
+
+Blood 版では、変更するフィールドだけを書きます。
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", { c, move next =>
+        hokuchi.secure_headers(mut c, move next, hokuchi.SecureHeaders { x_frame_options: .Some("DENY") })
+    })?
+    app.get("/", { c => c.text("Hello") })?
+    app
+}
+```
+
+`SecureHeaders` には、次のヘッダーと同じ名前のフィールドがあります。`None` にしたヘッダーは設定しません。
+
+| ヘッダー | 初期値 | 防ぐ攻撃 |
+| --- | --- | --- |
+| `Cross-Origin-Resource-Policy` | `same-origin` | 別のオリジンのページが、レスポンスを画像やスクリプトとして読み込み、プロセッサの脆弱性（Spectre）を使って中身を読む。 |
+| `Cross-Origin-Opener-Policy` | `same-origin` | ページを開いた別のオリジンのページが、そのウィンドウを監視したり、別の場所に移動させたりする。 |
+| `Origin-Agent-Cluster` | `?1` | 別のサブドメインのページが、同じプロセスで動く。ブラウザへの要望なので、必ず分かれるとは限らない。 |
+| `Referrer-Policy` | `no-referrer` | 秘密の値を含むこともあるページの URL が、リンクや画像から別のサイトに伝わる。 |
+| `Strict-Transport-Security` | `max-age=15552000; includeSubDomains` | ネットワークの途中にいる人が、ブラウザを HTTP に誘導し、通信を読んだり書き換えたりする。 |
+| `X-Content-Type-Options` | `nosniff` | ブラウザが、無害な型でアップロードされたファイルをスクリプトやページとして扱う。 |
+| `X-DNS-Prefetch-Control` | `off` | 誰もクリックしていないのに、ページにあるリンクのホスト名がネットワークの途中にいる人に見える。 |
+| `X-Download-Options` | `noopen` | Internet Explorer 8 が、ダウンロードしたファイルをサイトのページとして開く。 |
+| `X-Frame-Options` | `SAMEORIGIN` | 別のサイトが、ページを見えないフレームに表示し、ユーザーにクリックさせる（クリックジャッキング）。 |
+| `X-Permitted-Cross-Domain-Policies` | `none` | Flash や Acrobat が、別のサイトの文書のためにサイトのデータを読む。 |
+| `X-XSS-Protection` | `0` | 攻撃者が、古いブラウザのフィルターを悪用する。この値はフィルターを無効にする。 |
+| `Cross-Origin-Embedder-Policy` | なし | 許可していない別のサイトのファイルを、ページが読み込む。 |
+| `Permissions-Policy` | なし | ページの中のスクリプトやフレームが、カメラや位置情報などの機能を使う。 |
+
+初期値のままでは、サイトに必要な動作が止まることがあります。
+
+- `Strict-Transport-Security` は、180 日の間、すべてのサブドメインにも適用されます。HTTPS に対応していないサブドメインがあれば、`includeSubDomains` を外してください。HTTPS ではない通信では、ブラウザはこのヘッダーを無視します。
+- 別のサイトが画像を表示する場合は、次の例のように、そのパスの `cross_origin_resource_policy` を `cross-origin` にします。
+- 別のサイトのウィンドウでユーザーをログインさせる場合は、`cross_origin_opener_policy` を `same-origin-allow-popups` にします。
+
+このヘッダーは、ハンドラーと、後から追加したミドルウェアのヘッダーを置き換えます。そのため、特定のパスの設定を先に追加します。
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("/images/*", secure_headers(SecureHeaders {
+    cross_origin_resource_policy: Some("cross-origin".into()),
+    ..SecureHeaders::default()
+}));
+app.middleware("*", secure_headers(SecureHeaders::default()));
+app.get("/images/:name", async |c| c.text("An image"));
+```
+
+`overwrite: false` にすると、レスポンスにすでにあるヘッダーを残します。`X-Powered-By` も取り除きます。残すには `remove_powered_by` を `false` にします。
+
+Blood 版では、ミドルウェアの実行中にまだ存在しないレスポンスが 2 種類あります。ハンドラーが[本文を分割して読んだ](./uploads.mdx#blood-版)後のレスポンスと、ファイルがない場合など、サーバーが[ファイル](./files.mdx)を開くときや読むときのエラーです。どちらも、`X-Powered-By` を含めて、自身のヘッダーが残ります。エラーの場合は、ハンドラーがそれまでに設定したヘッダーが消えます。`overwrite: false` では、ミドルウェアは消えたヘッダーを補いません。
+
+Hono と違い、`Permissions-Policy` は文字列で指定します。`Content-Security-Policy`、`Reporting-Endpoints`、`Report-To` のオプションは、まだありません。ハンドラーや自作のミドルウェアで設定できます。
+
+## 別のサイトのフォームを拒否する（CSRF）
+
+どのサイトのページからでも、アプリにフォームを送れます。このとき、ブラウザがユーザーの Cookie を付けることがあります。すると、アプリはユーザーの名前で、そのページの望む処理をしてしまいます。`csrf` は、このようなリクエストをステータス 403 で拒否します。ハンドラーは実行されません。
+
+```rust
+use hokuchi::{App, csrf};
+
+let mut app = App::new();
+app.middleware("*", csrf(&["https://admin.example.com"]));
+app.post("/posts", async |c| c.text("Created"));
+```
+
+一覧には、アプリにリクエストを送ってよい別のオリジンを書きます。なければ空にします。[CORS](#別のオリジンに許可するcors) で変更を送るオリジンは、両方の一覧に必要です。支払いやログインの後に、フォームでアプリに戻る外部サービスのオリジンも、この一覧に加えてください。一覧にあるオリジンのページは、どれでも、ユーザーの名前でどんなリクエストも送れます。オリジン全体を信頼できる場合だけ加えてください。Blood 版では `{ c, move next => hokuchi.csrf(mut c, move next, []) }` と書きます。
+
+フォームにトークンは要りません。ページからは変更できない 2 つのヘッダーを調べます。
+
+1. `Origin` が一覧にあるリクエストは許可します。
+2. `Sec-Fetch-Site` があれば、値が `same-origin` か、ページからのリクエストではないことを示す `none` のときだけ許可します。別のサブドメインのページでは `same-site` になるので、そのオリジンを一覧に加えてください。
+3. `Sec-Fetch-Site` がなければ、`Origin` のホストが `Host` と同じときだけ許可します。
+4. どちらのヘッダーもないリクエストは許可します。
+
+次のクライアントは、どちらのヘッダーも送りません。
+
+- curl などのプログラム、スマートフォンのアプリ、ほかのサーバー。ページがこれらを使って、ユーザーの Cookie を送らせることはできません。
+- 2020 年より前の一部のブラウザ。このミドルウェアでは、そのユーザーを守れません。
+
+ページは自分のオリジンを隠せます。[`secure_headers`](#セキュリティ関連のヘッダーでユーザーを守る) が設定する `Referrer-Policy: no-referrer` や、`same-origin` のページから別のオリジンにフォームを送ると、`Origin: null` になり、一覧に加えても拒否されます。`null` はどのサイトも送れるため、一覧に加えないでください。このようなフォームのあるページでは、`referrer_policy` を `strict-origin` にしてください。上の例が `/images/*` で別のヘッダーを変えているように、そのパスだけにミドルウェアを追加して設定できます。ほかのサイトにページのオリジンは伝わりますが、パスは伝わりません。
+
+ブラウザが `Sec-Fetch-Site` を送るのは、HTTPS の場合と `localhost` に送る場合だけです。HTTP では `Origin` しか届かないため、次の設定で自分のフォームまで拒否することがあります。
+
+- `Referrer-Policy: no-referrer` のページは、自分のオリジンに送るフォームでも `Origin: null` を送ります。`referrer_policy` を `same-origin` か `strict-origin` にするか、HTTPS を使ってください。
+- プロキシが `Host` を変えると、`Origin` と一致しません。`Host` をそのまま渡すか、サイトのオリジンを一覧に加えてください。
+
+`GET`、`HEAD`、`OPTIONS`、`TRACE`、`QUERY` は読み取りだけのメソッドなので、必ずハンドラーに届きます。`GET` のハンドラーでは、何も変更しないでください。
+
+Hono との違いは次のとおりです。
+
+- hokuchi は、何かを変更できるリクエストをすべて調べます。Hono が調べるのは、フォームから送れる型の本文だけなので、JSON は通します。
+- hokuchi は、どちらのヘッダーもないリクエストを許可します。Hono は、フォームから送れる本文であれば拒否します。
+- 一覧に関数は使えません。`Sec-Fetch-Site` のほかの値を許可するオプションもありません。
 
 ## 本文の大きさを制限する
 
@@ -186,6 +300,71 @@ app.get("/users", async |c| c.text("All users"));
 ## 対応するメソッドを伝える
 
 `method_not_allowed` は、パスにルートがあってもメソッドが一致しないときに 405 を返し、`OPTIONS` には 204 を返します。詳しくは[ルーティング](./routing.mdx#パスが対応するメソッドをクライアントに伝える)を参照してください。
+
+## ミドルウェアを組み合わせる
+
+`some`、`every`、`except` は、ほかのミドルウェアから 1 つのミドルウェアを作ります。
+
+| 関数 | 動作 |
+| --- | --- |
+| `some(a, b)` | `a` がリクエストを拒否したときだけ `b` を実行する。どちらかが許可すればよい。 |
+| `every(a, b)` | 両方が許可したときだけ、リクエストを許可する。 |
+| `except(patterns, a)` | どのパターンにも一致しないパスで `a` を実行する。 |
+
+次のアプリでは、会員は長いコメントを送れますが、ほかの人は短いコメントしか送れません。Webhook では、どちらも確認しません。
+
+```rust
+use hokuchi::{App, AppOptions, Context, Error, Next, Result, Status, body_limit, csrf, every, except, some};
+
+#[derive(Default)]
+struct User {
+    is_member: bool, // A middleware for the login sets it.
+}
+
+async fn is_member(c: Context<(), User>, next: Next<(), User>) -> Result {
+    if !c.vars.is_member {
+        return Err(Error::http(Status::FORBIDDEN, "Only for members"));
+    }
+    Ok(next.run(c).await)
+}
+
+let mut app = App::<(), User>::with_state((), AppOptions::default());
+let checks = every(csrf(&[]), some(is_member, body_limit(10_000)));
+app.middleware("*", except(&["/webhooks/*"], checks));
+app.post("/comments", async |c| c.text("Thanks"));
+```
+
+Blood 版の `some` と `every` には、一覧を渡します。一覧はクロージャで加えます。組み合わせの中でも同じです。
+
+```blood
+fn is_small(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    hokuchi.body_limit(mut c, move next, 10_000)
+}
+
+fn check(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    hokuchi.every(mut c, move next, [{ c, move next => hokuchi.csrf(mut c, move next, []) }, is_small])
+}
+
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", { c, move next => hokuchi.except(mut c, move next, ["/webhooks/*"], check) })?
+    app.post("/comments", { c => c.text("Thanks") })?
+    app
+}
+```
+
+- ミドルウェアが `next.run` を呼ぶ前にエラーを返すと、リクエストを拒否したことになります。レスポンスを返した場合は、ステータスが 403 でも拒否ではなく応答です。`some` はそこで終わります。
+- Blood 版では、[ファイル](./files.mdx)を送るミドルウェアと、本文を[分割して読む](./uploads.mdx#blood-版)ミドルウェアは、応答したことになります。ファイルがない場合や、本文が大きすぎる場合も同じです。Rust 版では、このようなエラーはリクエストの拒否になります。
+- 本文の大きさは `body_limit` で確認し、ほかの条件はヘッダーで判断してください。`some` の中で本文を読んだ後にリクエストを拒否すると、次のミドルウェアには本文が残りません。
+- `some` のすべてが拒否すると、クライアントは最後のエラーを受け取ります。
+- `every` のどれかがエラーを返すと、それが全体のエラーになります。それより前のミドルウェアがレスポンスに加えた変更は失われます。
+- Rust 版の `some` と `every` が受け取るのは 2 つです。3 つの場合は `some(a, some(b, c))` と書きます。
+- `except` のパターンは、別のアプリにマウントしたアプリでも、パス全体を表します。
+
+Hono との違いは次のとおりです。
+
+- 条件も `is_member` のようなミドルウェアで書きます。`true` か `false` を返す関数は使えません。
+- `some(every(a, b), c)` では、`b` が応答した後に `a` がエラーを返すことがあります。このとき `c` を実行し、その応答を返します。Hono も `c` を実行しますが、返すのは `b` の応答です。
 
 ## そのほか
 

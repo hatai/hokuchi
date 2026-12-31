@@ -5,10 +5,11 @@
 //! selects the benchmarks whose name contains it.
 
 use hokuchi::{
-    Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, LogFormat,
-    LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
-    RequestParser, Response, Router, SameSite, Status, etag, gzip,
+    Accept, App, Base64, Conditions, Cookie, FieldLimits, Headers, HmacSha256, HttpDate, Json,
+    Limits, LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits,
+    Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status, etag, gzip,
 };
+use hokuchi_runtime::channel;
 use std::{
     hint::black_box,
     pin::pin,
@@ -497,6 +498,39 @@ fn main() {
         total
     });
 
+    // Writes an event with two lines of data.
+    bench("sse_event_text", |iterations| {
+        let event = SseEvent {
+            event: Some("message".into()),
+            id: Some("1024".into()),
+            ..SseEvent::new(
+                "{\"user\":\"Mio\",\"text\":\"Hello\"}\n{\"user\":\"Ken\",\"text\":\"Hi\"}",
+            )
+        };
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(text) = black_box(&event).to_text() {
+                total = total.wrapping_add(black_box(&text).len() as u64);
+            }
+        }
+        total
+    });
+
+    // Sends a value to a channel and takes it out again.
+    bench("channel_pass", |iterations| {
+        let (sender, mut receiver) = channel(16);
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if sender.try_send(black_box(i)).is_ok()
+                && let Poll::Ready(Some(value)) = pin!(receiver.recv()).poll(&mut context)
+            {
+                total = total.wrapping_add(value);
+            }
+        }
+        total
+    });
+
     // Writes a date in the preferred format.
     bench("http_date_format", |iterations| {
         let mut total = 0u64;
@@ -576,6 +610,52 @@ fn main() {
                 }
             }
             assert_eq!(parser.finish(), Ok(()));
+        }
+        total
+    });
+
+    // Writes 96 bytes as a text of 128 characters, about the length of a token.
+    bench("base64_encode", |iterations| {
+        let data = "0123456789abcdef".repeat(6);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let text = Base64::UrlNoPad.encode(black_box(&data));
+            total = total.wrapping_add(black_box(&text).len() as u64);
+        }
+        total
+    });
+
+    // Reads the text of `base64_encode`.
+    bench("base64_decode", |iterations| {
+        let text = Base64::UrlNoPad.encode("0123456789abcdef".repeat(6));
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let data = Base64::UrlNoPad.decode(black_box(&text));
+            total = total.wrapping_add(black_box(&data).as_ref().map_or(0, Vec::len) as u64);
+        }
+        total
+    });
+
+    // Hashes 1 KiB.
+    bench("sha256", |iterations| {
+        let data = "0123456789abcdef".repeat(64);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let hash = Sha256::digest(black_box(&data));
+            total = total.wrapping_add(u64::from(black_box(hash)[0]));
+        }
+        total
+    });
+
+    // Signs the value of a cookie.
+    bench("hmac_sha256", |iterations| {
+        let key = "0123456789abcdef0123456789abcdef";
+        let value = "session=0123456789abcdef0123456789abcdef";
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let mut hmac = HmacSha256::new(black_box(key));
+            hmac.update(black_box(value));
+            total = total.wrapping_add(u64::from(black_box(hmac.finish())[0]));
         }
         total
     });

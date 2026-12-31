@@ -3,22 +3,26 @@
 //!
 //! [`block_on`] runs futures on one thread, and they can use [`sleep`], [`timeout`],
 //! [`TcpListener`], [`TcpStream`], and a [`Socket`] of another kind. [`Poller`] is the layer below.
-//! [`on_stop_signal`] tells a program that it should end. All of it works on Linux and macOS.
-//! [`unblock`] runs a function that blocks on another thread, on every system.
+//! [`on_stop_signal`] tells a program that it should end. All of it works on Linux, macOS, and
+//! Windows 11 or Windows Server 2022 and later.
+//! [`unblock`] runs a function that blocks on another thread, and [`channel`] passes values between tasks and
+//! threads. Both work on every system.
 
 mod blocking;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod channel;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod executor;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod net;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod poller;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod signals;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod time;
 pub use blocking::{Unblock, unblock};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use channel::{Receiver, SendError, Sender, channel};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use {
     executor::{Task, block_on, spawn},
     net::{Socket, TcpListener, TcpStream},

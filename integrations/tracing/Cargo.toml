@@ -1,0 +1,20 @@
+# A program that passes the records of hokuchi to `tracing`. It is a workspace of its own, so its
+# dependencies stay out of the Cargo.lock of hokuchi.
+[package]
+name = "hokuchi-with-tracing"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+hokuchi = { path = "../.." }
+log = "0.4.35"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1.55.1", features = ["rt-multi-thread"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"

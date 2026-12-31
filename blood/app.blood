@@ -50,7 +50,7 @@ pub struct AppOptions {
     /// one.
     pub method_override: Option<MethodOverride> = .None
     /// Which records the log of the app keeps. The default is `.Info` and the more important ones. An app
-    /// that is mounted in another one follows the other one.
+    /// that is mounted in another one follows the other one. With `.Trace`, the layer for `std.Log` decides.
     pub log_levels: LogLevels = LogLevels.new(.Info)
 }
 
@@ -458,7 +458,7 @@ fn App.find_steps<S, V>(app: App<S, V>, methods: [Method; 2], request: Request) 
     } else {
         []
     }
-    Next { middleware: middleware, handler: handler, allowed: allowed }
+    Next { middleware: middleware, handler: handler, allowed: allowed, strict: app.router.strict }
 }
 
 /// Returns the handler of a route, or the one for requests without a route.

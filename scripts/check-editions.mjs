@@ -24,15 +24,25 @@ const comparisons = [
 // Types of std that Blood uses instead of a type of its own. The shared cases check that they behave
 // like the ones in Rust.
 const inBloodStd = {
+  Base64: "std.enc.Base64",
   FromJson: "std.Json",
+  HmacSha256: "std.crypto.HmacSha256",
+  HmacSha384: "std.crypto.HmacSha384",
+  HmacSha512: "std.crypto.HmacSha512",
+  InvalidBase64: "std.Malformed",
   InvalidJson: "std.json.Bad",
   Json: "std.json.Value",
   JsonNumber: "std.json.Number",
   JsonReader: "std.json.Pull",
+  LogBridge: "std.Log",
   LogLevel: "std.log.Level",
   LogOutput: "std.Log",
   LogRecord: "std.Log",
   LogValue: "std.log.Field",
+  Sha1: "std.crypto.Sha1",
+  Sha256: "std.crypto.Sha256",
+  Sha384: "std.crypto.Sha384",
+  Sha512: "std.crypto.Sha512",
   ToJson: "std.Json",
 };
 for (const [name, type] of Object.entries(inBloodStd)) {
@@ -48,8 +58,8 @@ for (const name of Object.keys(onlyInRust)) {
   if (!comparisons[0][1].delete(name)) throw new Error(`Rust has no ${name}, so remove it from this script`);
 }
 
-// Types that only Blood needs, because a server there gets its files from a layer.
-for (const name of ["FileInfo", "FileQuery", "NoFiles"]) {
+// Types that only Blood needs, because a server there gets its files and the addresses of its clients from layers.
+for (const name of ["Defaults", "FileInfo", "FileQuery", "NoAddresses", "NoFiles"]) {
   if (!comparisons[0][2].delete(name)) throw new Error(`Blood has no ${name}, so remove it from this script`);
 }
 

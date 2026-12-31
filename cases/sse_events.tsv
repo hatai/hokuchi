@@ -1,0 +1,29 @@
+data:Hello	data: Hello\n\n
+-	data: \n\n
+data:""	data: \n\n
+data: x	data:  x\n\n
+event:add|id:7|retry:3000|data:x	event: add\nid: 7\nretry: 3000\ndata: x\n\n
+event:""|id:""|data:x	event: \nid: \ndata: x\n\n
+retry:0	retry: 0\ndata: \n\n
+retry:18446744073709551615|data:x	retry: 18446744073709551615\ndata: x\n\n
+data:a\nb	data: a\ndata: b\n\n
+data:a\rb	data: a\ndata: b\n\n
+data:a\r\nb	data: a\ndata: b\n\n
+data:a\n\rb	data: a\ndata: \ndata: b\n\n
+data:a\r\r\nb	data: a\ndata: \ndata: b\n\n
+data:a\n	data: a\ndata: \n\n
+data:a\r	data: a\ndata: \n\n
+data:a\r\n	data: a\ndata: \n\n
+data:\n	data: \ndata: \n\n
+data:x\n\ndata: y\nid: 9	data: x\ndata: \ndata: data: y\ndata: id: 9\n\n
+data:: a	data: : a\n\n
+data:\xc3\xa9\n\xe2\x80\xa8\x00	data: \xc3\xa9\ndata: \xe2\x80\xa8\x00\n\n
+event:a\ndata: b|data:x	InvalidEvent
+event:a\r|data:x	InvalidEvent
+event:a\x00b:c|data:x	event: a\x00b:c\ndata: x\n\n
+id:1\n|data:x	InvalidId
+id:\r1|data:x	InvalidId
+id:1\x00|data:x	InvalidId
+id:\x00|data:x	InvalidId
+event:\n|id:\n|data:x	InvalidEvent
+id:\xe7\x81\xab|data:x	id: \xe7\x81\xab\ndata: x\n\n

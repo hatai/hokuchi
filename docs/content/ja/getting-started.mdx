@@ -3,7 +3,7 @@ title: はじめに
 description: 空のフォルダーから最初の応答まで。Rust 版と Blood 版のそれぞれの手順。
 ---
 
-2 つの版のどちらかを選んでください。どちらも Linux と macOS で動作します。v1.0 までは、マイナーバージョンが上がると API が変わることがあります。変更点は[変更履歴](https://github.com/hatai/hokuchi/blob/main/CHANGELOG.ja.md)で確認できます。
+2 つの版のどちらかを選んでください。どちらも Linux と macOS で動作します。[Windows](./server.mdx#windows) でも、一部の制限付きで動作します。v1.0 までは、マイナーバージョンが上がると API が変わることがあります。変更点は[変更履歴](https://github.com/hatai/hokuchi/blob/main/CHANGELOG.ja.md)で確認できます。
 
 ## Rust
 
@@ -56,7 +56,7 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }

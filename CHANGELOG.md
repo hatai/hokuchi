@@ -15,27 +15,38 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - `Accept` reads `Accept`, `Accept-Language` and `Accept-Encoding`. Its method `best` chooses the format, the language or the compression that the client prefers, and `vary` adds the header to `Vary`.
 - Rust: `gzip` compresses data in the gzip format. Apps in Blood use `std.compress.gzip`. The server does not compress responses by itself.
 - `detect_language` is a middleware that finds the language of the client in the path, the query, a cookie or `Accept-Language`, in your order.
+- Rust: `Base64` writes bytes as base64 text and reads them back, with the standard or the URL alphabet, and with or without padding. It refuses a text that is not exactly in the chosen variant. Blood has the same variants in `std.enc.Base64`.
+- Rust: `Sha1`, `Sha256`, `Sha384` and `Sha512` compute hashes, also from data that arrives in pieces. Blood has the same types in `std.crypto`. Nobody has audited either implementation for security.
+- Rust: `HmacSha256`, `HmacSha384` and `HmacSha512` sign data with a secret key, and `verify` checks the tag. `constant_time_eq` compares two secrets in a time that does not show where they differ. Blood has the same in `std.crypto`. Nobody has audited either implementation for security.
 - `Context::log` adds a record with a level and fields to the log. `AppOptions::log_levels` chooses the levels, also for single parts of a program. The log goes to stderr as text or JSON, and requests do not wait for it. In Rust, `App::log_to` and the trait `LogOutput` send it elsewhere. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
+- Rust: `App::log_with` and the trait `LogBridge` pass the log to a logging library, such as `log` or `tracing`. The library gets each record in the thread of the request, so the record belongs to the current span, and the library decides about the levels.
 - The reason for an error that the client gets without details goes to the log.
 - Middleware: `logger` logs each request, `request_id` gives each request an ID, `server_timing` tells the client how long the steps of a request took, and `cors` lets pages of other origins use the app. `body_limit` refuses large bodies, and `trim_trailing_slash` and `append_trailing_slash` redirect to the path that exists.
+- The middleware `secure_headers` sets headers that protect users in their browser, with the defaults of Hono. `SecureHeaders` changes each one.
+- `some`, `every` and `except` combine middleware into rules, such as "one of these must accept the request".
+- The middleware `csrf` refuses requests that a page of another site makes in the name of the user.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.
 - The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
 - The server can stop on SIGTERM and SIGINT (Ctrl+C) after it finishes its open requests. In Rust, `Server::run_until_signal` does this. In Blood, use the new package `hokuchi_signals`, because code for signals needs the capability `.Process`.
 - `Context::files` sends the files of a folder, and `Context::file` a single one. A client can ask for parts of a file with `Range`. In Blood, the new package `hokuchi_files` reads them, because this needs the capability `.Fs`. `safe_path` turns the path of a request into one that cannot leave a folder. `FileOptions` can also serve a single-page app and set `Cache-Control`, which `CacheControl` builds. `Context::download` sends a file that the browser saves, and `attachment` makes the header for any name. Runtime: `unblock` runs a function that blocks on another thread.
 - The server can listen at a Unix socket: with `Server::bind_unix` in Rust, and with the new package `hokuchi_unix` in Blood, which needs the capability `.Fs`.
+- The server works on Windows, also with Ctrl+C. The Rust edition needs Windows 11 or Windows Server 2022, and Blood calls its support for Windows experimental.
+- `remote` of a request tells a handler the address and the port of the client. In Blood, the server gets them from the new package `hokuchi_remote`, which calls a C function.
 - A handler can send a response body in pieces while it still produces it, with `Context::stream`. The producer waits for a slow client, and stops when the client leaves. In a test, `Response::collect` (`App.collect` in Blood) returns the whole body.
+- `SseEvent` is a server-sent event, which a page receives with `EventSource`. `BodyWriter::write_event` sends it from the producer of `Context::stream`, and no value can add a field or another event.
+- Runtime: `channel` passes values between handlers, tasks and threads, from any number of senders to one receiver. It has a capacity, and a sender waits while it is full. In Blood, `std.sync.Channel` does the same, but a handler cannot use it yet.
 - A handler can read a request body in pieces, for the paths of `App::stream_requests`. The body then has no limit, and the handler can refuse it before the client sends it. `Context::read` returns the pieces, and `Context::collect` the whole body up to a limit. In Blood, both take a function that creates the response.
 - `Context::multipart` reads a form with files (`multipart/form-data`), and gives the content of each file in pieces. `MultipartLimits` limits the number of parts, the size of each part, and the size of the form.
 
 ### Changed
 
-- Rust: `Request` has the new field `stream`. Code that lists all fields must add it, or start with `Request::new`.
+- Rust: `Request` has the new fields `stream` and `remote`. Code that lists all fields must add them, or start with `Request::new`.
 - Rust: `serve` stops on SIGTERM and SIGINT after it finishes its open requests, and then returns. A second signal ends the process at once. `Server::run` still leaves signals alone.
 - Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
 - Blood: `App.request` needs a `mut` app.
 - Blood: a server needs a layer for `std.Log`, such as `hokuchi.StderrLog(.Text)` or `std.Log.Null`, and hokuchi needs the capability `.Stdio`.
-- Blood: a server also needs a layer for `hokuchi.FileSystem`: `hokuchi.NoFiles`, or `hokuchi_files.Live` for an app that sends files.
+- Blood: a server also needs layers for files and for the addresses of the clients. `hokuchi.Defaults` holds the ones for an app that uses neither. Another app names both: `hokuchi_files.Live` or `hokuchi.NoFiles`, and `hokuchi_remote.Live` or `hokuchi.NoAddresses`.
 - `on_error` starts with the status of the error, if it has one.
 
 ## 0.1.1 (2026-12-31)

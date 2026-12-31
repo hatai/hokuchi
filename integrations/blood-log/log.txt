@@ -1,0 +1,2 @@
+\S+ DEBUG orders: order found id=7 request_id=a-1
+\S+ INFO  hokuchi: request method=GET path=/orders/7 status=200 duration_ms=\S+ request_id=a-1

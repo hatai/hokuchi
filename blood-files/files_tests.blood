@@ -25,23 +25,38 @@ fn header(response: hokuchi.Response, name: str) -> str {
     std.text.from_utf8_lossy(response.headers.get(name) ?? [])
 }
 
+/// Returns a new folder for one test. Blood 0.0.26 gives all tests of a run the same temporary folder, and they run
+/// at the same time.
+fn make_folder(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let folder = "${std.sys.temp_dir()}/files-$name"
+    std.sys.Fs.create_dir(folder)?
+    folder
+}
+
 /// Runs `cases/files.tsv`, which the Rust tests also run. Each line has a method, a path, the status, the content
 /// type and the body.
+fn check_files(root: str) needs { hokuchi.FileSystem, std.sys.Net, std.sys.Fs } fails { std.Malformed, std.sys.IoError, hokuchi.InvalidPattern, hokuchi.InvalidTarget, hokuchi.InvalidHeader } {
+    let app = files_app(root)?
+    for line in std.sys.Fs.read_text("../cases/files.tsv")?.lines() {
+        let columns = line.split("\t")
+        let response = ask(mut app, if columns[0] == "HEAD" { .Head } else { .Get }, columns[1], "", "")?
+        assert "${response.status.code()}" == columns[2]
+        if response.status == hokuchi.Status.NOT_FOUND {
+            assert std.text.from_utf8_lossy(response.body) == "404 Not Found"
+            continue
+        }
+        assert header(response, "content-type") == columns[3]
+        let expected = if columns[4] == "-" { "" } else { columns[4].replace("\\n", "\n") }
+        assert std.text.from_utf8_lossy(response.body) == expected
+    }
+}
+
 test "shared file cases" {
     provide { std.sys.Host, Live } {
-        let app = files_app("../tests/files")?
-        for line in std.sys.Fs.read_text("../cases/files.tsv")?.lines() {
-            let columns = line.split("\t")
-            let response = ask(mut app, if columns[0] == "HEAD" { .Head } else { .Get }, columns[1], "", "")?
-            assert "${response.status.code()}" == columns[2]
-            if response.status == hokuchi.Status.NOT_FOUND {
-                assert std.text.from_utf8_lossy(response.body) == "404 Not Found"
-                continue
-            }
-            assert header(response, "content-type") == columns[3]
-            let expected = if columns[4] == "-" { "" } else { columns[4].replace("\\n", "\n") }
-            assert std.text.from_utf8_lossy(response.body) == expected
-        }
+        check_files("../tests/files")?
+        let folder = std.sys.Fs.resolve("../tests/files")?
+        // Windows does not change such a path, so each part needs a `\`.
+        if std.path.host_flavor() == .Windows { check_files(if folder.starts_with("\\\\?\\") { folder } else { "\\\\?\\$folder" })? }
     }
 }
 
@@ -81,13 +96,14 @@ test "shared folder cases" {
 
 test "a client with the file does not get it again" {
     provide { std.sys.Host, Live } {
-        let root = std.sys.temp_dir()
+        let root = make_folder("cache")?
         std.sys.Fs.write("$root/a.txt", std.bytes.of_str("one"))?
-        let time = std.sys.FileTime.At(std.time.Timestamp { ns: 1_000_000_000_000_000_005 })
+        // Windows keeps the time in steps of 100 nanoseconds.
+        let time = std.sys.FileTime.At(std.time.Timestamp { ns: 1_000_000_000_000_000_500 })
         std.sys.Fs.set_times("$root/a.txt", time, time)?
         let app = files_app(root)?
         let response = ask(mut app, .Get, "/f/a.txt", "", "")?
-        let tag = "\"3-de0b6b3a7640005\""
+        let tag = "\"3-de0b6b3a76401f4\""
         assert header(response, "etag") == tag && header(response, "last-modified") == "Sun, 09 Sep 2001 01:46:40 GMT"
         let known = ask(mut app, .Get, "/f/a.txt", "if-none-match", tag)?
         assert known.status == hokuchi.Status.NOT_MODIFIED && known.body.is_empty() && header(known, "etag") == tag
@@ -103,9 +119,20 @@ test "a client with the file does not get it again" {
     }
 }
 
+/// `std.sys.Fs.symlink` of Blood 0.0.26 does nothing on Windows.
+fn link(target: str, path: str, is_folder: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if !(std.os.target() is .Windows) { return std.sys.Fs.symlink(target, path)? }
+    let command = std.sys.command("cmd.exe")
+    command.args = ["/c", "mklink"]
+    if is_folder { command.args.push("/D") }
+    command.args.push("${path.replace("/", "\\")}")
+    command.args.push("${target.replace("/", "\\")}")
+    let _ = std.sys.Process.run(command)?
+}
+
 test "a link cannot leave the folder" {
     provide { std.sys.Host, Live } {
-        let root = std.sys.temp_dir()
+        let root = make_folder("links")?
         let inner = "$root/public"
         std.sys.Fs.make_dir_all("$inner/sub")?
         // The name of this one starts like the name of the folder.
@@ -113,11 +140,11 @@ test "a link cannot leave the folder" {
         std.sys.Fs.write("$root/public-not/secret", std.bytes.of_str("secret"))?
         std.sys.Fs.write("$inner/sub/a", std.bytes.of_str("a"))?
         std.sys.Fs.write("$inner/.env", std.bytes.of_str("env"))?
-        std.sys.Fs.symlink("sub/a", "$inner/link.css")?
-        std.sys.Fs.symlink("../public-not/secret", "$inner/file")?
-        std.sys.Fs.symlink("../public-not", "$inner/folder")?
-        std.sys.Fs.symlink("loop", "$inner/loop")?
-        std.sys.Fs.symlink(inner, "$root/root")?
+        link("sub/a", "$inner/link.css", false)?
+        link("../public-not/secret", "$inner/file", false)?
+        link("../public-not", "$inner/folder", true)?
+        link("loop", "$inner/loop", false)?
+        link(inner, "$root/root", true)?
         for folder in [inner, "$root/root"] {
             let app = files_app(folder)?
             let linked = ask(mut app, .Get, "/f/link.css", "", "")?
@@ -131,6 +158,17 @@ test "a link cannot leave the folder" {
             // The app itself can send any file.
             assert std.text.from_utf8_lossy(ask(mut app, .Get, "/any", "", "")?.body) == "env"
         }
+    }
+}
+
+test "the folder can be the root of a disk" {
+    provide { std.sys.Host } {
+        let folder = make_folder("disk")?
+        std.sys.Fs.write("$folder/a.txt", std.bytes.of_str("one"))?
+        let real = std.sys.Fs.resolve("$folder/a.txt")?
+        // The root is `/`, or one such as `C:\` on Windows.
+        let start = if std.path.host_flavor() == .Windows { real.find(":")? + 2 } else { 1 }
+        assert resolve(real[..start].clone(), real[start..].clone())? == real
     }
 }
 
@@ -174,8 +212,8 @@ fn check_answers(port: u16, content: str) -> bool needs { std.sys.Net } fails { 
 }
 
 test "a server sends files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Live } {
-        let root = std.sys.temp_dir()
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Live, hokuchi.NoAddresses } {
+        let root = make_folder("server")?
         std.sys.Fs.write("$root/small", std.bytes.of_str("small"))?
         let content = "0123456789".repeat(100_000)
         std.sys.Fs.write("$root/large", std.bytes.of_str(content))?

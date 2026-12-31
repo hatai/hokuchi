@@ -3,7 +3,7 @@ title: サーバー
 description: アプリを HTTP/1.1 で公開する方法と、サーバーがまだ対応していないこと。
 ---
 
-`serve` は、受け取ったリクエストに `App` で応答します。Linux と macOS で動作します。
+`serve` は、受け取ったリクエストに `App` で応答します。Linux と macOS のほか、[Windows](#windows) でも動作します。
 
 :::warning
 まだインターネットに公開しないでください。TLS に対応していません。
@@ -35,17 +35,25 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
 ```
 
-Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。レイヤー `hokuchi.StderrLog` は、[ログ](./logging.mdx)を標準エラー出力に書き出します。書き出さない場合は `std.Log.Null` を使います。`hokuchi.NoFiles` は、[ファイルを読むレイヤー](./files.mdx#blood-版)を使わないことを示します。`package.blood` では、hokuchi の `Dep` に `caps: [.Clock, .Net, .Scheduler, .Stdio]` が必要です。
+Blood 版のサーバーには、アプリを作る関数を渡します。[スレッドごとに別のアプリが必要](#スレッド)だからです。スレッドはレイヤー `std.tasks.PoolTasks` が用意します。レイヤー `hokuchi.StderrLog` は、[ログ](./logging.mdx)を標準エラー出力に書き出します。書き出さない場合は `std.Log.Null` を使います。`hokuchi.Defaults` は 2 つのレイヤーをまとめたものです。`hokuchi.NoFiles` は[ファイルを送らない](./files.mdx#blood-版)アプリに、`hokuchi.NoAddresses` は[クライアントのアドレス](#クライアントのアドレス)を使わないアプリに使います。どちらかを使うアプリでは、`Defaults` の代わりに両方のレイヤーを指定します。`package.blood` では、hokuchi の `Dep` に `caps: [.Clock, .Net, .Scheduler, .Stdio]` が必要です。
 
 [hello の例](https://github.com/hatai/hokuchi/tree/main/examples/hello)は、このようなアプリを両方の言語で書いたもので、そのまま動かせます。[books の例](https://github.com/hatai/hokuchi/tree/main/examples/books)は、パラメーター、マウントしたアプリ、ミドルウェア、エラー処理を使う小さな REST API です。
 
 `Server` を使うと、同じことを 2 段階に分けられます。`Server::bind`（Blood では `Server.bind`）の後でポート番号を調べられるので、ポート 0 を指定してシステムに番号を選ばせるテストで役立ちます。その後、`run` でリクエストへの応答を始めます。Blood では、アプリを作る関数を `run` に渡します。
+
+## Windows
+
+Rust 版には、Windows 11 か Windows Server 2022 以降が必要です。[ランタイム](./runtime.mdx#スレッドの待ち方)が、それより古いバージョンにない機能を使うためです。古い Windows では、hokuchi を使うプログラムは起動しません。
+
+Blood 版も動作しますが、Blood は [Windows への対応](https://github.com/anomalyco/blood/blob/main/docs/windows-bootstrap.md)を実験的なものとしています。Blood 版の各スレッドは、すべての接続の状態を毎回調べ直します。そのため、使われていない接続にも時間を使います。
+
+Unix ソケットを使えるのは、Linux と macOS だけです。
 
 ## Unix ソケットで待ち受ける
 
@@ -66,7 +74,7 @@ namespace unix
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         let server = hokuchi_unix.bind("/run/app/app.sock")?
         hokuchi_signals.run(move server, { => try app() })?
     }
@@ -79,6 +87,54 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 - 同じパスで 2 つのサーバーを同時に起動しないでください。両方が古いファイルを未使用と判断し、片方にクライアントが届かなくなることがあります。
 - macOS の Blood 版は、混雑して新しい接続を受け付けられないサーバーも、終了したものとみなします。macOS では、古いサーバーを止めてから新しいサーバーを起動してください。
 - 接続できるユーザーは、プロセスの `umask` で決まります。プロキシとサーバーだけが入れるディレクトリにファイルを置いてください。
+
+## クライアントのアドレス
+
+ハンドラーは、リクエストの `remote` から、接続元を読めます。
+
+```rust
+use hokuchi::{App, Remote, serve};
+
+let mut app = App::new();
+app.get("/", async |c| match c.request().remote {
+    Some(Remote::Tcp(address)) => c.text(format!("{}, port {}", address.ip(), address.port())),
+    Some(Remote::Unix) => c.text("A program on this machine"),
+    None => c.text("I do not know you"),
+});
+serve(app, "127.0.0.1:3000")?;
+```
+
+Blood のサーバーでは、`hokuchi.NoAddresses` の代わりに、パッケージ `hokuchi_remote` のレイヤー `Live` を指定します。
+
+```blood
+namespace address
+
+fn who(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.text(match c.request().remote {
+        .Some(.Tcp(address)) => "${address.ip()}, port ${address.port()}"
+        .Some(.Unix) => "A program on this machine"
+        .None => "I do not know you"
+    })
+}
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/", who)?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles, hokuchi_remote.Live } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+パッケージをインストールするには、[hokuchi をインストールするコマンド](./getting-started.mdx)を、`--path=blood-remote --name=hokuchi_remote` に変え、`--allow-ffi` を付けてもう一度実行します。このパッケージは Linux と macOS で動きます。Windows では、`remote` は `None` になります。Blood 0.0.26 の `std` ではアドレスを調べられず、C の関数 `getpeername` を呼び出すので、別のパッケージにしています。`Defaults` には `hokuchi.NoAddresses` も入っているので、この例のようにレイヤーを 1 つずつ指定してください。
+
+- リバースプロキシを使う場合は、プロキシのアドレスです。プロキシが [Unix ソケット](#unix-ソケットで待ち受ける)で接続する場合は `Unix` です。
+- `[::]` のような IPv6 のアドレスで待ち受けるサーバーには、IPv4 のクライアントも接続できることがあります。そのアドレスは `::ffff:192.0.2.1` の形になります。
+- サーバーを使わない場合、`remote` は `None` です。テストでは、`app.request(request)` の前に設定できます。
 
 ## 接続
 
@@ -133,7 +189,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
         limits: hokuchi.Limits { body: 50 * 1024 * 1024, ..hokuchi.Limits.new() },
         idle_time: std.time.seconds(10),
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
         hokuchi.Server.run(move server, { => try app() })?
     }
@@ -168,6 +224,8 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 
 Rust では、`serve` と `Server::run_until_signal` が、シグナルを受けるとサーバーを止めます。対象は、プロセスマネージャーやコンテナが送る SIGTERM と、Ctrl+C の SIGINT です。サーバーは先に[リクエストの処理を終えます](#止めたときの動作)。2 回目のシグナルを受けると、すぐにプロセスを終了します。終了ステータスは、SIGTERM なら 143、SIGINT なら 130 です。
 
+Windows では、Ctrl+C、Ctrl+Break、コンソールのウィンドウを閉じる操作でサーバーが止まります。ウィンドウを閉じた場合は、処理中のリクエストが残っていても、Windows が数秒でプロセスを終了します。2 回目のシグナルを受けた Rust のプログラムの終了ステータスは、Windows 自身が Ctrl+C のときに使う `0xC000013A` です。Blood のプログラムはこの値を返せないため、130（Ctrl+Break なら 131）になります。
+
 Blood では、パッケージ `hokuchi_signals` の `serve` と `run` が同じ動作をします。
 
 ```blood
@@ -176,7 +234,7 @@ namespace signals
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         hokuchi_signals.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
     }
 }
@@ -213,7 +271,7 @@ namespace stop
 fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } { hokuchi.App.new() }
 
 pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
         let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
         let handle = server.handle()
         defer hokuchi.ServerHandle.release(move handle)

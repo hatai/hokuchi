@@ -67,6 +67,8 @@ pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 
 hokuchi drops a record of a lower level before it copies the message or the fields. That takes about 65 instructions of the processor in both editions, measured with the benchmark `app_log_disabled`, so such a call can stay in your code. Values that you compute for the fields cost extra. The records of hokuchi itself have the target `hokuchi`.
 
+A [logging library](#logging-libraries) can decide about the levels instead.
+
 An app that is [mounted](./routing.mdx) in another one follows the levels and the output of the other one.
 
 ## Text or JSON
@@ -92,7 +94,7 @@ hokuchi does not hide secrets. Do not put passwords or tokens into messages or f
 
 ## Other outputs
 
-In Rust, implement `LogOutput` to send the records to a file, or to the logging library that you use:
+In Rust, implement `LogOutput` to send the records to a file or to another place:
 
 ```rust
 use hokuchi::{App, LogFormat, LogOutput, LogRecord};
@@ -110,11 +112,128 @@ let mut app = App::new();
 app.log_to(FileLog(File::create("app.log")?));
 ```
 
-In Blood, hokuchi gives the records to `std.Log`. Any layer for it works, also one from a package. `std.Log.Null` drops all records.
+In Blood, choose [a layer for `std.Log`](#layers-for-stdlog-in-blood).
+
+## Logging libraries
+
+Your program may already have a logging library, and other libraries such as sqlx write to it. hokuchi can add its records to the same log. This needs no feature flag or extra crate, only a few lines in your program.
+
+In Rust, implement `LogBridge`, and pass it to `log_with` instead of `log_to`. This one is for the crate [log](https://docs.rs/log):
+
+```rs
+struct LogCrate;
+
+impl LogBridge for LogCrate {
+    fn allows(&self, level: LogLevel, target: &str) -> bool {
+        log::log_enabled!(target: target, level_of(level))
+    }
+
+    fn write(&self, record: &LogRecord) {
+        log::log!(target: record.target, level_of(record.level), "{record}");
+    }
+}
+
+fn level_of(level: LogLevel) -> log::Level {
+    match level {
+        LogLevel::Trace => log::Level::Trace,
+        LogLevel::Debug => log::Level::Debug,
+        LogLevel::Info => log::Level::Info,
+        LogLevel::Warn => log::Level::Warn,
+        LogLevel::Error => log::Level::Error,
+    }
+}
+```
+
+Then the app writes to the logger that you installed, here [env_logger](https://docs.rs/env_logger):
+
+```rs
+env_logger::Builder::new()
+    .parse_filters("info,orders=debug")
+    .init();
+
+let mut app = App::new();
+app.log_with(LogCrate);
+```
+
+A bridge differs from an output in three ways:
+
+- **It gets each record at once, in the thread of the request.** It must not wait, because that would stop the other connections of the thread. If the log goes to a slow place, let the library write it in a thread of its own.
+- **The library decides about the levels.** The option `log_levels` does nothing then. A record that the library does not want is never created.
+- **The message and the fields become one text**, such as `order created id=7`. That is the `Display` of a `LogRecord`, with the escapes of the text format. The fields are also in `record.fields`, if your library can take them one by one.
+
+[`integrations/log`](https://github.com/hatai/hokuchi/tree/main/integrations/log) has the whole program.
+
+### Spans of tracing
+
+[tracing](https://docs.rs/tracing) needs to know a target and the names of the fields when it compiles your program, and hokuchi has them only later. `tracing-subscriber` also collects the records of the crate `log`, so use the bridge above, and set up `tracing-subscriber` as usual. The program below calls the bridge `Tracing`.
+
+A middleware opens a span for each request:
+
+```rs
+async fn request_span(c: Context<State>, next: Next<State>) -> hokuchi::Result {
+    let id = c.request().headers.get("x-request-id").unwrap_or_default();
+    let span = tracing::info_span!("request", id = %String::from_utf8_lossy(id));
+    Ok(next.run(c).instrument(span).await)
+}
+```
+
+Add it after `request_id`, which sets the ID, and before the middleware whose records belong to the span:
+
+```rs
+app.log_with(Tracing);
+app.middleware("*", request_id);
+app.middleware("*", request_span);
+app.middleware("*", logger);
+```
+
+If the handler gives work to [Tokio](./databases.mdx), the span has to go along:
+
+```rs
+// The thread of Tokio does not know the span, so the query takes it along.
+let title = c.state().tokio.spawn(query.in_current_span()).await??;
+```
+
+Now the records of hokuchi, of the handler, and of sqlx name the same request. The one of sqlx has more fields than this:
+
+```text
+2026-01-02T03:04:05.678901Z  INFO request{id=a-1}: books: from hokuchi request_id=a-1
+2026-01-02T03:04:05.678955Z  INFO request{id=a-1}: hokuchi_with_tracing: from the handler shelf=3
+2026-01-02T03:04:05.679102Z DEBUG request{id=a-1}: sqlx::query: summary="SELECT 'Kokoro'" rows_returned=1
+2026-01-02T03:04:05.679388Z  INFO request{id=a-1}: hokuchi: request method=GET path=/books/1 status=200 duration_ms=0.487 request_id=a-1
+```
+
+A handler can use `c.log` or the macros of `tracing`. Only `tracing` keeps the fields apart. If the body of a [stream](./streaming.mdx) ends early, the server logs that after the handler, outside the span. That record still has the field `request_id`.
+
+[`integrations/tracing`](https://github.com/hatai/hokuchi/tree/main/integrations/tracing) has the whole program.
+
+### Layers for std.Log in Blood
+
+In Blood, hokuchi gives the records to `std.Log`. Any layer for it works, also one from a package. This program uses the package `log`, which comes from the makers of Blood. Add it with `blood pkg add log --caps=Clock,Env,Fs,Stdio`:
+
+```blood
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    // The filter below decides about the levels, so hokuchi passes everything to it.
+    let app = hokuchi.App.with_options(hokuchi.AppOptions { log_levels: hokuchi.LogLevels.new(.Trace) })?
+    app.middleware("*", hokuchi.logger)?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    let stderr = log.Stderr.Config { min_level: .Trace }
+    let levels = log.Filter.Spec.parse("info,orders=debug")
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(stderr), log.Filter.By(move levels), hokuchi.Defaults } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
+```
+
+`log_levels` runs before the layer. With `.Trace`, it lets everything pass, and the filter of the layer decides alone. hokuchi then creates each record before the filter sees it, so set a higher level if your handlers log a lot that nobody reads. `std.Log.Null` drops all records.
+
+[`integrations/blood-log`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-log) has the whole program.
 
 ## Slow outputs
 
-A request does not wait for the output. In Rust, the server has a thread that writes the records, and in Blood a task. Up to 10,000 records can wait for it. If the output is too slow and more arrive, hokuchi drops them, and then logs how many: `warn hokuchi log records lost count=12`.
+A request does not wait for the output. A [logging library](#logging-libraries) in Rust is the exception. In Rust, the server has a thread that writes the records, and in Blood a task. Up to 10,000 records can wait for it. If the output is too slow and more arrive, hokuchi drops them, and then logs how many: `warn hokuchi log records lost count=12`.
 
 - When the Rust server stops, it writes the records that still wait, but for at most 2 seconds.
 - The Blood server ends only after it has written all of them.

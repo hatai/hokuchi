@@ -1,6 +1,7 @@
 use crate::{
     BodyStream, BodyWriter, Error, Input, InvalidHeader, InvalidInput, LogHandle, LogLevel,
     LogValue, Request, Response, Result, Status, ToJson,
+    combine::Refused,
     host::host_name,
     input::invalid_input,
     request_id,
@@ -10,7 +11,7 @@ use crate::{
 use std::{
     borrow::Cow,
     fmt, mem,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -30,8 +31,11 @@ pub struct Context<S = (), V: Default = ()> {
     /// `None` if the app has no error handler, which is the only one that needs it.
     kept: Option<Arc<Kept<V>>>,
     /// `None` without the middleware that needs them.
-    timings: Option<Timings>,
+    pub(crate) timings: Option<Timings>,
     log: LogHandle,
+    /// Where the context goes when a middleware in [`some`](crate::some()) refuses the request, so that
+    /// another one can get it.
+    pub(crate) refused: Option<Arc<Refused<S, V>>>,
 }
 
 /// What an error handler gets from the request, because the handler that fails owns the context.
@@ -40,7 +44,7 @@ pub(crate) struct Kept<V> {
     request: Request,
     /// The values of the last context that ended.
     vars: Mutex<Option<V>>,
-    timings: OnceLock<Timings>,
+    timings: Mutex<Option<Timings>>,
 }
 
 impl<V: Default> Kept<V> {
@@ -48,12 +52,16 @@ impl<V: Default> Kept<V> {
         Self {
             request: request.head(),
             vars: Mutex::default(),
-            timings: OnceLock::new(),
+            timings: Mutex::default(),
         }
     }
 
     fn vars(&self) -> MutexGuard<'_, Option<V>> {
         self.vars.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn timings(&self) -> MutexGuard<'_, Option<Timings>> {
+        self.timings.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Creates the context of an error handler. A handler that gave its context to a task that still
@@ -79,14 +87,29 @@ impl<V: Default> Kept<V> {
             params: Some(params),
             status,
             kept: Some(Arc::clone(self)),
-            timings: self.timings.get().cloned(),
+            timings: self.timings().clone(),
             log,
+            refused: None,
         }
     }
 }
 
 impl<S, V: Default> Drop for Context<S, V> {
     fn drop(&mut self) {
+        if let Some(refused) = self.refused.take() {
+            let context = Self {
+                vars: mem::take(&mut self.vars),
+                request: mem::replace(&mut self.request, Request::empty()),
+                state: Arc::clone(&self.state),
+                params: self.params.take(),
+                status: self.status,
+                kept: self.kept.take(),
+                timings: self.timings.take(),
+                log: self.log.clone(),
+                refused: refused.outer(),
+            };
+            return refused.put(context);
+        }
         if let Some(kept) = &self.kept {
             *kept.vars() = Some(mem::take(&mut self.vars));
         }
@@ -117,6 +140,7 @@ impl<S, V: Default> Context<S, V> {
             kept,
             timings: None,
             log,
+            refused: None,
         }
     }
 
@@ -154,7 +178,8 @@ impl<S, V: Default> Context<S, V> {
         self.log.clone()
     }
 
-    /// Adds a record to the log, if [`AppOptions::log_levels`](crate::AppOptions::log_levels) allows it.
+    /// Adds a record to the log, if [`AppOptions::log_levels`](crate::AppOptions::log_levels) allows it. After
+    /// [`App::log_with`](crate::App::log_with), the logging library decides instead.
     ///
     /// The target is the part of your program that the record comes from, such as `orders`. The record
     /// also gets the field `request_id`, if the middleware [`request_id`](crate::request_id()) has run.
@@ -185,11 +210,15 @@ impl<S, V: Default> Context<S, V> {
             return None;
         }
         let timings = Timings::default();
-        if let Some(kept) = &self.kept {
-            let _ = kept.timings.set(timings.clone());
-        }
-        self.timings = Some(timings.clone());
+        self.set_timings(Some(timings.clone()));
         Some(timings)
+    }
+
+    pub(crate) fn set_timings(&mut self, timings: Option<Timings>) {
+        if let Some(kept) = &self.kept {
+            kept.timings().clone_from(&timings);
+        }
+        self.timings = timings;
     }
 
     /// Adds a step to the header of [`server_timing`](crate::server_timing()). It does nothing without

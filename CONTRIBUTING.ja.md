@@ -66,7 +66,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run test:blood` | ネイティブエンジンでの Blood のテストと mutation test |
 | `mise run test:speed` | 両方の版で、ベンチマークに必要な命令が `main` より大幅に増えていないこと。Linux 以外では省略 |
 | `mise run test:examples` | `examples/` のアプリのビルドと、`cases.tsv` に対する両版の答え。ポート 3000 を使う |
-| `mise run test:integrations` | `integrations/` のプログラムがほかのライブラリと一緒にビルドできること、`cases.tsv` どおりに答えること。ポート 3000 を使う |
+| `mise run test:integrations` | `integrations/` のプログラムがほかのライブラリと一緒にビルドできること、`cases.tsv` どおりに答えること、`log.txt` があればその行を書き出すこと。`mise run test:integrations log` は `integrations/log` だけを確認する。ポート 3000 を使う |
 | `mise run test:fuzz` | ランダムなリクエスト、URL、ルート、ヘッダー、JSON、フォームに対する両版の答えの一致 |
 | `mise run docs:build` | ドキュメントサイトのリンク検査とビルド |
 
@@ -81,6 +81,8 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 `test:rust` と `test:blood` は、JUnit 形式のレポートも `target/` に書き出します。CI はこれを [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview) に送り、同じコードで成功したり失敗したりするテストを見つけます。
 
 `mise run macos:rust` は、デバッグビルドとリリースビルドでの Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも、`main` への push のたびと、Rust のコード、そのテストケース、使用するツールのどれかを変更するプルリクエストで、macOS で実行します。空いている macOS のマシンが 15 分間見つからないと、GitHub がジョブを取り消します。そのときは、ジョブを再実行してください。
+
+`mise run windows:rust` は同じことを Windows で行い、`mise run windows:blood` は Blood のテストを Windows で実行します。どちらも `examples/` のアプリも動かし、Ctrl+C と Ctrl+Break を送ります。CI はすべてのプルリクエストで両方を実行し、`check-pass` はその成功を必須とします。
 
 `mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
 
@@ -107,7 +109,7 @@ CI は、どの pull request でも同じシードを使います。`.github/wor
 
 `test:speed` は、各ベンチマークの命令数を、ブランチと、そのブランチに含まれる最新の `main` のコミットの両方で数えます。CI では、現在の `main` と比べることになります。マージキューでは、並んでいるプルリクエストの変化が合計されてしまうため、比べません。必要な命令が Rust で 5%、Blood で 10% を超えて増えたベンチマークがあると失敗します。
 
-この上限は測定から決めました。同じコミットの命令数は、Intel と AMD の CPU を積んだ CI の 3 台のマシンですべて一致しました。一方、時間は同じマシンでも実行ごとに最大 52% 違いました。ただし、測っているコードを変えなくても、コンパイラーがプログラムの配置を変えるため、命令数が動くことがあります。12 個のコミットでは、Rust で最大 3%、Blood で最大 7% 動きました。例外として、Blood の `request_query` は 19% 動きました。
+この上限は測定から決めました。同じコミットの命令数は、Intel と AMD の CPU を積んだ CI の 3 台のマシンですべて一致しました。一方、時間は同じマシンでも実行ごとに最大 52% 違いました。ただし、測っているコードを変えなくても、コンパイラーがプログラムの配置を変えるため、命令数が動くことがあります。12 個のコミットでは、Rust で最大 3%、Blood で最大 7% 動きました。例外として、Blood の `request_query` は 19% 動きました。新しいベンチマークを加えただけで動くこともあります。Blood では、関係のない `headers_get` が 58% 増えた例がありました。関係のないベンチマークが遅くなったら、新しいベンチマークを外して数え直し、自分のコードが原因かどうかを確かめてください。
 
 上限を超えたら、コードを速くしてください。遅くなる正当な理由がある場合や、測っているコードを変えていない場合は、プルリクエストに含まれるコミットのメッセージに、理由を次の形で書きます。
 
@@ -160,8 +162,8 @@ Slower: rust http1_encode: each response now has a Date header
 タグを付けると、両方の版が公開されます。Blood は Git から直接インストールするので、Blood 版ではタグがそのまま公開版になります。crate と [GitHub Release](https://github.com/hatai/hokuchi/releases) は、`.github/workflows/release.yml` のワークフローが公開します。crates.io でも GitHub でも、公開したバージョンはあとから差し替えられません。
 
 1. リリースを準備する Pull Request を作成します。
-   - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood`、`blood-files/package.blood`、`blood-signals/package.blood`、`blood-unix/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
-   - `cargo update --workspace --manifest-path integrations/sqlx/Cargo.toml` を実行して、`integrations/sqlx` の `Cargo.lock` も更新します。
+   - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood`、`blood-files/package.blood`、`blood-remote/package.blood`、`blood-signals/package.blood`、`blood-unix/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
+   - `for file in integrations/*/Cargo.toml; do cargo update --workspace --manifest-path "$file"; done` を実行して、`integrations/` の各プログラムの `Cargo.lock` も更新します。
    - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
    - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
 

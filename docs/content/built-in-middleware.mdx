@@ -1,6 +1,6 @@
 ---
 title: Built-in middleware
-description: Logs, request IDs, CORS, limits, redirects and more, which come with hokuchi.
+description: Logs, request IDs, CORS, CSRF protection, secure headers, limits, redirects and more, which come with hokuchi.
 ---
 
 hokuchi brings the middleware that most apps need. Add each one with [`app.middleware`](./middleware.mdx). The order matters, so this is a good start:
@@ -118,7 +118,7 @@ app.delete("/api/users/:id", async |c| c.text("Deleted"));
 
 A browser asks with a preflight request before it sends a request that a form could not send, such as a `DELETE`. The middleware answers it with the status 204, and no handler runs.
 
-CORS does not protect your app. A request that a form can send reaches the handler from every page, and only the browser hides the response.
+CORS does not protect your app. A request that a form can send reaches the handler from every page, and only the browser hides the response. [`csrf`](#refuse-forms-of-other-sites-csrf) refuses it.
 
 These are the differences to Hono:
 
@@ -126,6 +126,120 @@ These are the differences to Hono:
 - There is no default. You choose who can read the answers.
 - An `OPTIONS` request that is not a preflight request goes on to your handler.
 - A list of origins cannot be a function.
+
+## Protect users with secure headers
+
+`secure_headers` sets headers that tell the browser to be careful with your pages. The names and the values are the same as in Hono:
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("*", secure_headers(SecureHeaders {
+    x_frame_options: Some("DENY".into()),
+    permissions_policy: Some("camera=(), geolocation=(self)".into()),
+    ..SecureHeaders::default()
+}));
+app.get("/", async |c| c.text("Hello"));
+```
+
+In Blood, name only the fields that you change:
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", { c, move next =>
+        hokuchi.secure_headers(mut c, move next, hokuchi.SecureHeaders { x_frame_options: .Some("DENY") })
+    })?
+    app.get("/", { c => c.text("Hello") })?
+    app
+}
+```
+
+Each of these headers has a field in `SecureHeaders` with its name, and `None` leaves the header out:
+
+| Header | Default | What it prevents |
+| --- | --- | --- |
+| `Cross-Origin-Resource-Policy` | `same-origin` | A page of another origin loads your response as an image or a script, and reads it through a leak of the processor (Spectre). |
+| `Cross-Origin-Opener-Policy` | `same-origin` | A page of another origin that opened yours watches its window or sends it elsewhere. |
+| `Origin-Agent-Cluster` | `?1` | A page of another subdomain shares a process with yours. This is only a wish to the browser. |
+| `Referrer-Policy` | `no-referrer` | Another site learns the URL of your page, which can hold a secret, from a link or an image. |
+| `Strict-Transport-Security` | `max-age=15552000; includeSubDomains` | Someone in the network sends the browser to HTTP, and then reads and changes everything. |
+| `X-Content-Type-Options` | `nosniff` | The browser takes an upload with a harmless type for a script or a page. |
+| `X-DNS-Prefetch-Control` | `off` | Others in the network see the hosts of the links on a page, although nobody clicked them. |
+| `X-Download-Options` | `noopen` | Internet Explorer 8 opens a download as a page of your site. |
+| `X-Frame-Options` | `SAMEORIGIN` | Another site shows your page in an invisible frame and tricks the user into a click (clickjacking). |
+| `X-Permitted-Cross-Domain-Policies` | `none` | Flash and Acrobat read data of your site for a document of another one. |
+| `X-XSS-Protection` | `0` | An attacker abuses the filter of old browsers, which this turns off. |
+| `Cross-Origin-Embedder-Policy` | None | The page loads a file of another site that does not allow it. |
+| `Permissions-Policy` | None | A script or a frame in your page uses the camera, the location or another feature. |
+
+Some defaults stop things that a site may need:
+
+- `Strict-Transport-Security` also covers all subdomains, for 180 days. Remove `includeSubDomains` if one of them has no HTTPS. Browsers ignore the header without HTTPS.
+- If other sites show your images, set `cross_origin_resource_policy` to `cross-origin` for their paths, as in the next example.
+- If your page signs users in with a window of another site, set `cross_origin_opener_policy` to `same-origin-allow-popups`.
+
+The headers replace the ones of the handler and of the middleware that you add later. So add the settings for a single path first:
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("/images/*", secure_headers(SecureHeaders {
+    cross_origin_resource_policy: Some("cross-origin".into()),
+    ..SecureHeaders::default()
+}));
+app.middleware("*", secure_headers(SecureHeaders::default()));
+app.get("/images/:name", async |c| c.text("An image"));
+```
+
+With `overwrite: false`, a header that the response already has stays. The middleware also removes `X-Powered-By`, unless `remove_powered_by` is `false`.
+
+In Blood, two kinds of responses do not exist yet when the middleware runs: the one to a body that the handler [reads in pieces](./uploads.mdx#in-blood), and an error when the server opens or reads a [file](./files.mdx), such as a missing one. Their own headers stay, also `X-Powered-By`. An error there also loses the headers that the handler has set before. With `overwrite: false`, the middleware does not fill them in again.
+
+Unlike Hono, hokuchi takes `Permissions-Policy` as text. It has no options for `Content-Security-Policy`, `Reporting-Endpoints` and `Report-To` yet. A handler or a middleware of your own can set them.
+
+## Refuse forms of other sites (CSRF)
+
+A page of any site can send a form to your app, and the browser may add the cookies of your user. Your app then does what the page wants, in the name of the user. `csrf` refuses such a request with the status 403, and the handler does not run:
+
+```rust
+use hokuchi::{App, csrf};
+
+let mut app = App::new();
+app.middleware("*", csrf(&["https://admin.example.com"]));
+app.post("/posts", async |c| c.text("Created"));
+```
+
+The list has the other origins that can send requests to your app. Leave it empty if there are none. An origin that sends changes with [CORS](#allow-other-origins-cors) must be in both lists. So must a service that sends a form back to your app, for example after a payment or a sign-in. Every page of an origin in the list can send any request in the name of your users, so trust the whole origin or leave it out. In Blood, write `{ c, move next => hokuchi.csrf(mut c, move next, []) }`.
+
+Your forms need no token. The middleware looks at two headers that a page cannot change:
+
+1. A request with an `Origin` from the list is allowed.
+2. If the request has `Sec-Fetch-Site`, this must be `same-origin`, or `none` for a request that no page made. A page of another subdomain is `same-site`, so add its origin to the list.
+3. Without `Sec-Fetch-Site`, the host in `Origin` must be the one in `Host`.
+4. A request with neither header is allowed.
+
+These clients send neither header:
+
+- Programs such as curl, apps for phones, and other servers. No page can make them send the cookies of a user.
+- Some browsers from before 2020. The middleware does not protect their users.
+
+A page can hide its origin. With the header `Referrer-Policy: no-referrer`, which [`secure_headers`](#protect-users-with-secure-headers) sets, or `same-origin`, its forms for another origin send `Origin: null`, so the list does not help. Never add `null` to the list, because every site can send it. Set `referrer_policy` to `strict-origin` for the pages with such a form. A middleware for their paths can do that, as the example above does with another header for `/images/*`. Other sites then learn the origin of these pages, but not their paths.
+
+Browsers send `Sec-Fetch-Site` only with HTTPS and to `localhost`. With HTTP, only `Origin` remains, and two settings can break your own forms:
+
+- With `Referrer-Policy: no-referrer`, forms for your own origin send `Origin: null` too. Set `referrer_policy` to `same-origin` or `strict-origin`, or use HTTPS.
+- A proxy that changes `Host` makes it differ from `Origin`. Let it pass the header on, or add the origin of your site to the list.
+
+`GET`, `HEAD`, `OPTIONS`, `TRACE` and `QUERY` always reach the handler, because they should only read. So never change something in a handler for `GET`.
+
+These are the differences to Hono:
+
+- hokuchi checks every request that can change something. Hono checks only the types of a body that a form can send, so it lets JSON through.
+- hokuchi allows a request with neither header. Hono refuses it if the body can come from a form.
+- The list cannot be a function, and there is no option for other values of `Sec-Fetch-Site`.
 
 ## Limit the body
 
@@ -186,6 +300,71 @@ To answer both paths without a redirect, use the [option `strict`](./routing.mdx
 ## Tell clients the allowed methods
 
 `method_not_allowed` answers 405 when a path has routes, but none for the method, and 204 to `OPTIONS`. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.
+
+## Combine middleware
+
+`some`, `every` and `except` make one middleware out of others:
+
+| Function | What it does |
+| --- | --- |
+| `some(a, b)` | Runs `b` only if `a` refuses the request, so one of them has to accept it. |
+| `every(a, b)` | Accepts the request only if both do. |
+| `except(patterns, a)` | Runs `a` for all paths that match none of the patterns. |
+
+In this app, members can send large comments, and the others only small ones. The checks do not run for the webhook:
+
+```rust
+use hokuchi::{App, AppOptions, Context, Error, Next, Result, Status, body_limit, csrf, every, except, some};
+
+#[derive(Default)]
+struct User {
+    is_member: bool, // A middleware for the login sets it.
+}
+
+async fn is_member(c: Context<(), User>, next: Next<(), User>) -> Result {
+    if !c.vars.is_member {
+        return Err(Error::http(Status::FORBIDDEN, "Only for members"));
+    }
+    Ok(next.run(c).await)
+}
+
+let mut app = App::<(), User>::with_state((), AppOptions::default());
+let checks = every(csrf(&[]), some(is_member, body_limit(10_000)));
+app.middleware("*", except(&["/webhooks/*"], checks));
+app.post("/comments", async |c| c.text("Thanks"));
+```
+
+In Blood, `some` and `every` take a list. A closure adds it, also inside of another one:
+
+```blood
+fn is_small(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    hokuchi.body_limit(mut c, move next, 10_000)
+}
+
+fn check(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    hokuchi.every(mut c, move next, [{ c, move next => hokuchi.csrf(mut c, move next, []) }, is_small])
+}
+
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", { c, move next => hokuchi.except(mut c, move next, ["/webhooks/*"], check) })?
+    app.post("/comments", { c => c.text("Thanks") })?
+    app
+}
+```
+
+- A middleware refuses a request when it returns an error before it calls `next.run`. A response, also one with the status 403, is an answer. `some` then stops.
+- In Blood, a middleware that sends a [file](./files.mdx) or reads the body [in pieces](./uploads.mdx#in-blood) has answered, also if the file is missing or the body is too large. In Rust, such an error refuses the request.
+- Check the size of the body with `body_limit`, or look only at the headers. If a part of `some` reads the body and then refuses the request, the next one gets no body.
+- If all parts of `some` refuse, the client gets the error of the last one.
+- If a part of `every` returns an error, this is the error of all. The changes that the parts before it make to the response are lost.
+- In Rust, `some` and `every` take two. Write `some(a, some(b, c))` for three.
+- The patterns of `except` stand for the whole path, also in an app that is mounted in another one.
+
+These are the differences to Hono:
+
+- A condition is also a middleware, such as `is_member`, and not a function that returns `true` or `false`.
+- In `some(every(a, b), c)`, `a` can return an error after `b` has answered the request. Then `c` runs and its answer counts. Hono runs `c` too, but sends the answer of `b`.
 
 ## Other middleware
 

@@ -472,6 +472,35 @@ pub fn bench_cookie_set(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Writes an event with two lines of data.
+pub fn bench_sse_event_text(mut b: std.perf.Bencher) -> u64 {
+    let event = SseEvent {
+        event: .Some("message"),
+        id: .Some("1024"),
+        data: "{\"user\":\"Mio\",\"text\":\"Hello\"}\n{\"user\":\"Ken\",\"text\":\"Hi\"}",
+    }
+    let total: u64 = 0u64
+    while b.step() {
+        if (try event.to_text()) is .Ok(text) { total = total.wrapping_add(text.len().black_box()) }
+    }
+    total
+}
+
+/// Sends a value to a channel and takes it out again.
+pub fn bench_channel_pass(mut b: std.perf.Bencher) -> u64 {
+    let values: std.sync.Channel<u64> = std.sync.Channel.new(16)
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        if values.try_send(i.black_box()).is_ok() {
+            if values.try_recv() is .Ok(value) { total = total.wrapping_add(value) }
+        }
+        i = i.wrapping_add(1u64)
+    }
+    std.sync.Channel.release(move values)
+    total
+}
+
 /// Writes a date in the preferred format.
 pub fn bench_http_date_format(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64
@@ -559,6 +588,51 @@ pub fn bench_multipart_parse(mut b: std.perf.Bencher) -> u64 {
             }
             assert (try form.finish()).is_ok()
         }
+    }
+    total
+}
+
+/// Writes 96 bytes as a text of 128 characters, about the length of a token.
+pub fn bench_base64_encode(mut b: std.perf.Bencher) -> u64 {
+    let data = "0123456789abcdef".repeat(6)
+    let total: u64 = 0u64
+    while b.step() {
+        let text = std.enc.base64_str(data[0..data.len().black_box()], .UrlNoPad)
+        total = total.wrapping_add(text.len().black_box())
+    }
+    total
+}
+
+/// Reads the text of `base64_encode`.
+pub fn bench_base64_decode(mut b: std.perf.Bencher) -> u64 {
+    let text = std.enc.base64_str("0123456789abcdef".repeat(6), .UrlNoPad)
+    let total: u64 = 0u64
+    while b.step() {
+        let data = try std.enc.base64_decode_vec(text[0..text.len().black_box()], .UrlNoPad)
+        if data is .Ok(data) { total = total.wrapping_add(data.len().black_box()) }
+    }
+    total
+}
+
+/// Hashes 1 KiB.
+pub fn bench_sha256(mut b: std.perf.Bencher) -> u64 {
+    let data = "0123456789abcdef".repeat(64)
+    let total: u64 = 0u64
+    while b.step() {
+        let hash = std.crypto.sha256(data[0..data.len().black_box()])
+        total = total.wrapping_add(hash[0].to_u64().black_box())
+    }
+    total
+}
+
+/// Signs the value of a cookie.
+pub fn bench_hmac_sha256(mut b: std.perf.Bencher) -> u64 {
+    let key = "0123456789abcdef0123456789abcdef"
+    let value = "session=0123456789abcdef0123456789abcdef"
+    let total: u64 = 0u64
+    while b.step() {
+        let tag = std.crypto.hmac_sha256(key[0..key.len().black_box()], value[0..value.len().black_box()])
+        total = total.wrapping_add(tag[0].to_u64().black_box())
     }
     total
 }

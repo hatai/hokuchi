@@ -1,5 +1,5 @@
 //! Tests the limit on open connections.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi::{App, Server, ServerHandle, ServerOptions};
 use std::{
