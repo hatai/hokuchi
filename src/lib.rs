@@ -51,6 +51,7 @@ mod server_timing;
 mod sha;
 mod sse_event;
 mod trailing_slash;
+mod websocket;
 mod websocket_handshake;
 
 pub use accept::Accept;
@@ -104,4 +105,7 @@ pub use server_timing::server_timing;
 pub use sha::{Sha1, Sha256, Sha384, Sha512};
 pub use sse_event::{InvalidSseEvent, SseEvent};
 pub use trailing_slash::{append_trailing_slash, trim_trailing_slash};
+pub use websocket::{
+    InvalidWebSocket, WebSocketClose, WebSocketEvent, WebSocketMessage, WebSocketReader,
+};
 pub use websocket_handshake::websocket_handshake;
