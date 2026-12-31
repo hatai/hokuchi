@@ -1,0 +1,34 @@
+namespace hokuchi_remote
+
+/// The size of the largest address that `std.os.SockAddrIn` can hold.
+priv const ADDRESS_SIZE: u32 = 128
+
+/// Asks the system for the addresses of the clients, on Linux and macOS.
+///
+/// ```
+/// provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.NoFiles, hokuchi_remote.Live } {
+///     hokuchi.serve(build, std.sys.SocketAddr.localhost(3000))?
+/// }
+/// ```
+pub layer Live = { Addresses, Socket }
+
+/// The first part of `Live`.
+pub layer Addresses: hokuchi.RemoteAddresses needs { Socket } {
+    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> fails { std.sys.IoError } {
+        .Some(find_address(client) catch { error => fail std.sys.io_of(error.code, "") })
+    }
+}
+
+/// The function of the C library. With `std.os.Libc`, each app that uses this package would have to allow itself calls of
+/// C functions too.
+pub shareable extern service Socket {
+    fn getpeername(socket: i32, mut address: std.os.SockAddrIn, mut size: std.os.SockLen) -> i32 fails { std.os.Errno } = "getpeername";
+}
+
+fn find_address(client: std.os.Fd) -> std.sys.SocketAddr needs { Socket } fails { std.os.Errno } {
+    // `std.os.peer_addr` knows only IPv4, and returns no port.
+    let address = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+    let size = std.os.SockLen { len: ADDRESS_SIZE }
+    let _ = Socket.getpeername(client.borrow().raw_fd(), mut address, mut size)?
+    std.os.sockaddr_decode(address, size.len)?
+}

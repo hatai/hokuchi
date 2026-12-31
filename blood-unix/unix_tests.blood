@@ -36,7 +36,7 @@ fn check(path: str) -> bool needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, s
     is_answered && is_taken(path) && ask(path)?.ends_with("\r\n\r\nHello")
 }
 
-fn run_and_check(path: str) needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, hokuchi.FileSystem, std.Log } fails { std.sys.IoError, std.tasks.NoError } {
+fn run_and_check(path: str) needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, hokuchi.FileSystem, hokuchi.RemoteAddresses, std.Log } fails { std.sys.IoError, std.tasks.NoError } {
     let server = bind(path)?
     assert server.local_port() == 0
     let handle = server.handle()
@@ -54,7 +54,7 @@ fn run_and_check(path: str) needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, s
 }
 
 test "a server answers at a Unix socket, and replaces only an unused one" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, hokuchi.NoFiles } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, hokuchi.Defaults } {
         // The test runner makes this directory for the test, and removes it.
         let directory = std.sys.temp_dir()
         let path = "$directory/app.sock"

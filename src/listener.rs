@@ -1,3 +1,4 @@
+use crate::Remote;
 use std::{
     fs, io,
     net::{self, SocketAddr, ToSocketAddrs},
@@ -55,17 +56,20 @@ impl Listener {
         }
     }
 
-    pub fn accept(&self) -> io::Result<net::TcpStream> {
+    pub fn accept(&self) -> io::Result<(net::TcpStream, Remote)> {
         match self {
             Self::Tcp(listener) => {
-                let (stream, _) = listener.accept()?;
+                let (stream, address) = listener.accept()?;
                 // Small writes go out at once. It fails only if the connection is already gone.
                 let _ = stream.set_nodelay(true);
-                Ok(stream)
+                Ok((stream, Remote::Tcp(address)))
             }
             // To read, to write and to close are the same system calls for both kinds. So the rest of the
             // server needs only one type.
-            Self::Unix(listener) => Ok(OwnedFd::from(listener.accept()?.0).into()),
+            Self::Unix(listener) => {
+                let stream = OwnedFd::from(listener.accept()?.0).into();
+                Ok((stream, Remote::Unix))
+            }
         }
     }
 }

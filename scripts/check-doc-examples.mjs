@@ -51,7 +51,7 @@ function run(what, cwd, command, ...args) {
 const packages = "target/doc-examples-blood";
 rmSync(packages, { recursive: true, force: true });
 const repository = `${process.cwd()}/${packages}/hokuchi`;
-const members = ["blood", "blood-files", "blood-signals", "blood-unix"];
+const members = ["blood", "blood-files", "blood-remote", "blood-signals", "blood-unix"];
 for (const member of members) {
   cpSync(member, `${repository}/${member}`, { recursive: true, filter: (path) => !path.endsWith("_tests.blood") });
 }
@@ -69,11 +69,11 @@ const install = add
   .replace(/--(branch|tag)=\S+/, `--rev=${revision}`)
   .split(" ");
 // server.mdx describes these changes of the command.
-const installOther = (name, capability) => [
+const installOther = (name, permission) => [
   ...install.map((part) => (part.startsWith("--path=") ? `--path=blood-${name}` : part.replace(/^--name=hokuchi$/, `--name=hokuchi_${name}`))),
-  `--caps=${capability}`,
+  permission,
 ];
-const others = { files: installOther("files", "Fs"), signals: installOther("signals", "Process"), unix: installOther("unix", "Fs") };
+const others = { files: installOther("files", "--caps=Fs"), remote: installOther("remote", "--allow-ffi"), signals: installOther("signals", "--caps=Process"), unix: installOther("unix", "--caps=Fs") };
 // Packages of Blood itself that an example can use, with the capabilities that they need.
 const official = { log: "Clock,Env,Fs,Stdio" };
 
