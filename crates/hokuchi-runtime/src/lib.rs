@@ -6,10 +6,11 @@
 //! [`on_stop_signal`] tells a program that it should end, and [`random_bytes`] gives it random bytes from the
 //! operating system. All of it works on Linux, macOS, and
 //! Windows 11 or Windows Server 2022 and later.
-//! [`unblock`] runs a function that blocks on another thread, and [`channel`] passes values between tasks and
-//! threads. Both work on every system.
+//! [`unblock`] runs a function that blocks on another thread. [`channel`] passes values between tasks and
+//! threads, and [`Broadcast`] sends each one to many receivers. These three work on every system.
 
 mod blocking;
+mod broadcast;
 mod channel;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod executor;
@@ -24,6 +25,7 @@ mod signals;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod time;
 pub use blocking::{Unblock, unblock};
+pub use broadcast::{Broadcast, BroadcastReceiver, Missed};
 pub use channel::{Receiver, SendError, Sender, channel};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use {

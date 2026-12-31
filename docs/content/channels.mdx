@@ -1,9 +1,11 @@
 ---
 title: Channels
-description: How to pass values between handlers, tasks and threads.
+description: How to pass values between handlers, tasks and threads, to one receiver or to many.
 ---
 
 A channel passes values from any number of senders to one receiver. Use it to give work to another thread, so that a client does not wait for it.
+
+A [broadcast](#send-to-many-receivers) sends each value to many receivers. Use it to tell all clients of a chat room about a message.
 
 ## In Rust
 
@@ -82,3 +84,70 @@ test "a worker takes the mails" {
 ```
 
 A handler in Blood cannot use a channel yet. Blood drops the state of an app by itself, but a program must release a channel in its code, so Blood refuses a channel in the state.
+
+## Send to many receivers
+
+`Broadcast` of `hokuchi-runtime` sends each message to all of its receivers. In this chat room, every client that reads `/messages` gets each new message as a [server-sent event](./streaming.mdx#send-events-to-a-page):
+
+```rust
+use hokuchi::{App, AppOptions, Method, Request, SseEvent};
+use hokuchi_runtime::{Broadcast, block_on};
+
+struct State {
+    room: Broadcast<String>,
+}
+
+let state = State { room: Broadcast::new(100) };
+let mut app: App<State> = App::with_state(state, AppOptions::default());
+app.get("/messages", async |c| {
+    let mut messages = c.state().room.receiver();
+    let mut response = c.stream(async move |mut out| {
+        while let Some(message) = messages.recv().await {
+            let event = match message {
+                Ok(text) => SseEvent::new(text.as_str()),
+                Err(missed) => SseEvent { event: Some("missed".into()), ..SseEvent::new(missed.count.to_string()) },
+            };
+            out.write_event(&event).await?;
+        }
+        Ok(())
+    })?;
+    response.headers.set("content-type", "text/event-stream")?;
+    Ok(response)
+});
+app.post("/messages/:text", async |c| {
+    let text = c.param("text").unwrap_or_default().into_owned();
+    c.state().room.send(text);
+    c.text("Sent")
+});
+
+let reader = block_on(app.request(Request::new(Method::Get, "/messages")?))?;
+block_on(app.request(Request::new(Method::Post, "/messages/hello")?))?;
+
+// The last sender goes with the app, and the response ends.
+drop(app);
+let body = block_on(reader.collect(1_000))?.expect("no error");
+assert_eq!(body, b"data: hello\n\n");
+```
+
+- **Start.** A receiver gets the messages that are sent after `receiver` returned it.
+- **Slow receivers.** `send` never waits. The broadcast keeps the last messages, as many as its capacity. A receiver that is further behind gets `Err(Missed)` with the number of messages that it missed. Then it goes on with the oldest message that is left.
+- **One copy.** The receivers share each message, so `recv` returns it in an `Arc`.
+- **The end.** `recv` returns `None` when all senders are gone and no message is left. A dropped receiver leaves nothing behind, and `send` also works without receivers.
+
+In Blood, `hokuchi.Broadcast` counts the messages in the same way, but nothing in it waits. Instead of `recv` it has `try_recv`, which returns `.None` if there is no new message:
+
+```blood
+namespace room
+
+test "every receiver gets the message" {
+    let room: hokuchi.Broadcast<str> = hokuchi.Broadcast.new(100)
+    let receivers = [room.receiver(), room.receiver()]
+    room.send("hello")
+    for i in 0..receivers.len() {
+        assert room.try_recv(mut receivers[i]) == .Some(.Ok("hello"))
+        assert room.try_recv(mut receivers[i]) == .None
+    }
+}
+```
+
+To use it in several tasks, put it in `std.sync.Shared.new_mutex`. It does not connect the clients of a Blood server yet: each thread of that server has its own app, and a producer cannot wait for a message.
