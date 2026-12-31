@@ -30,7 +30,7 @@
       "before": "app.next_stream += 1",
       "after": "app.next_stream += 2",
       "reason": "Any step gives each stream a number of its own.",
-      "key": "87dac4967c2d5bd36ca30e8d90b7e5c5"
+      "key": "a223ff413e97a48b88b2f4106e5b075b"
     },
     {
       "file": "blood/body.blood",
@@ -306,6 +306,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {",
+      "after": "while connection.phase == .Open && connection.out.len() <= WRITE_SIZE && connection.rest.is_none() {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "1c1d3a5cc897733307547126af5c299b"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "FileState { fd: -1, sections: [], choices: .None, is_waiting: false, needs_job: false }",
       "after": "FileState { fd: -2, sections: [], choices: .None, is_waiting: false, needs_job: false }",
@@ -318,7 +326,7 @@
       "before": "write_deadline: 0,",
       "after": "write_deadline: 1,",
       "reason": "The clock starts with the machine, so one nanosecond is as long ago as 0.",
-      "key": "4cbc76230e16aae25ade811fd683721b"
+      "key": "4304102ae6399938d7676a6a9faacd2f"
     },
     {
       "file": "blood/server.blood",
@@ -338,19 +346,19 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "EarlyReturn",
+      "before": "return false",
+      "after": "",
+      "reason": "The app no longer knows the stream then, so the next step ends the connection in the same way.",
+      "key": "77e23a564bfd9052f1b401071455e5bf"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "LogicalOperand",
       "before": "if !(is_right && framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
       "after": "if !(framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
       "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
       "key": "7d210764d938998b65986318bcd367fb"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {",
-      "after": "while connection.phase == .Open && connection.out.len() <= WRITE_SIZE && connection.rest.is_none() {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "912e1c40be5cd94bb76bd980ef7bae7f"
     },
     {
       "file": "blood/server.blood",
@@ -418,11 +426,11 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "EarlyReturn",
-      "before": "return false",
-      "after": "",
-      "reason": "The app no longer knows the stream then, so the next step ends the connection in the same way.",
-      "key": "d23b26b13e3ba8fa6e1377dae4381d49"
+      "mutator": "BooleanLiteral",
+      "before": "return true",
+      "after": "return false",
+      "reason": "the rest of the answer ends the loop too",
+      "key": "d6a330d81cb0c18d602d6b00a9e910a1"
     },
     {
       "file": "blood/server.blood",
@@ -439,14 +447,6 @@
       "after": "if !connection.file.sections.is_empty() {",
       "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
       "key": "e4caddef52e9b7faaa727cf8567aa0a1"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "BooleanLiteral",
-      "before": "return true",
-      "after": "return false",
-      "reason": "the rest of the answer ends the loop too",
-      "key": "ebae7e1ac34069c646357fd42f145bfe"
     },
     {
       "file": "blood/server.blood",

@@ -34,7 +34,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - サーバーが Windows でも動作し、Ctrl+C でも止まります。Rust 版には Windows 11 か Windows Server 2022 以降が必要です。Blood の Windows 対応は実験的なものです。
 - リクエストの `remote` から、クライアントのアドレスとポートを読めます。Blood 版のサーバーは、C の関数を呼び出す新しいパッケージ `hokuchi_remote` でアドレスを調べます。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
-- `SseEvent` を追加しました。ブラウザーの `EventSource` が受け取る Server-Sent Events のイベントです。`Context::stream` のプロデューサーから `BodyWriter::write_event` で送ります。どの値からも、別のフィールドやイベントは作れません。
+- `SseEvent` を追加しました。ブラウザーの `EventSource` が受け取る Server-Sent Events のイベントです。`Context::stream_events` のプロデューサーから `BodyWriter::write_event` で送ります。どの値からも、別のフィールドやイベントは作れません。プロデューサーが待っている間、サーバーは 15 秒ごとにコメントを送り、プロキシが接続を閉じるのを防ぎます。この時間は `ServerOptions::comment_time` で変えられます。`Context::last_event_id` で、ブラウザーの接続がどのイベントの後で切れたかが分かります。Blood 版では、`BodyWriter.wait` で、本文を終わらせずに待てます。
 - ランタイム：`channel` で、ハンドラー、タスク、スレッドの間で値を渡せるようにしました。送信側はいくつでも作れ、受信側は 1 つです。容量に上限があり、いっぱいの間は送信側が待ちます。Blood 版では `std.sync.Channel` が同じ役割を果たしますが、ハンドラーからはまだ使えません。
 - ランタイム：`Broadcast` で、1 つのメッセージを複数の受信側に送れるようにしました。送信側は待たず、遅い受信側は受け取れなかったメッセージの数を知ることができます。Blood 版にも `Broadcast` がありますが、メッセージを待つことはできません。
 - `App::stream_requests` で指定したパスでは、ハンドラーがリクエストの本文を少しずつ読めるようにしました。この本文には上限がなく、クライアントが送る前に拒否することもできます。`Context::read` は届いた部分を順に返し、`Context::collect` は上限を決めて本文全体を読みます。Blood 版では、どちらもレスポンスを作る関数を受け取ります。

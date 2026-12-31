@@ -25,6 +25,8 @@ const READ_SIZE: usize = 8_192;
 const WRITE_SIZE: usize = 65_536;
 /// Tells a client that it can send the body.
 const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+/// A line that every client of server-sent events ignores. It does not end the event before it.
+const COMMENT: &[u8] = b":\n";
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
 /// descriptor is free, and then the next attempt would fail at once too.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
@@ -815,6 +817,9 @@ impl Exchange<'_> {
         mut framing: Framing,
     ) -> io::Result<bool> {
         let mut is_right = framing.write(start, self.out);
+        // A comment has no place in a body whose length is known.
+        let has_comments = body.has_events() && !matches!(framing, Framing::Length(_));
+        let mut is_line_end = start.is_empty() || start.ends_with(b"\n");
         // The answer has begun, so it is too late for the status 100.
         self.parser.take_continue();
         while is_right {
@@ -824,14 +829,32 @@ impl Exchange<'_> {
                 let mut next = pin!(without_panic(body.next()));
                 match poll_once(next.as_mut()).await {
                     Some(piece) => piece,
-                    None => match before_end(self.client_end(), next).await {
-                        Some(piece) => piece,
-                        None => return Ok(false),
+                    None => loop {
+                        let time = self.options.comment_time;
+                        let piece = before_end(self.client_end(), next.as_mut());
+                        let result = if has_comments {
+                            timeout(time, piece).await
+                        } else {
+                            Ok(piece.await)
+                        };
+                        match result {
+                            Ok(Some(piece)) => break piece,
+                            Ok(None) => return Ok(false),
+                            // In the middle of a line, the comment would become a part of the event.
+                            Err(_) if is_line_end => {
+                                framing.write(COMMENT, self.out);
+                                self.flush().await?;
+                            }
+                            Err(_) => {}
+                        }
                     },
                 }
             };
             match piece {
-                Some(Some(Ok(piece))) => is_right = framing.write(&piece, self.out),
+                Some(Some(Ok(piece))) => {
+                    is_line_end = piece.ends_with(b"\n");
+                    is_right = framing.write(&piece, self.out);
+                }
                 Some(None) if framing.finish(self.out) => return Ok(true),
                 Some(Some(Err(error))) => {
                     body.log_error(&error, self.log);
@@ -975,6 +998,7 @@ mod tests {
         write_time: LONG,
         max_write_time: LONG,
         close_time: LONG,
+        comment_time: LONG,
         first_request_time: LONG,
         stop_time: LONG,
     };
@@ -1203,6 +1227,7 @@ mod tests {
             write_time: forever,
             max_write_time: forever,
             close_time: forever,
+            comment_time: forever,
             first_request_time: forever,
             stop_time: forever,
         })?;

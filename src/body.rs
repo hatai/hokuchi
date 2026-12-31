@@ -25,6 +25,8 @@ struct Reader {
     slot: Arc<Mutex<Slot>>,
     /// Gets the reason when the server cannot send the rest.
     log: Option<LogHandle>,
+    /// Whether the server can send comments between the lines.
+    has_events: bool,
 }
 
 type Producer = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
@@ -67,11 +69,12 @@ impl BodyStream {
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
-        Self::with_log(None, producer)
+        Self::with_log(None, false, producer)
     }
 
     pub(crate) fn with_log<F>(
         log: Option<LogHandle>,
+        has_events: bool,
         producer: impl FnOnce(BodyWriter) -> F,
     ) -> Self
     where
@@ -83,7 +86,13 @@ impl BodyStream {
             producer: Mutex::new(Some(producer)),
             slot,
             log,
+            has_events,
         }))
+    }
+
+    /// Returns whether the body consists of server-sent events.
+    pub(crate) fn has_events(&self) -> bool {
+        self.0.has_events
     }
 
     /// Writes to the log why the body has no end. A stream without a log of its own uses the one of the app.
