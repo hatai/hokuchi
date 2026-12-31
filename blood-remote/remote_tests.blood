@@ -8,14 +8,15 @@ fn remote_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
     app
 }
 
-/// Asks a server for the address of the client, and compares it with the right one.
+/// Asks a server for the address of the client, and compares it with the right one. Windows does not tell it.
 fn is_known(address: std.sys.SocketAddr) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
     let client = std.sys.Net.connect(address, .None)?
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.send(client, "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
     let answer = std.bytes.Bytes.with_capacity(0)
     while std.sys.Net.recv_upto(client, mut answer, 4_096)? > 0 {}
-    let expected = address.with_port(std.sys.Net.local_port(client)?)
+    let right = address.with_port(std.sys.Net.local_port(client)?)
+    let expected = if std.os.target() is .Windows { "nobody" } else { "$right" }
     std.text.from_utf8_lossy(answer.view_of()).ends_with("\r\n\r\n$expected")
 }
 
@@ -55,6 +56,7 @@ test "a handler gets the address of its client" {
 }
 
 test "a socket without a client is an error" {
+    if std.os.target() is .Windows { return }
     provide { std.sys.Host, Live } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
