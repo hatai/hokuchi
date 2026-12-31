@@ -1,4 +1,5 @@
-// Fails when the versions of the two editions, the changelogs and the install command of the documentation do not match.
+// Fails when the versions of the two editions, the changelogs and the install command of the documentation do not match,
+// or when no guide names a feature that the newest version adds.
 // If the newest version in the changelogs has a date, it also writes the text of its GitHub Release.
 // With a tag, such as `v0.1.0`, it also checks that this version is ready.
 import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -67,6 +68,18 @@ for (const [index, file] of GUIDES.entries()) {
   const installed = installs[index];
   if (!installable.some((section) => section.version === installed)) {
     errors.push(`${file} installs ${installed}, but the newest version in CHANGELOG.md for new users is ${installable[0].version}`);
+  }
+}
+
+// Each name in the newest section, such as `App::stream_requests`, is also in the code of a guide of each language.
+// A new feature without a guide would otherwise go unnoticed. Names under "Changed" can be old ones.
+for (const [sections, folder] of [[english, "docs/content"], [japanese, "docs/content/ja"]]) {
+  const guides = globSync(`${folder}/*.mdx`).map((file) => readFileSync(file, "utf8"));
+  const code = guides.flatMap((guide) => guide.match(/^```[^]*?^```$|`[^`\n]+`/gm) ?? []).join("\n");
+  const added = sections[0]?.text.match(/^### (?:Added|追加)\n([^]*?)(?=^### |(?![^]))/m)?.[1] ?? "";
+  for (const [, name] of added.matchAll(/`((?:\w+(?:::|\.))*\w+)`/g)) {
+    const last = name.split(/::|\./).at(-1);
+    if (!new RegExp(`\\b${last}\\b`).test(code)) errors.push(`no guide in ${folder} names \`${name}\`, which the changelog adds`);
   }
 }
 

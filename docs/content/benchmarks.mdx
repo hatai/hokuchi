@@ -3,7 +3,7 @@ title: Benchmarks
 description: How fast the servers of both editions are, how hokuchi measures that, and where it is slower.
 ---
 
-`mise run bench:load` puts the same load on the servers of both editions. These are results of 30 December 2026. They come from one machine, so use them to compare the servers, not to predict the speed of your app.
+`mise run bench:load` puts the same load on the servers of both editions. These are results of 31 December 2026. They come from one machine, so use them to compare the servers, not to predict the speed of your app.
 
 ## Results
 
@@ -13,17 +13,17 @@ With one CPU for the server:
 
 | Server | Requests per second | Half of the answers within | 99% of the answers within |
 | --- | --- | --- | --- |
-| hokuchi (Rust) | 79,273 (74,049 to 86,648) | 784 µs (747 to 863) | 1,361 µs (1,070 to 1,431) |
-| hokuchi (Blood) | 114,431 (75,683 to 134,897) | 538 µs (451 to 916) | 1,261 µs (1,027 to 1,436) |
-| `node:http` | 29,877 (28,547 to 33,568) | 1,998 µs (1,793 to 2,147) | 5,386 µs (5,081 to 5,917) |
+| hokuchi (Rust) | 83,390 (77,952 to 83,417) | 777 µs (776 to 839) | 1,028 µs (1,008 to 1,072) |
+| hokuchi (Blood) | 140,591 (97,481 to 146,849) | 451 µs (415 to 679) | 670 µs (560 to 769) |
+| `node:http` | 46,219 (44,635 to 54,563) | 1,352 µs (1,161 to 1,379) | 2,353 µs (2,032 to 2,428) |
 
 With two CPUs for the server:
 
 | Server | Requests per second | Half of the answers within | 99% of the answers within |
 | --- | --- | --- | --- |
-| hokuchi (Rust) | 162,871 (150,497 to 230,136) | 400 µs (267 to 442) | 589 µs (463 to 717) |
-| hokuchi (Blood) | 205,468 (186,518 to 248,948) | 295 µs (239 to 331) | 693 µs (602 to 701) |
-| `node:http` | 30,713 (29,940 to 34,756) | 2,022 µs (1,831 to 2,084) | 2,770 µs (2,592 to 3,376) |
+| hokuchi (Rust) | 191,625 (184,367 to 194,726) | 335 µs (326 to 343) | 442 µs (425 to 491) |
+| hokuchi (Blood) | 288,066 (273,338 to 295,551) | 212 µs (207 to 226) | 428 µs (420 to 458) |
+| `node:http` | 51,534 (47,038 to 54,617) | 1,268 µs (1,182 to 1,356) | 1,646 µs (1,564 to 2,206) |
 
 ## Speed over time
 
@@ -33,9 +33,24 @@ Each chart shows one benchmark of a single part, such as the parser or the route
 
 Instructions are not time, but they do not change from run to run, so small changes show up. A new version of a compiler can also move a line. A pull request that makes a benchmark much slower [fails in CI](https://github.com/hatai/hokuchi/blob/main/CONTRIBUTING.md#keep-the-speed).
 
+## Compared with version 0.1.1
+
+These are the requests per second of both versions, measured in the same rounds as the results above:
+
+| Server | CPUs | 0.1.1 | 0.2.0 | Difference of the medians |
+| --- | --- | --- | --- | --- |
+| Rust | 1 | 87,613 (86,692 to 92,968) | 83,390 (77,952 to 83,417) | 5% slower |
+| Rust | 2 | 210,599 (203,994 to 219,841) | 191,625 (184,367 to 194,726) | 9% slower |
+| Blood | 1 | 131,541 (106,453 to 151,632) | 140,591 (97,481 to 146,849) | Within the noise |
+| Blood | 2 | 288,811 (267,872 to 310,117) | 288,066 (273,338 to 295,551) | Within the noise |
+
+The Rust edition got slower: its ranges do not overlap. We have not found the cause yet. In `strace`, the server makes as many system calls for each request as before.
+
+Version 0.2.0 was not released yet at the time. The measurement used the commit [`d19e544`](https://github.com/hatai/hokuchi/commit/d19e544bc7a1fb7fbae7c5b728d888b3bff888ee) of `main`.
+
 ## Where hokuchi is slower
 
-The median of the Rust edition is about 30% below the one of the Blood edition on one CPU, and about 20% below it on two. The ranges overlap, so the difference can be smaller.
+The median of the Rust edition is about 40% below the one of the Blood edition on one CPU, and about 33% below it on two. On one CPU, the results of the Blood edition vary a lot, so the difference can be smaller.
 
 The comparison has only one server that is not part of hokuchi: a server with the HTTP module of Node.js and no framework. It shows the scale of the numbers. hokuchi has not been compared with other frameworks yet.
 
@@ -45,7 +60,7 @@ The comparison has only one server that is not part of hokuchi: a server with th
 - **Load.** A client keeps 64 connections open for 2 seconds. Each connection sends its next request only after it has the answer to the last one. A slow server therefore also gets fewer requests, so these times do not show what happens when more requests arrive than a server can answer.
 - **Order.** The rounds go through all servers in turn, so that a disturbance does not hit only one of them.
 - **CPUs.** The server and the client run on the same machine, on CPUs of their own. No network is between them.
-- **Machine.** A virtual machine in a cloud, with 4 CPUs of an Intel Xeon at 2.80 GHz and Linux 6.18. Other machines on the same hardware can disturb the results.
+- **Machine.** A virtual machine in a cloud, with 4 CPUs of an Intel Xeon at 2.10 GHz and Linux 6.18. Other machines on the same hardware can disturb the results.
 - **Versions.** Rust 1.101.0, Blood 0.0.26, and Node.js 24.24.0.
 
-To measure on your machine, run `mise run bench:load`. `mise run bench` measures single functions, such as the parser and the router.
+To measure on your machine, run `mise run bench:load`. `BENCH_BASE=v0.1.1 mise run bench:load` also measures the servers of that version. `mise run bench` measures single functions, such as the parser and the router.

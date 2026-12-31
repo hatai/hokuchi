@@ -81,6 +81,7 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 | `src/` | The Rust crate |
 | `crates/hokuchi-runtime/` | The async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
+| `blood-*/` | Blood packages for features that need another capability, such as files and signals |
 | `examples/` | Apps that work, each in Rust and in Blood |
 | `integrations/` | Programs that use hokuchi with other libraries, such as a database client or a logging library. They are not part of the crates. |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |

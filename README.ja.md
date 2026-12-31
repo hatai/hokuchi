@@ -81,6 +81,7 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 | `src/` | Rust のクレート |
 | `crates/hokuchi-runtime/` | Rust 版の非同期ランタイム。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
+| `blood-*/` | ファイルやシグナルなど、別の権限が必要な機能のための Blood のパッケージ |
 | `examples/` | 動くアプリの例。どれも Rust 版と Blood 版がある |
 | `integrations/` | データベースのクライアントやログのライブラリなど、ほかのライブラリと hokuchi を組み合わせるプログラム。公開する crate には含まれない |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |
