@@ -466,6 +466,21 @@ pub fn bench_sse_event_text(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Sends a value to a channel and takes it out again.
+pub fn bench_channel_pass(mut b: std.perf.Bencher) -> u64 {
+    let values: std.sync.Channel<u64> = std.sync.Channel.new(16)
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        if values.try_send(i.black_box()).is_ok() {
+            if values.try_recv() is .Ok(value) { total = total.wrapping_add(value) }
+        }
+        i = i.wrapping_add(1u64)
+    }
+    std.sync.Channel.release(move values)
+    total
+}
+
 /// Writes a date in the preferred format.
 pub fn bench_http_date_format(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64

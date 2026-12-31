@@ -9,6 +9,7 @@ use hokuchi::{
     LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
     RequestParser, Response, Router, SameSite, SseEvent, Status, etag,
 };
+use hokuchi_runtime::channel;
 use std::{
     hint::black_box,
     pin::pin,
@@ -490,6 +491,21 @@ fn main() {
         for _ in 0..iterations {
             if let Ok(text) = black_box(&event).to_text() {
                 total = total.wrapping_add(black_box(&text).len() as u64);
+            }
+        }
+        total
+    });
+
+    // Sends a value to a channel and takes it out again.
+    bench("channel_pass", |iterations| {
+        let (sender, mut receiver) = channel(16);
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            if sender.try_send(black_box(i)).is_ok()
+                && let Poll::Ready(Some(value)) = pin!(receiver.recv()).poll(&mut context)
+            {
+                total = total.wrapping_add(value);
             }
         }
         total
