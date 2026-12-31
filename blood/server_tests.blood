@@ -1989,11 +1989,9 @@ fn pause(ns: u64) needs { std.sys.Poll } fails { std.sys.IoError } {
 }
 
 /// Connects clients, and waits until the system has put them all at the listener.
-fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Stdio, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let first = clients.len()
-    let t0 = std.perf.now_ns()
     for _ in 0..count { clients.push(std.os.into_raw(start_connect(port)?)) }
-    let t1 = std.perf.now_ns()
     let poller = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poller) ?? ()
     let events: Vec<std.sys.PollEvent> = []
@@ -2005,15 +2003,13 @@ fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Std
         defer { let _ = std.os.into_raw(move client) }
         std.sys.Net.connect_finish(client)?
     }
-    let t2 = std.perf.now_ns()
     pause(100_000_000)?
-    std.sys.Stdio.eprintln("DIAG connect_all $count: start ${(t1 - t0) / 1_000_000} wait ${(t2 - t1) / 1_000_000} pause ${(std.perf.now_ns() - t2) / 1_000_000}")
 }
 
 fn count_waiting(inboxes: [std.sync.Channel<std.os.Fd>]) -> [u64; 2] { [inboxes[0].len(), inboxes[1].len()] }
 
 /// Tests an acceptor with two inboxes. Nobody takes the connections from them.
-fn run_acceptor(check: u64, probe: Probe) needs { std.sys.Stdio, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+fn run_acceptor(check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     provide { std.sys.Clock.Test, ProbedNet(probe), ProbedPoll(probe) } {
         let inboxes: Vec<std.sync.Channel<std.os.Fd>> = Vec.new_linear()
         defer inboxes.drain_with { move inbox => std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) } }
@@ -2046,7 +2042,7 @@ fn run_acceptor(check: u64, probe: Probe) needs { std.sys.Stdio, std.sys.Net, st
     }
 }
 
-fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], mut peers: Vec<Peer>, mut poller: std.sys.Poller, probe: Probe) needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], mut peers: Vec<Peer>, mut poller: std.sys.Poller, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     std.sys.Clock.Test.advance(std.time.seconds(10))
     let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.close_drain(move starts) { move start => release_start(move start) }
@@ -2099,7 +2095,7 @@ fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<
 }
 
 /// Two connections can be open. The end of one lets the next client in.
-fn check_places(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], peers: [Peer]) needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+fn check_places(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], peers: [Peer]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.close_drain(move starts) { move start => release_start(move start) }
     let no_peers: Vec<Peer> = Vec.new_linear()
@@ -2139,7 +2135,7 @@ fn check_places(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<st
 
 /// The server stops before it has accepted anything. The clients that are already there get to the threads,
 /// unless no thread could start (check 2). A thread that has not started yet gets none (check 3).
-fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], move peers: Vec<Peer>, check: u64, probe: Probe) needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<std.os.Fd>], move peers: Vec<Peer>, check: u64, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.close_drain(move starts) { move start => release_start(move start) }
     if check == 2 { send_start(starts, .None) }
@@ -2158,6 +2154,8 @@ fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Chann
     assert count_waiting(inboxes) == (if check == 1 { [100, 100] } else if check == 2 { [0, 0] } else { [200, 0] })
     // The listener and the poller.
     assert probe.closes.load(.Acquire) == closes + 2
+    // Windows tries for two seconds before it gives up, so one check is enough.
+    if check != 1 { return }
     match move (try connect(port)) {
         .Ok(client) => {
             std.sys.Net.close_quiet(move client)
@@ -2169,11 +2167,7 @@ fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Chann
 
 test "the acceptor shares the connections evenly" {
     provide { std.sys.Host } {
-        for check in 0..5 {
-            let t0 = std.perf.now_ns()
-            run_acceptor(check, new_probe())?
-            std.sys.Stdio.eprintln("DIAG acceptor $check: ${(std.perf.now_ns() - t0) / 1_000_000}")
-        }
+        for check in 0..5 { run_acceptor(check, new_probe())? }
     }
 }
 
@@ -2227,7 +2221,7 @@ test "the event loop takes one step after another" {
             }
             // If the whole test takes too long, this shows which check waited for something that did not come.
             let millis = (std.perf.now_ns() - start) / 1_000_000
-            if millis > 50 { std.sys.Stdio.eprintln("check $check: $millis ms") }
+            if millis > 500 { std.sys.Stdio.eprintln("check $check: $millis ms") }
         }
         assert is_right
     }
