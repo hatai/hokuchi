@@ -7,7 +7,7 @@ use crate::{FieldLimits, Method, Request};
 /// name does not matter. Any other value changes nothing.
 ///
 /// Another site can send such a form too. If the app signs users in with a cookie, add the middleware
-/// [`csrf`](crate::csrf).
+/// [`csrf`](crate::csrf()).
 ///
 /// ```
 /// use hokuchi::{App, AppOptions, MethodOverride};
