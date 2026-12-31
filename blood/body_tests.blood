@@ -391,7 +391,7 @@ test "an app does not know the request of another one" {
     let app = upload_app()?
     app.post("/foreign", { _c =>
         let response = Response.new(Status.OK)
-        response.stream = .Some(BodyStream { id: 0, is_request: true })
+        response.stream = .Some(BodyStream { id: 0, kind: .Request })
         .Ok(response)
     })?
     let none: [str] = []

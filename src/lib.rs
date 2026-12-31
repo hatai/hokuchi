@@ -4,6 +4,7 @@ mod accept;
 mod app;
 mod body;
 mod conditions;
+mod content_type;
 mod context;
 mod cookie;
 mod cors;
@@ -11,6 +12,7 @@ mod error;
 mod etag;
 mod expression;
 mod fields;
+mod files;
 mod headers;
 mod host;
 mod http1;
@@ -33,6 +35,7 @@ mod request;
 mod request_id;
 mod response;
 mod router;
+mod safe_path;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -50,6 +53,7 @@ pub use cors::{Cors, cors};
 pub use error::{Error, Result};
 pub use etag::etag;
 pub use fields::{FieldLimits, Fields, InvalidFields};
+pub use files::FileOptions;
 pub use headers::{Headers, InvalidHeader};
 pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
@@ -75,6 +79,7 @@ pub use request::{InvalidTarget, Request};
 pub use request_id::request_id;
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
+pub use safe_path::safe_path;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use server::{Server, ServerHandle, serve};
 #[cfg(any(target_os = "linux", target_os = "macos"))]

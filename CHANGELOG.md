@@ -21,6 +21,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.
 - The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
 - The server can stop on SIGTERM and SIGINT (Ctrl+C) after it finishes its open requests. In Rust, `Server::run_until_signal` does this. In Blood, use the new package `hokuchi_signals`, because code for signals needs the capability `.Process`.
+- `Context::files` sends the files of a folder, and `Context::file` a single one. In Blood, the new package `hokuchi_files` reads them, because this needs the capability `.Fs`. `safe_path` turns the path of a request into one that cannot leave a folder. Runtime: `unblock` runs a function that blocks on another thread.
 - The server can listen at a Unix socket: with `Server::bind_unix` in Rust, and with the new package `hokuchi_unix` in Blood, which needs the capability `.Fs`.
 - A handler can send a response body in pieces while it still produces it, with `Context::stream`. The producer waits for a slow client, and stops when the client leaves. In a test, `Response::collect` (`App.collect` in Blood) returns the whole body.
 - A handler can read a request body in pieces, for the paths of `App::stream_requests`. The body then has no limit, and the handler can refuse it before the client sends it. `Context::read` returns the pieces, and `Context::collect` the whole body up to a limit. In Blood, both take a function that creates the response.
@@ -33,6 +34,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
 - Blood: `App.request` needs a `mut` app.
 - Blood: a server needs a layer for `std.Log`, such as `hokuchi.StderrLog(.Text)` or `std.Log.Null`, and hokuchi needs the capability `.Stdio`.
+- Blood: a server also needs a layer for `hokuchi.FileSystem`: `hokuchi.NoFiles`, or `hokuchi_files.Live` for an app that sends files.
 - `on_error` starts with the status of the error, if it has one.
 
 ## 0.1.1 (2026-12-31)

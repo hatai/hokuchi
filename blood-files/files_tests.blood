@@ -1,0 +1,161 @@
+namespace hokuchi_files
+
+fn files_app(root: str) -> hokuchi.App<str> fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.with_state("$root", hokuchi.AppOptions {})?
+    app.get("/f/*", { c =>
+        let folder = "${c.state()}"
+        c.files(folder, hokuchi.FileOptions { prefix: "/f" })
+    })?
+    app.get("/any", { c =>
+        let folder = "${c.state()}"
+        c.file("$folder/.env")
+    })?
+    app.get("/folder", { c => c.file(".") })?
+    app.get("/long", { c => c.file("x".repeat(5_000)) })?
+    app
+}
+
+fn ask(mut app: hokuchi.App<str>, method: hokuchi.Method, path: str, name: str, value: str) -> hokuchi.Response needs { hokuchi.FileSystem, std.sys.Net } fails { hokuchi.InvalidTarget, hokuchi.InvalidHeader } {
+    let request = hokuchi.Request.new(method, "$path")?
+    if !name.is_empty() { request.headers.append(name, value)? }
+    app.request_with_files(move request)
+}
+
+fn header(response: hokuchi.Response, name: str) -> str {
+    std.text.from_utf8_lossy(response.headers.get(name) ?? [])
+}
+
+/// Runs `cases/files.tsv`, which the Rust tests also run. Each line has a method, a path, the status, the content
+/// type and the body.
+test "shared file cases" {
+    provide { std.sys.Host, Live } {
+        let app = files_app("../tests/files")?
+        for line in std.sys.Fs.read_text("../cases/files.tsv")?.lines() {
+            let columns = line.split("\t")
+            let response = ask(mut app, if columns[0] == "HEAD" { .Head } else { .Get }, columns[1], "", "")?
+            assert "${response.status.code()}" == columns[2]
+            if response.status == hokuchi.Status.NOT_FOUND {
+                assert std.text.from_utf8_lossy(response.body) == "404 Not Found"
+                continue
+            }
+            assert header(response, "content-type") == columns[3]
+            let expected = if columns[4] == "-" { "" } else { columns[4].replace("\\n", "\n") }
+            assert std.text.from_utf8_lossy(response.body) == expected
+        }
+    }
+}
+
+test "a client with the file does not get it again" {
+    provide { std.sys.Host, Live } {
+        let root = std.sys.temp_dir()
+        std.sys.Fs.write("$root/a.txt", std.bytes.of_str("one"))?
+        let time = std.sys.FileTime.At(std.time.Timestamp { ns: 1_000_000_000_000_000_005 })
+        std.sys.Fs.set_times("$root/a.txt", time, time)?
+        let app = files_app(root)?
+        let response = ask(mut app, .Get, "/f/a.txt", "", "")?
+        let tag = "\"3-de0b6b3a7640005\""
+        assert header(response, "etag") == tag && header(response, "last-modified") == "Sun, 09 Sep 2001 01:46:40 GMT"
+        let known = ask(mut app, .Get, "/f/a.txt", "if-none-match", tag)?
+        assert known.status == hokuchi.Status.NOT_MODIFIED && known.body.is_empty() && header(known, "etag") == tag
+        assert header(known, "content-length").is_empty()
+        let wrong = ask(mut app, .Get, "/f/a.txt", "if-match", "\"other\"")?
+        assert wrong.status == hokuchi.Status.PRECONDITION_FAILED
+
+        // A header cannot have a time before 1970.
+        let old = std.sys.FileTime.At(std.time.Timestamp { ns: -5_000_000_000 })
+        std.sys.Fs.set_times("$root/a.txt", old, old)?
+        let plain = ask(mut app, .Get, "/f/a.txt", "", "")?
+        assert plain.headers.get("etag").is_none() && plain.headers.get("last-modified").is_none() && plain.body.len() == 3
+    }
+}
+
+test "a link cannot leave the folder" {
+    provide { std.sys.Host, Live } {
+        let root = std.sys.temp_dir()
+        let inner = "$root/public"
+        std.sys.Fs.make_dir_all("$inner/sub")?
+        // The name of this one starts like the name of the folder.
+        std.sys.Fs.make_dir_all("$root/public-not")?
+        std.sys.Fs.write("$root/public-not/secret", std.bytes.of_str("secret"))?
+        std.sys.Fs.write("$inner/sub/a", std.bytes.of_str("a"))?
+        std.sys.Fs.write("$inner/.env", std.bytes.of_str("env"))?
+        std.sys.Fs.symlink("sub/a", "$inner/link")?
+        std.sys.Fs.symlink("../public-not/secret", "$inner/file")?
+        std.sys.Fs.symlink("../public-not", "$inner/folder")?
+        std.sys.Fs.symlink("loop", "$inner/loop")?
+        std.sys.Fs.symlink(inner, "$root/root")?
+        for folder in [inner, "$root/root"] {
+            let app = files_app(folder)?
+            assert std.text.from_utf8_lossy(ask(mut app, .Get, "/f/link", "", "")?.body) == "a"
+            for path in ["/f/file", "/f/folder/secret", "/f/sub", "/f/missing", "/folder", "/long"] {
+                assert ask(mut app, .Get, path, "", "")?.status == hokuchi.Status.NOT_FOUND
+            }
+            // The administrator has to repair this, so it is no 404.
+            assert ask(mut app, .Get, "/f/loop", "", "")?.status == hokuchi.Status.INTERNAL_SERVER_ERROR
+            // The app itself can send any file.
+            assert std.text.from_utf8_lossy(ask(mut app, .Get, "/any", "", "")?.body) == "env"
+        }
+    }
+}
+
+/// Not even root may read these files, unlike a file without permissions.
+test "a file that the server may not read is missing for the client" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, Live } {
+        let app = files_app("/proc/sys/vm")?
+        app.on_error({ move error, c => c.text("has a cause: ${error.cause().is_some()}") })
+        let refused = ask(mut app, .Get, "/f/compact_memory", "", "")?
+        assert refused.status == hokuchi.Status.NOT_FOUND && refused.body == std.bytes.of_str("has a cause: true")
+        let missing = ask(mut app, .Get, "/f/nothing", "", "")?
+        assert missing.status == hokuchi.Status.NOT_FOUND && missing.body == std.bytes.of_str("has a cause: false")
+    }
+}
+
+/// Sends the text, and returns all answers.
+fn exchange(port: u16, text: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, text)?
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while std.sys.Net.recv_upto(client, mut answer, 65_536)? > 0 {}
+    std.text.from_utf8_lossy(answer.view_of())
+}
+
+fn check_answers(port: u16, content: str) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let start = "GET /f/small HTTP/1.1\r\nHost: a\r\n\r\nHEAD /f/large HTTP/1.1\r\nHost: a\r\n\r\n"
+    let answers = exchange(port, "${start}GET /f/large HTTP/1.1\r\nHost: a\r\n\r\nGET /f/missing HTTP/1.1\r\nHost: a\r\n\r\nGET /f/small HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
+    let parts = answers.split("HTTP/1.1 ")
+    assert parts.len() == 6
+    assert parts[1].ends_with("\r\n\r\nsmall") && parts[5].ends_with("\r\n\r\nsmall")
+    assert parts[2].contains("\r\ncontent-length: ${content.len()}\r\n") && parts[2].ends_with("\r\n\r\n")
+    assert parts[3].contains("\r\ncontent-length: ${content.len()}\r\n") && parts[3].ends_with("\r\n\r\n$content")
+    assert parts[4].starts_with("404 Not Found\r\n")
+    true
+}
+
+test "a server sends files" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Live } {
+        let root = std.sys.temp_dir()
+        std.sys.Fs.write("$root/small", std.bytes.of_str("small"))?
+        let content = "0123456789".repeat(100_000)
+        std.sys.Fs.write("$root/large", std.bytes.of_str(content))?
+        let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer hokuchi.ServerHandle.release(move handle)
+        let left: std.sync.Atomic<u64> = std.sync.Atomic.new(8)
+        scope {
+            let checks: Vec<std.tasks.Task<Option<bool>, std.tasks.NoError>> = Vec.new_linear()
+            for _ in 0..8 {
+                checks.push_linear(fork {
+                    let result: Option<bool> = try check_answers(port, content)
+                    if left.fetch_sub(1, .AcqRel) == 1 { handle.stop() }
+                    result
+                })
+            }
+            let ended: Option<()> = try hokuchi.Server.run(move server, { => try files_app(root) })
+            checks.drain_with { move check => assert std.tasks.Task.join(move check) == .Ok(.Some(true)) }
+            assert ended is .Some(_)
+        }
+    }
+}

@@ -1,0 +1,16 @@
+GET	/f/a%20b.txt	200	text/plain; charset=UTF-8	Hello\n
+HEAD	/f/a%20b.txt	200	text/plain; charset=UTF-8	-
+GET	/f/a%20b.txt?v=1	200	text/plain; charset=UTF-8	Hello\n
+GET	/f/one.TXT	200	text/plain; charset=UTF-8	one
+GET	/f/sub/app.css	200	text/css; charset=UTF-8	body{}\n
+GET	/f/noending	200	application/octet-stream	x
+GET	/f/sub%2Fapp.css	404	-	-
+GET	/f/sub/app.css/	404	-	-
+GET	/f/sub/app.css/x	404	-	-
+GET	/f/missing.txt	404	-	-
+GET	/f/.hidden	404	-	-
+GET	/f/..%2Ffiles.tsv	404	-	-
+GET	/f/sub%5C..%5Cone.TXT	404	-	-
+GET	/f//a%20b.txt	404	-	-
+GET	/f/a%00	404	-	-
+GET	/fa	404	-	-

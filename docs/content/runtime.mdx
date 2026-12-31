@@ -54,6 +54,19 @@ assert_eq!(result, Err(TimedOut));
 
 Both start to count when you call them, not at the first `await`. A timer never ends early, but it can end about a millisecond late, or later if another task keeps the thread busy. For the same reason, `timeout` cannot stop a future while it computes. It can only stop one that waits.
 
+## Functions that block
+
+A function that waits for a disk blocks its thread, and with it all other tasks there. `unblock` runs such a function on another thread:
+
+```rust
+use hokuchi_runtime::{block_on, unblock};
+
+let text = block_on(async { unblock(|| std::fs::read_to_string("Cargo.toml")).await })?;
+assert!(text?.contains("[package]"));
+```
+
+At most 64 of these functions run at the same time, and the others wait for their turn. They use the same threads again, and a thread without work ends after 10 seconds. Dropping the future does not stop the function.
+
 ## Sockets
 
 `TcpListener` and `TcpStream` wait without blocking the thread. `Socket` does the same for any other kind of socket, such as a `UnixListener` of the standard library. This program sends back everything that it receives. When `accept` fails, it waits before it tries again, because the next call can fail at once too, for example when the process has no free file descriptor:
