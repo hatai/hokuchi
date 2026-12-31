@@ -10,7 +10,7 @@ use hokuchi::{
     MultipartLimits, Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status,
     etag,
 };
-use hokuchi_runtime::channel;
+use hokuchi_runtime::{Broadcast, channel};
 use std::{
     hint::black_box,
     pin::pin,
@@ -538,6 +538,23 @@ fn main() {
                 && let Poll::Ready(Some(value)) = pin!(receiver.recv()).poll(&mut context)
             {
                 total = total.wrapping_add(value);
+            }
+        }
+        total
+    });
+
+    // Sends a message to four receivers.
+    bench("broadcast_send", |iterations| {
+        let room = Broadcast::new(16);
+        let mut receivers = [(); 4].map(|()| room.receiver());
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            room.send(black_box(i));
+            for receiver in &mut receivers {
+                if let Poll::Ready(Some(Ok(value))) = pin!(receiver.recv()).poll(&mut context) {
+                    total = total.wrapping_add(*value);
+                }
             }
         }
         total
