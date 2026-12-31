@@ -258,7 +258,10 @@ fn try_clients(port: u16, exchanges: str, curl: str) -> bool needs { std.sys.Std
             std.sys.Stdio.eprintln(output.stderr)
             false
         }
-        _ => false
+        InvalidDate {} => {
+            std.sys.Stdio.eprintln("an answer has an invalid date")
+            false
+        }
     }
 }
 
@@ -632,7 +635,12 @@ fn count_arrived(server: i32) -> u64 needs { std.sys.Net } fails { std.sys.IoErr
 fn wait_for_arrival(server: i32, count: Option<u64>) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poller) ?? ()
-    std.sys.Poll.register(mut poller, server, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable).with(.Edge))?
+    let readable = std.sys.Interest.of(.Readable)
+    let is_windows = std.os.target() is .Windows
+    std.sys.Poll.register(mut poller, server, std.sys.Token { raw: 0 }, if is_windows { readable } else { readable.with(.Edge) })?
+    // The poller of Windows reports old data again and again, so this pauses for a millisecond in between.
+    let nothing = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut nothing) ?? ()
     let events: Vec<std.sys.PollEvent> = []
     while true {
         if count is .Some(all) && count_arrived(server)? >= all { return }
@@ -640,6 +648,7 @@ fn wait_for_arrival(server: i32, count: Option<u64>) needs { std.sys.Net, std.sy
             fail std.sys.IoError { kind: .TimedOut, path: "" }
         }
         if count is .None && events[0].hangup { return }
+        if is_windows { std.sys.Poll.wait(mut nothing, mut events, .Some(1_000_000))? }
     }
 }
 
@@ -2085,13 +2094,15 @@ test "a server that does not run closes its poller" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
+        let is_right = true
         for check in 0..27 {
             run_stepped(check, new_probe()) catch {
                 error => {
                     std.sys.Stdio.eprintln("check $check: $error")
-                    fail error
+                    is_right = false
                 }
             }
         }
+        assert is_right
     }
 }
