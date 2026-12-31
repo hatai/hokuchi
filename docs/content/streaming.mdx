@@ -34,7 +34,7 @@ The producer can wait for something between two pieces, such as a message from a
 
 ## In Blood
 
-A handler in Blood cannot wait, so the server calls the producer again for each piece. A call that writes nothing ends the body. The producer cannot capture variables, so it keeps its place in [`c.vars`](./state.mdx):
+A handler in Blood cannot wait, so the server calls the producer again for each piece. A call that writes nothing ends the body, unless it calls [`out.wait`](#send-events-to-a-page). The producer cannot capture variables, so it keeps its place in [`c.vars`](./state.mdx):
 
 ```blood
 namespace countdown
@@ -69,55 +69,70 @@ The producer gets the context of its own request, also when the app answers othe
 
 ## Send events to a page
 
-A page can listen to a response with [`EventSource`](https://developer.mozilla.org/docs/Web/API/EventSource). Such a response has the `content-type` `text/event-stream`, and its body consists of server-sent events. `out.write_event` writes one:
+A page can listen to a response with [`EventSource`](https://developer.mozilla.org/docs/Web/API/EventSource). The body of such a response consists of server-sent events. `c.stream_events` creates it with the right `content-type`, and `out.write_event` writes one event.
+
+When the connection breaks, the browser connects again and sends the ID of the last event that it got. `c.last_event_id()` returns it, so that the handler can go on from there:
 
 ```rust
 use hokuchi::{App, Method, Request, SseEvent};
 use hokuchi_runtime::block_on;
 
 let mut app = App::new();
-app.get("/orders", async |c| {
-    let mut response = c.stream(async |mut out| {
-        let event = SseEvent { event: Some("order".into()), id: Some("7".into()), ..SseEvent::new("two\nlines") };
-        out.write_event(&event).await
-    })?;
-    response.headers.set("content-type", "text/event-stream")?;
-    Ok(response)
+app.get("/countdown", async |c| {
+    let last: u64 = c.last_event_id().and_then(|id| id.parse().ok()).unwrap_or(4);
+    c.stream_events(async move |mut out| {
+        for number in (1..last.min(4)).rev() {
+            let event = SseEvent { id: Some(number.to_string()), ..SseEvent::new(format!("{number} left")) };
+            out.write_event(&event).await?;
+        }
+        Ok(())
+    })
 });
 
-let response = block_on(app.request(Request::new(Method::Get, "/orders")?))?;
+// This browser lost its connection after the event 3.
+let mut request = Request::new(Method::Get, "/countdown")?;
+request.headers.append("last-event-id", "3")?;
+let response = block_on(app.request(request))?;
 let body = block_on(response.collect(1_000))?.expect("no error");
-assert_eq!(body, b"event: order\nid: 7\ndata: two\ndata: lines\n\n");
+assert_eq!(body, b"id: 2\ndata: 2 left\n\nid: 1\ndata: 1 left\n\n");
 ```
 
-In Blood, the producer can return the result of `write_event`:
+In Blood, the producer can return the result of `write_event`. Between two events, it calls `out.wait`, and the server calls it again when that time is over:
 
 ```blood
-namespace orders
+namespace ticker
 
-fn send_orders(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
-    c.vars = 2
-    let response = c.stream({ c, out =>
+fn send_countdown(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
+    let last: Option<u64> = try std.num.parse_u64(c.last_event_id() ?? "")
+    c.vars = std.num.min(last ?? 4, 4).saturating_sub(1)
+    c.stream_events({ c, out =>
         if c.vars == 0 { return .Ok(()) }
+        let number = c.vars
         c.vars -= 1
-        out.write_event(hokuchi.SseEvent { event: .Some("order"), data: "${c.vars} left" })
-    })?
-    response.headers.append("content-type", "text/event-stream") ?? ()
-    .Ok(response)
+        out.wait(std.time.seconds(1))
+        out.write_event(hokuchi.SseEvent { id: .Some("$number"), data: "$number left" })
+    })
 }
 
-test "each order is an event" {
+test "the countdown goes on after the last event" {
     let app: hokuchi.App<(), u64> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
-    app.get("/orders", { c => send_orders(mut c) })?
+    app.get("/countdown", { c => send_countdown(mut c) })?
 
-    let response = app.request(hokuchi.Request.new(.Get, "/orders")?)
+    // This browser lost its connection after the event 3.
+    let request = hokuchi.Request.new(.Get, "/countdown")?
+    request.headers.append("last-event-id", "3")?
+    let response = app.request(move request)
     if app.collect(move response, 1_000) is .Ok(body) {
-        assert std.text.from_utf8_lossy(body) == "event: order\ndata: 1 left\n\nevent: order\ndata: 0 left\n\n"
+        assert std.text.from_utf8_lossy(body) == "id: 2\ndata: 2 left\n\nid: 1\ndata: 1 left\n\n"
     } else {
         assert false
     }
 }
 ```
+
+A call that only waits keeps the response open and sends nothing. A producer can thus look for news once a second. `app.collect` does not wait, and returns the body up to the first call that only waits.
+
+A client can send any ID, also one that your app never used. In this example, an ID that is not a number counts as none.
 
 An event has these fields:
 
@@ -132,11 +147,19 @@ Text from a user cannot add another event. In `data`, a line break starts anothe
 
 When the response ends, the browser connects again. To stop it, answer with the status 204, or close the `EventSource` in the page.
 
+### Quiet connections
+
+Many proxies close a connection that is silent for a minute. While the producer of `c.stream_events` waits, the server therefore sends a comment every 15 seconds, which the page does not see. The setting [`comment_time`](./server.mdx#settings) changes this time. If a client disappears without closing the connection, the server notices when it can no longer send the comments, which can take several minutes.
+
+- A comment never splits a line, so there is none while the last piece does not end with a line break. `write_event` always ends with one.
+- A response of `c.stream` gets no comments, and neither does one whose handler sets `content-length`.
+- An open `EventSource` keeps its response open. When the server [stops](./server.mdx#stop-a-server), it waits for such responses until `stop_time` is over.
+
 ## Rules
 
 - **Length.** The server sends the body in chunks, so nobody needs to know its length. If you know it, set the header `content-length`. The body must then have exactly this length. Otherwise the server closes the connection. A client with HTTP/1.0 does not know chunks, so for that one the end of the connection is the end of the body.
 - **Slow clients.** The producer waits while the client is slower, so the body does not collect in the memory. The [time limits](./server.mdx#time-limits) for an answer apply while the client has something to take, but not while the producer waits.
-- **Clients that leave.** When the client closes the connection, the server drops the producer. In Rust, this happens at an `await`, and the values of the producer are dropped as usual. In Rust, a client that ends only its own side, but still reads, also counts as gone while the producer waits. If the client has already sent more than 64 KiB of further requests, the server notices the end only when it can no longer send a piece.
+- **Clients that leave.** When the client closes the connection, the server drops the producer. In Rust, this happens at an `await`, and the values of the producer are dropped as usual. A client that ends only its own side, but still reads, also counts as gone while the producer waits. If the client has already sent more than 64 KiB of further requests, the server notices the end only when it can no longer send a piece.
 - **Errors.** The status and the headers are already gone when a producer fails, so `on_error` does not get the error. The server closes the connection in the middle of the body, and the client notices that a part is missing. The reason goes to the log, as for [other errors](./middleware.mdx#errors). A client with HTTP/1.0 notices it only if you have set `content-length`.
 - **Start of the body.** The producer writes what comes after `response.body`.
 - **`HEAD`.** The server does not start the producer.

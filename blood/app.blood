@@ -435,7 +435,7 @@ fn App.complete<S: std.Storable, V: std.Storable>(mut app: App<S, V>, move answe
     }
     if context.request.method == .Head { response.remove_body() }
     if !response.status.allows_body() { response.stream = .None }
-    if response.stream is .Some(stream) && stream.kind == .Producer { response.stream = .Some(app.keep_stream(stream, move context)) }
+    if response.stream is .Some(stream) { response.stream = .Some(app.keep_stream(stream, move context)) }
     (response, lines)
 }
 

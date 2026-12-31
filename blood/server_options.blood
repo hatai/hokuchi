@@ -35,6 +35,10 @@ pub struct ServerOptions {
     pub max_write_time: std.time.Duration = std.time.seconds(600)
     /// How long a closing connection waits for the client to close too. The default is 2 seconds.
     pub close_time: std.time.Duration = std.time.seconds(2)
+    /// How long a response of `Context.stream_events` can be silent before the server sends a comment. Many
+    /// proxies close a connection that is silent for a minute. The default is 15 seconds. The least is 1
+    /// millisecond.
+    pub comment_time: std.time.Duration = std.time.seconds(15)
     /// How long a server that stops waits for the first request of a new client. The request can be on its
     /// way at that moment, and many clients do not send it again. The default is 1 second.
     pub first_request_time: std.time.Duration = std.time.seconds(1)

@@ -21,6 +21,8 @@ Look for these problems first:
 - Code clones, wakes or drops a `Waker`, or drops a value of the user, while it holds a lock. All of these can run any code. A waker that owns the other side of a channel then locks it again and waits forever. A `Drop` that panics can also stop the wakes that come after it.
 - A state still holds a waker when the only side that could use it is gone. The waker can own the state, which then never ends.
 - A future returns `Pending` on every poll while the budget of the executor (`spend`) is empty. If another executor runs inside `block_on`, nobody renews the budget, and the future never ends. It has to give way at most once, as `must_give_way` does.
+- A connection of the Blood server has several deadlines, and the code handles only one of them when two end at the same time. `end_timer` closes a connection whose next deadline stays the same, so each turn has to move every deadline that is over. The test needs a case in which both end in one turn.
+- An example calculates with a number that the client sends, but fails for the largest number, or for text that is no number. Users copy the examples.
 - `unsafe` code in `crates/hokuchi-runtime` has no `SAFETY` comment, or its comment is wrong.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.
 - An English document changes and its Japanese version does not, or the reverse.
@@ -29,5 +31,6 @@ Do not ask for these changes:
 
 - A new dependency. Both editions use only their standard library.
 - Proof that a function of the Blood `std` exists or has the right signature. CI compiles every Blood file, so a wrong call cannot reach `main`.
+- Japanese comments in the examples of `docs/content/ja/`. `lint:doc-examples` requires the same code as on the English page, with its comments.
 - Compatibility code. Before v1.0, a minor version can change the API.
 - Changes to `.agents/skills/` and `.claude/skills/`. They hold third-party files.

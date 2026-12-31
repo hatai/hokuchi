@@ -181,6 +181,11 @@ pub fn RequestParser.is_idle(parser: RequestParser) -> bool {
     parser.state == .Closed || parser.state == .RequestLine && parser.start == parser.buffer.len()
 }
 
+/// Returns how many bytes wait for the next call of `parse`.
+fn RequestParser.unread(parser: RequestParser) -> u64 {
+    parser.buffer.len() - parser.start
+}
+
 /// Returns whether the headers of the next request are not complete yet.
 fn RequestParser.is_before_body(parser: RequestParser) -> bool {
     parser.state == .RequestLine || parser.state == .Headers

@@ -1,11 +1,12 @@
-//! Runs `cases/sse_events.tsv`, which the Blood tests also run.
+//! Runs `cases/sse_events.tsv` and `cases/last_event_ids.tsv`, which the Blood tests also run.
 
 mod common;
 
 use common::{
-    RANDOM_CASES, Random, block_on, columns, escape, show_on_panic, unescape, write_lines,
+    RANDOM_CASES, Random, block_on, columns, escape, optional, random_inputs, show_on_panic,
+    unescape, write_lines,
 };
-use hokuchi::{App, InvalidSseEvent, Method, Request, SseEvent};
+use hokuchi::{App, InvalidSseEvent, Method, Request, SseEvent, Status};
 
 /// Each line has fields with a `|` between them, and the text or the error. `-` means no fields.
 #[test]
@@ -68,6 +69,75 @@ fn parse(text: &str) -> Vec<SseEvent> {
     }
     assert_eq!(event, SseEvent::default(), "an event without an end");
     events
+}
+
+/// Each line has the header `last-event-id`, and the ID. `-` means none.
+#[test]
+fn shared_last_event_id_cases() {
+    for line in include_str!("../cases/last_event_ids.tsv").lines() {
+        let [header, expected] = columns(line);
+        let header = (header != "-").then(|| unescape(header));
+        let found = read_last_event_id(header.as_deref()).expect("a valid header");
+        assert_eq!(found, expected, "{line}");
+    }
+}
+
+/// Returns the ID that a handler gets, or `None` if the header is invalid.
+fn read_last_event_id(header: Option<&[u8]>) -> Option<String> {
+    let mut app = App::new();
+    app.get("/", async |c| {
+        c.text(optional(c.last_event_id().map(str::as_bytes)))
+    });
+    let mut request = Request::new(Method::Get, "/").expect("a valid target");
+    if let Some(header) = header {
+        request.headers.append("last-event-id", header).ok()?;
+    }
+    Some(String::from_utf8(block_on(app.request(request)).body).expect("UTF-8"))
+}
+
+/// `scripts/fuzz-editions.mjs` gives these cases to the Blood edition.
+#[test]
+#[ignore = "scripts/fuzz-editions.mjs runs it"]
+fn write_random_last_event_id_cases() {
+    const PARTS: [&[u8]; 8] = [
+        b"\xc3",
+        b"\xa9",
+        b"\xe2\x80\xa8",
+        b"\xf0\x9f\x94\xa5",
+        b"\xed",
+        b"\xc0",
+        b"-",
+        b" ",
+    ];
+    let lines = include_str!("../cases/last_event_ids.tsv").lines();
+    let inputs: Vec<_> = lines.map(|line| unescape(columns::<2>(line)[0])).collect();
+    let mut text = String::new();
+    for header in random_inputs(&inputs, &PARTS) {
+        if let Some(id) = read_last_event_id(Some(&header)) {
+            text += &format!("{}\t{id}\n", optional(Some(&header)));
+        }
+    }
+    write_lines("last_event_ids.tsv", &text);
+}
+
+#[test]
+fn a_stream_of_events_has_the_headers_for_a_browser() {
+    let mut app = App::new();
+    app.get("/", async |mut c| {
+        c.status(Status::CREATED);
+        c.stream_events(async |mut out| out.write_event(&SseEvent::new("one")).await)
+    });
+    let request = Request::new(Method::Get, "/").expect("a valid target");
+    let response = block_on(app.request(request));
+    assert_eq!(response.status, Status::CREATED);
+    let headers: Vec<_> = response.headers.iter().collect();
+    let expected: [(&str, &[u8]); 2] = [
+        ("content-type", b"text/event-stream"),
+        ("cache-control", b"no-cache"),
+    ];
+    assert_eq!(headers, expected);
+    let body = block_on(response.collect(100)).expect("no error");
+    assert_eq!(body, b"data: one\n\n");
 }
 
 #[test]
