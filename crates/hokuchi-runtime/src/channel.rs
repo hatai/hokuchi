@@ -1,5 +1,5 @@
 use crate::blocking::lock;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use crate::executor::current;
 use std::{
     collections::{BTreeMap, VecDeque, btree_map::Entry},
@@ -260,10 +260,10 @@ pub fn wake(waker: Option<Waker>) {
 /// A future does this only once. If another executor runs inside `block_on`, nobody renews the budget, and the
 /// future would never end.
 pub fn must_give_way(context: &Context<'_>, gave_way: &mut bool) -> bool {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let is_budget_spent = current().is_some_and(|executor| !executor.spend());
     // The other systems have no executor.
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let is_budget_spent = false;
     if !is_budget_spent || *gave_way {
         return false;

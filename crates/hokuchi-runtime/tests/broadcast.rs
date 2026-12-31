@@ -1,5 +1,5 @@
 //! Tests how the receivers of a broadcast wait. `tests/broadcast.rs` of hokuchi tests which messages they get.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use hokuchi_runtime::{Broadcast, Missed, block_on, sleep, spawn, timeout};
 use std::{
