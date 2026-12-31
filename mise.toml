@@ -138,6 +138,20 @@ run = [
   "sh scripts/mutants.sh rust",
 ]
 
+[tasks."windows:rust"]
+description = "Run the Rust tests on Windows, also with optimizations, the doctests, the mutation tests of the code for Windows, and the example apps"
+run = [
+  "cargo nextest run --no-fail-fast --workspace --locked",
+  "cargo test --doc --workspace --locked",
+  "cargo nextest run --release --profile release --workspace --locked",
+  "sh scripts/mutants.sh rust",
+  "node scripts/check-examples.mjs rust",
+]
+
+[tasks."windows:blood"]
+description = "Run the Blood tests and the example apps on Windows"
+run = ["node scripts/test-blood.mjs", "node scripts/check-examples.mjs blood"]
+
 [tasks."test:blood"]
 description = "Run the Blood tests, then the mutation tests"
 # The mutation tests leave blood-*/ out, because they test only hokuchi. Only "test:examples" sends real signals.
