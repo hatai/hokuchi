@@ -1,0 +1,208 @@
+namespace hokuchi
+
+/// Sets the cookies in the headers `x-set`, and answers with the cookies of the request.
+fn set_cookies(mut c: Context) -> Result<Response, Error> {
+    let response = Response.new(Status.OK)
+    for cookie in c.request().headers.get_all("x-set") { response.headers.push_valid("set-cookie", cookie) }
+    for cookie in c.request().headers.get_all("cookie") {
+        if !response.body.is_empty() { response.body.push('|') }
+        response.body.push_bytes(cookie)
+    }
+    .Ok(response)
+}
+
+/// Creates a `GET` request for a host with a target.
+fn get_url(url: str) -> Request fails { InvalidTarget, InvalidHeader } {
+    let slash = find_or_end(url, '/')
+    let request = Request.new(.Get, "${url[slash..]}")?
+    request.headers.set("host", url[..slash])?
+    request
+}
+
+/// Runs `cases/test_cookies.tsv`, which the Rust tests also run.
+/// Each line has the URL of a request, the `Set-Cookie` headers of its answer with a `|` between them, the
+/// URL of a second request, and its `Cookie` header. `-` means none.
+test "shared cookie cases of the test client" {
+    let app = App.new()
+    app.all("*", { c => set_cookies(mut c) })?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/test_cookies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let client = TestClient.new()
+            let first = get_url(columns[0])?
+            for cookie in columns[1].split("|") { first.headers.append("x-set", unescape(cookie))? }
+            let _ = client.request(mut app, move first)
+            let response = client.request(mut app, get_url(columns[2])?)
+            let expected = if columns[3] == "-" { [] } else { unescape(columns[3]) }
+            assert response.body == expected
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Answers the URL in the header `x-from` with the status and the `Location` of the other headers. Any other
+/// request gets a description of itself.
+fn answer_redirect(mut c: Context) -> Result<Response, Error> {
+    let request = c.request()
+    let target = if request.query_string() is .Some(query) { "${request.path()}?$query" } else { "${request.path()}" }
+    if request.headers.get("x-from") == .Some(std.bytes.of_str(target).view_of()) {
+        let digits = request.headers.get("x-status") ?? []
+        let code = digits[0].to_u16() * 100 + digits[1].to_u16() * 10 + digits[2].to_u16() - 5328
+        let response = Response.new(Status.new(code) ?? Status.OK)
+        if request.headers.get("x-location") is .Some(location) { response.headers.push_valid("location", location) }
+        return .Ok(response)
+    }
+    let kind = std.text.from_utf8_lossy((request.headers.get("content-type") ?? []).to_vec())
+    let body = std.text.from_utf8_lossy(request.body.clone())
+    let method = request.method.as_str()
+    let response = Response.new(Status.OK)
+    // The answer to a `HEAD` request has no body.
+    response.headers.push_valid("x-seen", "$method $target ${if body.is_empty() { "-" } else { body }} ${if kind.is_empty() { "-" } else { kind }}")
+    .Ok(response)
+}
+
+/// Runs `cases/test_redirects.tsv`, which the Rust tests also run.
+/// Each line has the method, the host and the target of a request, the status and the `Location` of its
+/// answer, and the method, the target, the body and the type of the next request. `-` means none. If the
+/// client returns the redirect, the last column has its status.
+test "shared redirect cases of the test client" {
+    let app = App.new()
+    app.all("*", { c => answer_redirect(mut c) })?
+    app.not_found({ c => answer_redirect(mut c) })
+    let client = TestClient.new()
+    client.max_redirects = 1
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/test_redirects.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(Method.parse(columns[0])?, columns[2].clone())?
+            request.headers.append("host", columns[1])?
+            request.headers.append("content-type", "text/plain")?
+            request.headers.append("content-language", "en")?
+            request.headers.append("x-from", columns[2])?
+            request.headers.append("x-status", columns[3])?
+            if columns[4] != "-" { request.headers.append("x-location", unescape(columns[4]))? }
+            request.body = std.bytes.of_str("body")
+            let response = client.request(mut app, move request)
+            if response.headers.get("x-seen") is .Some(seen) {
+                assert seen == unescape(columns[5])
+            } else {
+                assert "${response.status.code()}" == columns[5]
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn login(mut c: Context) -> Result<Response, Error> {
+    let cookie = Cookie.new("__Host-user", "mio")
+    cookie.secure = true
+    cookie.max_age = .Some(3600)
+    let response = c.redirect("/welcome")?
+    response.set_cookie(cookie) catch { _ => return .Err(Error.new("invalid cookie")) }
+    .Ok(response)
+}
+
+fn logout(mut c: Context) -> Result<Response, Error> {
+    let cookie = Cookie.new("__Host-user", "")
+    cookie.secure = true
+    let response = c.text("Bye")?
+    response.delete_cookie(cookie) catch { _ => return .Err(Error.new("invalid cookie")) }
+    .Ok(response)
+}
+
+fn login_app() -> App fails { InvalidPattern } {
+    let app = App.new()
+    app.get("/", { c => c.text("${c.request().cookie("__Host-user") ?? "nobody"} at ${c.request().headers.len()}") })?
+    app.post("/login", { c => login(mut c) })?
+    app.get("/welcome", { c => c.redirect("/") })?
+    app.post("/logout", { c => logout(mut c) })?
+    app
+}
+
+test "a login works across requests" {
+    let app = login_app()?
+    provide { std.sys.Clock.Live } {
+        // Without a limit on redirects, the client returns the first one.
+        let client = TestClient.new()
+        assert client.request(mut app, Request.new(.Post, "/login")?).status == Status.FOUND
+        assert client.cookie("__Host-user") == .Some("mio")
+        assert client.cookie("user").is_none()
+        assert client.request(mut app, Request.new(.Get, "/")?).body == std.bytes.of_str("mio at 2")
+
+        let other = TestClient.new()
+        assert other.request(mut app, Request.new(.Get, "/")?).body == std.bytes.of_str("nobody at 1")
+        other.max_redirects = 1
+        let response = other.request(mut app, Request.new(.Post, "/login")?)
+        assert response.headers.get("location") == .Some("/")
+        other.max_redirects = 2
+        assert other.request(mut app, Request.new(.Post, "/login")?).body == std.bytes.of_str("mio at 2")
+
+        let _ = client.request(mut app, Request.new(.Post, "/logout")?)
+        assert client.cookie("__Host-user").is_none()
+        assert other.cookie("__Host-user") == .Some("mio")
+    }
+}
+
+test "a cookie of the test client expires when the clock moves" {
+    let app = App.new()
+    app.all("*", { c => set_cookies(mut c) })?
+    provide { std.sys.Clock.Test } {
+        let client = TestClient.new()
+        let request = Request.new(.Get, "/")?
+        request.headers.append("x-set", "a=1; Max-Age=10")?
+        request.headers.append("x-set", "b=1; Expires=Thu, 01 Jan 1970 00:00:20 GMT")?
+        let _ = client.request(mut app, move request)
+        let seconds: [i64; 4] = [9, 1, 9, 1]
+        let cookies = ["a=1; b=1", "b=1", "b=1", ""]
+        for i in 0..4 {
+            std.sys.Clock.Test.advance(std.time.seconds(seconds[i]))
+            assert client.cookie("a").is_some() == cookies[i].starts_with("a")
+            assert client.request(mut app, Request.new(.Get, "/")?).body == std.bytes.of_str(cookies[i])
+        }
+    }
+}
+
+test "a cookie of the test client has at most 4096 bytes" {
+    let app = App.new()
+    app.all("*", { c => set_cookies(mut c) })?
+    provide { std.sys.Clock.Fixed } {
+        let client = TestClient.new()
+        let request = Request.new(.Get, "/")?
+        let large = std.text.from_utf8_lossy(Vec.filled<u8>(4095, 'x'))
+        request.headers.append("x-set", "a=$large")?
+        request.headers.append("x-set", "bb=$large")?
+        let _ = client.request(mut app, move request)
+        assert client.cookie("a") == .Some(large)
+        assert client.cookie("bb").is_none()
+    }
+}
+
+fn redirect_and_set(mut c: Context) -> Result<Response, Error> {
+    let response = c.redirect("/next")?
+    response.headers.push_valid("set-cookie", "a=kept")
+    .Ok(response)
+}
+
+fn describe_request(mut c: Context) -> Result<Response, Error> {
+    assert c.request().remote == .Some(.Unix)
+    set_cookies(mut c)
+}
+
+/// The app gets the cookies of the test before the kept ones, also after a redirect, and the address.
+test "a request keeps its own cookies" {
+    let app = App.new()
+    app.get("/", { c => redirect_and_set(mut c) })?
+    app.get("/next", { c => describe_request(mut c) })?
+    provide { std.sys.Clock.Live } {
+        let client = TestClient.new()
+        client.max_redirects = 1
+        let request = Request.new(.Get, "/")?
+        request.headers.append("cookie", "a=own")?
+        request.remote = .Some(.Unix)
+        assert client.request(mut app, move request).body == std.bytes.of_str("a=own|a=kept")
+    }
+}

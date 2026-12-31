@@ -1,0 +1,65 @@
+namespace hokuchi
+
+/// Sends requests to an `App` in memory, and keeps the cookies between them like a browser.
+///
+/// Each client has its own cookies, so a test with two users needs two clients.
+///
+/// The client differs from a browser in these points:
+///
+/// - Every request counts as sent over HTTPS from a page of the same site. So a cookie with `Secure`
+///   works, and `SameSite` holds back no cookie.
+/// - It does not know which domains are open to everyone. A browser ignores a cookie for the domain `com`.
+pub struct TestClient {
+    /// The number of redirects that the client follows for one request. The default is 0. After the last
+    /// one, `request` returns the next redirect as it is.
+    max_redirects: u64
+    priv jar: CookieJar
+}
+
+/// Creates a client without cookies, which follows no redirects.
+pub fn TestClient.new() -> TestClient {
+    TestClient { max_redirects: 0, jar: CookieJar { cookies: [] } }
+}
+
+/// Sends a request with the cookies that fit, and keeps the cookies of the response.
+///
+/// A request without the header `host` goes to `localhost`. If the request has the header `cookie`, the app
+/// gets those cookies too, and sees them first.
+///
+/// The client follows a redirect only to the same host, because the app may not serve another one. It changes
+/// the method like a browser: `POST` becomes `GET` after the status 301 or 302, and every method except
+/// `HEAD` does after 303. The body stays behind then.
+///
+/// The clock decides when a cookie expires.
+pub fn TestClient.request<S: std.Storable, V: std.Default + std.Storable>(mut client: TestClient, mut app: App<S, V>, move request: Request) -> Response needs { std.sys.Clock } {
+    if request.headers.get("host").is_none() { request.headers.push_valid("host", "localhost") }
+    let redirects: u64 = 0
+    loop {
+        let response = client.send(mut app, request)
+        if redirects == client.max_redirects { return response }
+        let .Some(next) = follow_redirect(request, response) else { return response }
+        request = next
+        redirects += 1
+    }
+}
+
+fn TestClient.send<S: std.Storable, V: std.Default + std.Storable>(mut client: TestClient, mut app: App<S, V>, request: Request) -> Response needs { std.sys.Clock } {
+    let host = host_name(request.headers) ?? ""
+    let sent = request.clone()
+    if client.jar.header(host, request.path(), unix_seconds()) is .Some(cookies) { sent.headers.push_valid("cookie", cookies) }
+    let response = app.request(move sent)
+    let now = unix_seconds()
+    for cookie in response.headers.get_all("set-cookie") { client.jar.store(cookie, host, request.path(), now) }
+    response
+}
+
+/// Returns the value of a cookie that the client keeps, without decoding.
+///
+/// If it has several cookies with the name, for different paths or hosts, this returns the oldest one.
+pub fn TestClient.cookie(client: TestClient, name: str) -> Option<str> needs { std.sys.Clock } {
+    client.jar.get(name, unix_seconds())
+}
+
+fn unix_seconds() -> i64 needs { std.sys.Clock } {
+    std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000_000)
+}

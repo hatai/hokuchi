@@ -113,7 +113,11 @@ impl Cookie {
         {
             return Err(InvalidCookie::Expires);
         }
+        self.check_attributes()
+    }
 
+    /// Refuses a cookie without the attributes that it needs.
+    pub(crate) fn check_attributes(&self) -> Result<(), InvalidCookie> {
         // Browsers compare the prefixes without case.
         let has_prefix = |prefix: &str| {
             let start = self.name.as_bytes().get(..prefix.len());

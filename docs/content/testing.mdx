@@ -67,6 +67,71 @@ test "echo returns the body" {
 
 Run it with `blood test`.
 
+## Keep cookies between requests
+
+`TestClient` keeps the cookies of the responses, and sends them with the next requests. It can also follow redirects. So a test can log in, and then open a page as that user. In Rust:
+
+```rust
+use hokuchi::{App, Cookie, Method, Request, TestClient};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.get("/", async |c| {
+    let user = c.request().cookie("user").unwrap_or("stranger");
+    c.text(format!("Hello {user}"))
+});
+app.post("/login", async |c| {
+    let mut response = c.redirect("/")?;
+    response.set_cookie(&Cookie::new("user", "Mio"))?;
+    Ok(response)
+});
+
+let mut client = TestClient::new();
+client.max_redirects = 5;
+let response = block_on(client.request(&app, Request::new(Method::Post, "/login")?))?;
+assert_eq!(response.body, b"Hello Mio");
+assert_eq!(client.cookie("user"), Some("Mio"));
+```
+
+In Blood, the client needs the clock, because cookies expire:
+
+```blood
+namespace greeting
+
+fn log_in(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let response = c.redirect("/")?
+    if (try response.set_cookie(hokuchi.Cookie.new("user", "Mio"))).is_err() { return .Err(hokuchi.Error.new("invalid cookie")) }
+    .Ok(response)
+}
+
+fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/", { c => c.text("Hello ${c.request().cookie("user") ?? "stranger"}") })?
+    app.post("/login", { c => log_in(mut c) })?
+    app
+}
+
+test "a login redirects to the greeting" {
+    let app = create_app()?
+    let client = hokuchi.TestClient.new()
+    client.max_redirects = 5
+    provide { std.sys.Clock.Live } {
+        let response = client.request(mut app, hokuchi.Request.new(.Post, "/login")?)
+        assert std.text.from_utf8_lossy(response.body) == "Hello Mio"
+        assert client.cookie("user") == .Some("Mio")
+    }
+}
+```
+
+- Each client has its own cookies. For a test with two users, create two clients.
+- `max_redirects` is 0 at first, so the test gets each redirect as a response. After the last redirect that the client may follow, it also returns the next one.
+- The client follows a redirect only to the host of the request. It returns a redirect to another host, for example to a login service, so that the test can check its `location`.
+- A request without the header `host` goes to `localhost`.
+- The client accepts and sends cookies like a browser that uses HTTPS. So a cookie with `Secure` works, and the client ignores a cookie that a browser would ignore, such as one with `SameSite=None` but without `Secure`.
+- All requests count as coming from your own site, so the client does not test what `SameSite` holds back. It also accepts a cookie for a whole top-level domain such as `com`, which a browser ignores.
+
+A release build of your app does not contain the client, because only your tests use it.
+
 ## What such a test does not cover
 
 `request` starts after the server has read a request, and ends before the server sends the response. So it does not check these parts:

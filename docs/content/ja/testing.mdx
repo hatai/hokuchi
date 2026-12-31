@@ -67,6 +67,71 @@ test "echo returns the body" {
 
 `blood test` で実行します。
 
+## リクエストの間で Cookie を引き継ぐ
+
+`TestClient` は、レスポンスの Cookie を保存し、次のリクエストから送ります。リダイレクトをたどることもできます。このため、テストでログインし、そのユーザーとしてページを開けます。Rust 版では次のように書きます。
+
+```rust
+use hokuchi::{App, Cookie, Method, Request, TestClient};
+use hokuchi_runtime::block_on;
+
+let mut app = App::new();
+app.get("/", async |c| {
+    let user = c.request().cookie("user").unwrap_or("stranger");
+    c.text(format!("Hello {user}"))
+});
+app.post("/login", async |c| {
+    let mut response = c.redirect("/")?;
+    response.set_cookie(&Cookie::new("user", "Mio"))?;
+    Ok(response)
+});
+
+let mut client = TestClient::new();
+client.max_redirects = 5;
+let response = block_on(client.request(&app, Request::new(Method::Post, "/login")?))?;
+assert_eq!(response.body, b"Hello Mio");
+assert_eq!(client.cookie("user"), Some("Mio"));
+```
+
+Blood 版では、Cookie の有効期限を判断するために時計が必要です。
+
+```blood
+namespace greeting
+
+fn log_in(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+    let response = c.redirect("/")?
+    if (try response.set_cookie(hokuchi.Cookie.new("user", "Mio"))).is_err() { return .Err(hokuchi.Error.new("invalid cookie")) }
+    .Ok(response)
+}
+
+fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("/", { c => c.text("Hello ${c.request().cookie("user") ?? "stranger"}") })?
+    app.post("/login", { c => log_in(mut c) })?
+    app
+}
+
+test "a login redirects to the greeting" {
+    let app = create_app()?
+    let client = hokuchi.TestClient.new()
+    client.max_redirects = 5
+    provide { std.sys.Clock.Live } {
+        let response = client.request(mut app, hokuchi.Request.new(.Post, "/login")?)
+        assert std.text.from_utf8_lossy(response.body) == "Hello Mio"
+        assert client.cookie("user") == .Some("Mio")
+    }
+}
+```
+
+- Cookie はクライアントごとに別です。2 人のユーザーを扱うテストでは、クライアントを 2 つ作ります。
+- `max_redirects` の初期値は 0 で、リダイレクトはそのままレスポンスとして返ります。指定した回数だけたどった後のリダイレクトも、そのまま返ります。
+- リダイレクトをたどるのは、リクエストと同じホストへのものだけです。ログインサービスなど別のホストへのリダイレクトはそのまま返るので、テストで `location` を確かめられます。
+- ヘッダー `host` がないリクエストは、`localhost` に送ったものとして扱います。
+- Cookie の扱いは、HTTPS を使うブラウザと同じです。`Secure` 付きの Cookie も使えます。`SameSite=None` なのに `Secure` がないものなど、ブラウザが無視する Cookie は、クライアントも無視します。
+- どのリクエストも自分のサイトから送ったものとして扱うので、`SameSite` による制限はテストできません。また、ブラウザが無視する `com` などのトップレベルドメイン全体の Cookie も受け入れます。
+
+クライアントを使うのはテストだけなので、アプリのリリースビルドには含まれません。
+
 ## このテストで確かめられないこと
 
 `request` が扱うのは、サーバーがリクエストを読み終えてから、レスポンスを送り始めるまでの処理です。次の点は確かめられません。

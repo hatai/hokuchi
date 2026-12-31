@@ -1,0 +1,110 @@
+namespace hokuchi
+
+/// Returns the request that a browser sends after a redirect, or `None` if the client does not follow it.
+fn follow_redirect(request: Request, response: Response) -> Option<Request> {
+    let becomes_get = match response.status.code() {
+        301 | 302 => request.method == .Post
+        303 => request.method != .Head
+        307 | 308 => false
+        _ => return .None
+    }
+    let .Some(header) = response.headers.get("location") else { return .None }
+    let .Ok(location) = (try std.text.from_utf8_slice(header)) else { return .None }
+    let .Some(target) = resolve_location(request, location) else { return .None }
+    let method: Method = if becomes_get { .Get } else { request.method }
+    let .Ok(next) = (try Request.new(method, target)) else { return .None }
+    next.remote = request.remote
+    for i in 0..request.headers.len() {
+        if becomes_get && request.headers.name_at(i).starts_with("content-") { continue }
+        next.headers.push_from(request.headers, i)
+    }
+    if !becomes_get { next.body = request.body.clone() }
+    .Some(next)
+}
+
+/// Returns the target of a `Location` on the host of the request, as the URL standard resolves it. It is
+/// `None` for another host.
+fn resolve_location(request: Request, location: str) -> Option<str> {
+    let end = find_or_end(location, '#')
+    let path_end = find_or_end(location[..end], '?')
+    // Browsers take a `\` in the path of a URL for a `/`.
+    let bytes = std.bytes.of_str(location[..path_end])
+    for i in 0..bytes.len() {
+        if bytes[i] == '\\' { bytes[i] = '/' }
+    }
+    let path = std.text.from_utf8_lossy(bytes)
+
+    let default_port = ":443"
+    let scheme_end = find_or_end(path, ':')
+    if scheme_end < path.len() && is_scheme(path[..scheme_end]) {
+        match lower_case(path[..scheme_end]) {
+            "http" => { default_port = ":80" }
+            "https" => {}
+            _ => return .None
+        }
+        path = "${path[scheme_end + 1..]}"
+        // Browsers also accept fewer slashes here, but no app should send that.
+        if !path.starts_with("//") { return .None }
+    }
+    if path.starts_with("//") {
+        let host_end = std.bytes.find_byte(path, 2, path.len(), '/')
+        let .Some(own_header) = request.headers.get("host") else { return .None }
+        let .Ok(own_host) = (try std.text.from_utf8_slice(own_header)) else { return .None }
+        if without_port(path[2..host_end], default_port) != without_port(own_host, default_port) { return .None }
+        path = if host_end == path.len() { "/" } else { "${path[host_end..]}" }
+    }
+
+    let target = if path.is_empty() {
+        "${request.path()}"
+    } else if path.starts_with("/") {
+        remove_dot_segments(path)
+    } else {
+        let folder_end = after_last_slash(request.path())
+        if folder_end == 0 { return .None }
+        remove_dot_segments("${request.path()[..folder_end]}$path")
+    }
+    if path_end < end {
+        target.push(location[path_end..end])
+    } else if path.is_empty() && request.query_string() is .Some(query) {
+        // Only a location without a path keeps the query.
+        target.push("?$query")
+    }
+    .Some(target)
+}
+
+fn is_scheme(text: str) -> bool {
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        let is_letter = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+        let is_other = (byte >= '0' && byte <= '9') || byte == '+' || byte == '-' || byte == '.'
+        if !is_letter && (i == 0 || !is_other) { return false }
+    }
+    !text.is_empty()
+}
+
+/// Returns the host in lower case, without the port if it is the default one.
+fn without_port(host: str, default_port: str) -> str {
+    let lower = lower_case(host)
+    if lower.ends_with(default_port) { return "${lower[..lower.len() - default_port.len()]}" }
+    lower
+}
+
+/// Resolves the segments `.` and `..` of a path that starts with `/`. They can be encoded.
+fn remove_dot_segments(path: str) -> str {
+    // The first part is empty, because the path starts with a `/`.
+    let parts = path.split("/")
+    let segments: Vec<str> = []
+    for i in 1..parts.len() {
+        match lower_case(parts[i]).replace("%2e", ".") {
+            "." => {}
+            ".." => { segments.truncate(segments.len().saturating_sub(1)) }
+            _ => {
+                segments.push(parts[i].clone())
+                continue
+            }
+        }
+        // Such a segment at the end names a folder.
+        if i + 1 == parts.len() { segments.push("") }
+    }
+    "/${std.text.join(segments, "/")}"
+}

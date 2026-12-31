@@ -103,9 +103,9 @@ run = [
   "for package in ../blood-*/ ../examples/*/; do (cd $package && blood lint) || exit 1; done",
   # "blood lint" accepts dbg, which is only for debugging.
   "! git grep -nE --untracked '(^|[^[:alnum:]_])dbg *[(]' -- ':/*.blood'",
-  # Only the server and the log do I/O. The rest stays pure, so that it needs no capabilities.
+  # Only the server, the log and the test client use the system. The rest stays pure, so that it needs no capabilities.
   # These types only hold data.
-  "! grep -n 'std\\.sys\\.' $(ls *.blood | grep -vE '^(server|log)\\.blood$|_tests\\.blood$') | sed -E 's/std\\.sys\\.(IoError|IpAddr|Ipv4Addr|Ipv6Addr|SocketAddr)//g' | grep 'std\\.sys\\.'",
+  "! grep -n 'std\\.sys\\.' $(ls *.blood | grep -vE '^(server|log|test_client)\\.blood$|_tests\\.blood$') | sed -E 's/std\\.sys\\.(IoError|IpAddr|Ipv4Addr|Ipv6Addr|SocketAddr)//g' | grep 'std\\.sys\\.'",
 ]
 
 [tasks."format:rust"]

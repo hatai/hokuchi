@@ -1,0 +1,178 @@
+namespace hokuchi
+
+/// The bytes of the name and the value together. Browsers ignore a larger cookie.
+const MAX_COOKIE_BYTES: u64 = 4096
+
+/// The cookies of a `TestClient`, kept as section 5 of RFC 6265bis describes.
+///
+/// It differs from a browser in two cases: it ignores a cookie without a name, and does not limit the age
+/// of a cookie to 400 days.
+struct CookieJar {
+    /// In the order in which they were first set.
+    cookies: Vec<KeptCookie>
+}
+
+struct KeptCookie {
+    name: str
+    value: str
+    /// The `Domain`, or the host that set the cookie, in lower case.
+    domain: str
+    /// Whether the cookie had no `Domain`, so that only the host that set it gets it.
+    is_host_only: bool
+    path: str
+    /// In seconds since 1970-01-01.
+    expires_at: Option<i64>
+}
+
+/// Reads a `Set-Cookie` header from the answer to a request. The host is in lower case and has no port.
+fn CookieJar.store(mut jar: CookieJar, header: [u8], host: str, path: str, now: i64) {
+    let .Some(parsed) = parse_set_cookie(header) else { return }
+    let .Some(cookie) = keep_cookie(parsed, host, path, now) else { return }
+    for i in 0..jar.cookies.len() {
+        if !jar.cookies[i].is_same(cookie) { continue }
+        if cookie.is_expired(now) {
+            let _ = jar.cookies.try_remove(i)
+        } else {
+            // It keeps its place, as RFC 6265bis asks for.
+            jar.cookies[i] = cookie
+        }
+        return
+    }
+    if !cookie.is_expired(now) { jar.cookies.push(cookie) }
+}
+
+/// Returns the `Cookie` header for a request. The cookies with the longest path come first.
+fn CookieJar.header(jar: CookieJar, host: str, path: str, now: i64) -> Option<str> {
+    let indexes: Vec<u64> = []
+    for i in 0..jar.cookies.len() {
+        let cookie = jar.cookies[i]
+        if !cookie.is_expired(now) && cookie.belongs_to(host, path) { indexes.push(i) }
+    }
+    if indexes.is_empty() { return .None }
+    indexes.sort_by { a, b => jar.cookies[b].path.len().cmp(jar.cookies[a].path.len()) }
+    let pairs: Vec<str> = []
+    for i in indexes { pairs.push("${jar.cookies[i].name}=${jar.cookies[i].value}") }
+    .Some(std.text.join(pairs, "; "))
+}
+
+/// Returns the value of the oldest cookie with the name, for any host and path.
+fn CookieJar.get(jar: CookieJar, name: str, now: i64) -> Option<str> {
+    for cookie in jar.cookies {
+        if cookie.name == name && !cookie.is_expired(now) { return .Some("${cookie.value}") }
+    }
+    .None
+}
+
+/// Returns `None` if a browser ignores the cookie.
+fn keep_cookie(cookie: Cookie, host: str, path: str, now: i64) -> Option<KeptCookie> {
+    if cookie.name.is_empty() || cookie.name.len() + cookie.value.len() > MAX_COOKIE_BYTES { return .None }
+    if (try cookie.check_attributes()).is_err() { return .None }
+    let expires_at: Option<i64> = match cookie.max_age {
+        .Some(max_age) => .Some(now.saturating_add(std.num.min(max_age, std.i64.MAX.to_u64()).to_i64()))
+        .None => cookie.expires.map { move date => date.unix_seconds() }
+    }
+    let is_host_only = cookie.domain.is_none()
+    let domain = cookie.domain.clone() ?? host.clone()
+    if !is_in_domain(host, domain) { return .None }
+    .Some(KeptCookie {
+        name: cookie.name.clone(),
+        value: cookie.value.clone(),
+        domain: domain,
+        is_host_only: is_host_only,
+        path: cookie.path.clone() ?? folder_of(path),
+        expires_at: expires_at,
+    })
+}
+
+fn KeptCookie.is_same(cookie: KeptCookie, other: KeptCookie) -> bool {
+    cookie.name == other.name && cookie.domain == other.domain && cookie.is_host_only == other.is_host_only && cookie.path == other.path
+}
+
+fn KeptCookie.is_expired(cookie: KeptCookie, now: i64) -> bool {
+    match cookie.expires_at {
+        .Some(time) => time <= now
+        .None => false
+    }
+}
+
+fn KeptCookie.belongs_to(cookie: KeptCookie, host: str, path: str) -> bool {
+    let is_host = if cookie.is_host_only { host == cookie.domain } else { is_in_domain(host, cookie.domain) }
+    if !is_host || !path.starts_with(cookie.path) { return false }
+    path.len() == cookie.path.len() || path.byte(cookie.path.len()) == '/' || cookie.path.ends_with("/")
+}
+
+/// Reads a `Set-Cookie` header. Of several attributes with the same name, the last one counts, but an
+/// invalid `Max-Age` or `Expires` is ignored. A header that is not UTF-8 or has no `=` gives no cookie.
+fn parse_set_cookie(header: [u8]) -> Option<Cookie> {
+    let .Ok(text) = (try std.text.from_utf8_slice(header)) else { return .None }
+    let parts = text.split(";")
+    let equals = find_or_end(parts[0], '=')
+    if equals == parts[0].len() { return .None }
+    let cookie = Cookie.new(trim_text(parts[0][..equals]), trim_text(parts[0][equals + 1..]))
+    cookie.path = .None
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let name_end = find_or_end(part, '=')
+        let value = trim_text(part[std.num.min(name_end + 1, part.len())..])
+        match lower_case(trim_text(part[..name_end])) {
+            "path" => { cookie.path = if value.starts_with("/") { .Some(value) } else { .None } }
+            "domain" => {
+                let start: u64 = if value.starts_with(".") { 1 } else { 0 }
+                let domain = lower_case(value[start..])
+                cookie.domain = if domain.is_empty() { .None } else { .Some(domain) }
+            }
+            "max-age" => { if parse_max_age(value) is .Some(max_age) { cookie.max_age = .Some(max_age) } }
+            "expires" => { if (try HttpDate.parse(value)) is .Ok(date) { cookie.expires = .Some(date) } }
+            "secure" => { cookie.secure = true }
+            "samesite" => { cookie.same_site = if lower_case(value) == "none" { .Some(.None) } else { .None } }
+            "partitioned" => { cookie.partitioned = true }
+            _ => {}
+        }
+    }
+    .Some(cookie)
+}
+
+/// Removes the spaces and tabs around a text.
+fn trim_text(text: str) -> str {
+    let from: u64 = 0
+    let to = text.len()
+    while from < to && is_blank(text.byte(from)) { from += 1 }
+    while from < to && is_blank(text.byte(to - 1)) { to -= 1 }
+    "${text[from..to]}"
+}
+
+/// A negative number deletes the cookie, like 0.
+fn parse_max_age(text: str) -> Option<u64> {
+    let digits = if text.starts_with("-") { text[1..] } else { text }
+    if digits.is_empty() || !is_number(digits) { return .None }
+    if digits.len() < text.len() { return .Some(0) }
+    // Only a number that is too large is an error here.
+    .Some((try std.num.parse_u64(digits)).ok() ?? std.u64.MAX)
+}
+
+fn is_number(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    true
+}
+
+/// Returns whether the host is the domain or one of its subdomains. An IP address has none.
+fn is_in_domain(host: str, domain: str) -> bool {
+    if host == domain { return true }
+    let labels = host.split(".")
+    host.ends_with(".$domain") && !is_number(labels[labels.len() - 1])
+}
+
+/// Returns the path of a cookie without one: the path of the request up to its last `/`.
+fn folder_of(path: str) -> str {
+    let end = after_last_slash(path)
+    if end <= 1 { "/" } else { "${path[..end - 1]}" }
+}
+
+/// Returns the index after the last `/`, or 0.
+fn after_last_slash(path: str) -> u64 {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
+    end
+}

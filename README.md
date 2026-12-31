@@ -25,6 +25,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | HMAC with SHA-256, SHA-384 and SHA-512, and a comparison for secrets | Works | `std.crypto` |
 | Router | Works | Works |
 | App and handlers, without a server | Works | Works |
+| Test client that keeps cookies and follows redirects | Works | Works |
 | Middleware and error handling | Works | Works |
 | Errors with a status, also as `application/problem+json` | Works | Works |
 | Typed input from the path, the query, the headers, URL-encoded forms and JSON, with an answer that names every wrong value | Works | Works |

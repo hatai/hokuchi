@@ -1,0 +1,58 @@
+GET	localhost	/a/b?c=1	302	/x	GET /x body text/plain
+GET	localhost	/a/b?c=1	302	/x?y=2#z	GET /x?y=2 body text/plain
+GET	localhost	/a/b?c=1	302	x	GET /a/x body text/plain
+GET	localhost	/a/b/	302	x/	GET /a/b/x/ body text/plain
+GET	localhost	/a/b?c=1	302	?y=2	GET /a/b?y=2 body text/plain
+GET	localhost	/a/b?c=1	302	?	GET /a/b? body text/plain
+GET	localhost	/a/b?c=1	302	""	302
+GET	localhost	/a/b?c=1	302	#z	302
+GET	localhost	/a/b?c=1	302	b	GET /a/b body text/plain
+GET	localhost	/a/b	302	.	GET /a/ body text/plain
+GET	localhost	/a/b	302	..	GET / body text/plain
+GET	localhost	/a/b	302	../../../x	GET /x body text/plain
+GET	localhost	/a/b	302	./x/../y	GET /a/y body text/plain
+GET	localhost	/a/b	302	/x/%2E%2e/y/%2e	GET /y/ body text/plain
+GET	localhost	/a/b	302	/x/...	GET /x/... body text/plain
+GET	localhost	/a/b	302	/x?q=../y\x5cz	GET /x?q=../y\x5cz body text/plain
+GET	localhost	/a/b	302	\x5cx\x5cy	GET /x/y body text/plain
+GET	localhost	/a/b	302	https://localhost/x	GET /x body text/plain
+GET	localhost	/a/b	302	HTTP://LOCALHOST:80/x	GET /x body text/plain
+GET	localhost	/a/b	302	https://localhost:443	GET / body text/plain
+GET	localhost	/a/b	302	https://localhost?y=2	GET /?y=2 body text/plain
+GET	localhost	/a/b?c=1	302	//localhost	GET / body text/plain
+GET	localhost	/a/b	302	https://localhost:80/x	302
+GET	localhost	/a/b	302	https://localhost:3000/x	302
+GET	localhost:3000	/a/b	302	http://localhost:3000/x	GET /x body text/plain
+GET	localhost:3000	/a/b	302	http://localhost/x	302
+GET	Example.com:443	/a/b	302	https://example.com/x	GET /x body text/plain
+GET	localhost	/a/b	302	https://example.com/x	302
+GET	localhost	/a/b	302	//example.com/x	302
+GET	localhost	/a/b	302	/\x5cexample.com/x	302
+GET	localhost	/a/b	302	https://user@localhost/x	302
+GET	localhost	/a/b	302	https:/x	302
+GET	localhost	/a/b	302	mailto:mio@example.com	302
+GET	localhost	/a/b	302	x:y	302
+GET	localhost	/a/b	302	./x:y	GET /a/x:y body text/plain
+GET	localhost	/a/b	302	1x:y	GET /a/1x:y body text/plain
+GET	localhost	/a/b	302	:x	GET /a/:x body text/plain
+GET	localhost	/a/b	302	/x y	302
+GET	localhost	/a/b	302	/\xc3\xa9	302
+GET	localhost	/a/b	302	/\xff	302
+GET	localhost	/a/b	302	-	302
+GET	localhost	/a/b	200	/x	200
+GET	localhost	/a/b	300	/x	300
+GET	localhost	/a/b	304	/x	304
+GET	localhost	/a/b	305	/x	305
+POST	localhost	/a/b	301	/x	GET /x - -
+POST	localhost	/a/b	302	/x	GET /x - -
+POST	localhost	/a/b	303	/x	GET /x - -
+POST	localhost	/a/b	307	/x	POST /x body text/plain
+POST	localhost	/a/b	308	/x	POST /x body text/plain
+PUT	localhost	/a/b	301	/x	PUT /x body text/plain
+PUT	localhost	/a/b	302	/x	PUT /x body text/plain
+PUT	localhost	/a/b	303	/x	GET /x - -
+GET	localhost	/a/b	303	/x	GET /x - -
+HEAD	localhost	/a/b	301	/x	HEAD /x body text/plain
+HEAD	localhost	/a/b	303	/x	HEAD /x body text/plain
+OPTIONS	localhost	*	307	/x	OPTIONS /x body text/plain
+OPTIONS	localhost	*	307	x	307
