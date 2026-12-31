@@ -13,17 +13,17 @@ With one CPU for the server:
 
 | Server | Requests per second | Half of the answers within | 99% of the answers within |
 | --- | --- | --- | --- |
-| hokuchi (Rust) | 83,390 (77,952 to 83,417) | 777 µs (776 to 839) | 1,028 µs (1,008 to 1,072) |
-| hokuchi (Blood) | 140,591 (97,481 to 146,849) | 451 µs (415 to 679) | 670 µs (560 to 769) |
-| `node:http` | 46,219 (44,635 to 54,563) | 1,352 µs (1,161 to 1,379) | 2,353 µs (2,032 to 2,428) |
+| hokuchi (Rust) | 86,989 (75,142 to 92,464) | 751 µs (685 to 833) | 955 µs (933 to 1,218) |
+| hokuchi (Blood) | 112,423 (101,876 to 137,627) | 601 µs (434 to 621) | 820 µs (727 to 1,101) |
+| `node:http` | 47,912 (45,599 to 54,624) | 1,311 µs (1,163 to 1,371) | 2,449 µs (2,055 to 3,340) |
 
 With two CPUs for the server:
 
 | Server | Requests per second | Half of the answers within | 99% of the answers within |
 | --- | --- | --- | --- |
-| hokuchi (Rust) | 191,625 (184,367 to 194,726) | 335 µs (326 to 343) | 442 µs (425 to 491) |
-| hokuchi (Blood) | 288,066 (273,338 to 295,551) | 212 µs (207 to 226) | 428 µs (420 to 458) |
-| `node:http` | 51,534 (47,038 to 54,617) | 1,268 µs (1,182 to 1,356) | 1,646 µs (1,564 to 2,206) |
+| hokuchi (Rust) | 198,353 (189,402 to 217,542) | 322 µs (295 to 336) | 431 µs (401 to 471) |
+| hokuchi (Blood) | 286,966 (280,991 to 308,583) | 213 µs (201 to 217) | 439 µs (389 to 473) |
+| `node:http` | 49,441 (46,145 to 53,185) | 1,326 µs (1,221 to 1,368) | 1,627 µs (1,552 to 2,037) |
 
 ## Speed over time
 
@@ -39,18 +39,20 @@ These are the requests per second of both versions, measured in the same rounds 
 
 | Server | CPUs | 0.1.1 | 0.2.0 | Difference of the medians |
 | --- | --- | --- | --- | --- |
-| Rust | 1 | 87,613 (86,692 to 92,968) | 83,390 (77,952 to 83,417) | 5% slower |
-| Rust | 2 | 210,599 (203,994 to 219,841) | 191,625 (184,367 to 194,726) | 9% slower |
-| Blood | 1 | 131,541 (106,453 to 151,632) | 140,591 (97,481 to 146,849) | Within the noise |
-| Blood | 2 | 288,811 (267,872 to 310,117) | 288,066 (273,338 to 295,551) | Within the noise |
+| Rust | 1 | 87,446 (85,295 to 94,368) | 86,989 (75,142 to 92,464) | −1% |
+| Rust | 2 | 213,889 (205,505 to 225,656) | 198,353 (189,402 to 217,542) | −7% |
+| Blood | 1 | 134,814 (91,248 to 156,428) | 112,423 (101,876 to 137,627) | −17% |
+| Blood | 2 | 299,326 (293,316 to 313,804) | 286,966 (280,991 to 308,583) | −4% |
 
-The Rust edition got slower: its ranges do not overlap. About half of the difference on two CPUs came with the change that lets a handler [read the body in pieces](https://github.com/hatai/hokuchi/pull/581). We have not found one cause for the rest.
+The Rust edition got slower on two CPUs. Ten further runs of one second for each version gave the same difference. At first, the version was about 10% slower. About half of that came with the change that lets a handler [read the body in pieces](https://github.com/hatai/hokuchi/pull/581), and [another change](https://github.com/hatai/hokuchi/pull/642) took a part of it back.
 
-Version 0.2.0 was not released yet at the time. The measurement used the commit [`d19e544`](https://github.com/hatai/hokuchi/commit/d19e544bc7a1fb7fbae7c5b728d888b3bff888ee) of `main`.
+The other differences are smaller than the noise. An earlier measurement showed the Blood edition 7% faster on one CPU and equally fast on two.
+
+Version 0.2.0 was not released yet at the time. The measurement used the code of that last change.
 
 ## Where hokuchi is slower
 
-The median of the Rust edition is about 40% below the one of the Blood edition on one CPU, and about 33% below it on two. On one CPU, the results of the Blood edition vary a lot, so the difference can be smaller.
+The median of the Rust edition is about 23% below the one of the Blood edition on one CPU, and about 31% below it on two. On one CPU, the ranges are close to each other and the results of the Blood edition vary a lot, so the difference can be much smaller.
 
 The comparison has only one server that is not part of hokuchi: a server with the HTTP module of Node.js and no framework. It shows the scale of the numbers. hokuchi has not been compared with other frameworks yet.
 
