@@ -85,3 +85,47 @@ An attacker can build two texts with the same SHA-1 hash. So never use SHA-1 to 
 
 - **Passwords.** These hashes are fast, so an attacker who gets your database can try many passwords in a short time. Passwords need a slow function that is made for them, such as Argon2. hokuchi has none.
 - **Signatures.** Do not hash a secret together with the data to prove who wrote it. With SHA-1, SHA-256 and SHA-512, an attacker who sees the data and the hash can add to the data and compute the new hash, without the secret.
+
+## Write bytes as text
+
+Base64 writes any bytes with 64 characters that are safe in text, such as in a header. It is not encryption, because everybody can decode the text. In Rust, `Base64` has a variant for each form of base64:
+
+```rust
+use hokuchi::{Base64, InvalidBase64};
+
+let text = Base64::UrlNoPad.encode([0xfb, 0xff, 0x01, 0x02]);
+assert_eq!(text, "-_8BAg");
+assert_eq!(Base64::UrlNoPad.decode(&text)?, [0xfb, 0xff, 0x01, 0x02]);
+
+// The standard alphabet has `+` and `/` instead, and `=` fills the last group of four characters.
+assert_eq!(Base64::Standard.encode([0xfb, 0xff, 0x01, 0x02]), "+/8BAg==");
+assert_eq!(Base64::Standard.decode("-_8BAg"), Err(InvalidBase64));
+```
+
+In Blood, the standard library has the same variants:
+
+```blood
+namespace token
+
+test "write bytes as text" {
+    let data = [251u8, 255, 1, 2]
+    let text = std.enc.base64_str(data, .UrlNoPad)
+    assert text == "-_8BAg"
+    assert std.enc.base64_decode_vec(text, .UrlNoPad)? == data
+
+    // The standard alphabet has `+` and `/` instead, and `=` fills the last group of four characters.
+    assert std.enc.base64_str(data, .Standard) == "+/8BAg=="
+    assert (try std.enc.base64_decode_vec("-_8BAg", .Standard)).is_err()
+}
+```
+
+The protocol or the format decides which variant you need:
+
+| Variant | Characters | Padding | Use |
+| --- | --- | --- | --- |
+| `Standard` | `+` and `/` | `=` | The usual form, such as in basic authentication |
+| `StandardNoPad` | `+` and `/` | None | For a format that asks for it |
+| `Url` | `-` and `_` | `=` | For a format that asks for it |
+| `UrlNoPad` | `-` and `_` | None | URLs, file names, and tokens such as JWT |
+
+Both editions refuse a text that is not exactly in the chosen variant: wrong padding, a character of the other alphabet, a space, or a line break. They also refuse a last character with bits that belong to no byte. So two different texts of one variant never decode to the same bytes.

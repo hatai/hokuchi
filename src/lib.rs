@@ -3,6 +3,7 @@
 mod accept;
 mod app;
 mod attachment;
+mod base64;
 mod body;
 mod byte_ranges;
 mod cache_control;
@@ -51,6 +52,7 @@ mod trailing_slash;
 pub use accept::Accept;
 pub use app::{App, AppOptions, RouteInfo};
 pub use attachment::attachment;
+pub use base64::{Base64, InvalidBase64};
 pub use body::{BodyStream, BodyWriter};
 pub use cache_control::CacheControl;
 pub use conditions::Conditions;
