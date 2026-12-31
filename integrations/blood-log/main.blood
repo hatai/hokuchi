@@ -1,0 +1,23 @@
+namespace hokuchi_with_log
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    // The filter below decides about the levels, so hokuchi passes everything to it.
+    let app = hokuchi.App.with_options(hokuchi.AppOptions { log_levels: hokuchi.LogLevels.new(.Trace) })?
+    app.middleware("*", hokuchi.logger)?
+    app.middleware("*", hokuchi.request_id)?
+    app.get("/orders/:id", { c =>
+        let id = c.param("id").unwrap_or("")
+        c.log(.Debug, "orders", "order found", [.Str("id", id)])
+        c.log(.Debug, "prices", "not kept", [])
+        c.text("order $id")
+    })?
+    app
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
+    let stderr = log.Stderr.Config { min_level: .Trace }
+    let levels = log.Filter.Spec.parse("info,orders=debug")
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(stderr), log.Filter.By(move levels), hokuchi.NoFiles } {
+        hokuchi.serve({ => try app() }, std.sys.SocketAddr.localhost(3000))?
+    }
+}
