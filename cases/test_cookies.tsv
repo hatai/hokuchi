@@ -59,6 +59,8 @@ localhost/	a=1; Max-Age=3600; Expires=Thu, 01 Jan 1970 00:00:00 GMT	localhost/	a
 localhost/	a=1; Expires=Fri, 31 Dec 9999 23:59:59 GMT	localhost/	a=1
 localhost/	a=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT	localhost/	-
 localhost/	a=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Expires=soon	localhost/	-
+localhost/	a=1; Expires=Thu, 01-Jan-1970 00:00:00 GMT	localhost/	-
+localhost/	a=1; Expires=1 jan 71 0:0:0	localhost/	-
 localhost/	a=1; Expires=soon	localhost/	a=1
 localhost/	a=1|a=2; Max-Age=0	localhost/	-
 localhost/	a=1|b=2|a=3; Max-Age=0|a=4	localhost/	b=2; a=4

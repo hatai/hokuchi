@@ -134,7 +134,7 @@ fn parse(header: &[u8]) -> Option<Cookie> {
                 cookie.domain = (!domain.is_empty()).then(|| domain.to_ascii_lowercase());
             }
             "max-age" => cookie.max_age = parse_max_age(value).or(cookie.max_age),
-            "expires" => cookie.expires = HttpDate::parse(value).ok().or(cookie.expires),
+            "expires" => cookie.expires = HttpDate::parse_cookie(value).or(cookie.expires),
             "secure" => cookie.secure = true,
             "samesite" => {
                 let is_none = value.eq_ignore_ascii_case("none");

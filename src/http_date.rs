@@ -1,4 +1,4 @@
-use std::{error::Error, fmt, time::SystemTime};
+use std::{error::Error, fmt, ops::RangeInclusive, time::SystemTime};
 
 /// The first second of the year 0 and the last one of the year 9999.
 const FIRST: i64 = -62_167_219_200;
@@ -90,6 +90,41 @@ impl HttpDate {
         } else {
             Err(InvalidDate)
         }
+    }
+
+    /// Parses the `Expires` of a cookie like a browser, as RFC 6265bis, section 5.1.1, describes. It finds
+    /// the parts of the date in many formats, and ignores the day of the week and the time zone.
+    pub(crate) fn parse_cookie(text: &str) -> Option<Self> {
+        let (mut time, mut day, mut month, mut year) = (None, None, None, None);
+        let is_delimiter = |byte: &u8| {
+            matches!(byte, b' ' | b'\t') || (byte.is_ascii_punctuation() && *byte != b':')
+        };
+        for token in text.as_bytes().split(is_delimiter) {
+            // Each part counts only once, so the second number can be the year.
+            if time.is_none() && read_time(token).is_some() {
+                time = read_time(token);
+            } else if day.is_none() && read_digits(token, 1..=2).is_some() {
+                day = read_digits(token, 1..=2);
+            } else if month.is_none() && read_month(token).is_some() {
+                month = read_month(token);
+            } else if year.is_none() {
+                year = read_digits(token, 2..=4);
+            }
+        }
+        let ([hour, minute, second], day, month) = (time?, day?, month?);
+        let year = match year? {
+            year @ 0..=69 => year + 2000,
+            year @ 70..=99 => year + 1900,
+            year => year,
+        };
+        if year < 1601 || hour > 23 || minute > 59 || second > 59 {
+            return None;
+        }
+        let seconds = hour * 3600 + minute * 60 + second;
+        let days = days_from_civil(year, month, day);
+        let date = Self::from_unix_seconds(days * SECONDS_PER_DAY + seconds).ok()?;
+        // A day such as February 30 gives another date.
+        (date.civil() == (year, month as usize, day)).then_some(date)
     }
 
     /// Returns the format that RFC 9110 asks every sender to use.
@@ -203,6 +238,33 @@ fn read(
     HttpDate::from_unix_seconds(days * SECONDS_PER_DAY + seconds)
 }
 
+/// Returns the hour, the minute and the second of a text that starts with a time such as `8:49:37`.
+fn read_time(text: &[u8]) -> Option<[i64; 3]> {
+    let mut parts = text.splitn(3, |byte| *byte == b':');
+    let [hour, minute, second] = [parts.next()?, parts.next()?, parts.next()?];
+    let is_number = |text: &[u8]| text.iter().all(u8::is_ascii_digit);
+    if !is_number(hour) || !is_number(minute) {
+        return None;
+    }
+    let two_digits = |text| read_digits(text, 1..=2);
+    Some([two_digits(hour)?, two_digits(minute)?, two_digits(second)?])
+}
+
+/// Returns the month from 0 of a text that starts with the first letters of its name.
+fn read_month(text: &[u8]) -> Option<i64> {
+    let name = text.get(..3)?;
+    let mut months = MONTHS.iter();
+    let month = months.position(|month| month.eq_ignore_ascii_case(name))?;
+    Some(month as i64)
+}
+
+/// Returns the number at the start of a text if it has as many digits as allowed.
+fn read_digits(text: &[u8], count: RangeInclusive<usize>) -> Option<i64> {
+    let end = text.iter().position(|byte| !byte.is_ascii_digit());
+    let end = end.unwrap_or(text.len());
+    count.contains(&end).then(|| number(&text[..end]))
+}
+
 /// The low four bits of a digit are its value. Those of a space are 0.
 fn number(digits: &[u8]) -> i64 {
     digits
@@ -230,3 +292,58 @@ impl fmt::Display for InvalidDate {
 }
 
 impl Error for InvalidDate {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `blood/http_date_tests.blood` has the same dates.
+    #[test]
+    fn a_cookie_can_have_a_date_in_many_formats() {
+        for text in [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sun, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+            "mon, 6-NOVEMBER-1994x 8:49:37+0900 GMT",
+            "1994x 08:49:37:12 nov/6th",
+            "\t6;94 (nov) [08:49:37] 7 dec 95 10:00:00",
+        ] {
+            let date = HttpDate::parse_cookie(text).map(HttpDate::unix_seconds);
+            // Only the first day, month, year and time of a text count.
+            assert_eq!(date, Some(784_111_777), "{text}");
+        }
+        let time = |text| HttpDate::parse_cookie(text).map(HttpDate::unix_seconds);
+        assert_eq!(time("1 Jan 70 0:0:0"), Some(0));
+        assert_eq!(time("29 Feb 2000 23:59:59"), Some(951_868_799));
+        assert_eq!(time("31 Dec 69 0:0:0"), Some(3_155_673_600));
+        assert_eq!(time("1 Jan 1601 0:0:0"), Some(-11_644_473_600));
+        assert_eq!(time("31 Dec 9999 23:59:59"), Some(LAST));
+        for text in [
+            "",
+            "Nov 1994 08:49:37",
+            "6 1994 08:49:37",
+            "6 Nov 08:49:37",
+            "6 Nov 1994",
+            "6 Nov 1994 08:49",
+            "6 Nov 1994 008:49:37",
+            "6 Nov 1994 08:49x:37",
+            "6 Nov 1994 08x:49:37",
+            "6 Nov 1994 08::37",
+            "6 Nov 1994 08:49:x",
+            "6 Nov 1994 24:00:00 08:49:37",
+            "6 Nov 1994 08:60:00",
+            "6 Nov 1994 08:49:60",
+            "6 Nox 1994 08:49:37",
+            "6 No 1994 08:49:37",
+            "006 Nov 1994 08:49:37",
+            "0 Nov 1994 08:49:37",
+            "31 Nov 1994 08:49:37",
+            "29 Feb 2001 08:49:37",
+            "6 Nov 9 08:49:37",
+            "6 Nov 19941 08:49:37",
+            "31 Dec 1600 23:59:59",
+        ] {
+            assert_eq!(time(text), None, "{text}");
+        }
+    }
+}

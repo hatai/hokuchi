@@ -256,7 +256,7 @@ fn a_body_in_pieces_is_sent_once() {
 #[test]
 #[ignore = "scripts/fuzz-editions.mjs runs it"]
 fn write_random_test_client_cases() {
-    const COOKIE_PARTS: [&[u8]; 22] = [
+    const COOKIE_PARTS: [&[u8]; 25] = [
         b";",
         b"; ",
         b"=",
@@ -274,6 +274,9 @@ fn write_random_test_client_cases() {
         b"; Max-Age=0",
         b"; Max-Age=99999999999999999999",
         b"; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+        b"; Expires=1 Jan 71 0:0:0",
+        b"-1971 ",
+        b"feb",
         b"; SameSite=None",
         b"; Secure",
         b"__Host-",

@@ -38,3 +38,52 @@ test "shared http date format cases" {
         assert count > 0
     }
 }
+
+/// `src/http_date.rs` has the same dates.
+test "a cookie can have a date in many formats" {
+    let formats = [
+        "Sun, 06 Nov 1994 08:49:37 GMT",
+        "Sun, 06-Nov-94 08:49:37 GMT",
+        "Sun Nov  6 08:49:37 1994",
+        "mon, 6-NOVEMBER-1994x 8:49:37+0900 GMT",
+        "1994x 08:49:37:12 nov/6th",
+        "\t6;94 (nov) [08:49:37] 7 dec 95 10:00:00",
+    ]
+    // Only the first day, month, year and time of a text count.
+    for text in formats { assert cookie_seconds(text) == .Some(784_111_777) }
+    assert cookie_seconds("1 Jan 70 0:0:0") == .Some(0)
+    assert cookie_seconds("29 Feb 2000 23:59:59") == .Some(951_868_799)
+    assert cookie_seconds("31 Dec 69 0:0:0") == .Some(3_155_673_600)
+    assert cookie_seconds("1 Jan 1601 0:0:0") == .Some(-11_644_473_600)
+    assert cookie_seconds("31 Dec 9999 23:59:59") == .Some(LAST_SECOND)
+    let invalid = [
+        "",
+        "Nov 1994 08:49:37",
+        "6 1994 08:49:37",
+        "6 Nov 08:49:37",
+        "6 Nov 1994",
+        "6 Nov 1994 08:49",
+        "6 Nov 1994 008:49:37",
+        "6 Nov 1994 08:49x:37",
+        "6 Nov 1994 08x:49:37",
+        "6 Nov 1994 08::37",
+        "6 Nov 1994 08:49:x",
+        "6 Nov 1994 24:00:00 08:49:37",
+        "6 Nov 1994 08:60:00",
+        "6 Nov 1994 08:49:60",
+        "6 Nox 1994 08:49:37",
+        "6 No 1994 08:49:37",
+        "006 Nov 1994 08:49:37",
+        "0 Nov 1994 08:49:37",
+        "31 Nov 1994 08:49:37",
+        "29 Feb 2001 08:49:37",
+        "6 Nov 9 08:49:37",
+        "6 Nov 19941 08:49:37",
+        "31 Dec 1600 23:59:59",
+    ]
+    for text in invalid { assert cookie_seconds(text).is_none() }
+}
+
+fn cookie_seconds(text: str) -> Option<i64> {
+    parse_cookie_date(text).map { move date => date.unix_seconds() }
+}

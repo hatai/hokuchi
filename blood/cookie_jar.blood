@@ -122,7 +122,7 @@ fn parse_set_cookie(header: [u8]) -> Option<Cookie> {
                 cookie.domain = if domain.is_empty() { .None } else { .Some(domain) }
             }
             "max-age" => { if parse_max_age(value) is .Some(max_age) { cookie.max_age = .Some(max_age) } }
-            "expires" => { if (try HttpDate.parse(value)) is .Ok(date) { cookie.expires = .Some(date) } }
+            "expires" => { if parse_cookie_date(value) is .Some(date) { cookie.expires = .Some(date) } }
             "secure" => { cookie.secure = true }
             "samesite" => { cookie.same_site = if lower_case(value) == "none" { .Some(.None) } else { .None } }
             "partitioned" => { cookie.partitioned = true }
