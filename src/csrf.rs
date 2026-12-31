@@ -20,6 +20,7 @@ use std::sync::Arc;
 ///
 /// A trusted page with `Referrer-Policy: no-referrer`, the default of
 /// [`secure_headers`](crate::secure_headers()), sends `Origin: null` and is refused. Give it `strict-origin`.
+/// Never trust the origin `null`, because every site can send it.
 ///
 /// The refusal is an [`Error::http`], so a handler of [`App::on_error`](crate::App::on_error) can answer
 /// it.

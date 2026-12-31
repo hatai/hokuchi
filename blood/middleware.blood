@@ -11,6 +11,8 @@ pub struct Next<S = (), V = ()> {
     priv allowed: Vec<Method>
     /// Whether the answer is a list of the allowed methods instead of the one of the handler.
     priv refuses_method: bool = false
+    /// Whether a `/` at the end of a path counts, as in `AppOptions.strict`.
+    priv strict: bool
 }
 
 struct MiddlewareStep<S, V> {
@@ -18,6 +20,11 @@ struct MiddlewareStep<S, V> {
     params: Vec<RouteParam>
     /// The error handlers, from the inside to the outside. The first one that returns a response wins.
     on_error: Vec<fn(move Error, mut Context<S, V>) -> Result<Response, Error>>
+    /// Whether it belongs to `some` or `every`, which get its error. The middleware with them has the error
+    /// handlers, also for a response that comes later.
+    is_part: bool = false
+    /// How many `some` stay without an accepting part once this step runs, if it follows a part of one.
+    open_choices: Option<u64> = .None
 }
 
 struct HandlerStep<S, V> {
@@ -37,13 +44,16 @@ pub fn Next.run<S: std.Storable, V: std.Storable>(move next: Next<S, V>, mut con
     let rest = move next
     let caller_status = context.response_status
     if (try rest.middleware.pop()) is .Ok(step) {
-        let MiddlewareStep { run, params, on_error } = move step
+        let MiddlewareStep { run, params, on_error, is_part, open_choices } = move step
+        if open_choices is .Some(count) { context.open_choices = std.num.min(context.open_choices, count) }
+        // A part of `every` can run the rest twice, and only the last error counts.
+        context.part_error = .None
         let caller_params = std.mem.replace(mut context.params, move params)
         let returned = run(mut context, move rest)
         let result = own(mut returned)
-        context.keep_handlers(on_error)
-        let response = respond_to(move result, on_error, mut context)
-        context.keep_headers(mut response)
+        if !is_part { context.keep_handlers(on_error) }
+        let response = if is_part { context.keep_error(move result) } else { respond_to(move result, on_error, mut context) }
+        if !is_part { context.keep_headers(mut response) }
         context.leave(move caller_params, caller_status)
         return response
     }

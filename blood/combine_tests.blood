@@ -1,0 +1,242 @@
+namespace hokuchi
+
+/// A middleware that does what the query says for its name. By default, it lets the request pass.
+fn combined_part(mut c: Context<(), str>, move next: Next<(), str>, name: str) -> Result<Response, Error> {
+    c.vars.push(name)
+    let action = c.request().query(name) ?? "pass"
+    if action == "refuse" {
+        c.status(Status.ACCEPTED)
+        return .Err(Error.http(Status.UNAUTHORIZED, "$name refuses"))
+    }
+    if action == "answer" { return c.text("$name answers ${c.vars}") }
+    let response = next.run(mut c)
+    if action == "fail" { return .Err(Error.http(Status.FORBIDDEN, "$name fails")) }
+    let _ = try response.headers.append("x-after", name)
+    .Ok(response)
+}
+
+fn part_a(mut c: Context<(), str>, move next: Next<(), str>) -> Result<Response, Error> { combined_part(mut c, move next, "a") }
+
+fn part_b(mut c: Context<(), str>, move next: Next<(), str>) -> Result<Response, Error> { combined_part(mut c, move next, "b") }
+
+fn part_c(mut c: Context<(), str>, move next: Next<(), str>) -> Result<Response, Error> { combined_part(mut c, move next, "c") }
+
+fn part_d(mut c: Context<(), str>, move next: Next<(), str>) -> Result<Response, Error> { combined_part(mut c, move next, "d") }
+
+fn some_a_b(mut c: Context<(), str>, move next: Next<(), str>) -> Result<Response, Error> { some(mut c, move next, [part_a, part_b]) }
+
+fn combined_app() -> App<(), str> fails { InvalidPattern } {
+    let app: App<(), str> = App.with_state((), AppOptions {})?
+    app.middleware("/some-a-b/*", { c, move next => some(mut c, move next, [part_a, part_b]) })?
+    app.middleware("/every-a-b/*", { c, move next => every(mut c, move next, [part_a, part_b]) })?
+    app.middleware("/some-a-b-c/*", { c, move next => some(mut c, move next, [part_a, part_b, part_c]) })?
+    app.middleware("/every-a-b-c/*", { c, move next => every(mut c, move next, [part_a, part_b, part_c]) })?
+    app.middleware("/some-a-every-b-c/*", { c, move next =>
+        some(mut c, move next, [part_a, { c, move next => every(mut c, move next, [part_b, part_c]) }])
+    })?
+    app.middleware("/some-every-a-b-c/*", { c, move next =>
+        some(mut c, move next, [{ c, move next => every(mut c, move next, [part_a, part_b]) }, part_c])
+    })?
+    app.middleware("/every-a-some-b-c/*", { c, move next =>
+        every(mut c, move next, [part_a, { c, move next => some(mut c, move next, [part_b, part_c]) }])
+    })?
+    app.middleware("/every-some-a-b-c/*", { c, move next =>
+        every(mut c, move next, [some_a_b, part_c])
+    })?
+    app.middleware("/some-some-a-b-c/*", { c, move next => some(mut c, move next, [some_a_b, part_c]) })?
+    app.middleware("/some-every-some-a-b-c-d/*", { c, move next =>
+        some(mut c, move next, [{ c, move next => every(mut c, move next, [some_a_b, part_c]) }, part_d])
+    })?
+    app.middleware("/some-every-a-some-b-c-d/*", { c, move next =>
+        some(mut c, move next, [
+            { c, move next => every(mut c, move next, [part_a, { c, move next => some(mut c, move next, [part_b, part_c]) }]) },
+            part_d,
+        ])
+    })?
+    app.middleware("/except-a/*", { c, move next => except(mut c, move next, ["/except-a/public/*", "/except-a/x"], part_a) })?
+    app.middleware("/some-a-except-b/*", { c, move next =>
+        some(mut c, move next, [part_a, { c, move next => except(mut c, move next, ["/some-a-except-b/public/*"], part_b) }])
+    })?
+    let inner: App<(), str> = App.with_state((), AppOptions {})?
+    inner.middleware("*", { c, move next => except(mut c, move next, ["/except-a-inside/public"], part_a) })?
+    app.route("/except-a-inside", move inner)?
+    app.all("*", { c => c.text("handler ${c.vars}") })?
+    app.on_error({ move error, c => c.text("${error.message()} ${c.vars}") })
+    app
+}
+
+/// Runs `cases/combine.tsv`, which the Rust tests also run.
+/// Each line has the target with the actions, the status, the header that each part adds after the handler,
+/// and the body with the parts that ran.
+test "shared cases for combined middleware" {
+    let app = combined_app()?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/combine.tsv")?.lines() {
+            let columns = line.split("\t")
+            let response = app.request(Request.new(.Get, "${columns[0]}")?)
+            assert "${response.status.code()}" == columns[1]
+            let after: Vec<str> = []
+            for value in response.headers.get_all("x-after") { after.push(std.text.from_utf8_lossy(value)) }
+            assert (if after.is_empty() { "-" } else { std.text.join(after, ", ") }) == columns[2]
+            assert std.text.from_utf8_lossy(response.body).trim() == columns[3]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn refuse(mut c: Context, move _next: Next) -> Result<Response, Error> {
+    c.status(Status.ACCEPTED)
+    .Err(Error.http(Status.FORBIDDEN, "Forbidden"))
+}
+
+fn show_user_id(mut c: Context, move next: Next) -> Result<Response, Error> {
+    let id = c.param("id") ?? ""
+    let response = next.run(mut c)
+    let _ = try response.headers.set("x-id", id)
+    .Ok(response)
+}
+
+test "a part that refuses leaves the request to the next one" {
+    let app = App.new()
+    app.middleware("/users/:id", { c, move next =>
+        some(mut c, move next, [refuse, { c, move next => every(mut c, move next, [show_user_id, show_user_id]) }])
+    })?
+    app.post("/:kind/7", { c =>
+        let kind = c.param("kind") ?? ""
+        let body = std.text.from_utf8_lossy(c.take_body())
+        c.text("$kind $body")
+    })?
+    let request = Request.new(.Post, "/users/7")?
+    request.body = std.bytes.of_str("the body")
+    let response = app.request(move request)
+    assert response.status == Status.OK
+    assert response.headers.get("x-id") == .Some(b"7")
+    assert response.body == b"users the body"
+}
+
+/// Adds the status that it sees to the values.
+fn see_status(mut c: Context<(), str>, move next: Next<(), str>) -> Result<Response, Error> {
+    let response = next.run(mut c)
+    c.vars.push("${response.status.code()} ")
+    .Ok(response)
+}
+
+fn fail(mut c: Context<(), str>, move _next: Next<(), str>) -> Result<Response, Error> {
+    if c.request().path() == "/refused" { return .Err(Error.http(Status.FORBIDDEN, "Forbidden")) }
+    .Err(Error.new("no reason"))
+}
+
+test "a part sees the status of the error after it" {
+    let app: App<(), str> = App.with_state((), AppOptions {})?
+    app.middleware("*", { c, move next => every(mut c, move next, [see_status, fail]) })?
+    app.on_error({ move _error, c => c.text("${c.vars}") })
+    assert app.request(Request.new(.Get, "/refused")?).body == b"403 "
+    assert app.request(Request.new(.Get, "/broken")?).body == b"500 "
+}
+
+fn refuse_late(mut c: Context, move _next: Next) -> Result<Response, Error> {
+    c.add_timing("lost", 0)
+    .Err(Error.http(Status.FORBIDDEN, "Forbidden"))
+}
+
+fn add_times(mut c: Context, move next: Next) -> Result<Response, Error> { server_timing(mut c, move next) }
+
+test "a part that refuses takes its server_timing with it" {
+    let app = App.new()
+    app.middleware("*", { c, move next =>
+        some(mut c, move next, [{ c, move next => every(mut c, move next, [add_times, refuse_late]) }, add_times])
+    })?
+    app.get("/", { c => c.text("Hello") })?
+    app.get("/broken", { _c => .Err(Error.new("no reason")) })?
+    app.on_error({ move _error, c =>
+        c.add_timing("answer", 0)
+        c.text("Sorry")
+    })
+    assert header_of(app.request(Request.new(.Get, "/")?), "server-timing").starts_with("total;dur=")
+    assert header_of(app.request(Request.new(.Get, "/broken")?), "server-timing").starts_with("answer;dur=0.000, total;")
+}
+
+test "except follows the app about a slash at the end" {
+    for strict in [true, false] {
+        let app = App.with_options(AppOptions { strict: strict })?
+        app.middleware("*", { c, move next => except(mut c, move next, ["/hook"], refuse) })?
+        app.all("*", { c => c.text("Hello") })?
+        assert app.request(Request.new(.Get, "/hook")?).status == Status.OK
+        assert (app.request(Request.new(.Get, "/hook/")?).status == Status.FORBIDDEN) == strict
+    }
+}
+
+fn mark(mut c: Context<(), u64>, move next: Next<(), u64>) -> Result<Response, Error> {
+    let response = next.run(mut c)
+    let _ = try response.headers.set("x-mark", "yes")
+    .Ok(response)
+}
+
+fn send_named_file(mut c: Context<(), u64>, move _next: Next<(), u64>) -> Result<Response, Error> {
+    let name = "${c.param("name") ?? ""}"
+    c.file(name)
+}
+
+fn some_mark(mut c: Context<(), u64>, move next: Next<(), u64>) -> Result<Response, Error> { some(mut c, move next, [mark, mark]) }
+
+test "a missing file in every is an error of the middleware" {
+    provide { std.sys.Host, TestFiles } {
+        let app = file_app()?
+        app.middleware("/every/:name", { c, move next => every(mut c, move next, [mark, send_named_file]) })?
+        app.middleware("/some/:name", { c, move next => every(mut c, move next, [some_mark, send_named_file]) })?
+        app.on_error({ move error, c => c.text("app: ${error.message()}") })
+        for path in ["/every", "/some"] {
+            let found = ask_for_file(mut app, .Get, "$path/small.txt", "", "")?
+            assert found.body == b"small" && header_of(found, "x-mark") == "yes"
+            let missing = ask_for_file(mut app, .Get, "$path/missing", "", "")?
+            assert missing.body == b"app: 404 Not Found" && header_of(missing, "x-mark").is_empty()
+        }
+    }
+}
+
+fn try_twice(mut c: Context<(), u64>, move next: Next<(), u64>) -> Result<Response, Error> {
+    let again = next.clone()
+    let response = next.run(mut c)
+    if response.status == Status.OK { .Ok(response) } else { .Ok(again.run(mut c)) }
+}
+
+/// Refuses as many attempts as `c.vars` says.
+fn count_down(mut c: Context<(), u64>, move next: Next<(), u64>) -> Result<Response, Error> {
+    if c.vars == 0 { return .Ok(next.run(mut c)) }
+    c.vars -= 1
+    .Err(Error.http(Status.CONFLICT, "Conflict"))
+}
+
+fn some_twice(mut c: Context<(), u64>, move next: Next<(), u64>) -> Result<Response, Error> { some(mut c, move next, [try_twice, mark]) }
+
+test "a part can run the rest twice" {
+    let app: App<(), u64> = App.with_state((), AppOptions {})?
+    app.middleware("*", { c, move next =>
+        c.vars = if c.request().path() == "/every" { 1 } else { 2 }
+        .Ok(next.run(mut c))
+    })?
+    app.middleware("/every", { c, move next => every(mut c, move next, [try_twice, count_down]) })?
+    app.middleware("/some", { c, move next =>
+        some(mut c, move next, [{ c, move next => every(mut c, move next, [some_twice, count_down]) }, mark])
+    })?
+    app.get("/:rule", { c => c.text("Hello") })?
+    for path in ["/every", "/some"] { assert app.request(Request.new(.Get, "$path")?).body == b"Hello" }
+}
+
+test "some and every without parts change nothing" {
+    let app = App.new()
+    app.middleware("/some", { c, move next => some(mut c, move next, []) })?
+    app.middleware("/every", { c, move next => every(mut c, move next, []) })?
+    app.get("/:name", { c => c.text("Hello") })?
+    for path in ["/some", "/every"] { assert app.request(Request.new(.Get, "$path")?).body == b"Hello" }
+}
+
+test "except refuses an invalid pattern" {
+    let app = App.new()
+    app.middleware("*", { c, move next => except(mut c, move next, ["/a", "public"], refuse) })?
+    let (response, log) = app.answer(Request.new(.Get, "/a")?)
+    assert response.status == Status.INTERNAL_SERVER_ERROR
+    assert show_line(log[0]) == "error hokuchi Internal Server Error status=500 cause=\"invalid pattern \\\"public\\\"\""
+}
