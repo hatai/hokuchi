@@ -452,6 +452,20 @@ pub fn bench_cookie_set(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Writes an event with two lines of data.
+pub fn bench_sse_event_text(mut b: std.perf.Bencher) -> u64 {
+    let event = SseEvent {
+        event: .Some("message"),
+        id: .Some("1024"),
+        data: "{\"user\":\"Mio\",\"text\":\"Hello\"}\n{\"user\":\"Ken\",\"text\":\"Hi\"}",
+    }
+    let total: u64 = 0u64
+    while b.step() {
+        if (try event.to_text()) is .Ok(text) { total = total.wrapping_add(text.len().black_box()) }
+    }
+    total
+}
+
 /// Writes a date in the preferred format.
 pub fn bench_http_date_format(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0u64
