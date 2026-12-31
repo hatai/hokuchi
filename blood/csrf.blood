@@ -1,0 +1,48 @@
+namespace hokuchi
+
+/// A middleware that refuses requests that a page of another origin makes in the name of the user, with the
+/// status 403. The handler then does not run. A closure adds the trusted origins, such as
+/// `{ c, move next => csrf(mut c, move next, ["https://admin.example.com"]) }`, or `[]` for none.
+///
+/// Such a page can send a form to this app, and the browser adds the cookies of the user (CSRF). The
+/// middleware compares where the request comes from with where it goes, so forms need no token. The pages of
+/// `trusted_origins` can send requests too.
+///
+/// It only checks methods that can change something, such as `POST`. So a handler for `GET`, `HEAD`,
+/// `OPTIONS`, `TRACE` or `QUERY` must change nothing.
+///
+/// 1. A request from a trusted origin is allowed.
+/// 2. If the browser sends `Sec-Fetch-Site`, this must be `same-origin`, or `none` for a request that no
+///    page made.
+/// 3. Without it, the host in `Origin` must be the one in `Host`.
+/// 4. A request with neither header is allowed. It does not come from a browser of the last years, and other
+///    clients do not send the cookies of a user for a page.
+///
+/// A trusted page with `Referrer-Policy: no-referrer`, the default of `secure_headers`, sends
+/// `Origin: null` and is refused. Give it `strict-origin`.
+///
+/// The refusal is an `Error.http`, so a handler of `App.on_error` can answer it.
+pub fn csrf<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, trusted_origins: [str]) -> Result<Response, Error> {
+    if !is_csrf_safe(context.request, trusted_origins) { return .Err(Error.http(Status.FORBIDDEN, "Forbidden")) }
+    .Ok(next.run(mut context))
+}
+
+fn is_csrf_safe(request: Request, trusted: [str]) -> bool {
+    match request.method {
+        .Get | .Head | .Options | .Trace | .Query => { return true }
+        _ => {}
+    }
+    let origin = request.headers.get("origin")
+    if origin is .Some(given) {
+        for known in trusted { if std.bytes.eq(known, given) { return true } }
+    }
+    if request.headers.get("sec-fetch-site") is .Some(site) { return site == b"same-origin" || site == b"none" }
+    let .Some(given) = origin else { return true }
+    // The server does not know if the client uses HTTPS, so the scheme does not count.
+    let .Some(host) = request.headers.get("host") else { return false }
+    for scheme in ["https://", "http://"] {
+        let start = scheme.len()
+        if given.len() == start + host.len() && std.bytes.eq(scheme, given[..start]) && given[start..] == host { return true }
+    }
+    false
+}
