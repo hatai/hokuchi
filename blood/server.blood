@@ -406,11 +406,8 @@ fn run_event_loop(app: (move Work) -> Response, move streamed: Router<()>, optio
     send_start(starts, .Some(Peer { inbox: inbox.sink(), waker: move waker }))
     while !event_loop.is_over() {
         event_loop.turn(app, inbox)?
+        while move answers.try_recv() is .Ok(answer) { event_loop.take_file(move answer, app) }
         event_loop.send_jobs(jobs, sender)
-        while move answers.try_recv() is .Ok(answer) {
-            event_loop.take_file(move answer, app)
-            event_loop.send_jobs(jobs, sender)
-        }
     }
 }
 
