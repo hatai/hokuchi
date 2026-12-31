@@ -705,9 +705,17 @@ fn EventLoop.send_jobs(mut event_loop: EventLoop, jobs: std.sync.Channel<FileJob
 
 /// Goes on with a connection that has waited for a file.
 fn EventLoop.take_file(mut event_loop: EventLoop, move answer: FileAnswer, app: (move Work) -> Response) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let .Some(index) = event_loop.find(answer.token) else { return FileAnswer.release(move answer) }
-    // The time for this call was over, and the connection can wait for something else now.
-    if answer.result is .Called(stream) && !event_loop.slots[index].waits_for(stream) { return FileAnswer.release(move answer) }
+    let found = event_loop.find(answer.token)
+    if answer.result is .Called(stream) {
+        // The client can be gone. The time for this call can also be over, and the connection can wait for something else now.
+        let is_late = if found is .Some(index) { !event_loop.slots[index].waits_for(stream) } else { true }
+        if is_late {
+            // The app drops the values of the call, so they do not stay in memory.
+            let _ = app(.Called(stream))
+            return FileAnswer.release(move answer)
+        }
+    }
+    let .Some(index) = found else { return FileAnswer.release(move answer) }
     let FileAnswer { result, .. } = move answer
     event_loop.slots[index].take_file(move result, app)
     event_loop.go_on(index, event_loop.slots[index].respond(app, event_loop.streamed, event_loop.options), app)

@@ -175,7 +175,7 @@ struct Vars {
     count: u64
 }
 
-/// The program adds 1 to the counter of the client, and writes the sum into `count`.
+/// The program has to add 1 to the counter of the client, and to write the sum into `count`.
 fn limit(mut c: hokuchi.Context<(), Vars>, move next: hokuchi.Next<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
     c.call_before(move next, { c, move next =>
         if c.vars.count > 100 { return .Err(hokuchi.Error.http(hokuchi.Status.TOO_MANY_REQUESTS, "too many requests")) }

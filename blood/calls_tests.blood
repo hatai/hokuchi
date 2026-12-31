@@ -475,6 +475,20 @@ fn first_call(calls: std.sync.Channel<Call<u64>>) -> Vec<u64> needs { std.sys.Ne
     done
 }
 
+/// Returns the token of a connection that has waited for a call until its time was over.
+fn ask_and_leave(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, jobs: std.sync.Channel<FileJob>, sender: FileSender) -> u64 needs { RemoteAddresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET /ask/gone HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
+    while event_loop.waiting.is_empty() { event_loop.turn(app, inbox)? }
+    let token = event_loop.waiting[0]
+    event_loop.send_jobs(jobs, sender, app)
+    std.sys.Clock.Test.advance(std.time.seconds(30))
+    event_loop.turn(app, inbox)?
+    assert receive_all(client)?.ends_with("\r\n\r\nerror: 504 Gateway Timeout")
+    token
+}
+
 /// The program never answers the first call in time.
 fn check_call_time(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { RemoteAddresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
     let jobs: std.sync.Channel<FileJob> = std.sync.Channel.unbounded()
@@ -546,6 +560,13 @@ fn check_call_time(app: (move Work) -> Response, mut event_loop: EventLoop, inbo
     let .Ok(closing) = move answers.try_recv() else { return assert false }
     event_loop.take_file(move closing, app)
     assert receive_all(client)?.ends_with("\r\n\r\nerror: 504 Gateway Timeout")
+
+    // The late answer can also find no connection.
+    let left = ask_and_leave(app, mut event_loop, inbox, peer, jobs, sender)?
+    while event_loop.find(left) is .Some(_) { event_loop.turn(app, inbox)? }
+    let .Ok(gone) = move answers.try_recv() else { return assert false }
+    assert gone.token == left
+    event_loop.take_file(move gone, app)
 
     // The time of the first of these calls is over, and the server stops before the last one begins.
     let calls: std.sync.Channel<Call<u64>> = std.sync.Channel.unbounded()
@@ -644,9 +665,12 @@ fn run_call_check(check: u64) needs { std.sys.Net, std.sys.Poll } fails { Invali
     let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(MAX_WAITING)
     defer std.sync.Channel.release(move waiting)
     let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    // The calls whose end the app has not seen
+    let open_calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     run_check({ move work =>
         match move work {
             .Call(stream, token, sender) => {
+                let _ = open_calls.fetch_add(1, .AcqRel)
                 if app.uploads.remove(stream.id) is .Some(upload) {
                     upload.called = .Some(program(mut upload.context.vars))
                     upload.has_vars = false
@@ -657,6 +681,7 @@ fn run_call_check(check: u64) needs { std.sys.Net, std.sys.Poll } fails { Invali
                 Response.new(Status.OK)
             }
             .Called(stream) => {
+                let _ = open_calls.fetch_sub(1, .AcqRel)
                 if app.uploads.remove(stream.id) is .Some(upload) {
                     upload.has_vars = true
                     app.uploads.insert(stream.id, move upload)
@@ -666,7 +691,8 @@ fn run_call_check(check: u64) needs { std.sys.Net, std.sys.Poll } fails { Invali
             rest => app.work(move rest, waiting, lost)
         }
     }, check, new_probe())?
-    assert app.uploads.is_empty()
+    // The app also sees the end of a late call, and then drops its values.
+    assert app.uploads.is_empty() && open_calls.load(.Acquire) == 0
 }
 
 test "the server closes the file of a response that waits for a call" { provide { std.sys.Host } { run_call_check(28)? } }
