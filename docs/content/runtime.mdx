@@ -111,7 +111,7 @@ On Windows, we compared two ways for this:
 - **`WSAPoll`** gets the list of all sockets again for each wait, so each idle connection makes every wait slower.
 - **An I/O completion port** is a queue of events. Usually a program starts each read and write in advance and the queue tells it which ones are done. The system then writes into the buffers of the program at any time, which would need a second design for the runtime and more `unsafe` code. Since Windows 11 and Windows Server 2022, a program can instead [ask for a notification](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-socket-state-notifications) when a socket becomes readable or writable, like with epoll.
 
-The runtime uses these notifications. We measured both once in CI, on Windows Server 2025. One byte went to one of many connections of a single thread, 5,000 times each. This is the mean time until the thread had read it:
+The runtime uses these notifications. We [measured both](https://github.com/hatai/hokuchi/blob/0d6aae995990b96e1c079c39ff1e8d2a4397b4b0/crates/hokuchi-runtime/tests/compare_windows.rs) once in CI, on Windows Server 2025. One byte went to one of many connections of a single thread, 5,000 times each. This is the mean time until the thread had read it:
 
 | Connections | `WSAPoll` | Notifications |
 | ---: | ---: | ---: |
