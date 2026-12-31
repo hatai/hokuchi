@@ -98,7 +98,7 @@ fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 
 ## Rules
 
-- **Paths.** No request can leave the folder. `..`, an encoded `/`, a `\` and names that have a special meaning on Windows get the status 404. A symbolic link works only if it leads to a file in the same folder.
+- **Paths.** No request can leave the folder. `..`, an encoded `/`, a `\` and names that have a special meaning on Windows get the status 404. A symbolic link works only if it leads to a file in the same folder. If you open files yourself, `safe_path` makes the same checks of the path, but not of symbolic links. It returns `None` for a path that it refuses.
 - **Hidden files.** A name that starts with a dot, such as `.env`, gets the status 404. Only `.well-known` works. This is about the name in the request: a symbolic link with another name can still lead to such a file.
 - **Folders.** `/docs/` gets the file `docs/index.html`, and `/docs` a redirect to `/docs/`, so that the links in the page work. Without that file, the status is 404, or the client gets the page of the single-page app. No response lists what is in a folder.
 - **Your own checks.** On macOS and Windows, the names of files usually ignore upper and lower case. A middleware for `/assets/private/*` then does not see a request for `/assets/PRIVATE/a`, but `c.files` finds the file. Keep private files in another folder.

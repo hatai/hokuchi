@@ -43,7 +43,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | HTTP/1.1 parser and serializer, without I/O | Works | Works |
 | HTTP/1.1 server | Works | Works |
 | Response bodies that a handler sends in pieces | Works | Works |
-| Server-sent events that a handler writes in the pieces of a response | Works | Works |
+| Server-sent events, with comments that keep a quiet connection open | Works | Works |
 | Request bodies that a handler reads in pieces, and `Expect: 100-continue` | Works | Works |
 | Forms with files (`multipart/form-data`), read in pieces | Works | Works |
 | Server settings: time limits, size limits, and a limit on connections | Works | Works |
@@ -83,6 +83,7 @@ The Blood code stays in the repository as the Blood edition. [Development flow](
 | `src/` | The Rust crate |
 | `crates/hokuchi-runtime/` | The async runtime for Rust. It is the only crate with `unsafe`. |
 | `blood/` | The Blood package |
+| `blood-*/` | Blood packages for features that need another capability, such as files and signals |
 | `examples/` | Apps that work, each in Rust and in Blood |
 | `integrations/` | Programs that use hokuchi with other libraries, such as a database client, a logging library or serde. They are not part of the crates. |
 | `docs/` | The documentation site, built with [Blume](https://useblume.dev) |
