@@ -1,0 +1,69 @@
+namespace hokuchi
+
+/// The text that RFC 6455 adds to the key of the client.
+priv const KEY_SUFFIX: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+/// Returns the response that turns the connection of this request into a WebSocket (RFC 6455, section 4.2).
+///
+/// It has the status 101. If the client asks for subprotocols, the response has the first one of them that is in
+/// `protocols`, or none. A page closes the connection if it asked for one and got none.
+///
+/// A request that starts no WebSocket gives an `Error.http` with the status 426, or 405 if its method is not `GET`,
+/// or 400 if its key is invalid.
+///
+/// It does not look at `Origin`. Every page that a user opens can start a WebSocket to this app, and the browser then
+/// sends the cookies of the user, so check it before you trust them.
+pub fn websocket_handshake(request: Request, protocols: [str]) -> Result<Response, Error> {
+    let headers = request.headers
+    if !has_token(headers, "connection", "upgrade") || !has_token(headers, "upgrade", "websocket") {
+        return .Err(refuse_upgrade(Status.UPGRADE_REQUIRED, "this address needs a WebSocket", upgrade_headers()))
+    }
+    if request.method != .Get {
+        let allow = Headers.new()
+        allow.push_valid("allow", "GET")
+        return .Err(refuse_upgrade(Status.METHOD_NOT_ALLOWED, "a WebSocket needs the method GET", allow))
+    }
+    let versions = headers.get_all("sec-websocket-version")
+    if versions.len() != 1 || versions[0] != b"13" {
+        let known = upgrade_headers()
+        known.push_valid("sec-websocket-version", "13")
+        return .Err(refuse_upgrade(Status.UPGRADE_REQUIRED, "the version of the WebSocket must be 13", known))
+    }
+    let keys = headers.get_all("sec-websocket-key")
+    if keys.len() != 1 || !is_websocket_key(keys[0]) {
+        return .Err(Error.http(Status.BAD_REQUEST, "invalid Sec-WebSocket-Key"))
+    }
+
+    let hash = std.crypto.Sha1.new()
+    hash.update(keys[0])
+    hash.update(KEY_SUFFIX)
+    let response = Response { status: Status.SWITCHING_PROTOCOLS, headers: upgrade_headers(), body: [] }
+    response.headers.push_valid("sec-websocket-accept", std.enc.base64_str(hash.finish(), .Standard))
+    for wanted in header_tokens(headers, "sec-websocket-protocol") {
+        for known in protocols {
+            if std.bytes.eq(known, wanted) {
+                response.headers.push_valid("sec-websocket-protocol", wanted)
+                return .Ok(response)
+            }
+        }
+    }
+    .Ok(response)
+}
+
+/// Returns whether this is the base64 text of 16 bytes.
+priv fn is_websocket_key(key: [u8]) -> bool {
+    (try std.enc.base64_decode_vec(key, .Standard)) is .Ok(bytes) && bytes.len() == 16
+}
+
+priv fn upgrade_headers() -> Headers {
+    let headers = Headers.new()
+    headers.push_valid("connection", "Upgrade")
+    headers.push_valid("upgrade", "websocket")
+    headers
+}
+
+priv fn refuse_upgrade(status: Status, text: str, headers: Headers) -> Error {
+    let response = Response.text(text.clone())
+    for i in 0..headers.len() { response.headers.push_from(headers, i) }
+    Error.http(status, text).with_response(response)
+}

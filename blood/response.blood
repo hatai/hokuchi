@@ -88,6 +88,7 @@ pub struct Status {
     priv number: u16
 }
 
+pub const Status.SWITCHING_PROTOCOLS: Status = Status { number: 101 }
 pub const Status.OK: Status = Status { number: 200 }
 pub const Status.CREATED: Status = Status { number: 201 }
 pub const Status.ACCEPTED: Status = Status { number: 202 }
@@ -112,6 +113,7 @@ pub const Status.URI_TOO_LONG: Status = Status { number: 414 }
 pub const Status.UNSUPPORTED_MEDIA_TYPE: Status = Status { number: 415 }
 pub const Status.RANGE_NOT_SATISFIABLE: Status = Status { number: 416 }
 pub const Status.UNPROCESSABLE_CONTENT: Status = Status { number: 422 }
+pub const Status.UPGRADE_REQUIRED: Status = Status { number: 426 }
 pub const Status.TOO_MANY_REQUESTS: Status = Status { number: 429 }
 pub const Status.REQUEST_HEADER_FIELDS_TOO_LARGE: Status = Status { number: 431 }
 pub const Status.INTERNAL_SERVER_ERROR: Status = Status { number: 500 }
@@ -144,6 +146,7 @@ fn Status.allows_body(status: Status) -> bool {
 /// ignore it.
 fn Status.reason(status: Status) -> str {
     match status.number {
+        101 => "Switching Protocols"
         200 => "OK"
         201 => "Created"
         202 => "Accepted"
@@ -168,6 +171,7 @@ fn Status.reason(status: Status) -> str {
         415 => "Unsupported Media Type"
         416 => "Range Not Satisfiable"
         422 => "Unprocessable Content"
+        426 => "Upgrade Required"
         429 => "Too Many Requests"
         431 => "Request Header Fields Too Large"
         500 => "Internal Server Error"

@@ -537,14 +537,14 @@ fn content_length(headers: &Headers) -> Result<Option<&[u8]>, InvalidMessage> {
 }
 
 /// Returns the elements of a header that is a list, without the empty ones.
-fn tokens<'a>(headers: &'a Headers, name: &str) -> impl Iterator<Item = &'a [u8]> {
+pub(crate) fn tokens<'a>(headers: &'a Headers, name: &str) -> impl Iterator<Item = &'a [u8]> {
     let values = headers.get_all(name);
     let elements = values.flat_map(|value| value.split(|byte| *byte == b','));
     let elements = elements.map(<[u8]>::trim_ascii);
     elements.filter(|element| !element.is_empty())
 }
 
-fn has_token(headers: &Headers, name: &str, token: &str) -> bool {
+pub(crate) fn has_token(headers: &Headers, name: &str, token: &str) -> bool {
     tokens(headers, name).any(|element| element.eq_ignore_ascii_case(token.as_bytes()))
 }
 
