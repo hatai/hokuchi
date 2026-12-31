@@ -57,7 +57,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:links` | That the links between the Markdown files, also the pages of the site, lead to files and headings that exist |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
 | `mise run lint:words` | That the Japanese documents spell each of a few words in one way |
-| `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, and the tests of the scripts for a release |
+| `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, that the guides name each new feature of the changelogs, and the tests of the scripts for a release |
 | `mise run lint:rust` | Clippy, that hokuchi has no dependencies, and that only `hokuchi-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -76,7 +76,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 
 `mise run bench:count` counts the instructions of each benchmark in both editions, with [Valgrind](https://valgrind.org). It works only on Linux. The time of a benchmark changes from run to run, but the count of the same program stays the same. A count does not show everything: two programs with the same count can take a different time, for example when one of them waits for memory more often. `mise run bench:count 5 cookie` counts only the benchmarks with `cookie` in their name, five times.
 
-`mise run bench:load` starts the server of each edition, and sends requests over 64 connections. It reports the requests per second and the time for an answer. On Linux, the server and the client get CPUs of their own, so close other programs first. `mise run bench:load 3 10` does three runs of ten seconds for each server.
+`mise run bench:load` starts the server of each edition, and sends requests over 64 connections. It reports the requests per second and the time for an answer. On Linux, the server and the client get CPUs of their own, so close other programs first. `mise run bench:load 3 10` does three runs of ten seconds for each server. `BENCH_BASE=v0.1.1 mise run bench:load` also measures the servers of that version.
 
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 
@@ -165,6 +165,7 @@ A tag publishes both editions. The Blood edition is the tag itself, because Bloo
    - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml`, `blood/package.blood`, `blood-files/package.blood`, `blood-remote/package.blood`, `blood-signals/package.blood` and `blood-unix/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
    - Run `for file in integrations/*/Cargo.toml; do cargo update --workspace --manifest-path "$file"; done` to update the `Cargo.lock` of each program there.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
+   - For a new minor version, compare the speed with the last release, such as `BENCH_BASE=v0.1.1 mise run bench:load`. Update the results in `docs/content/benchmarks.mdx` and `docs/content/ja/benchmarks.mdx`, also where hokuchi got slower.
    - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
 
    The workflow does a dry run for this pull request. Its artifact `release` has the files and the text that a tag would publish.
