@@ -551,7 +551,8 @@ fn a_client_with_the_file_does_not_get_it_again() -> io::Result<()> {
     let root = folder("conditions")?;
     let path = root.join("a.txt");
     fs::write(&path, "one")?;
-    let time = SystemTime::UNIX_EPOCH + Duration::new(1_000_000_000, 5);
+    // Windows keeps the time in steps of 100 nanoseconds.
+    let time = SystemTime::UNIX_EPOCH + Duration::new(1_000_000_000, 500);
     File::options()
         .write(true)
         .open(&path)?
@@ -559,7 +560,7 @@ fn a_client_with_the_file_does_not_get_it_again() -> io::Result<()> {
     let app = serve(&root);
 
     let response = ask(&app, Method::Get, "/f/a.txt", &[]);
-    let etag = "\"3-de0b6b3a7640005\"";
+    let etag = "\"3-de0b6b3a76401f4\"";
     let date = "Sun, 09 Sep 2001 01:46:40 GMT";
     assert_eq!(header(&response, "etag"), etag);
     assert_eq!(header(&response, "last-modified"), date);
@@ -598,10 +599,25 @@ fn a_client_with_the_file_does_not_get_it_again() -> io::Result<()> {
 }
 
 #[cfg(unix)]
+fn link(target: &str, path: PathBuf) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, path)
+}
+
+/// Windows needs its own separator here, and to know whether the target is a folder.
+#[cfg(windows)]
+fn link(target: &str, path: PathBuf) -> io::Result<()> {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+
+    let target = target.replace('/', "\\");
+    if path.parent().expect("a folder").join(&target).is_dir() {
+        symlink_dir(target, path)
+    } else {
+        symlink_file(target, path)
+    }
+}
+
 #[test]
 fn a_link_cannot_leave_the_folder() -> io::Result<()> {
-    use std::os::unix::{fs::symlink, net::UnixListener};
-
     let root = folder("links")?;
     let inner = root.join("public");
     fs::create_dir_all(inner.join("sub"))?;
@@ -609,13 +625,14 @@ fn a_link_cannot_leave_the_folder() -> io::Result<()> {
     fs::create_dir(root.join("public-not"))?;
     fs::write(root.join("public-not/secret"), "secret")?;
     fs::write(inner.join("sub/a"), "a")?;
-    symlink("sub/a", inner.join("link.css"))?;
-    symlink("../public-not/secret", inner.join("file"))?;
-    symlink("../public-not", inner.join("folder"))?;
-    symlink("loop", inner.join("loop"))?;
-    symlink(&inner, root.join("root"))?;
+    link("sub/a", inner.join("link.css"))?;
+    link("../public-not/secret", inner.join("file"))?;
+    link("../public-not", inner.join("folder"))?;
+    link("loop", inner.join("loop"))?;
+    link(inner.to_str().expect("UTF-8"), root.join("root"))?;
     // Something that is no file. To open it would not end for a named pipe.
-    let _socket = UnixListener::bind(inner.join("socket"))?;
+    #[cfg(unix)]
+    let _socket = std::os::unix::net::UnixListener::bind(inner.join("socket"))?;
 
     for root in [inner, root.join("root")] {
         let app = serve(root);

@@ -22,6 +22,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - クライアントに詳細を返さないエラーの原因を、ログに残します。
 - ミドルウェアを追加しました。`logger` はリクエストごとにログを残し、`request_id` はリクエストに ID を付けます。`server_timing` は処理ごとの時間をクライアントに伝え、`cors` は別のオリジンのページにアプリの利用を許可します。`body_limit` は大きすぎる本文を拒否し、`trim_trailing_slash` と `append_trailing_slash` は存在するほうのパスにリダイレクトします。
 - ミドルウェア `secure_headers` で、ブラウザのユーザーを守るヘッダーを設定できます。初期値は Hono と同じです。それぞれの値は `SecureHeaders` で変更できます。
+- `some`、`every`、`except` でミドルウェアを組み合わせ、「どれか 1 つが許可すればよい」などの規則を作れます。
 - ミドルウェア `csrf` で、別のサイトのページがユーザーの名前で送るリクエストを拒否できます。
 - Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。
@@ -29,6 +30,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - SIGTERM と SIGINT（Ctrl+C）を受けたサーバーが、処理中のリクエストを終えてから止まるようにできます。Rust 版では `Server::run_until_signal` を使います。シグナルを扱うコードには権限 `.Process` が必要なので、Blood 版では新しいパッケージ `hokuchi_signals` を使います。
 - `Context::files` でフォルダーのファイルを、`Context::file` で 1 つのファイルを送れるようにしました。クライアントは、`Range` でファイルの一部だけを求められます。Blood 版では、権限 `.Fs` が必要なので、新しいパッケージ `hokuchi_files` がファイルを読みます。`safe_path` は、リクエストのパスを、フォルダーの外に出ないパスに変えます。`FileOptions` で、シングルページアプリの配信と `Cache-Control` の設定ができます。このヘッダーは `CacheControl` で作ります。`Context::download` は、ブラウザーが保存するファイルを送り、`attachment` は、どの名前からも安全なヘッダーを作ります。ランタイムの `unblock` は、スレッドを止める関数を別のスレッドで実行します。
 - Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
+- サーバーが Windows でも動作し、Ctrl+C でも止まります。Rust 版には Windows 11 か Windows Server 2022 以降が必要です。Blood の Windows 対応は実験的なものです。
 - リクエストの `remote` から、クライアントのアドレスとポートを読めます。Blood 版のサーバーは、C の関数を呼び出す新しいパッケージ `hokuchi_remote` でアドレスを調べます。
 - リクエストの `client_ip` はクライアントのアドレスを、`is_https` は HTTPS を使ったかどうかを返します。アプリのオプション `trusted_proxies` を使うと、`Forwarded` や `X-Forwarded-For` などのヘッダーを、`AddressRange` で指定したプロキシからだけ読みます。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。

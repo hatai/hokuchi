@@ -38,10 +38,17 @@ fn open_file(query: hokuchi.FileQuery) -> (hokuchi.FileInfo, Option<std.os.Fd>) 
 /// Returns the real path of a file, which is in the folder also after all symbolic links.
 fn resolve(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let folder = std.sys.Fs.resolve(root)?
-    let real = std.sys.Fs.resolve("$folder/$path")?
-    let start = if folder.ends_with("/") { folder } else { "$folder/" }
-    if !real.starts_with(start) { fail missing(real) }
+    // Only the root ends with a separator, such as `/` or `\\?\C:\`.
+    let end = if is_separator(folder, folder.len() - 1) { folder.len() - 1 } else { folder.len() }
+    // Below a folder such as `\\?\C:\www`, Windows takes a `/` or an empty part for a part of the name.
+    let below = if std.path.host_flavor() == .Windows { "\\${path.replace("/", "\\")}" } else { "/$path" }
+    let real = std.sys.Fs.resolve("${folder[..end]}$below")?
+    if !real.starts_with(folder) || !is_separator(real, end) { fail missing(real) }
     real
+}
+
+fn is_separator(path: str, at: u64) -> bool {
+    at < path.len() && std.path.is_sep_in(std.path.host_flavor(), path.byte(at))
 }
 
 fn missing(path: str) -> std.sys.IoError {

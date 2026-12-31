@@ -82,6 +82,8 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 `mise run macos:rust` は、デバッグビルドとリリースビルドでの Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも、`main` への push のたびと、Rust のコード、そのテストケース、使用するツールのどれかを変更するプルリクエストで、macOS で実行します。空いている macOS のマシンが 15 分間見つからないと、GitHub がジョブを取り消します。そのときは、ジョブを再実行してください。
 
+`mise run windows:rust` は同じことを Windows で行い、`mise run windows:blood` は Blood のテストを Windows で実行します。どちらも `examples/` のアプリも動かし、Ctrl+C と Ctrl+Break を送ります。CI はすべてのプルリクエストで両方を実行し、`check-pass` はその成功を必須とします。
+
 `mise run plan:check` は、マイルストーンの issue どうしに矛盾がないかを確認します。手元の変更ではなく GitHub の内容を調べるため、`mise run check` には含めていません。
 
 [Trunk Dynamic CI](https://docs.trunk.io/dynamic-ci) は、Pull Request に必要のない検査を省くことがあります。マージキューでは、すべての検査を実行します。省いた検査は結果を報告しないため、`main` の ruleset では `check-pass` を必須にしています。`check-pass` は、`check` ジョブのすべてのタスクが成功したか、Trunk が省いた場合だけ合格します。そのため、`check` の matrix に追加したタスクは、ruleset を変更しなくても必須になります。

@@ -24,6 +24,10 @@ pub struct Context<S = (), V = ()> {
     priv producers: Vec<Producer<S, V>> = []
     /// The readers from `read` and `collect`.
     priv readers: Vec<Reader<S, V>> = []
+    /// How many `some` run around each other without a part that has accepted the request yet.
+    priv open_choices: u64 = 0
+    /// The error of a part of `every`, on its way to it.
+    priv part_error: Option<Error> = .None
 }
 
 /// Returns the request.

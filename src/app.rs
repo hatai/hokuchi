@@ -756,6 +756,7 @@ where
             handler,
             status,
             allowed,
+            strict: self.router.strict,
             kept: kept.clone(),
         };
         (

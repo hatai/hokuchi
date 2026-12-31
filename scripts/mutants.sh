@@ -34,10 +34,12 @@ rust)
 	fi
 	# The mutants of the runtime take the longest, so consecutive ranges would not take the same time.
 	[ -z "$shard" ] || set -- "$@" --shard "$shard" --sharding round-robin
-	# Each system compiles only its own poller. macOS tests no other file, because Linux does.
+	# Each system compiles only its own files. macOS and Windows test no other one, because Linux does.
 	case $(uname) in
 	Darwin) set -- "$@" --file '**/kqueue.rs' ;;
-	*) set -- "$@" --exclude '**/kqueue.rs' ;;
+	# The shell of Git for Windows
+	MINGW* | MSYS*) set -- "$@" --file '**/windows.rs' ;;
+	*) set -- "$@" --exclude '**/kqueue.rs' --exclude '**/windows.rs' ;;
 	esac
 	exec cargo mutants "$@" -- --locked
 	;;

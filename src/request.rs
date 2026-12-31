@@ -70,6 +70,20 @@ pub enum Remote {
 }
 
 impl Request {
+    /// Creates what stays in a context after its request has moved to another one.
+    pub(crate) fn empty() -> Self {
+        Self {
+            method: Method::Get,
+            headers: Headers::new(),
+            body: Vec::new(),
+            stream: None,
+            remote: None,
+            origin: None,
+            target: String::new(),
+            path_len: 0,
+        }
+    }
+
     /// Returns a copy without the body.
     pub(crate) fn head(&self) -> Self {
         Self {
@@ -120,7 +134,8 @@ impl Request {
     ///
     /// Without [`AppOptions::trusted_proxies`](crate::AppOptions::trusted_proxies), it is the address in
     /// [`remote`](Self::remote), which is the last proxy if there is one. With them, it is what the proxies
-    /// say, or the address of a proxy if their headers name nobody else. An IPv4 address inside IPv6 becomes an IPv4 address.
+    /// say, or the address of a proxy if their headers name nobody else. An IPv4 address inside IPv6 becomes an
+    /// IPv4 address.
     ///
     /// It is `None` for the client of a Unix socket, and if a proxy does not know the address.
     pub fn client_ip(&self) -> Option<IpAddr> {

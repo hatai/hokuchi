@@ -194,6 +194,7 @@ fn send_file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>) -> Re
         if date is .Some(known) { response.headers.push_valid("last-modified", known.to_bytes()) }
     }
     // A client must not keep the page of an error, but it must always save a download.
+    // The value is valid, because `attachment` and `CacheControl.to_text` write only visible ASCII and spaces.
     if found.choice.header is .Some(header) && (status == Status.OK || header.0 != "cache-control") { response.headers.push_valid(header.0, header.1) }
     response = Conditions.of(context.request).apply(move response)
     if response.status != status { return .Ok(response) }

@@ -20,6 +20,7 @@ namespace hokuchi
 ///
 /// A trusted page with `Referrer-Policy: no-referrer`, the default of `secure_headers`, sends
 /// `Origin: null` and is refused. Give it `strict-origin`.
+/// Never trust the origin `null`, because every site can send it.
 ///
 /// The refusal is an `Error.http`, so a handler of `App.on_error` can answer it.
 pub fn csrf<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, trusted_origins: [str]) -> Result<Response, Error> {

@@ -22,6 +22,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The reason for an error that the client gets without details goes to the log.
 - Middleware: `logger` logs each request, `request_id` gives each request an ID, `server_timing` tells the client how long the steps of a request took, and `cors` lets pages of other origins use the app. `body_limit` refuses large bodies, and `trim_trailing_slash` and `append_trailing_slash` redirect to the path that exists.
 - The middleware `secure_headers` sets headers that protect users in their browser, with the defaults of Hono. `SecureHeaders` changes each one.
+- `some`, `every` and `except` combine middleware into rules, such as "one of these must accept the request".
 - The middleware `csrf` refuses requests that a page of another site makes in the name of the user.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.
@@ -29,6 +30,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The server can stop on SIGTERM and SIGINT (Ctrl+C) after it finishes its open requests. In Rust, `Server::run_until_signal` does this. In Blood, use the new package `hokuchi_signals`, because code for signals needs the capability `.Process`.
 - `Context::files` sends the files of a folder, and `Context::file` a single one. A client can ask for parts of a file with `Range`. In Blood, the new package `hokuchi_files` reads them, because this needs the capability `.Fs`. `safe_path` turns the path of a request into one that cannot leave a folder. `FileOptions` can also serve a single-page app and set `Cache-Control`, which `CacheControl` builds. `Context::download` sends a file that the browser saves, and `attachment` makes the header for any name. Runtime: `unblock` runs a function that blocks on another thread.
 - The server can listen at a Unix socket: with `Server::bind_unix` in Rust, and with the new package `hokuchi_unix` in Blood, which needs the capability `.Fs`.
+- The server works on Windows, also with Ctrl+C. The Rust edition needs Windows 11 or Windows Server 2022, and Blood calls its support for Windows experimental.
 - `remote` of a request tells a handler the address and the port of the client. In Blood, the server gets them from the new package `hokuchi_remote`, which calls a C function.
 - `client_ip` of a request returns the address of the client, and `is_https` whether it used HTTPS. With the app option `trusted_proxies`, both read `Forwarded` or `X-Forwarded-For` and similar headers, but only from the proxies in an `AddressRange` that you name.
 - A handler can send a response body in pieces while it still produces it, with `Context::stream`. The producer waits for a slow client, and stops when the client leaves. In a test, `Response::collect` (`App.collect` in Blood) returns the whole body.
