@@ -134,7 +134,7 @@ impl Events {
     /// Returns the events of the last wait. The same token can come twice.
     pub fn iter(&self) -> impl Iterator<Item = Event> {
         let events = self.buffer[..self.len].iter().map(sys::RawEvent::event);
-        // On Windows, the end of a source is an event too, but nobody waits for it.
+        // On Windows, the end of a source is an event too, but nobody waits for it. On macOS, so is a notification.
         events.filter(|event| event.token != NOTIFY && (event.is_readable || event.is_writable))
     }
 }

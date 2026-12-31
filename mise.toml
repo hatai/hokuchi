@@ -131,9 +131,11 @@ run = [
 ]
 
 [tasks."macos:rust"]
-description = "Run the Rust tests on macOS, also with optimizations, and the mutation tests of the code for macOS"
+description = "Run the Rust tests on macOS, also with optimizations, Clippy, and the mutation tests of the code for macOS"
 run = [
   "cargo nextest run --workspace --locked",
+  # On Linux, lint:rust skips the code for macOS.
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
   "cargo nextest run --release --profile release --workspace --locked",
   "sh scripts/mutants.sh rust",
 ]

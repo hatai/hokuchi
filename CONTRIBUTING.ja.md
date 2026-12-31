@@ -80,7 +80,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 `test:rust` と `test:blood` は、JUnit 形式のレポートも `target/` に書き出します。CI はこれを [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview) に送り、同じコードで成功したり失敗したりするテストを見つけます。
 
-`mise run macos:rust` は、デバッグビルドとリリースビルドでの Rust のテストと、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも、`main` への push のたびと、Rust のコード、そのテストケース、使用するツールのどれかを変更するプルリクエストで、macOS で実行します。空いている macOS のマシンが 15 分間見つからないと、GitHub がジョブを取り消します。そのときは、ジョブを再実行してください。
+`mise run macos:rust` は、デバッグビルドとリリースビルドでの Rust のテスト、Clippy、macOS だけでコンパイルされるコードの mutation test を macOS で実行します。CI でも、`main` への push のたびと、Rust のコード、そのテストケース、使用するツールのどれかを変更するプルリクエストで、macOS で実行します。空いている macOS のマシンが 15 分間見つからないと、GitHub がジョブを取り消します。そのときは、ジョブを再実行してください。
 
 `mise run windows:rust` は同じことを Windows で行い、`mise run windows:blood` は Blood のテストを Windows で実行します。どちらも `examples/` のアプリも動かし、Ctrl+C と Ctrl+Break を送ります。CI はすべてのプルリクエストで両方を実行し、`check-pass` はその成功を必須とします。ほかの OS でも、Windows 用のコードのコンパイルと lint はできます。`rustup target add x86_64-pc-windows-gnu` を実行してから、`cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings` を実行してください。
 

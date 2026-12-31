@@ -114,6 +114,6 @@ if (ran.length > 0) {
   writeFileSync(reportFile, xml);
 }
 
-// `blood test` does not know the time limit.
+// `blood test --timeout` would hide how long a slow test takes, so `blood test` does not know the limit.
 if (cases.some(({ outcome }) => outcome === "failure")) process.exit(status || 1);
 process.exit(status ?? 1);

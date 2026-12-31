@@ -80,7 +80,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 
-`mise run macos:rust` runs the Rust tests on macOS in a debug and a release build, and the mutation tests of the code that only macOS compiles. CI runs it on macOS for each push to `main`, and for a pull request that touches the Rust code, its test cases, or its tools. GitHub cancels the job when it has no free macOS machine for 15 minutes. Then run the job again.
+`mise run macos:rust` runs the Rust tests on macOS in a debug and a release build, Clippy, and the mutation tests of the code that only macOS compiles. CI runs it on macOS for each push to `main`, and for a pull request that touches the Rust code, its test cases, or its tools. GitHub cancels the job when it has no free macOS machine for 15 minutes. Then run the job again.
 
 `mise run windows:rust` does the same on Windows, and `mise run windows:blood` runs the Blood tests there. Both also run the apps in `examples/` and send them Ctrl+C and Ctrl+Break. CI runs both for each pull request, and `check-pass` requires them. On another system, you can at least compile and lint the code for Windows: `rustup target add x86_64-pc-windows-gnu`, then `cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings`.
 
