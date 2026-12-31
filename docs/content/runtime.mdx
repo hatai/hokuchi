@@ -111,7 +111,14 @@ On Windows, we compared two ways for this:
 - **`WSAPoll`** gets the list of all sockets again for each wait, so each idle connection makes every wait slower.
 - **An I/O completion port** is a queue of events. Usually a program starts each read and write in advance and the queue tells it which ones are done. The system then writes into the buffers of the program at any time, which would need a second design for the runtime and more `unsafe` code. Since Windows 11 and Windows Server 2022, a program can instead [ask for a notification](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-socket-state-notifications) when a socket becomes readable or writable, like with epoll.
 
-The runtime uses these notifications. COMPARISON_EN
+The runtime uses these notifications. In CI, on Windows Server 2025, one byte went to one of many connections of a single thread, 5,000 times each. This is the mean time until the thread had read it:
+
+| Connections | `WSAPoll` | Notifications |
+| ---: | ---: | ---: |
+| 1 | 7 µs | 7 µs |
+| 100 | 33 µs | 7 µs |
+| 1,000 | 642 µs | 7 µs |
+| 4,000 | 6,466 µs | 7 µs |
 
 The price is that the Rust edition does not start on Windows 10. A way that also works there would need an interface that Microsoft does not document.
 

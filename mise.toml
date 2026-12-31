@@ -140,8 +140,7 @@ run = [
 [tasks."windows:rust"]
 description = "Run the Rust tests on Windows, also with optimizations, the doctests, the mutation tests of the code for Windows, and the example apps"
 run = [
-  "cargo test --release -p hokuchi-runtime --test compare_windows --locked -- --ignored --nocapture",
-  "cargo nextest run --workspace --locked",
+  "cargo nextest run --no-fail-fast --workspace --locked",
   "cargo test --doc --workspace --locked",
   "cargo nextest run --release --profile release --workspace --locked",
   "sh scripts/mutants.sh rust",

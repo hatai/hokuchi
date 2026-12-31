@@ -92,8 +92,12 @@ impl Program {
 fn programs() -> io::Result<()> {
     let program = env::var(PROGRAM).unwrap_or_default();
     #[cfg(windows)]
+    if program == "ignore and hang" {
+        assert_ne!(SetConsoleCtrlHandler(ignore, 1), 0);
+    }
+    #[cfg(windows)]
     if program == "own handler" {
-        assert_ne!(SetConsoleCtrlHandler(own_handler, 1), 0);
+        assert_ne!(SetConsoleCtrlHandler(exit_with_7, 1), 0);
     }
     let (sender, receiver) = mpsc::channel();
     let other = sender.clone();
@@ -119,7 +123,7 @@ fn programs() -> io::Result<()> {
             assert_eq!(receiver.recv(), Ok(()));
             drop(again);
         }
-        "hang" => {
+        "hang" | "ignore and hang" => {
             println!("ready");
             assert!(receiver.recv().is_ok());
             println!("stopping");
@@ -229,8 +233,25 @@ unsafe extern "system" {
 }
 
 #[cfg(windows)]
-extern "system" fn own_handler(_event: u32) -> i32 {
+extern "system" fn exit_with_7(_event: u32) -> i32 {
     std::process::exit(7);
+}
+
+#[cfg(windows)]
+extern "system" fn ignore(_event: u32) -> i32 {
+    1
+}
+
+#[cfg(windows)]
+#[test]
+fn a_handler_of_the_program_cannot_ignore_the_second_signal() -> io::Result<()> {
+    let mut program = Program::start("ignore and hang")?;
+    program.wait_for("ready")?;
+    program.send("BREAK")?;
+    program.wait_for("stopping")?;
+    program.send("BREAK")?;
+    assert_eq!(program.end()?.code(), Some(CONTROL_C_EXIT));
+    Ok(())
 }
 
 #[cfg(windows)]

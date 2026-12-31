@@ -2,7 +2,7 @@
 
 use super::{Action, HAS_SIGNAL, run, take_actions};
 use std::{
-    io,
+    io, process,
     sync::{
         OnceLock,
         atomic::Ordering,
@@ -13,6 +13,8 @@ use std::{
 
 const CTRL_C_EVENT: u32 = 0;
 const CTRL_BREAK_EVENT: u32 = 1;
+/// `STATUS_CONTROL_C_EXIT`, the status that the system itself gives a process for these signals.
+const CONTROL_C_EXIT: i32 = 0xc000_013a_u32 as i32;
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
@@ -56,11 +58,14 @@ pub fn install() -> io::Result<Previous> {
 
 pub fn restore(_previous: &Previous) {}
 
-/// Returns 1 for a signal that it has handled. For 0, the system calls the handler before it, and the last one ends
-/// the process.
+/// Returns 1 for a signal that it has handled. For 0, the system calls the handler that the program added before
+/// this one. If there is none, the system ends the process.
 extern "system" fn handle(event: u32) -> i32 {
-    let is_first = !HAS_SIGNAL.swap(true, Ordering::Relaxed);
-    let Some(actions) = is_first.then(take_actions).flatten() else {
+    if HAS_SIGNAL.swap(true, Ordering::Relaxed) {
+        // Another handler of the program could ignore this signal.
+        process::exit(CONTROL_C_EXIT);
+    }
+    let Some(actions) = take_actions() else {
         return 0;
     };
     let is_sent = SENDER

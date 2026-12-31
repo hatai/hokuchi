@@ -5,5 +5,5 @@ Package {
     version: "0.1.1"
     deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }]
     caps: [.Clock, .Fs, .Net, .Scheduler, .Stdio]
-    test_caps: [.Env]
+    test_caps: [.Env, .Process]
 }

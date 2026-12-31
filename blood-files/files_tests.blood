@@ -90,11 +90,12 @@ test "a client with the file does not get it again" {
     provide { std.sys.Host, Live } {
         let root = std.sys.temp_dir()
         std.sys.Fs.write("$root/a.txt", std.bytes.of_str("one"))?
-        let time = std.sys.FileTime.At(std.time.Timestamp { ns: 1_000_000_000_000_000_005 })
+        // Windows keeps the time in steps of 100 nanoseconds.
+        let time = std.sys.FileTime.At(std.time.Timestamp { ns: 1_000_000_000_000_000_500 })
         std.sys.Fs.set_times("$root/a.txt", time, time)?
         let app = files_app(root)?
         let response = ask(mut app, .Get, "/f/a.txt", "", "")?
-        let tag = "\"3-de0b6b3a7640005\""
+        let tag = "\"3-de0b6b3a76401f4\""
         assert header(response, "etag") == tag && header(response, "last-modified") == "Sun, 09 Sep 2001 01:46:40 GMT"
         let known = ask(mut app, .Get, "/f/a.txt", "if-none-match", tag)?
         assert known.status == hokuchi.Status.NOT_MODIFIED && known.body.is_empty() && header(known, "etag") == tag
@@ -110,6 +111,17 @@ test "a client with the file does not get it again" {
     }
 }
 
+/// `std.sys.Fs.symlink` of Blood 0.0.26 does nothing on Windows.
+fn link(target: str, path: str, is_folder: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if !(std.os.target() is .Windows) { return std.sys.Fs.symlink(target, path)? }
+    let command = std.sys.command("cmd.exe")
+    command.args = ["/c", "mklink"]
+    if is_folder { command.args.push("/D") }
+    command.args.push("${path.replace("/", "\\")}")
+    command.args.push("${target.replace("/", "\\")}")
+    let _ = std.sys.Process.run(command)?
+}
+
 test "a link cannot leave the folder" {
     provide { std.sys.Host, Live } {
         let root = std.sys.temp_dir()
@@ -120,11 +132,11 @@ test "a link cannot leave the folder" {
         std.sys.Fs.write("$root/public-not/secret", std.bytes.of_str("secret"))?
         std.sys.Fs.write("$inner/sub/a", std.bytes.of_str("a"))?
         std.sys.Fs.write("$inner/.env", std.bytes.of_str("env"))?
-        std.sys.Fs.symlink("sub/a", "$inner/link.css")?
-        std.sys.Fs.symlink("../public-not/secret", "$inner/file")?
-        std.sys.Fs.symlink("../public-not", "$inner/folder")?
-        std.sys.Fs.symlink("loop", "$inner/loop")?
-        std.sys.Fs.symlink(inner, "$root/root")?
+        link("sub/a", "$inner/link.css", false)?
+        link("../public-not/secret", "$inner/file", false)?
+        link("../public-not", "$inner/folder", true)?
+        link("loop", "$inner/loop", false)?
+        link(inner, "$root/root", true)?
         for folder in [inner, "$root/root"] {
             let app = files_app(folder)?
             let linked = ask(mut app, .Get, "/f/link.css", "", "")?

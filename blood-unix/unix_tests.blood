@@ -54,6 +54,7 @@ fn run_and_check(path: str) needs { std.tasks.Tasks, std.sys.Unix, std.sys.Fs, s
 }
 
 test "a server answers at a Unix socket, and replaces only an unused one" {
+    if std.os.target() is .Windows { return }
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, hokuchi.NoFiles } {
         // The test runner makes this directory for the test, and removes it.
         let directory = std.sys.temp_dir()

@@ -149,8 +149,9 @@ fn check_curl(port: u16, cases: str) needs { std.sys.Process, std.sys.Clock } fa
     for line in cases.lines() {
         let columns = line.split("\t")
         let command = std.sys.command("curl")
+        let empty = if std.os.target() is .Windows { "NUL" } else { "/dev/null" }
         command.args = ["--silent", "--show-error", "--max-time", "5"]
-        for argument in columns[0].replace("{url}", "http://127.0.0.1:$port").split(" ") { command.args.push("$argument") }
+        for argument in columns[0].replace("{url}", "http://127.0.0.1:$port").replace("/dev/null", empty).split(" ") { command.args.push("$argument") }
         let output = std.sys.Process.run(command)?
         assert hide_dates(output.stdout)? == std.text.from_utf8_lossy(unescape(columns[1]))
         count += 1
@@ -244,6 +245,23 @@ fn check_clients(port: u16, exchanges: str, curl: str) needs { std.sys.Net, std.
     check_client_that_never_closes(port)?
 }
 
+fn try_clients(port: u16, exchanges: str, curl: str) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    try {
+        check_clients(port, exchanges, curl)?
+        true
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("$kind: $path")
+            false
+        }
+        std.sys.Nonzero { output } => {
+            std.sys.Stdio.eprintln(output.stderr)
+            false
+        }
+        _ => false
+    }
+}
+
 /// Runs a server for the test app, and returns whether it ended without an error.
 fn try_run(move server: Server) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, std.Log } {
     let result: Option<()> = try Server.run(move server, { => try test_app() })
@@ -260,9 +278,9 @@ test "a server answers its clients until it stops" {
         defer ServerHandle.release(move handle)
         scope {
             let checks = fork {
-                let result: Option<()> = try check_clients(port, exchanges, curl)
+                let is_right = try_clients(port, exchanges, curl)
                 handle.stop()
-                result is .Some(_)
+                is_right
             }
             let result = try_run(move server)
             assert std.tasks.Task.join(move checks)?
@@ -2067,6 +2085,13 @@ test "a server that does not run closes its poller" {
 
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
-        for check in 0..27 { run_stepped(check, new_probe())? }
+        for check in 0..27 {
+            run_stepped(check, new_probe()) catch {
+                error => {
+                    std.sys.Stdio.eprintln("check $check: $error")
+                    fail error
+                }
+            }
+        }
     }
 }
