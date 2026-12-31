@@ -58,7 +58,7 @@ where
 ///     _ => Err(error),
 /// });
 /// ```
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn timeout<S, V>(
     limit: std::time::Duration,
 ) -> impl Fn(Context<S, V>, Next<S, V>) -> BoxFuture + Clone
