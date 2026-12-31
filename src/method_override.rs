@@ -6,8 +6,8 @@ use crate::{FieldLimits, Method, Request};
 /// Only a `POST` request can change its method, and only to `PUT`, `PATCH` or `DELETE`. The case of the
 /// name does not matter. Any other value changes nothing.
 ///
-/// Another site can send such a form too. If the app signs users in with a cookie, protect the routes for
-/// these methods against that like the routes for `POST`.
+/// Another site can send such a form too. If the app signs users in with a cookie, add the middleware
+/// [`csrf`](crate::csrf()).
 ///
 /// ```
 /// use hokuchi::{App, AppOptions, MethodOverride};
