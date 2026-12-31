@@ -420,6 +420,26 @@ pub fn bench_conditions_not_modified(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Compresses a list of 100 articles, which is 24 KiB of JSON.
+pub fn bench_gzip_json(mut b: std.perf.Bencher) -> u64 {
+    let body = std.bytes.of_str(article_list(100))
+    let total: u64 = 0u64
+    while b.step() {
+        total = total.wrapping_add(std.compress.gzip.compress(body).len().black_box())
+    }
+    total
+}
+
+/// Compresses a list of 4 articles, which is 1 KiB of JSON.
+pub fn bench_gzip_small(mut b: std.perf.Bencher) -> u64 {
+    let body = std.bytes.of_str(article_list(4))
+    let total: u64 = 0u64
+    while b.step() {
+        total = total.wrapping_add(std.compress.gzip.compress(body).len().black_box())
+    }
+    total
+}
+
 /// Hashes a body of 10 KiB in the middleware.
 pub fn bench_etag_middleware(mut b: std.perf.Bencher) -> u64 {
     let app = App.new()
@@ -563,6 +583,36 @@ fn upload_form() -> str {
     let name = "Content-Disposition: form-data; name"
     let lines = "A line of a text file, which has a line break at its end.\r\n".repeat(1111)
     "$boundary\r\n$name=\"title\"\r\n\r\nMother of pearl\r\n$boundary\r\n$name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\n$lines\r\n$boundary--\r\n"
+}
+
+const ARTICLE_WORDS: [str; 24] = [
+    "mother", "of", "pearl", "is", "the", "inner", "layer", "some", "shells", "and", "craft",
+    "workers", "cut", "it", "into", "thin", "pieces", "for", "lacquer", "boxes", "with", "bright",
+    "colors", "螺鈿",
+]
+
+/// Writes a JSON array of articles. Their texts repeat words, but rarely whole sentences.
+fn article_list(count: u64) -> str {
+    let body = "["
+    let state: u64 = 1
+    for id in 0..count {
+        let title = article_words(4, mut state)
+        let summary = article_words(20, mut state)
+        let likes = id * id % 997
+        body.push("{\"id\":$id,\"title\":\"$title\",\"likes\":$likes,\"author\":{\"name\":\"Hanako\",\"email\":\"hanako$likes@example.com\"},\"summary\":\"$summary\",\"next\":null},")
+    }
+    body.push("null]")
+    body
+}
+
+fn article_words(count: u64, mut state: u64) -> str {
+    let text = ""
+    for _ in 0..count {
+        state = state * 1103 % 65_537
+        text.push(ARTICLE_WORDS[state % ARTICLE_WORDS.len()])
+        text.push(" ")
+    }
+    text
 }
 
 const TARGETS: [str; 2] = [

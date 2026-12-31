@@ -7,7 +7,7 @@
 use hokuchi::{
     Accept, App, Conditions, Cookie, FieldLimits, Headers, HttpDate, Json, Limits, LogFormat,
     LogLevel, LogRecord, Method, Multipart, MultipartEvent, MultipartLimits, Request,
-    RequestParser, Response, Router, SameSite, Status, etag,
+    RequestParser, Response, Router, SameSite, Status, etag, gzip,
 };
 use std::{
     hint::black_box,
@@ -442,6 +442,26 @@ fn main() {
         total
     });
 
+    // Compresses a list of 100 articles, which is 24 KiB of JSON.
+    bench("gzip_json", |iterations| {
+        let body = article_list(100);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(gzip(black_box(body.as_bytes())).len() as u64);
+        }
+        total
+    });
+
+    // Compresses a list of 4 articles, which is 1 KiB of JSON.
+    bench("gzip_small", |iterations| {
+        let body = article_list(4);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            total = total.wrapping_add(gzip(black_box(body.as_bytes())).len() as u64);
+        }
+        total
+    });
+
     // Hashes a body of 10 KiB in the middleware.
     bench("etag_middleware", |iterations| {
         let mut app = App::new();
@@ -581,6 +601,35 @@ fn upload_form() -> String {
     format!(
         "{boundary}\r\n{name}=\"title\"\r\n\r\nMother of pearl\r\n{boundary}\r\n{name}=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\n{lines}\r\n{boundary}--\r\n"
     )
+}
+
+const ARTICLE_WORDS: [&str; 24] = [
+    "mother", "of", "pearl", "is", "the", "inner", "layer", "some", "shells", "and", "craft",
+    "workers", "cut", "it", "into", "thin", "pieces", "for", "lacquer", "boxes", "with", "bright",
+    "colors", "螺鈿",
+];
+
+/// Writes a JSON array of articles. Their texts repeat words, but rarely whole sentences.
+fn article_list(count: usize) -> String {
+    let mut body = String::from("[");
+    let mut state = 1;
+    let mut words = |count: usize| {
+        let mut text = String::new();
+        for _ in 0..count {
+            state = state * 1103 % 65_537;
+            text += ARTICLE_WORDS[state % ARTICLE_WORDS.len()];
+            text += " ";
+        }
+        text
+    };
+    for id in 0..count {
+        let (title, summary) = (words(4), words(20));
+        let likes = id * id % 997;
+        body += &format!(
+            "{{\"id\":{id},\"title\":\"{title}\",\"likes\":{likes},\"author\":{{\"name\":\"Hanako\",\"email\":\"hanako{likes}@example.com\"}},\"summary\":\"{summary}\",\"next\":null}},"
+        );
+    }
+    body + "null]"
 }
 
 const TARGETS: [&str; 2] = [

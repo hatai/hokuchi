@@ -1,0 +1,34 @@
+namespace hokuchi
+
+/// Runs `cases/gzip.tsv`, which the Rust tests also run.
+/// Each line has a text and the output of the Rust edition, which Blood has to read. Users of this edition call
+/// `std.compress.gzip`, which compresses the text in another way.
+test "shared gzip cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/gzip.tsv")?.lines() {
+            let columns = line.split("\t")
+            let text = expand_parts(columns[0])?
+            let compressed = unescape(columns[1])
+            assert std.compress.gzip.decompress(compressed, text.len())? == text
+
+            // The size stays close to the one in Blood. For a long run, most of it is the codes of each block.
+            let blocks = text.len() / 32_768 + 1
+            let size = std.compress.gzip.compress(text).len()
+            assert compressed.len() <= size + size / 32 + 40 * blocks
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Reads parts with a `|` between them. `3*ab` stands for `ababab`.
+fn expand_parts(text: str) -> Vec<u8> fails { std.Malformed, std.Overflow, NotFound } {
+    let bytes = std.bytes.Bytes.new()
+    for part in text.split("|") {
+        let star = part.find("*")?
+        let repeated = unescape(part[star + 1..part.len()])
+        for _ in 0..std.num.parse_u64(part[0..star])? { bytes.push_bytes(repeated) }
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
