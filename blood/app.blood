@@ -50,7 +50,7 @@ pub struct AppOptions {
     /// one.
     pub method_override: Option<MethodOverride> = .None
     /// Which records the log of the app keeps. The default is `.Info` and the more important ones. An app
-    /// that is mounted in another one follows the other one.
+    /// that is mounted in another one follows the other one. With `.Trace`, the layer for `std.Log` decides.
     pub log_levels: LogLevels = LogLevels.new(.Info)
 }
 
