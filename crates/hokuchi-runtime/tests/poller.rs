@@ -142,6 +142,17 @@ fn a_removed_source_is_silent() -> io::Result<()> {
 }
 
 #[test]
+fn a_listener_with_a_client_is_readable_but_not_writable() -> io::Result<()> {
+    let poller = Poller::new()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let _client = TcpStream::connect(listener.local_addr()?)?;
+    poller.add(&listener, 1)?;
+    assert!(wait_for(&poller, |event| event.is_readable && !event.is_writable)?);
+    Ok(())
+}
+
+#[test]
 fn two_pollers_can_wait_for_one_listener_except_on_windows() -> io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;

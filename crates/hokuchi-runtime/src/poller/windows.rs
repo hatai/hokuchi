@@ -170,12 +170,7 @@ impl Selector {
 
     /// Fills the start of `events`, and returns how many there are.
     pub fn wait(&self, events: &mut [RawEvent], timeout: Option<Duration>) -> io::Result<usize> {
-        // It rounds up, so that the end of a wait does not repeat without a pause. The system can still end a wait
-        // up to one tick of its clock early. A time that is too long for it ends early too, because `INFINITE`
-        // would never end.
-        let timeout = timeout.map_or(INFINITE, |timeout| {
-            u32::try_from(timeout.as_nanos().div_ceil(1_000_000)).unwrap_or(INFINITE - 1)
-        });
+        let timeout = to_milliseconds(timeout);
         let count = u32::try_from(events.len()).unwrap_or(u32::MAX);
         let port = self.port.as_raw_handle();
         let pointer = events.as_mut_ptr();
@@ -206,6 +201,14 @@ impl Selector {
         }
         Ok(())
     }
+}
+
+/// It rounds up, so that the end of a wait does not repeat without a pause. The system can still end a wait up to
+/// one tick of its clock early. A time that is too long for it ends early too, because `INFINITE` would never end.
+fn to_milliseconds(timeout: Option<Duration>) -> u32 {
+    timeout.map_or(INFINITE, |timeout| {
+        u32::try_from(timeout.as_nanos().div_ceil(1_000_000)).unwrap_or(INFINITE - 1)
+    })
 }
 
 /// Returns the events that a socket has already.
@@ -244,5 +247,34 @@ impl RawEvent {
             // The system reports new data only after a read has found none.
             has_more_after_short_read: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_ends_the_wait_for_reading_and_for_writing() {
+        let ready = |events| {
+            let raw = RawEvent {
+                events,
+                ..RawEvent::EMPTY
+            };
+            let event = raw.event();
+            (event.is_readable, event.is_writable)
+        };
+        assert_eq!(ready(EVENT_IN), (true, false));
+        assert_eq!(ready(EVENT_OUT), (false, true));
+        assert_eq!(ready(EVENT_HANGUP), (true, true));
+        assert_eq!(ready(EVENT_ERR), (true, true));
+    }
+
+    #[test]
+    fn a_long_time_still_ends() {
+        assert_eq!(to_milliseconds(None), INFINITE);
+        assert_eq!(to_milliseconds(Some(Duration::MAX)), INFINITE - 1);
+        assert_eq!(to_milliseconds(Some(Duration::from_micros(1001))), 2);
+        assert_eq!(to_milliseconds(Some(Duration::ZERO)), 0);
     }
 }
