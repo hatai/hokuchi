@@ -91,7 +91,10 @@ export const checkCases = async (folder, title, [command, args]) => {
   const logCases = `${root}${folder}/log.txt`;
   const log = existsSync(logCases) ? `${root}target/${folder.replaceAll("/", "-")}.log` : undefined;
   const stderr = log ? openSync(log, "w") : "inherit";
-  const checkAnswers = () => {
+  // Some libraries write colors although stderr is no terminal.
+  const readLog = () => stripVTControlCharacters(readFileSync(log, "utf8")).split("\n").slice(0, -1);
+  const patterns = log ? readFileSync(logCases, "utf8").trimEnd().split("\n") : [];
+  const checkAnswers = async () => {
     for (const line of cases) {
       const [args, expected] = line.split("\t");
       const url = `http://127.0.0.1:${port}`;
@@ -100,13 +103,13 @@ export const checkCases = async (folder, title, [command, args]) => {
       });
       compare(`${folder} in ${title}: curl ${args}`, unescape(expected), stdout);
     }
+    // A server can write the log after its answer, and may not do so any more once it stops.
+    for (let tries = 0; log && tries < 100 && readLog().length < patterns.length; tries++) await sleep(50);
   };
   await withServer(command, args, checkAnswers, ["ignore", "inherit", stderr]);
   if (!log) return;
   closeSync(stderr);
-  // Some libraries write colors although stderr is no terminal.
-  const lines = stripVTControlCharacters(readFileSync(log, "utf8")).trimEnd().split("\n");
-  const patterns = readFileSync(logCases, "utf8").trimEnd().split("\n");
+  const lines = readLog();
   for (let i = 0; i < Math.max(lines.length, patterns.length); i++) {
     const isMatch = patterns[i] !== undefined && new RegExp(`^${patterns[i]}$`).test(lines[i] ?? "");
     compare(`${folder} in ${title}: line ${i + 1} of the log`, patterns[i], isMatch ? patterns[i] : lines[i]);

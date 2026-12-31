@@ -154,7 +154,8 @@ impl<S, V: Default> Context<S, V> {
         self.log.clone()
     }
 
-    /// Adds a record to the log, if [`AppOptions::log_levels`](crate::AppOptions::log_levels) allows it.
+    /// Adds a record to the log, if [`AppOptions::log_levels`](crate::AppOptions::log_levels) allows it, or
+    /// the logging library of [`App::log_with`](crate::App::log_with).
     ///
     /// The target is the part of your program that the record comes from, such as `orders`. The record
     /// also gets the field `request_id`, if the middleware [`request_id`](crate::request_id()) has run.
