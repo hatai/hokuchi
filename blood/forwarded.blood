@@ -1,0 +1,246 @@
+namespace hokuchi
+
+/// An entry of `Forwarded` with more parameters is not valid, because the search for repeated names gets slow. RFC
+/// 7239 defines four.
+const MAX_PARAMETERS: u64 = 16
+
+/// The proxies in front of the server, for `AppOptions`. Their headers tell who the client is, and
+/// `Request.client_ip` and `Request.is_https` then use them.
+///
+/// Every client can send these headers too, so hokuchi reads them only from the addresses in `ranges`. Behind
+/// several proxies, list all of them. hokuchi then goes from the last proxy to the first one, and the first
+/// address that is not in the list is the client. What that client wrote into the header itself has no effect.
+///
+/// ```
+/// hokuchi.TrustedProxies {
+///     ranges: [hokuchi.AddressRange.new("10.0.0.0/8")],
+///     unix: false,
+///     headers: .XForwarded { proto: true, host: false },
+/// }
+/// ```
+@derive(Eq)
+pub struct TrustedProxies {
+    /// The addresses of the proxies. A client with such an address can pretend to be any other one, so do not
+    /// list a network that also has clients.
+    pub ranges: Vec<AddressRange>
+    /// Whether to trust every program that connects to the Unix socket of the server.
+    pub unix: bool
+    /// The headers that the proxies write.
+    pub headers: ProxyHeaders
+}
+
+/// The headers that the `TrustedProxies` write.
+///
+/// Most proxies write only some of them, and pass on the others as the client sent them. So choose only what
+/// your proxies replace, remove, or add to.
+@derive(Copy, Eq)
+pub enum ProxyHeaders {
+    /// The header `Forwarded` of RFC 7239, with the address, the protocol and the host.
+    Forwarded
+    /// The header `X-Forwarded-For` with the address, and others if you choose them. hokuchi uses the last value
+    /// of these, which the proxy next to the server wrote.
+    ///
+    /// `proto` says whether `X-Forwarded-Proto` has the protocol, such as `https`, and `host` whether
+    /// `X-Forwarded-Host` has the host. The latter replaces the header `host` of the request, so `App.host` and
+    /// `AppOptions.allowed_hosts` use it too.
+    XForwarded { proto: bool, host: bool }
+}
+
+/// What the trusted proxies say about a client.
+@derive(Copy, Eq)
+struct Origin {
+    /// `None` if a proxy does not know the address, or wrote it in a wrong way.
+    client: Option<std.sys.IpAddr> = .None
+    is_https: bool = false
+}
+
+/// What one proxy says about the connection that it got.
+struct Hop {
+    origin: Origin
+    host: Option<Vec<u8>>
+}
+
+/// Replaces the header `host`, and stores the rest for `Request.client_ip` and `Request.is_https`. Returns `false`
+/// for a host that the server would also refuse in the header `host`.
+fn TrustedProxies.apply(proxies: TrustedProxies, mut request: Request) -> bool {
+    let .Some(remote) = request.remote else { return true }
+    let peer: Option<std.sys.IpAddr> = match remote {
+        .Tcp(address) => .Some(canonical(address.ip()))
+        .Unix => .None
+    }
+    let is_trusted = if remote is .Unix { proxies.unix } else { proxies.trusts(peer) }
+    if !is_trusted { return true }
+    let hop = match proxies.headers {
+        .Forwarded => proxies.read_forwarded(request.headers, peer)
+        .XForwarded { proto, host } => Hop {
+            origin: Origin {
+                client: proxies.read_x_forwarded_for(request.headers, peer),
+                is_https: proto && last_value(request.headers, "x-forwarded-proto") is .Some(value) && is_https(value),
+            },
+            host: if host && last_value(request.headers, "x-forwarded-host") is .Some(value) { .Some(value.to_vec()) } else { .None },
+        }
+    }
+    if hop.host is .Some(host) {
+        if !host.is_empty() && !is_authority(host) { return false }
+        // This is a part of a valid value, so it cannot fail.
+        request.headers.set("host", host) ?? ()
+    }
+    request.origin = .Some(hop.origin)
+    true
+}
+
+/// An address that a proxy does not know is not trusted.
+fn TrustedProxies.trusts(proxies: TrustedProxies, client: Option<std.sys.IpAddr>) -> bool {
+    let .Some(address) = client else { return false }
+    for range in proxies.ranges {
+        if range.contains(address) { return true }
+    }
+    false
+}
+
+fn TrustedProxies.read_x_forwarded_for(proxies: TrustedProxies, headers: Headers, peer: Option<std.sys.IpAddr>) -> Option<std.sys.IpAddr> {
+    let client = peer
+    let lines = headers.get_all("x-forwarded-for")
+    for i in 0..lines.len() {
+        let line = lines[lines.len() - 1 - i]
+        let end = line.len()
+        while previous_entry(line, mut end) is .Some(entry) {
+            client = parse_address(entry)
+            if !proxies.trusts(client) { return client }
+        }
+    }
+    client
+}
+
+/// A line that is not valid ends the search, because a quote of the client could hide what the proxy added to
+/// the same line.
+fn TrustedProxies.read_forwarded(proxies: TrustedProxies, headers: Headers, peer: Option<std.sys.IpAddr>) -> Hop {
+    let last = Hop { origin: Origin { client: peer }, host: .None }
+    let lines = headers.get_all("forwarded")
+    for i in 0..lines.len() {
+        let .Some(hops) = parse_forwarded(lines[lines.len() - 1 - i]) else {
+            return Hop { origin: Origin {}, host: .None }
+        }
+        for j in 0..hops.len() {
+            last = hops[hops.len() - 1 - j].clone()
+            if !proxies.trusts(last.origin.client) { return move last }
+        }
+    }
+    last
+}
+
+/// Returns the last entry of a list before the byte `end`, and moves `end` in front of it. It skips empty
+/// entries.
+fn previous_entry(line: [u8], mut end: u64) -> Option<[u8]> from { line } {
+    while end > 0 {
+        let start = end
+        while start > 0 && line[start - 1] != ',' { start -= 1 }
+        let entry = trim_blanks(line[start..end])
+        end = if start == 0 { 0 } else { start - 1 }
+        if !entry.is_empty() { return .Some(entry) }
+    }
+    .None
+}
+
+fn last_value(headers: Headers, name: str) -> Option<[u8]> from { headers } {
+    let lines = headers.get_all(name)
+    if lines.is_empty() { return .None }
+    let line = lines[lines.len() - 1]
+    let end = line.len()
+    previous_entry(line, mut end)
+}
+
+/// Some proxies write `wss` for a WebSocket.
+fn is_https(proto: [u8]) -> bool {
+    equals_ignoring_case(proto, "https") || equals_ignoring_case(proto, "wss")
+}
+
+/// Reads an address with or without a port. An IPv6 address with a port must have brackets.
+fn parse_address(text: [u8]) -> Option<std.sys.IpAddr> {
+    let from: u64 = 0
+    let to = text.len()
+    let colon = std.bytes.find_byte(text, 0, text.len(), ':')
+    let has_brackets = has_prefix(text, "[")
+    if has_brackets {
+        from = 1
+        to = std.bytes.find_byte(text, from, text.len(), ']')
+        if to == text.len() { return .None }
+        if !is_port(text[to + 1..text.len()]) { return .None }
+    } else if is_port(text[colon..text.len()]) {
+        to = colon
+    }
+    let address: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse_bytes(text[from..to])
+    let .Some(known) = address else { return .None }
+    // Only an IPv6 address has brackets.
+    if has_brackets && known is .V4(_) { .None } else { .Some(canonical(known)) }
+}
+
+/// Reads a line such as `for=192.0.2.7;proto=https, for="[2001:db8::1]:80"`, or returns `None` if it is not
+/// valid.
+fn parse_forwarded(line: [u8]) -> Option<Vec<Hop>> {
+    let hops: Vec<Hop> = []
+    let at = skip_blanks(line, 0)
+    while at < line.len() {
+        let names: Vec<[u8]> = []
+        let hop = Hop { origin: Origin {}, host: .None }
+        while true {
+            // A list can have empty entries, and an entry can end with a `;`.
+            if at < line.len() && line[at] != ',' && line[at] != ';' {
+                let equals = std.bytes.find_byte(line, at, line.len(), '=')
+                let name = line[at..equals]
+                if equals == line.len() || !is_header_name(name) || names.len() == MAX_PARAMETERS { return .None }
+                for known in names {
+                    if equals_ignoring_case(name, known) { return .None }
+                }
+                names.push(name)
+                at = equals + 1
+                let .Some(value) = take_value(line, mut at) else { return .None }
+                if equals_ignoring_case(name, "for") {
+                    hop.origin.client = parse_address(value)
+                } else if equals_ignoring_case(name, "proto") {
+                    hop.origin.is_https = is_https(value)
+                } else if equals_ignoring_case(name, "host") {
+                    hop.host = .Some(value)
+                }
+                at = skip_blanks(line, at)
+            }
+            if at == line.len() { break }
+            let separator = line[at]
+            at = skip_blanks(line, at + 1)
+            if separator == ',' { break }
+            if separator != ';' { return .None }
+        }
+        if !names.is_empty() { hops.push(hop) }
+    }
+    .Some(hops)
+}
+
+/// Reads the value at the byte `at`, and moves `at` behind it. Some proxies leave out the quotes that an address
+/// with a `:` needs.
+fn take_value(line: [u8], mut at: u64) -> Option<Vec<u8>> {
+    let value: Vec<u8> = []
+    if at == line.len() || line[at] != '"' {
+        while at < line.len() && (is_header_name(line[at..at + 1]) || line[at] == ':' || line[at] == '[' || line[at] == ']') {
+            value.push(line[at])
+            at += 1
+        }
+        return if value.is_empty() { .None } else { .Some(value) }
+    }
+    at += 1
+    while at < line.len() {
+        if line[at] == '"' {
+            at += 1
+            return .Some(value)
+        }
+        if line[at] == '\\' && at + 1 < line.len() { at += 1 }
+        value.push(line[at])
+        at += 1
+    }
+    .None
+}
+
+fn skip_blanks(line: [u8], from: u64) -> u64 {
+    let at = from
+    while at < line.len() && is_blank(line[at]) { at += 1 }
+    at
+}

@@ -550,7 +550,7 @@ fn has_token(headers: &Headers, name: &str, token: &str) -> bool {
 
 /// Returns whether the bytes are a host and an optional port (RFC 3986, section 3.2). A user name is
 /// refused, because HTTP does not allow one in a URL.
-fn is_authority(authority: &[u8]) -> bool {
+pub(crate) fn is_authority(authority: &[u8]) -> bool {
     let end = match authority {
         // An IPv6 address has colons itself.
         [b'[', ..] => authority

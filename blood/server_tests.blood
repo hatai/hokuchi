@@ -328,6 +328,46 @@ test "a server follows its options, and a time that the clock cannot count is no
     }
 }
 
+fn app_behind_proxy() -> App fails { InvalidPattern } {
+    let files = App.new()
+    files.stream_requests("/")?
+    files.post("/", { c => c.text("No") })?
+    let proxies = TrustedProxies { ranges: [AddressRange.new("127.0.0.1")], unix: false, headers: .Forwarded }
+    let app = App.with_options(AppOptions { trusted_proxies: .Some(proxies) })?
+    app.host("files.example.com", move files)?
+    app
+}
+
+/// Sends more than the server accepts for a path that is not streamed.
+fn check_streamed_host(port: u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    for (host, forwarded, end) in [("a", "files.example.com", "\r\n\r\nNo"), ("files.example.com", "a", "\r\n\r\n413 Content Too Large")] {
+        let client = connect(port)?
+        defer std.sys.Net.close_quiet(move client)
+        std.sys.Net.send(client, "POST / HTTP/1.1\r\nHost: $host\r\nForwarded: host=$forwarded\r\nContent-Length: 6\r\nConnection: close\r\n\r\n123456")?
+        assert receive_all(client)?.ends_with(end)
+    }
+}
+
+test "the host from a proxy decides whether the server streams a body" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles, TestAddresses(.Some(std.sys.SocketAddr.localhost(1234))) } {
+        let options = ServerOptions { limits: Limits { body: 5, ..Limits.new() } }
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_streamed_host(port)
+                handle.stop()
+                result is .Some(_)
+            }
+            let result: Option<()> = try Server.run(move server, { => try app_behind_proxy() })
+            assert std.tasks.Task.join(move checks)?
+            assert result is .Some(_)
+        }
+    }
+}
+
 test "a longer time for an answer raises the longest one" {
     provide { std.sys.Host } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { write_time: std.time.seconds(700) })
@@ -713,7 +753,7 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?
         defer Server.close(move server)
         let event_loop = EventLoop.new(std.sys.Poll.open()?, ServerOptions { max_connections: 200 }, server.handle())
-        event_loop.streamed.add(.None, "/read/*", ()) ?? ()
+        event_loop.streamed.routes.add(.None, "/read/*", ()) ?? ()
         defer EventLoop.release(move event_loop)
         let inbox: std.sync.Channel<std.os.Fd> = std.sync.Channel.unbounded()
         defer std.sync.Channel.close_drain(move inbox) { move fd => std.sys.Net.close_quiet(move fd) }

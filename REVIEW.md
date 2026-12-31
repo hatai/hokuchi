@@ -16,6 +16,7 @@ Look for these problems first:
 - A test compares a measured time with a fixed upper limit. A wrong calculation can stay below it on a machine that has just started, because some clocks count from that start. The test has to measure the time around the call too, and compare with that.
 - A queue drops entries when it is full, but reports the loss only at a moment that a steady load never reaches, such as when the queue is empty.
 - `unsafe` code in `crates/hokuchi-runtime` has no `SAFETY` comment, or its comment is wrong.
+- The status table in `README.md` says "Works" for the Blood edition, but the feature needs another package of the workspace. Then the table has the name of the package.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.
 - An English document changes and its Japanese version does not, or the reverse.
 

@@ -21,6 +21,7 @@ pub struct App<S = (), V = ()> {
     priv base_path: str
     priv allowed_hosts: Vec<HostPattern>
     priv method_override: Option<MethodOverride>
+    priv trusted_proxies: Option<TrustedProxies>
     priv log_levels: LogLevels
     priv id_source: IdSource
     /// The bodies that the app still produces, by the number of the stream.
@@ -49,6 +50,11 @@ pub struct AppOptions {
     /// see that method. The default is `None`. An app that is mounted in another one follows the other
     /// one.
     pub method_override: Option<MethodOverride> = .None
+    /// The proxies in front of the server, whose headers tell who the client is. The default is `None`, which
+    /// reads no such header. An app that is mounted in another one follows the other one.
+    ///
+    /// A server at a TCP port also needs the layer `hokuchi_remote.Live`, to know which clients are the proxies.
+    pub trusted_proxies: Option<TrustedProxies> = .None
     /// Which records the log of the app keeps. The default is `.Info` and the more important ones. An app
     /// that is mounted in another one follows the other one. With `.Trace`, the layer for `std.Log` decides.
     pub log_levels: LogLevels = LogLevels.new(.Info)
@@ -124,6 +130,7 @@ pub fn App.without_state<S, V>(move options: AppOptions) -> App<S, V> fails { In
     for host in options.allowed_hosts { app.allowed_hosts.push(HostPattern.parse(host)?) }
     app.base_path = options.base_path
     app.method_override = options.method_override
+    app.trusted_proxies = options.trusted_proxies
     app.log_levels = options.log_levels
     app
 }
@@ -138,6 +145,7 @@ fn empty_app<S, V>(move state: Vec<S>) -> App<S, V> {
         base_path: "",
         allowed_hosts: [],
         method_override: .None,
+        trusted_proxies: .None,
         log_levels: LogLevels.new(.Info),
         id_source: std.Default.default<IdSource>(),
         streams: std.Map.new(),
@@ -405,7 +413,8 @@ fn App.take_back<S: std.Storable, V>(mut app: App<S, V>, mut context: Context<S,
 
 /// Returns the response, and the records for the log.
 fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move request: Request) -> (Response, Vec<LogLine>) {
-    if !app.allows_host(request) {
+    let has_valid_host = if app.trusted_proxies is .Some(proxies) { proxies.apply(mut request) } else { true }
+    if !has_valid_host || !app.allows_host(request) {
         let refused = Response.text("400 Bad Request").with_status(Status.BAD_REQUEST)
         if request.method == .Head { refused.remove_body() }
         return (refused, [])

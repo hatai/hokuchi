@@ -232,6 +232,42 @@ pub fn bench_app_middleware(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Runs a handler that reads the address of a client behind two proxies.
+pub fn bench_client_ip(mut b: std.perf.Bencher) -> u64 {
+    let apps = [app_with_proxies(.Forwarded), app_with_proxies(.XForwarded { proto: true, host: true })]
+    let headers = [
+        ("forwarded", "for=192.0.2.7;proto=https;host=example.com, for=10.0.0.2"),
+        ("x-forwarded-for", "192.0.2.7, 10.0.0.2"),
+        ("x-forwarded-proto", "https"),
+        ("x-forwarded-host", "example.com"),
+    ]
+    let proxy: Remote = .Tcp(.V4 { ip: std.sys.Ipv4Addr { addr: 0x0a00_0001 }, port: 50000 })
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        match move (try Request.new(.Get, "/")) {
+            .Ok(request) => {
+                for (name, value) in headers { let _ = try request.headers.append(name, value) }
+                request.remote = .Some(proxy)
+                total = total.wrapping_add(apps[(i % 2u64).black_box()].request(move request).body.len())
+            }
+            .Err(_) => {}
+        }
+        i = i.wrapping_add(1u64)
+    }
+    total
+}
+
+fn app_with_proxies(headers: ProxyHeaders) -> App {
+    let app = App.new()
+    let ranges: Vec<AddressRange> = [AddressRange.new("2001:db8::/32"), AddressRange.new("10.0.0.0/8")]
+    app.trusted_proxies = .Some(TrustedProxies { ranges: ranges, unix: false, headers: headers })
+    let _ = try app.get("/", { c =>
+        if c.request.client_ip() is .Some(.V4(_)) { c.text("IPv4") } else { c.text("another client") }
+    })
+    app
+}
+
 /// Runs the handler of `bench_app_request`, which also logs 100 records that the app does not keep.
 pub fn bench_app_log_disabled(mut b: std.perf.Bencher) -> u64 {
     let app = App.new()

@@ -17,6 +17,22 @@
       "key": "69085053b38785c7549f52042dbd707f"
     },
     {
+      "file": "blood/address.blood",
+      "mutator": "IntegerLiteral",
+      "before": "range ?? AddressRange { first: .V4(std.sys.Ipv4Addr { addr: 0 }), prefix: 0 }",
+      "after": "range ?? AddressRange { first: .V4(std.sys.Ipv4Addr { addr: 1 }), prefix: 0 }",
+      "reason": "The assert in front of it has stopped the program, so nobody gets this range.",
+      "key": "3cb662568f2cac8bf6490512061bfe41"
+    },
+    {
+      "file": "blood/address.blood",
+      "mutator": "IntegerLiteral",
+      "before": "range ?? AddressRange { first: .V4(std.sys.Ipv4Addr { addr: 0 }), prefix: 0 }",
+      "after": "range ?? AddressRange { first: .V4(std.sys.Ipv4Addr { addr: 0 }), prefix: 1 }",
+      "reason": "The assert in front of it has stopped the program, so nobody gets this range.",
+      "key": "754a8a0da0b3bbadcadc95c5fa996db6"
+    },
+    {
       "file": "blood/app.blood",
       "mutator": "LogicalOperand",
       "before": "let allowed: Vec<Method> = if found.is_none() && !middleware.is_empty() {",
@@ -306,6 +322,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "EqualityOperator",
+      "before": "while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {",
+      "after": "while connection.phase == .Open && connection.out.len() <= WRITE_SIZE && connection.rest.is_none() {",
+      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
+      "key": "32e961d15d1a019a67b4fc6cfdf38a7e"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "write_deadline: 0,",
       "after": "write_deadline: 1,",
@@ -338,11 +362,11 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "EqualityOperator",
-      "before": "while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {",
-      "after": "while connection.phase == .Open && connection.out.len() <= WRITE_SIZE && connection.rest.is_none() {",
-      "reason": "Only the size of a buffer or a queue changes, not what the client gets",
-      "key": "912e1c40be5cd94bb76bd980ef7bae7f"
+      "mutator": "BooleanLiteral",
+      "before": "false",
+      "after": "true",
+      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
+      "key": "84064c7ab330520375b2dfaaf84ffcc3"
     },
     {
       "file": "blood/server.blood",
@@ -370,11 +394,27 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "reason": "The app gives the request its number later, and nobody reads this one.",
+      "key": "b271fb4d138c183f44351942c9f1660b"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "LogicalOperand",
       "before": "if !(is_right && framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
       "after": "if !(is_right && rest.keep_alive) { connection.phase = .Ending }",
       "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
       "key": "b2c6cb64be4774db3d947089a25bfc86"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "BooleanLiteral",
+      "before": "return true",
+      "after": "return false",
+      "reason": "the rest of the answer ends the loop too",
+      "key": "c6d1e2ea12080745e35dd070ee35c5c0"
     },
     {
       "file": "blood/server.blood",
@@ -402,14 +442,6 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "reason": "The app gives the request its number later, and nobody reads this one.",
-      "key": "cd47b6d96e78c5e4d6db7118375681de"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "EarlyReturn",
       "before": "return false",
       "after": "",
@@ -431,22 +463,6 @@
       "after": "if !connection.file.sections.is_empty() {",
       "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
       "key": "e4caddef52e9b7faaa727cf8567aa0a1"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "BooleanLiteral",
-      "before": "return true",
-      "after": "return false",
-      "reason": "the rest of the answer ends the loop too",
-      "key": "ebae7e1ac34069c646357fd42f145bfe"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "BooleanLiteral",
-      "before": "false",
-      "after": "true",
-      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
-      "key": "ee29c8ea4f18c2011b56a47927181b41"
     },
     {
       "file": "blood/server.blood",

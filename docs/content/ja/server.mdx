@@ -124,9 +124,70 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 
 パッケージをインストールするには、[hokuchi をインストールするコマンド](./getting-started.mdx)を、`--path=blood-remote --name=hokuchi_remote` に変え、`--allow-ffi` を付けてもう一度実行します。このパッケージは Linux と macOS で動きます。Blood 0.0.26 の `std` ではアドレスを調べられず、C の関数 `getpeername` を呼び出すので、別のパッケージにしています。`Defaults` には `hokuchi.NoAddresses` も入っているので、この例のようにレイヤーを 1 つずつ指定してください。
 
-- リバースプロキシを使う場合は、プロキシのアドレスです。プロキシが [Unix ソケット](#unix-ソケットで待ち受ける)で接続する場合は `Unix` です。
+- リバースプロキシを使う場合は、プロキシのアドレスです。プロキシが [Unix ソケット](#unix-ソケットで待ち受ける)で接続する場合は `Unix` です。クライアントのアドレスを調べる方法は、[次の節](#プロキシの後ろで動かす)で説明します。
 - `[::]` のような IPv6 のアドレスで待ち受けるサーバーには、IPv4 のクライアントも接続できることがあります。そのアドレスは `::ffff:192.0.2.1` の形になります。
 - サーバーを使わない場合、`remote` は `None` です。テストでは、`app.request(request)` の前に設定できます。
+
+リクエストの `client_ip()` は、IP アドレスだけを返します。Unix ソケットのクライアントでは `None` です。`::ffff:192.0.2.1` は `192.0.2.1` に変えます。
+
+## プロキシの後ろで動かす
+
+リバースプロキシは、自分でサーバーに接続します。そのため、`remote` はプロキシのアドレスになります。多くのプロキシは、クライアントのアドレスをヘッダーに書きます。ただし、同じヘッダーはどのクライアントも送れるので、他人になりすませます。そこで hokuchi は、プロキシのアドレスを指定したときだけ、このヘッダーを読みます。
+
+```rust
+use hokuchi::{App, AppOptions, ProxyHeaders, TrustedProxies};
+
+let mut app = App::with_options(AppOptions {
+    trusted_proxies: Some(TrustedProxies {
+        ranges: vec!["10.0.0.0/8".parse()?, "2001:db8::7".parse()?],
+        unix: false,
+        headers: ProxyHeaders::XForwarded { proto: true, host: false },
+    }),
+    ..AppOptions::default()
+});
+app.get("/", async |c| {
+    let protocol = if c.request().is_https() { "HTTPS" } else { "HTTP" };
+    match c.request().client_ip() {
+        Some(address) => c.text(format!("{address} uses {protocol}")),
+        None => c.text("I do not know you"),
+    }
+});
+```
+
+Blood 版では、アドレスの範囲を `const` にできます。範囲が正しくなければ、コンパイルが失敗します。
+
+```blood
+const PROXIES: hokuchi.AddressRange = hokuchi.AddressRange.new("10.0.0.0/8")
+
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let proxies = hokuchi.TrustedProxies {
+        ranges: [PROXIES, hokuchi.AddressRange.new("2001:db8::7")],
+        unix: false,
+        headers: .XForwarded { proto: true, host: false },
+    }
+    hokuchi.App.with_options(hokuchi.AppOptions { trusted_proxies: .Some(proxies) })?
+}
+```
+
+TCP のポートで待ち受ける Blood 版のサーバーには、レイヤー [`hokuchi_remote.Live`](#クライアントのアドレス) も必要です。これがないと、サーバーはどのクライアントがプロキシなのか分からないので、ヘッダーを無視します。`client_ip()` は `None` になります。
+
+- `client_ip()` は、最後のプロキシが書いたヘッダーの末尾から順に調べ、指定したプロキシではない最初のアドレスを返します。プロキシが複数あるときは、すべてを指定してください。クライアントが自分でヘッダーに書いたアドレスは使われません。
+- `for=unknown` のようにプロキシがクライアントを知らない場合と、ヘッダーの形式が正しくない場合、`client_ip()` は `None` です。アドレスが重要な処理では、このようなリクエストを拒否してください。
+- 選んだものとは別のヘッダーをプロキシが書いているなど、ヘッダーからほかのクライアントが分からない場合、`client_ip()` はプロキシのアドレスです。すべてのクライアントがプロキシに見えるので、内部のアドレスを許可する前に、外部からのリクエストで設定を確かめてください。
+- `is_https()` は、クライアントが HTTPS を使ったかどうかを返します。サーバー自体は HTTPS に対応していないので、信頼するプロキシがなければ常に `false` です。
+- クライアントもいるネットワークは指定しないでください。指定した範囲にいるクライアントは、ほかのどのアドレスにもなりすませます。
+- `unix: true` にすると、サーバーの [Unix ソケット](#unix-ソケットで待ち受ける)に接続できるすべてのプログラムを信頼します。
+
+**プロキシが書くヘッダーだけを選んでください。** 多くのプロキシは、それ以外のヘッダーを、クライアントが送ったまま渡します。
+
+| `headers` | hokuchi が読むもの |
+| --- | --- |
+| `Forwarded` | `Forwarded`（[RFC 7239](https://www.rfc-editor.org/rfc/rfc7239)）のアドレス、プロトコル、ホスト |
+| `XForwarded` | `X-Forwarded-For` のアドレス |
+| `proto: true` を指定 | `X-Forwarded-Proto` のプロトコルも読む |
+| `host: true` を指定 | `X-Forwarded-Host` のホストも読む |
+
+`X-Forwarded-Proto` と `X-Forwarded-Host` は、最後の値を使います。`Forwarded` では、クライアントのアドレスと組になっている値を使います。ホストはリクエストの `host` ヘッダーを置き換えるので、アプリの[ホスト名](./routing.mdx#ホスト名)の判定にも使われます。正しくないホストは、サーバーが正しくない `Host` を拒否するのと同じように、アプリがステータス 400 で拒否します。
 
 ## 接続
 

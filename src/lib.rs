@@ -1,6 +1,7 @@
 //! A zero-dependency web framework, written in both Rust and Blood.
 
 mod accept;
+mod address;
 mod app;
 mod attachment;
 mod body;
@@ -17,6 +18,7 @@ mod etag;
 mod expression;
 mod fields;
 mod files;
+mod forwarded;
 mod headers;
 mod host;
 mod http1;
@@ -50,6 +52,7 @@ mod sse_event;
 mod trailing_slash;
 
 pub use accept::Accept;
+pub use address::{AddressRange, InvalidRange};
 pub use app::{App, AppOptions, RouteInfo};
 pub use attachment::attachment;
 pub use body::{BodyStream, BodyWriter};
@@ -63,6 +66,7 @@ pub use error::{Error, Result};
 pub use etag::etag;
 pub use fields::{FieldLimits, Fields, InvalidFields};
 pub use files::FileOptions;
+pub use forwarded::{ProxyHeaders, TrustedProxies};
 pub use headers::{Headers, InvalidHeader};
 pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};

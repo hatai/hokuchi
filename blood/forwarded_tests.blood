@@ -1,0 +1,103 @@
+namespace hokuchi
+
+const TEN: AddressRange = AddressRange.new("10.0.0.0/8")
+const DOCUMENTATION: AddressRange = AddressRange.new("2001:db8::/32")
+
+fn proxies_for(name: str) -> TrustedProxies {
+    TrustedProxies {
+        ranges: [TEN, DOCUMENTATION],
+        unix: name.starts_with("unix"),
+        headers: if name.ends_with("forwarded") { .Forwarded } else { .XForwarded { proto: name != "for", host: name != "for" } },
+    }
+}
+
+fn app_behind(name: str) -> App fails { InvalidPattern } {
+    let app = App.with_options(AppOptions { trusted_proxies: if name == "none" { .None } else { .Some(proxies_for(name)) } })?
+    app.get("/", { c => show_client(c) })?
+    app
+}
+
+/// Shows the address, the protocol and the host.
+fn show_client(c: Context) -> Result<Response, Error> {
+    let client = if c.request.client_ip() is .Some(address) { "$address" } else { "-" }
+    let protocol = if c.request.is_https() { "https" } else { "http" }
+    let response = Response.text("$client $protocol ")
+    for byte in c.request.headers.get("host") ?? "-" { response.body.push(byte) }
+    .Ok(response)
+}
+
+fn address_at(ip: std.sys.IpAddr) -> std.sys.SocketAddr {
+    match ip {
+        .V4(address) => .V4 { ip: address, port: 50000 }
+        .V6(address) => .V6 { ip: address, port: 50000, scope_id: 0 }
+    }
+}
+
+fn request_from(target: str, remote: str, fields: str) -> Request fails { InvalidTarget, InvalidHeader, std.Malformed } {
+    let request = Request.new(.Get, "$target")?
+    for field in fields.split("|") {
+        if field == "-" { continue }
+        let colon = std.bytes.find_byte(field, 0, field.len(), ':')
+        request.headers.append(field[0..colon], unescape(field[colon + 2..field.len()]))?
+    }
+    request.remote = match remote {
+        "-" => .None
+        "unix" => .Some(.Unix)
+        ip => .Some(.Tcp(address_at(std.sys.IpAddr.parse(ip)?)))
+    }
+    request
+}
+
+/// Runs `cases/client_addresses.tsv`, which the Rust tests also run.
+/// Each line has the app, the other side of the connection, the headers, and what the handler sees: the address
+/// of the client, the protocol, and the host. `-` means none.
+test "shared client address cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/client_addresses.tsv")?.lines() {
+            let columns = line.split("\t")
+            let app = app_behind(columns[0])?
+            let answer = app.request(request_from("/", columns[1], columns[2])?)
+            assert "$line -> ${std.text.from_utf8_lossy(answer.body)}" == "$line -> ${std.text.from_utf8_lossy(unescape(columns[3]))}"
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "the new host decides the route" {
+    let inner = App.new()
+    inner.get("/", { c => c.text("inside") })?
+    let proxies = proxies_for("forwarded")
+    let app = App.with_options(AppOptions { allowed_hosts: ["a.test"], trusted_proxies: .Some(proxies) })?
+    app.host("a.test", move inner)?
+    let fields = "host: b.test|forwarded: for=192.0.2.7;host=a.test"
+    assert std.text.from_utf8_lossy(app.request(request_from("/", "10.0.0.1", fields)?).body) == "inside"
+    assert std.text.from_utf8_lossy(app.request(request_from("/", "11.0.0.1", fields)?).body) == "400 Bad Request"
+}
+
+test "the outer app decides about the proxies of a mounted one" {
+    for (outer, inner, expected) in [("for", "none", "192.0.2.7 http -"), ("none", "for", "10.0.0.1 http -")] {
+        let app = app_behind(outer)?
+        app.route("/inner", app_behind(inner)?)?
+        assert std.text.from_utf8_lossy(app.request(request_from("/inner", "10.0.0.1", "x-forwarded-for: 192.0.2.7")?).body) == expected
+    }
+}
+
+test "the host from a proxy decides whether a path is streamed" {
+    let files = App.new()
+    files.stream_requests("/")?
+    let app = App.new()
+    app.host("files.example.com", move files)?
+    let paths = StreamedPaths { routes: std.mem.replace(mut app.streamed, Router.new()), proxies: .Some(proxies_for("forwarded")) }
+    for (host, forwarded, is_streamed) in [("a", "files.example.com", true), ("files.example.com", "a", false)] {
+        let request = request_from("/", "10.0.0.1", "host: $host|forwarded: host=$forwarded")?
+        let proxy = std.mem.replace(mut request.remote, .None)
+        assert paths.has(request, proxy) == is_streamed
+        // Another client cannot change the host.
+        assert paths.has(request, .None) != is_streamed
+    }
+    let invalid = request_from("/", "10.0.0.1", "host: files.example.com|forwarded: host=\"a/b\"")?
+    let proxy = std.mem.replace(mut invalid.remote, .None)
+    assert !paths.has(invalid, proxy)
+}
