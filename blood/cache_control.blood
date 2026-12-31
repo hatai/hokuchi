@@ -1,0 +1,59 @@
+namespace hokuchi
+
+/// The header `Cache-Control`, which says how long browsers and proxies can use a response again.
+///
+/// The default says nothing, and its text is empty.
+///
+/// ```
+/// let cache = hokuchi.CacheControl { public: true, max_age: .Some(3600) }
+/// let response = hokuchi.Response.text("Hello")
+/// response.headers.set("cache-control", cache.to_text())?
+/// ```
+@derive(Copy, Eq)
+pub struct CacheControl {
+    /// Only the browser of the user can store the response, and no cache that several users share.
+    pub private: bool = false
+    /// A shared cache can store the response, also if the request had the header `Authorization`.
+    pub public: bool = false
+    /// No cache can store the response.
+    pub no_store: bool = false
+    /// A cache can store the response, but asks the server each time whether it is still right.
+    pub no_cache: bool = false
+    /// A cache cannot use an old response, also if it does not reach the server.
+    pub must_revalidate: bool = false
+    /// The content at this path never changes, so a browser does not ask again when the user reloads the page.
+    pub immutable: bool = false
+    /// For how many seconds the response is new enough.
+    pub max_age: Option<u64> = .None
+    /// The same as `max_age`, but only for shared caches.
+    pub shared_max_age: Option<u64> = .None
+    /// For how many seconds after that a cache can use the old response while it asks for a new one.
+    pub stale_while_revalidate: Option<u64> = .None
+}
+
+/// For a file whose name changes with its content, such as `app-3f2a.js`. A cache keeps it for a year.
+/// Without `public`, a shared cache does not keep the answer to a request with `Authorization`.
+pub const CacheControl.FOREVER: CacheControl = CacheControl { immutable: true, max_age: .Some(31_536_000) }
+/// For a file whose name stays, such as `index.html`. With an `ETag`, a client that has the file only gets the
+/// status 304.
+pub const CacheControl.ALWAYS_ASK: CacheControl = CacheControl { no_cache: true }
+
+/// Returns the value of the header.
+pub fn CacheControl.to_text(cache: CacheControl) -> str {
+    let text = ""
+    if cache.private { push_directive(mut text, "private") }
+    if cache.public { push_directive(mut text, "public") }
+    if cache.no_store { push_directive(mut text, "no-store") }
+    if cache.no_cache { push_directive(mut text, "no-cache") }
+    if cache.must_revalidate { push_directive(mut text, "must-revalidate") }
+    if cache.immutable { push_directive(mut text, "immutable") }
+    if cache.max_age is .Some(seconds) { push_directive(mut text, "max-age=$seconds") }
+    if cache.shared_max_age is .Some(seconds) { push_directive(mut text, "s-maxage=$seconds") }
+    if cache.stale_while_revalidate is .Some(seconds) { push_directive(mut text, "stale-while-revalidate=$seconds") }
+    text
+}
+
+fn push_directive(mut text: str, directive: str) {
+    if !text.is_empty() { text.push(", ") }
+    text.push(directive)
+}

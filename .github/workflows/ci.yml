@@ -125,7 +125,7 @@ jobs:
       fail-fast: false
       matrix:
         task: ["mutants:rust", "mutants:blood"]
-        shard: ["0/4", "1/4", "2/4", "3/4"]
+        shard: ["0/8", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8"]
         include:
           - task: mutants:rust
             tools: rust mr-boxington cargo-nextest cargo:cargo-mutants

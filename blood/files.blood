@@ -5,11 +5,35 @@ namespace hokuchi
 const FILE_PIECE_SIZE: u64 = 65_536
 
 /// Settings for `Context.files`.
-@derive(Eq)
 pub struct FileOptions {
     /// The start of the path that is not a part of the file name. With `/assets`, the path `/assets/app.css`
     /// becomes the file `app.css` in the folder.
     pub prefix: str = ""
+    /// Whether a path that names no file gets the file `index.html` of the folder, with the status 200. A
+    /// single-page app needs that, because its own router knows the path.
+    ///
+    /// A path whose last part has a dot, such as `/app.js`, still gets the status 404. A browser could not use
+    /// a page as a script.
+    pub single_page: bool = false
+    /// Returns the header `Cache-Control` for a file. It gets the path in the folder, such as `css/app.css`, or
+    /// `index.html` for `/`. Only a response with the status 200, 206 or 304 has the header.
+    pub cache: Option<fn(str) -> CacheControl> = .None
+}
+
+/// A file that the response can have. The first one that exists wins.
+@derive(Eq)
+struct FileChoice {
+    query: FileQuery
+    /// Whether the client only gets the path with a `/` at the end, so that the links in the page work.
+    is_redirect: bool = false
+    /// The name and the value of a header for a success.
+    header: Option<(str, str)> = .None
+}
+
+/// An open file, and why the server has opened it.
+struct FoundFile {
+    info: FileInfo
+    choice: FileChoice
 }
 
 /// Reads the files that the handlers send.
@@ -44,8 +68,6 @@ pub struct FileQuery {
 
 /// What a response says about a file.
 pub struct FileInfo {
-    /// The content type depends on the end of this path.
-    pub path: str
     /// How many bytes the file has.
     pub size: u64
     pub modified: std.time.Timestamp
@@ -78,13 +100,30 @@ struct FileSection {
 /// }
 /// ```
 pub fn Context.file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, path: str) -> Result<Response, Error> {
-    context.wait_for_file(FileQuery { path: "$path", root: .None })
+    context.wait_for_file([FileChoice { query: FileQuery { path: "$path", root: .None } }])
+}
+
+/// Sends the file at a path of the operating system, and the browser saves it with this name.
+///
+/// It works like `file`, and `attachment` makes any name safe.
+///
+/// ```
+/// fn report(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.download("reports/7.pdf", "Report.pdf")
+/// }
+/// ```
+pub fn Context.download<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, path: str, name: str) -> Result<Response, Error> {
+    let query = FileQuery { path: "$path", root: .None }
+    context.wait_for_file([FileChoice { query: query, header: .Some(("content-disposition", attachment(name))) }])
 }
 
 /// Sends the file in a folder that the path of the request names.
 ///
 /// It works like `file`. `safe_path` turns the path into the one of the file, so no request can leave the
 /// folder. A symbolic link works only if it leads to a file in the same folder.
+///
+/// For a folder with a file `index.html`, a path that ends with `/` gets that file. A path without the `/` gets a
+/// redirect to the one with it.
 ///
 /// ```
 /// fn assets(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
@@ -93,26 +132,57 @@ pub fn Context.file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>
 /// ```
 pub fn Context.files<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, root: str, options: FileOptions) -> Result<Response, Error> {
     let path = context.request.path()
-    if !path.starts_with(options.prefix) { return .Err(status_error(Status.NOT_FOUND)) }
-    let name = safe_path(path[options.prefix.len()..]) ?? ""
-    // The system would ignore the last `/` or not.
-    if name.is_empty() || name.ends_with("/") { return .Err(status_error(Status.NOT_FOUND)) }
-    context.wait_for_file(FileQuery { path: name, root: .Some("$root") })
+    let is_folder = path.ends_with("/")
+    let start = options.prefix.len()
+    while start > 0 && options.prefix.byte(start - 1) == '/' { start -= 1 }
+    if !path.starts_with(options.prefix[..start]) { return .Err(status_error(Status.NOT_FOUND)) }
+    // Without a `/`, the path is that of the folder itself.
+    let .Some(name) = safe_path(if start == path.len() { "/" } else { path[start..] }) else { return .Err(status_error(Status.NOT_FOUND)) }
+    let choices: Vec<FileChoice> = []
+    if !is_folder && !name.is_empty() { choices.push(options.choose(root, name, false)) }
+    // A redirect cannot lead to another host, because `safe_path` refuses `//host`.
+    let slash = if is_folder || name.is_empty() { "" } else { "/" }
+    choices.push(options.choose(root, "$name${slash}index.html", !is_folder))
+    if options.single_page && !ends_with_file(name) { choices.push(options.choose(root, "index.html", false)) }
+    context.wait_for_file(choices)
 }
 
-fn Context.wait_for_file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move query: FileQuery) -> Result<Response, Error> {
+fn FileOptions.choose(options: FileOptions, root: str, name: str, is_redirect: bool) -> FileChoice {
+    let choice = FileChoice { query: FileQuery { path: "$name", root: .Some("$root") }, is_redirect: is_redirect }
+    if options.cache is .Some(cache) {
+        let text = cache(name).to_text()
+        if !text.is_empty() { choice.header = .Some(("cache-control", text)) }
+    }
+    choice
+}
+
+/// Returns whether the last part of the path has a dot, also with a `/` behind it.
+fn ends_with_file(path: str) -> bool {
+    let has_dot = false
+    let previous: u8 = '.'
+    for byte in std.bytes.of_str(path) {
+        if previous == '/' { has_dot = false }
+        if byte == '.' { has_dot = true }
+        previous = byte
+    }
+    has_dot
+}
+
+fn Context.wait_for_file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move choices: Vec<FileChoice>) -> Result<Response, Error> {
     let response = Response.new(context.response_status)
     response.stream = .Some(BodyStream { id: context.readers.len(), kind: .File })
-    response.file = .Some(query)
+    response.file = .Some(choices)
     context.readers.push(Reader { way: .File, form: .None, finish: { c => send_file(mut c) }, params: context.params.clone(), status: context.response_status, on_error: .None })
     .Ok(response)
 }
 
 /// Creates the response with the file that the app has got.
 fn send_file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>) -> Result<Response, Error> {
-    let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new("there is no file")) }
+    let .Some(found) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new("there is no file")) }
+    if found.choice.is_redirect { return redirect_to("${context.request.path()}/", context.request) }
+    let file = found.info
     let status = context.response_status
-    let response = response_with_type(content_type_of(file.path), "").with_status(status)
+    let response = response_with_type(content_type_of(found.choice.query.path), "").with_status(status)
     let tag = ""
     push_hex_text(mut tag, file.size)
     let time = file.modified.ns
@@ -123,6 +193,8 @@ fn send_file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>) -> Re
         let date: Option<HttpDate> = try HttpDate.from_unix_seconds(time / 1_000_000_000)
         if date is .Some(known) { response.headers.push_valid("last-modified", known.to_bytes()) }
     }
+    // A client must not keep the page of an error, but it must always save a download.
+    if found.choice.header is .Some(header) && (status == Status.OK || header.0 != "cache-control") { response.headers.push_valid(header.0, header.1) }
     response = Conditions.of(context.request).apply(move response)
     if response.status != status { return .Ok(response) }
     let sections: Vec<FileSection> = [FileSection { range: ByteRange { start: 0, end: file.size }, tail: "" }]
@@ -195,7 +267,7 @@ fn select_ranges(mut response: Response, ranges: [ByteRange], size: u64, boundar
 fn content_range(range: ByteRange, size: u64) -> str { "bytes ${range.start}-${range.end - 1}/$size" }
 
 /// Goes on with a request that waits for a file.
-fn App.open_file<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move result: Result<FileInfo, Error>) -> (Response, Vec<LogLine>) {
+fn App.open_file<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move result: Result<FoundFile, Error>) -> (Response, Vec<LogLine>) {
     match move result {
         .Err(error) => app.finish_upload(stream, .Some(error))
         .Ok(file) => {
@@ -209,17 +281,26 @@ fn App.open_file<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: B
 }
 
 /// Creates the response to a request in memory from the whole file.
-fn App.finish_file<S: std.Storable, V: std.Storable>(mut app: App<S, V>, waiting: Response, move file: Result<FileInfo, Error>) -> Response {
+fn App.finish_file<S: std.Storable, V: std.Storable>(mut app: App<S, V>, waiting: Response, move file: Result<FoundFile, Error>) -> Response {
     let .Some(stream) = waiting.stream else { return Response.new(Status.INTERNAL_SERVER_ERROR) }
     let (response, _) = app.open_file(stream, move file)
     response
 }
 
-/// Opens a file. The information has the content if and only if the file is not open.
-fn open_file(query: FileQuery) -> (FileInfo, Option<std.os.Fd>) needs { FileSystem } fails { Error } {
-    let (info, file) = FileSystem.open(query)?
-    if file is .Some(_) { info.content = [] } else { info.size = info.content.len() }
-    (info, move file)
+/// Opens the first file that exists. The information has the content if and only if the file is not open.
+fn open_file(choices: [FileChoice]) -> (FoundFile, Option<std.os.Fd>) needs { FileSystem } fails { Error } {
+    for choice in choices {
+        match move (try FileSystem.open(choice.query)) {
+            .Ok(found) => {
+                let (info, file) = move found
+                if file is .Some(_) { info.content = [] } else { info.size = info.content.len() }
+                return (FoundFile { info: info, choice: choice.clone() }, move file)
+            }
+            // A cause means that the server cannot read the file, or a folder of its path. So the file may exist.
+            .Err(error) => if error.status() != .Some(Status.NOT_FOUND) || error.cause() is .Some(_) { fail error }
+        }
+    }
+    fail status_error(Status.NOT_FOUND)
 }
 
 /// Reads a part of a file. A layer that returns less would make the server wait for the rest forever.

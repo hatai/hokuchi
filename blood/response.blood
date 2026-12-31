@@ -11,8 +11,8 @@ pub struct Response {
     body: Vec<u8>
     /// Produces the rest of the body over time. See `Context.stream`.
     stream: Option<BodyStream> = .None
-    /// The file that the app waits for.
-    priv file: Option<FileQuery> = .None
+    /// The app waits for the first of these files that exists.
+    priv file: Option<Vec<FileChoice>> = .None
     /// The parts of the open file that come after `body`.
     priv sections: Vec<FileSection> = []
 }

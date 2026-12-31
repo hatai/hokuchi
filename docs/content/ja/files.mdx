@@ -14,7 +14,7 @@ use hokuchi::{App, FileOptions, serve};
 
 let mut app = App::new();
 app.get("/assets/*", async |c| {
-    let options = FileOptions { prefix: "/assets".into() };
+    let options = FileOptions { prefix: "/assets".into(), ..FileOptions::default() };
     c.files("public", &options).await
 });
 app.not_found(async |c| c.file("public/404.html").await);
@@ -50,11 +50,57 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 - テストでは、`app.request_with_files` が、レイヤーのファイルを使ってリクエストを処理します。`app.request` はファイルを使えないので、レスポンスのステータスは 500 になります。
 - ミドルウェアは、ファイルが届く前に戻ります。ミドルウェアから見えるのは、ステータス 200 の空のレスポンスです。`logger` の記録も同じです。そのため、[末尾のスラッシュ](./built-in-middleware.mdx#末尾のスラッシュの有無でリダイレクトする)を直すミドルウェアは、存在しないファイルのパスをリダイレクトしません。ミドルウェアが付けたヘッダーは、同じ名前のヘッダーがレスポンスになければ、クライアントに届きます。
 
+## シングルページアプリとキャッシュ
+
+シングルページアプリのビルドツールは、`dist` などのフォルダーにファイルを書き出します。多くのツールは、`dist/assets` のファイルの名前に、中身のハッシュを入れます。次のアプリは、そのファイルを配信します。
+
+```rust
+use hokuchi::{App, CacheControl, FileOptions, serve};
+
+let mut app = App::new();
+app.get("*", async |c| {
+    let options = FileOptions {
+        single_page: true,
+        cache: Some(|name| {
+            if name.starts_with("assets/") {
+                CacheControl::FOREVER
+            } else {
+                CacheControl::ALWAYS_ASK
+            }
+        }),
+        ..FileOptions::default()
+    };
+    c.files("dist", &options).await
+});
+serve(app, "127.0.0.1:3000")?;
+```
+
+```blood
+namespace single_page
+
+fn cache_of(name: str) -> hokuchi.CacheControl {
+    if name.starts_with("assets/") { hokuchi.CacheControl.FOREVER } else { hokuchi.CacheControl.ALWAYS_ASK }
+}
+
+fn app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.get("*", { c => c.files("dist", hokuchi.FileOptions { single_page: true, cache: .Some({ name => cache_of(name) }) }) })?
+    app
+}
+```
+
+- `single_page` を指定すると、`/users/1` のようにファイルを示さないパスには、`index.html` をステータス 200 で送ります。`/app.js` のように最後の部分にドットがあるパスには、404 を返します。ブラウザーは、ページをスクリプトとして使えないからです。`/clock/12:30` のように、ファイル名として許可しない名前を含むパスも 404 になります。
+- `cache` は、フォルダーの中のファイル名を受け取り、ヘッダー `Cache-Control` を返します。`FOREVER` は、中身と一緒に名前が変わるファイルに使います。`ALWAYS_ASK` は、名前が変わらないファイルに使います。`CacheControl` は、このヘッダーの項目ごとにフィールドを持ち、ほかのレスポンスにも使えます。
+
+## ダウンロード
+
+`c.download("reports/7.pdf", "Report.pdf")` で送ったファイルを、ブラウザーは `Report.pdf` という名前で保存します。この名前には、ユーザーが入力した文字列も使えます。`/`、`\`、制御文字、文字の向きを変える文字は、`_` に置き換えます。ファイル以外のレスポンスには、ヘッダー `Content-Disposition` の値を返す `attachment(name)` を使います。
+
 ## 規則
 
 - **パス。** どのリクエストも、フォルダーの外には出られません。`..`、エンコードした `/`、`\`、Windows で特別な意味を持つ名前には、ステータス 404 を返します。シンボリックリンクは、同じフォルダーの中のファイルを指す場合だけ使えます。
 - **隠しファイル。** `.env` のようにドットで始まる名前には、ステータス 404 を返します。例外は `.well-known` だけです。確かめるのはリクエストの中の名前なので、別の名前のシンボリックリンクからは、このようなファイルにも届きます。
-- **ファイルだけ。** `c.files` は、フォルダーには 404 を返し、中身の一覧も作りません。
+- **フォルダー。** `/docs/` には、ファイル `docs/index.html` を送ります。`/docs` は、ページの中のリンクが正しく動くように、`/docs/` へリダイレクトします。このファイルがなければ 404 を返します（`single_page` を指定したときは、そのページを送ります）。フォルダーの中身の一覧は作りません。
 - **独自の検査。** macOS と Windows のファイル名は、通常、大文字と小文字を区別しません。そのため、`/assets/private/*` のミドルウェアは `/assets/PRIVATE/a` へのリクエストでは動きませんが、`c.files` はファイルを見つけます。公開しないファイルは、別のフォルダーに置いてください。
 - **`c.file`。** アプリが読めるファイルなら何でも送ります。クライアントから受け取ったパスを渡さないでください。
 - **Content-Type。** ファイル名の末尾で決まります。知らない末尾には `application/octet-stream` を付けるので、ブラウザーはファイルを保存します。

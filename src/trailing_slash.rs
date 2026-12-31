@@ -1,4 +1,4 @@
-use crate::{Context, Method, Next, Response, Result, Status};
+use crate::{Context, Method, Next, Request, Response, Result, Status};
 
 /// A middleware that redirects `/users/` to `/users`, if `/users/` gets the status 404.
 ///
@@ -62,18 +62,26 @@ where
 {
     let request = context.request();
     let is_read = matches!(request.method, Method::Get | Method::Head);
-    let location = path.filter(|path| is_read && is_on_this_host(path));
-    let location = location.map(|path| match request.query_string() {
-        Some(query) => format!("{path}?{query}"),
-        None => path,
-    });
+    let path = path.filter(|path| is_read && is_on_this_host(path));
+    let location = path.map(|path| with_query(path, request));
     let response = next.run(context).await;
     match location {
-        Some(location) if response.status == Status::NOT_FOUND => {
-            Ok(Response::redirect(&location)?.with_status(Status::MOVED_PERMANENTLY))
-        }
+        Some(location) if response.status == Status::NOT_FOUND => redirect_to(&location),
         _ => Ok(response),
     }
+}
+
+/// Adds the query of the request to another path.
+pub(crate) fn with_query(mut path: String, request: &Request) -> String {
+    if let Some(query) = request.query_string() {
+        path.push('?');
+        path += query;
+    }
+    path
+}
+
+pub(crate) fn redirect_to(location: &str) -> Result {
+    Ok(Response::redirect(location)?.with_status(Status::MOVED_PERMANENTLY))
 }
 
 /// Whether a browser takes the text for a path. It reads `\` as `/`, and `//` starts a host.

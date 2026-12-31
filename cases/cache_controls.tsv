@@ -1,0 +1,13 @@
+-	""
+private	private
+public,max_age=3600	public, max-age=3600
+no_store	no-store
+no_cache	no-cache
+must_revalidate,max_age=0	must-revalidate, max-age=0
+immutable	immutable
+max_age=1,shared_max_age=2,stale_while_revalidate=18446744073709551615	max-age=1, s-maxage=2, stale-while-revalidate=18446744073709551615
+private,public,no_store,no_cache,must_revalidate,immutable,max_age=1	private, public, no-store, no-cache, must-revalidate, immutable, max-age=1
+shared_max_age=5	s-maxage=5
+stale_while_revalidate=5	stale-while-revalidate=5
+always_ask	no-cache
+forever	immutable, max-age=31536000
