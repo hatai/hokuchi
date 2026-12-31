@@ -401,8 +401,9 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     // An app without a state cannot answer any request, so the server does not start with it.
     assert !app.state.is_empty()
     app.id_source.start = std.time.wall_ns().to_u64()
-    let streamed = StreamedPaths { routes: std.mem.replace(mut app.streamed, Router.new()), proxies: app.trusted_proxies.clone() }
-    run_event_loop({ move work => app.work(move work, waiting, lost) }, move streamed, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
+    let streamed = std.mem.replace(mut app.streamed, Router.new())
+    let paths = StreamedPaths { routes: move streamed, proxies: app.trusted_proxies.clone() }
+    run_event_loop({ move work => app.work(move work, waiting, lost) }, move paths, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
 }
 
 fn run_event_loop(app: (move Work) -> Response, move streamed: StreamedPaths, options: ServerOptions, is_unix: bool, handle: ServerHandle, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
