@@ -30,17 +30,18 @@ pub enum Remote {
 
 /// Finds the addresses of the clients.
 ///
-/// The layer `hokuchi_remote.Live` asks the system for them. It is in a package of its own, because `std.sys.Net`
-/// of Blood 0.0.26 cannot do that, and Blood would otherwise ask every app to allow calls of C functions. The
-/// default finds none.
+/// The layer `hokuchi_remote.Live` asks the system for them. It is in a package of its own, because `std` of
+/// Blood 0.0.26 cannot do that, and Blood would otherwise ask every app to allow calls of C functions. The default
+/// finds none.
 pub shareable service RemoteAddresses default NoAddresses {
-    /// Returns the address of the client, or `None` if nobody knows it.
-    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr>;
+    /// Returns the address of the client, or `None` if the layer knows none. After an error, the server closes the
+    /// connection.
+    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> fails { std.sys.IoError };
 }
 
 /// Finds no address, so `Request.remote` is `None` for the clients of a TCP server.
 pub layer NoAddresses: RemoteAddresses {
-    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> { .None }
+    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> fails { std.sys.IoError } { .None }
 }
 
 /// The error for a request target that is not a path.

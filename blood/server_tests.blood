@@ -809,7 +809,30 @@ fn check_crowd(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: s
 
 /// Finds an address that shows which connection it is for.
 layer TestAddresses(address: Option<std.sys.SocketAddr>): RemoteAddresses {
-    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> { address }
+    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> fails { std.sys.IoError } { address }
+}
+
+/// Clients are gone before the server asks for their address.
+layer LostAddresses: RemoteAddresses {
+    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> fails { std.sys.IoError } { fail broken() }
+}
+
+/// Cannot tell which port a socket has.
+layer PortlessNet: std.sys.Net needs { std.sys.Net } {
+    fn local_port(fd: std.os.Fd) -> u16 fails { std.sys.IoError } { fail broken() }
+    ..
+}
+
+test "a server does not start if it cannot tell what its socket is" {
+    provide { std.sys.Host, PortlessNet } {
+        match move (try Server.bind(std.sys.SocketAddr.localhost(0))) {
+            .Ok(server) => {
+                Server.close(move server)
+                assert false
+            }
+            .Err(error) => assert error == broken()
+        }
+    }
 }
 
 /// Returns the answer to a request from a new connection.
@@ -833,8 +856,14 @@ fn check_remote(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: 
         assert ask_who(app, mut event_loop, inbox, peer)? == "nobody"
         event_loop.is_unix = true
         assert ask_who(app, mut event_loop, inbox, peer)? == "a Unix socket"
+        event_loop.is_unix = false
     }
-    assert event_loop.slots.len() == 1
+    provide { LostAddresses } {
+        let client = join(app, mut event_loop, inbox, peer)?
+        defer std.sys.Net.close_quiet(move client)
+        assert receive_all(client)? == ""
+    }
+    assert event_loop.slots.len() == 1 && event_loop.free.len() == 1 && event_loop.handle.count_open() == 0
 }
 
 /// Many clients come at once, and then the server stops. The time to stop begins in the same turn.
@@ -1055,7 +1084,7 @@ fn check_idle_time(app: (move Work) -> Response, mut event_loop: EventLoop, inbo
 }
 
 /// The server gives up, tells the client, and waits for it to close.
-fn check_refusal(mut event_loop: EventLoop, client: std.os.Fd) needs { std.sys.Net, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
+fn check_refusal(mut event_loop: EventLoop, client: std.os.Fd) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     assert event_loop.slots[0].phase == .Closing && seconds_left(mut event_loop, 0) == 2
     assert event_loop.time_left() is .Some(2_000_000_000)
     let answer = receive_all(client)?.split("HTTP/1.1 ")

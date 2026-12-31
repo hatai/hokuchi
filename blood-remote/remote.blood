@@ -14,9 +14,8 @@ pub layer Live = { Addresses, Socket }
 
 /// The first part of `Live`.
 pub layer Addresses: hokuchi.RemoteAddresses needs { Socket } {
-    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> {
-        let address: Option<std.sys.SocketAddr> = try find_address(client)
-        address
+    fn find(client: std.os.Fd) -> Option<std.sys.SocketAddr> fails { std.sys.IoError } {
+        .Some(find_address(client) catch { error => fail std.sys.io_of(error.code, "") })
     }
 }
 

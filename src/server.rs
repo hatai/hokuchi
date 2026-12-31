@@ -1004,7 +1004,7 @@ mod tests {
         let place = Arc::new(Places::new(1)).try_take().expect("a place");
         Client {
             stream,
-            remote: Remote::Unix,
+            remote: Remote::Tcp(SocketAddr::from(([127, 0, 0, 1], 1))),
             place,
         }
     }

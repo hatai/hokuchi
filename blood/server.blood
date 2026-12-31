@@ -105,7 +105,14 @@ pub fn Server.bind(address: std.sys.SocketAddr) -> Server needs { std.sys.Net, s
 pub fn Server.from_listener(move listener: std.os.Fd) -> Server needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     errdefer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
-    let port: Option<u16> = try std.sys.Net.local_port(listener)
+    let port: Option<u16> = match (try std.sys.Net.local_port(listener)) {
+        .Ok(port) => .Some(port)
+        .Err(error) => {
+            // After another error, a handler would take each client for a program on this machine.
+            if error.kind != (.Other { code: std.os.EAFNOSUPPORT }) { fail error }
+            .None
+        }
+    }
     let poller = std.sys.Poll.open()?
     errdefer std.sys.Poll.close(mut poller) ?? ()
     let news = News { is_stopping: std.sync.Atomic.new(false), open: std.sync.Atomic.new(0) }
@@ -577,24 +584,33 @@ fn EventLoop.time_left(event_loop: EventLoop) -> Option<u64> needs { std.sys.Clo
 fn EventLoop.add(mut event_loop: EventLoop, move fd: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } {
     let index = event_loop.free.pop() ?? event_loop.slots.len()
     if index == event_loop.slots.len() { event_loop.slots.push(new_connection(0, event_loop.options)) }
-    let token = std.sys.Token { raw: event_loop.token(index) }
-    let is_added = try std.sys.Poll.register_fd(mut event_loop.poller, fd.borrow(), token, std.sys.Interest.of(.Readable))
-    if is_added is .Err(_) {
+    let .Ok(remote) = (try event_loop.register(fd, index)) else {
         event_loop.free.push(index)
         std.sys.Net.close_quiet(move fd)
         event_loop.handle.remove_connection(event_loop.options.max_connections)
         return
     }
-    event_loop.slots[index].remote = if event_loop.is_unix {
+    event_loop.slots[index].remote = remote
+    event_loop.slots[index].fd = std.os.into_raw(move fd)
+    event_loop.slots[index].phase = .Open
+    event_loop.set_deadline(index)
+}
+
+/// Tells the poller about a new connection, and returns where it comes from.
+///
+/// It fails if the client is gone already. Its request can be there nevertheless, and a handler would answer it
+/// without the address.
+fn EventLoop.register(mut event_loop: EventLoop, fd: std.os.Fd, index: u64) -> Option<Remote> needs { std.sys.Poll, RemoteAddresses } fails { std.sys.IoError } {
+    let remote: Option<Remote> = if event_loop.is_unix {
         .Some(.Unix)
-    } else if RemoteAddresses.find(fd) is .Some(address) {
+    } else if RemoteAddresses.find(fd)? is .Some(address) {
         .Some(.Tcp(address))
     } else {
         .None
     }
-    event_loop.slots[index].fd = std.os.into_raw(move fd)
-    event_loop.slots[index].phase = .Open
-    event_loop.set_deadline(index)
+    let token = std.sys.Token { raw: event_loop.token(index) }
+    std.sys.Poll.register_fd(mut event_loop.poller, fd.borrow(), token, std.sys.Interest.of(.Readable))?
+    remote
 }
 
 /// Returns the token of the connection in a slot.

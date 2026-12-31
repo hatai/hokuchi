@@ -54,10 +54,10 @@ test "a handler gets the address of its client" {
     }
 }
 
-test "a socket without a client has no address" {
+test "a socket without a client is an error" {
     provide { std.sys.Host, Live } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
-        assert hokuchi.RemoteAddresses.find(listener).is_none()
+        assert (try hokuchi.RemoteAddresses.find(listener)) is .Err(_)
     }
 }
