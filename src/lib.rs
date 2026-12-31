@@ -41,6 +41,7 @@ mod request_id;
 mod response;
 mod router;
 mod safe_path;
+mod secure_headers;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -78,7 +79,7 @@ pub use limits::body_limit;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use limits::timeout;
 pub use log::{
-    LogFormat, LogHandle, LogLevel, LogLevels, LogOutput, LogRecord, LogValue, StderrLog,
+    LogBridge, LogFormat, LogHandle, LogLevel, LogLevels, LogOutput, LogRecord, LogValue, StderrLog,
 };
 pub use logger::logger;
 pub use method::{CustomMethod, InvalidMethod, Method};
@@ -91,6 +92,7 @@ pub use request_id::request_id;
 pub use response::{InvalidStatus, Response, Status};
 pub use router::{InvalidPattern, RouteMatch, Router};
 pub use safe_path::safe_path;
+pub use secure_headers::{SecureHeaders, secure_headers};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use server::{Server, ServerHandle, serve};
 #[cfg(any(target_os = "linux", target_os = "macos"))]

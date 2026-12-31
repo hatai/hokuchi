@@ -1,6 +1,6 @@
 ---
 title: 標準のミドルウェア
-description: hokuchi に含まれる、ログ、リクエスト ID、CORS、制限、リダイレクトなどのミドルウェアを説明します。
+description: hokuchi に含まれる、ログ、リクエスト ID、CORS、セキュリティ関連のヘッダー、制限、リダイレクトなどのミドルウェアを説明します。
 ---
 
 hokuchi には、多くのアプリに必要なミドルウェアが含まれています。それぞれ [`app.middleware`](./middleware.mdx) で追加します。順番に意味があるので、次の並びから始めるとよいでしょう。
@@ -126,6 +126,79 @@ Hono との違いは次のとおりです。
 - 初期値はありません。レスポンスを読めるページを自分で選びます。
 - プリフライトリクエストではない `OPTIONS` は、ハンドラーに渡します。
 - オリジンの一覧に関数は使えません。
+
+## セキュリティ関連のヘッダーでユーザーを守る
+
+`secure_headers` は、ページを安全に扱うようブラウザに指示するヘッダーを設定します。ヘッダーの名前と値は Hono と同じです。
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("*", secure_headers(SecureHeaders {
+    x_frame_options: Some("DENY".into()),
+    permissions_policy: Some("camera=(), geolocation=(self)".into()),
+    ..SecureHeaders::default()
+}));
+app.get("/", async |c| c.text("Hello"));
+```
+
+Blood 版では、変更するフィールドだけを書きます。
+
+```blood
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", { c, move next =>
+        hokuchi.secure_headers(mut c, move next, hokuchi.SecureHeaders { x_frame_options: .Some("DENY") })
+    })?
+    app.get("/", { c => c.text("Hello") })?
+    app
+}
+```
+
+`SecureHeaders` には、次のヘッダーと同じ名前のフィールドがあります。`None` にしたヘッダーは設定しません。
+
+| ヘッダー | 初期値 | 防ぐ攻撃 |
+| --- | --- | --- |
+| `Cross-Origin-Resource-Policy` | `same-origin` | 別のオリジンのページが、レスポンスを画像やスクリプトとして読み込み、プロセッサの脆弱性（Spectre）を使って中身を読む。 |
+| `Cross-Origin-Opener-Policy` | `same-origin` | ページを開いた別のオリジンのページが、そのウィンドウを監視したり、別の場所に移動させたりする。 |
+| `Origin-Agent-Cluster` | `?1` | 別のサブドメインのページが、同じプロセスで動く。ブラウザへの要望なので、必ず分かれるとは限らない。 |
+| `Referrer-Policy` | `no-referrer` | 秘密の値を含むこともあるページの URL が、リンクや画像から別のサイトに伝わる。 |
+| `Strict-Transport-Security` | `max-age=15552000; includeSubDomains` | ネットワークの途中にいる人が、ブラウザを HTTP に誘導し、通信を読んだり書き換えたりする。 |
+| `X-Content-Type-Options` | `nosniff` | ブラウザが、無害な型でアップロードされたファイルをスクリプトやページとして扱う。 |
+| `X-DNS-Prefetch-Control` | `off` | 誰もクリックしていないのに、ページにあるリンクのホスト名がネットワークの途中にいる人に見える。 |
+| `X-Download-Options` | `noopen` | Internet Explorer 8 が、ダウンロードしたファイルをサイトのページとして開く。 |
+| `X-Frame-Options` | `SAMEORIGIN` | 別のサイトが、ページを見えないフレームに表示し、ユーザーにクリックさせる（クリックジャッキング）。 |
+| `X-Permitted-Cross-Domain-Policies` | `none` | Flash や Acrobat が、別のサイトの文書のためにサイトのデータを読む。 |
+| `X-XSS-Protection` | `0` | 攻撃者が、古いブラウザのフィルターを悪用する。この値はフィルターを無効にする。 |
+| `Cross-Origin-Embedder-Policy` | なし | 許可していない別のサイトのファイルを、ページが読み込む。 |
+| `Permissions-Policy` | なし | ページの中のスクリプトやフレームが、カメラや位置情報などの機能を使う。 |
+
+初期値のままでは、サイトに必要な動作が止まることがあります。
+
+- `Strict-Transport-Security` は、180 日の間、すべてのサブドメインにも適用されます。HTTPS に対応していないサブドメインがあれば、`includeSubDomains` を外してください。HTTPS ではない通信では、ブラウザはこのヘッダーを無視します。
+- 別のサイトが画像を表示する場合は、次の例のように、そのパスの `cross_origin_resource_policy` を `cross-origin` にします。
+- 別のサイトのウィンドウでユーザーをログインさせる場合は、`cross_origin_opener_policy` を `same-origin-allow-popups` にします。
+
+このヘッダーは、ハンドラーと、後から追加したミドルウェアのヘッダーを置き換えます。そのため、特定のパスの設定を先に追加します。
+
+```rust
+use hokuchi::{App, SecureHeaders, secure_headers};
+
+let mut app = App::new();
+app.middleware("/images/*", secure_headers(SecureHeaders {
+    cross_origin_resource_policy: Some("cross-origin".into()),
+    ..SecureHeaders::default()
+}));
+app.middleware("*", secure_headers(SecureHeaders::default()));
+app.get("/images/:name", async |c| c.text("An image"));
+```
+
+`overwrite: false` にすると、レスポンスにすでにあるヘッダーを残します。`X-Powered-By` も取り除きます。残すには `remove_powered_by` を `false` にします。
+
+Blood 版では、ハンドラーが[本文を分割して読む](./uploads.mdx#blood-版)とき、ミドルウェアの実行中にはまだレスポンスがありません。この場合は、`X-Powered-By` も含めて、レスポンス自身のヘッダーが残ります。
+
+Hono と違い、`Permissions-Policy` は文字列で指定します。`Content-Security-Policy`、`Reporting-Endpoints`、`Report-To` のオプションは、まだありません。ハンドラーや自作のミドルウェアで設定できます。
 
 ## 本文の大きさを制限する
 
