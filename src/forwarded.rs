@@ -87,8 +87,8 @@ struct Hop {
 
 impl TrustedProxies {
     /// Replaces the header `host`, and stores the rest for [`Request::client_ip`] and [`Request::is_https`].
-    /// Returns `false` if it has to read a `Forwarded` that is not valid, and for a host that the server would also refuse in
-    /// the header `host`.
+    /// Returns `false` if it has to read a `Forwarded` that is not valid, and for a host that the server would
+    /// also refuse in the header `host`.
     #[must_use]
     pub(crate) fn apply(&self, request: &mut Request) -> bool {
         let (peer, is_trusted) = match request.remote {
