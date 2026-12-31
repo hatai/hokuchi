@@ -33,10 +33,10 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Context::files` でフォルダーのファイルを、`Context::file` で 1 つのファイルを送れるようにしました。クライアントは、`Range` でファイルの一部だけを求められます。Blood 版では、権限 `.Fs` が必要なので、新しいパッケージ `hokuchi_files` がファイルを読みます。`safe_path` は、リクエストのパスを、フォルダーの外に出ないパスに変えます。`FileOptions` で、シングルページアプリの配信と `Cache-Control` の設定ができます。このヘッダーは `CacheControl` で作ります。`Context::download` は、ブラウザーが保存するファイルを送り、`attachment` は、どの名前からも安全なヘッダーを作ります。ランタイムの `unblock` は、スレッドを止める関数を別のスレッドで実行します。
 - Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
 - サーバーが Windows でも動作し、Ctrl+C でも止まります。Rust 版には Windows 11 か Windows Server 2022 以降が必要です。Blood の Windows 対応は実験的なものです。
+- `WebSocketReader` は、WebSocket のクライアントのバイト列を、通信なしでメッセージに変えます。`websocket_handshake` は、WebSocket を開くリクエストに応答します。分割されたメッセージをつなぎ、メッセージの大きさを制限し、RFC 6455 が禁じるものを拒否します。サーバーはまだ WebSocket を開けません。
 - リクエストの `remote` から、クライアントのアドレスとポートを読めます。Blood 版のサーバーは、C の関数を呼び出す新しいパッケージ `hokuchi_remote` でアドレスを調べます。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
 - `SseEvent` を追加しました。ブラウザーの `EventSource` が受け取る Server-Sent Events のイベントです。`Context::stream` のプロデューサーから `BodyWriter::write_event` で送ります。どの値からも、別のフィールドやイベントは作れません。
-- `WebSocketReader` は、WebSocket のクライアントのバイト列を、通信なしでメッセージに変えます。`websocket_handshake` は、WebSocket を開くリクエストに応答します。分割されたメッセージをつなぎ、メッセージの大きさを制限し、RFC 6455 が禁じるものを拒否します。サーバーはまだ WebSocket を開けません。
 - ランタイム：`channel` で、ハンドラー、タスク、スレッドの間で値を渡せるようにしました。送信側はいくつでも作れ、受信側は 1 つです。容量に上限があり、いっぱいの間は送信側が待ちます。Blood 版では `std.sync.Channel` が同じ役割を果たしますが、ハンドラーからはまだ使えません。
 - ランタイム：`Broadcast` で、1 つのメッセージを複数の受信側に送れるようにしました。送信側は待たず、遅い受信側は受け取れなかったメッセージの数を知ることができます。Blood 版にも `Broadcast` がありますが、メッセージを待つことはできません。
 - `App::stream_requests` で指定したパスでは、ハンドラーがリクエストの本文を少しずつ読めるようにしました。この本文には上限がなく、クライアントが送る前に拒否することもできます。`Context::read` は届いた部分を順に返し、`Context::collect` は上限を決めて本文全体を読みます。Blood 版では、どちらもレスポンスを作る関数を受け取ります。
