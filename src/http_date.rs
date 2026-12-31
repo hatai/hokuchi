@@ -101,12 +101,18 @@ impl HttpDate {
         };
         for token in text.as_bytes().split(is_delimiter) {
             // Each part counts only once, so the second number can be the year.
-            if time.is_none() && read_time(token).is_some() {
-                time = read_time(token);
-            } else if day.is_none() && read_digits(token, 1..=2).is_some() {
-                day = read_digits(token, 1..=2);
-            } else if month.is_none() && read_month(token).is_some() {
-                month = read_month(token);
+            if time.is_none()
+                && let Some(found) = read_time(token)
+            {
+                time = Some(found);
+            } else if day.is_none()
+                && let Some(found) = read_digits(token, 1..=2)
+            {
+                day = Some(found);
+            } else if month.is_none()
+                && let Some(found) = read_month(token)
+            {
+                month = Some(found);
             } else if year.is_none() {
                 year = read_digits(token, 2..=4);
             }
@@ -297,53 +303,16 @@ impl Error for InvalidDate {}
 mod tests {
     use super::*;
 
-    /// `blood/http_date_tests.blood` has the same dates.
+    /// Runs `cases/cookie_dates.tsv`, which the Blood tests also run.
+    /// Each line has a text, and its seconds since 1970 or `-`.
     #[test]
-    fn a_cookie_can_have_a_date_in_many_formats() {
-        for text in [
-            "Sun, 06 Nov 1994 08:49:37 GMT",
-            "Sun, 06-Nov-94 08:49:37 GMT",
-            "Sun Nov  6 08:49:37 1994",
-            "mon, 6-NOVEMBER-1994x 8:49:37+0900 GMT",
-            "1994x 08:49:37:12 nov/6th",
-            "\t6;94 (nov) [08:49:37] 7 dec 95 10:00:00",
-        ] {
-            let date = HttpDate::parse_cookie(text).map(HttpDate::unix_seconds);
-            // Only the first day, month, year and time of a text count.
-            assert_eq!(date, Some(784_111_777), "{text}");
-        }
-        let time = |text| HttpDate::parse_cookie(text).map(HttpDate::unix_seconds);
-        assert_eq!(time("1 Jan 70 0:0:0"), Some(0));
-        assert_eq!(time("29 Feb 2000 23:59:59"), Some(951_868_799));
-        assert_eq!(time("31 Dec 69 0:0:0"), Some(3_155_673_600));
-        assert_eq!(time("1 Jan 1601 0:0:0"), Some(-11_644_473_600));
-        assert_eq!(time("31 Dec 9999 23:59:59"), Some(LAST));
-        for text in [
-            "",
-            "Nov 1994 08:49:37",
-            "6 1994 08:49:37",
-            "6 Nov 08:49:37",
-            "6 Nov 1994",
-            "6 Nov 1994 08:49",
-            "6 Nov 1994 008:49:37",
-            "6 Nov 1994 08:49x:37",
-            "6 Nov 1994 08x:49:37",
-            "6 Nov 1994 08::37",
-            "6 Nov 1994 08:49:x",
-            "6 Nov 1994 24:00:00 08:49:37",
-            "6 Nov 1994 08:60:00",
-            "6 Nov 1994 08:49:60",
-            "6 Nox 1994 08:49:37",
-            "6 No 1994 08:49:37",
-            "006 Nov 1994 08:49:37",
-            "0 Nov 1994 08:49:37",
-            "31 Nov 1994 08:49:37",
-            "29 Feb 2001 08:49:37",
-            "6 Nov 9 08:49:37",
-            "6 Nov 19941 08:49:37",
-            "31 Dec 1600 23:59:59",
-        ] {
-            assert_eq!(time(text), None, "{text}");
+    fn shared_cookie_date_cases() {
+        for line in include_str!("../cases/cookie_dates.tsv").lines() {
+            let (text, expected) = line.split_once('\t').expect(line);
+            let text = text.replace("\"\"", "").replace("\\x09", "\t");
+            let date = HttpDate::parse_cookie(&text);
+            let seconds = date.map_or("-".to_owned(), |date| date.unix_seconds().to_string());
+            assert_eq!(seconds, expected, "{line}");
         }
     }
 }
