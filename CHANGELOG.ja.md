@@ -19,12 +19,14 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - クライアントに詳細を返さないエラーの原因を、ログに残します。
 - ミドルウェアを追加しました。`logger` はリクエストごとにログを残し、`request_id` はリクエストに ID を付けます。`server_timing` は処理ごとの時間をクライアントに伝え、`cors` は別のオリジンのページにアプリの利用を許可します。`body_limit` は大きすぎる本文を拒否し、`trim_trailing_slash` と `append_trailing_slash` は存在するほうのパスにリダイレクトします。
 - ミドルウェア `secure_headers` で、ブラウザのユーザーを守るヘッダーを設定できます。初期値は Hono と同じです。それぞれの値は `SecureHeaders` で変更できます。
+- ミドルウェア `csrf` で、別のサイトのページがユーザーの名前で送るリクエストを拒否できます。
 - Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。
 - サーバーの設定 `ServerOptions` で、制限時間、リクエストの大きさの上限、同時に開ける接続の数を変更できるようにしました。接続の数には、これまで上限がありませんでした。今後は、すべてのスレッドを合わせて 10,000 までです。それ以上のクライアントは、接続が 1 つ終わるまで待ちます。
 - SIGTERM と SIGINT（Ctrl+C）を受けたサーバーが、処理中のリクエストを終えてから止まるようにできます。Rust 版では `Server::run_until_signal` を使います。シグナルを扱うコードには権限 `.Process` が必要なので、Blood 版では新しいパッケージ `hokuchi_signals` を使います。
 - `Context::files` でフォルダーのファイルを、`Context::file` で 1 つのファイルを送れるようにしました。クライアントは、`Range` でファイルの一部だけを求められます。Blood 版では、権限 `.Fs` が必要なので、新しいパッケージ `hokuchi_files` がファイルを読みます。`safe_path` は、リクエストのパスを、フォルダーの外に出ないパスに変えます。`FileOptions` で、シングルページアプリの配信と `Cache-Control` の設定ができます。このヘッダーは `CacheControl` で作ります。`Context::download` は、ブラウザーが保存するファイルを送り、`attachment` は、どの名前からも安全なヘッダーを作ります。ランタイムの `unblock` は、スレッドを止める関数を別のスレッドで実行します。
 - Unix ソケットで待ち受けられるようにしました。Rust 版では `Server::bind_unix`、Blood 版では新しいパッケージ `hokuchi_unix` を使います。このパッケージには権限 `.Fs` が必要です。
+- リクエストの `remote` から、クライアントのアドレスとポートを読めます。Blood 版のサーバーは、C の関数を呼び出す新しいパッケージ `hokuchi_remote` でアドレスを調べます。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
 - `SseEvent` を追加しました。ブラウザーの `EventSource` が受け取る Server-Sent Events のイベントです。`Context::stream` のプロデューサーから `BodyWriter::write_event` で送ります。どの値からも、別のフィールドやイベントは作れません。
 - ランタイム：`channel` で、ハンドラー、タスク、スレッドの間で値を渡せるようにしました。送信側はいくつでも作れ、受信側は 1 つです。容量に上限があり、いっぱいの間は送信側が待ちます。Blood 版では `std.sync.Channel` が同じ役割を果たしますが、ハンドラーからはまだ使えません。
@@ -34,12 +36,12 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 
 ### 変更
 
-- Rust 版：`Request` にフィールド `stream` を加えました。フィールドをすべて書いて作るコードでは、このフィールドを足すか、`Request::new` を使ってください。
+- Rust 版：`Request` にフィールド `stream` と `remote` を加えました。フィールドをすべて書いて作るコードでは、これらのフィールドを足すか、`Request::new` を使ってください。
 - Rust 版：`serve` は、SIGTERM か SIGINT を受けると、処理中のリクエストを終えてから戻ります。2 回目のシグナルを受けると、すぐにプロセスを終了します。`Server::run` は、これまでどおりシグナルに触れません。
 - Blood 版：ハンドラーは `move c` の代わりに `mut c` を受け取り、ミドルウェアは `next.run(mut c)` を呼びます。クロージャは `{ move c => ... }` ではなく、`{ c => c.text("Hello") }` のように書きます。
 - Blood 版：`App.request` には `mut` のアプリが必要です。
 - Blood 版：サーバーには `hokuchi.StderrLog(.Text)` や `std.Log.Null` など、`std.Log` のレイヤーが必要です。また、hokuchi に機能 `.Stdio` の許可が必要です。
-- Blood 版：サーバーには `hokuchi.FileSystem` のレイヤーも必要です。ファイルを送るアプリでは `hokuchi_files.Live`、ほかのアプリでは `hokuchi.NoFiles` を使います。
+- Blood 版：サーバーには、ファイル用とクライアントのアドレス用のレイヤーも必要です。どちらも使わないアプリでは、両方をまとめた `hokuchi.Defaults` を使います。ほかのアプリでは、`hokuchi_files.Live` か `hokuchi.NoFiles` と、`hokuchi_remote.Live` か `hokuchi.NoAddresses` を指定します。
 - エラーがステータスを持つ場合、`on_error` はそのステータスから始まります。
 
 ## 0.1.1（2026-12-31）

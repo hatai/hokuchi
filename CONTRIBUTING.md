@@ -107,7 +107,7 @@ A new parser needs such a test, and so does any other code that reads input from
 
 `test:speed` counts the instructions of each benchmark for your branch and for the newest commit of `main` that the branch has. In CI, that is the current `main`. The merge queue does not compare, because the changes of all pull requests in it would add up. It fails if a benchmark needs over 5% more instructions in Rust, or over 10% more in Blood.
 
-The limits come from measurements. The same commit gave the same counts on three CI machines with CPUs from Intel and AMD, while the time differed by up to 52% between two runs on one machine. A count can still move without a change to the code that it measures, because the compiler then arranges the program in another way. Over 12 commits, that moved a count by up to 3% in Rust and 7% in Blood, except for `request_query` in Blood, which moved by 19%.
+The limits come from measurements. The same commit gave the same counts on three CI machines with CPUs from Intel and AMD, while the time differed by up to 52% between two runs on one machine. A count can still move without a change to the code that it measures, because the compiler then arranges the program in another way. Over 12 commits, that moved a count by up to 3% in Rust and 7% in Blood, except for `request_query` in Blood, which moved by 19%. A new benchmark can do this too. In Blood, one moved the unrelated `headers_get` by 58%. If an unrelated benchmark gets slower, count again without your new benchmark to see if your code is the cause.
 
 If a benchmark is above the limit, make the code faster. If the slower result has a good reason, or the code that it measures did not change, add a line with that reason to the message of a commit in your pull request:
 
@@ -160,7 +160,7 @@ Three rules apply to every change:
 A tag publishes both editions. The Blood edition is the tag itself, because Blood installs it from Git. The workflow in `.github/workflows/release.yml` publishes the crates and the [GitHub Release](https://github.com/hatai/hokuchi/releases). Nobody can replace a published version, on crates.io or on GitHub.
 
 1. Open a pull request that prepares the release:
-   - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml`, `blood/package.blood`, `blood-files/package.blood`, `blood-signals/package.blood` and `blood-unix/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
+   - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml`, `blood/package.blood`, `blood-files/package.blood`, `blood-remote/package.blood`, `blood-signals/package.blood` and `blood-unix/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
    - Run `for file in integrations/*/Cargo.toml; do cargo update --workspace --manifest-path "$file"; done` to update the `Cargo.lock` of each program there.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
    - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
