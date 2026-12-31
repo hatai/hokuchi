@@ -13,6 +13,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Problem` と `problem_details` で、エラーを `application/problem+json`（RFC 9457）の形式で返せます。
 - `Context::valid` は、パス、クエリ、ヘッダー、URL エンコードのフォーム、JSON オブジェクトを型付きの値として読みます。入力が誤っていれば、クライアントはステータス 400 と、誤った値の一覧を受け取ります。`Context::valid_or` では、独自のエラーを返せます。
 - `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` を読みます。`best` は、クライアントが望む形式、言語、圧縮方式を選びます。`vary` は、`Vary` にヘッダーの名前を加えます。
+- Rust 版：`gzip` で、データを gzip 形式に圧縮できます。Blood 版では `std.compress.gzip` を使います。サーバーがレスポンスを自動で圧縮する機能は、まだありません。
 - ミドルウェア `detect_language` が、パス、クエリ、Cookie、`Accept-Language` を決めた順に調べ、クライアントの言語を判定します。
 - `Context::log` で、レベルとフィールドを持つ記録をログに残せます。残すレベルは `AppOptions::log_levels` で決め、プログラムの部分ごとにも変えられます。ログはテキストか JSON で標準エラー出力に書き出し、リクエストはその完了を待ちません。Rust 版では、`App::log_to` とトレイト `LogOutput` で別の出力先に送れます。Blood 版ではサーバーが `std.Log` に渡し、レイヤー `hokuchi.StderrLog` が書き出します。
 - クライアントに詳細を返さないエラーの原因を、ログに残します。
