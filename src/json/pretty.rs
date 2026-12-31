@@ -9,6 +9,7 @@ const MAX_BYTES: usize = 67_108_864;
 /// It works for the content type `application/json` and for types that end with `+json`. A body that
 /// is not valid JSON stays as it is, and so do a part of a body with `content-range`, a streamed
 /// body, and a body that would become much longer. The limit is 32 times its length plus 64 KiB, and at most 64 MiB.
+/// With `pretty`, handlers do not see the header `range`, so a client always gets the whole body.
 ///
 /// ```
 /// use hokuchi::{App, pretty_json};
@@ -17,12 +18,16 @@ const MAX_BYTES: usize = 67_108_864;
 /// app.middleware("*", pretty_json)
 ///     .get("/scores", async |c| c.json(&vec![3, 5])); // `/scores?pretty` has line breaks
 /// ```
-pub async fn pretty_json<S, V>(context: Context<S, V>, next: Next<S, V>) -> Result
+pub async fn pretty_json<S, V>(mut context: Context<S, V>, next: Next<S, V>) -> Result
 where
     S: Send + Sync + 'static,
     V: Default + Send + 'static,
 {
     let is_asked = context.request().query("pretty").is_some();
+    if is_asked {
+        // The parts of a file are those of the text without indentation, so a client could join both.
+        context.remove_header("range");
+    }
     let mut response = next.run(context).await;
     if is_asked
         && is_json(&response)
@@ -33,7 +38,12 @@ where
         response.body = body.into_bytes();
         // They describe the old body. hokuchi computes the length again when it sends the response. An
         // `etag` can stay, because the same URL and body always give the same text.
-        for name in ["content-length", "content-digest", "repr-digest"] {
+        for name in [
+            "content-length",
+            "content-digest",
+            "repr-digest",
+            "accept-ranges",
+        ] {
             response.headers.remove(name);
         }
     }

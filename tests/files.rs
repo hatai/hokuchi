@@ -2,12 +2,12 @@
 
 mod common;
 
-use common::{columns, unescape};
+use common::{columns, escape, optional, random_inputs, unescape, write_lines};
 use hokuchi::{App, FileOptions, Method, Request, Response, Status, pretty_json};
 use hokuchi_runtime::block_on;
 use std::{
     fs::{self, File},
-    io,
+    io::{self, Write},
     path::PathBuf,
     time::{Duration, SystemTime},
 };
@@ -24,7 +24,7 @@ fn folder(name: &str) -> io::Result<PathBuf> {
 fn serve(root: impl Into<PathBuf>) -> App {
     let root = root.into();
     let mut app = App::new();
-    app.get("*", move |c| {
+    app.all("*", move |c| {
         let root = root.clone();
         async move {
             let options = FileOptions {
@@ -76,6 +76,17 @@ fn head_has_the_length_that_middleware_gives_a_file() -> io::Result<()> {
         header(&response, "content-length"),
         expected.len().to_string()
     );
+    assert_eq!(header(&response, "accept-ranges"), "");
+    // The file has other parts than the new text, so a client must not join them.
+    let tag = header(&response, "etag");
+    let headers = [("range", "bytes=2-"), ("if-range", &*tag)];
+    let response = ask(&app, Method::Get, "/", &headers);
+    assert_eq!(response.status, Status::PARTIAL_CONTENT);
+    let response = ask(&app, Method::Get, "/?pretty", &headers);
+    assert_eq!(response.status, Status::OK);
+    assert_eq!(response.body, expected.as_bytes());
+    let response = ask(&app, Method::Get, "/?pretty", &[("if-none-match", &*tag)]);
+    assert_eq!(response.status, Status::NOT_MODIFIED);
     Ok(())
 }
 
@@ -138,6 +149,189 @@ fn shared_file_cases() {
         };
         assert_eq!(response.body, expected, "{line}");
     }
+}
+
+/// Asks for parts of the file `ten.txt`, and returns the status, the content type, the header `Content-Range` and
+/// the body. The boundary becomes `B`.
+fn ask_for_ranges(app: &App, header_value: &str) -> String {
+    let response = ask(app, Method::Get, "/f/ten.txt", &[("range", header_value)]);
+    let content_type = header(&response, "content-type");
+    let boundary = content_type.split_once("boundary=").map(|(_, value)| value);
+    let mut body = String::from_utf8(response.body.clone()).expect("UTF-8");
+    let mut short_type = content_type.clone();
+    if let Some(boundary) = boundary {
+        body = body.replace(boundary, "B");
+        short_type = content_type.replace(boundary, "B");
+    }
+    let length = header(&response, "content-length");
+    if response.status != Status::RANGE_NOT_SATISFIABLE {
+        assert_eq!(length, response.body.len().to_string());
+        assert_eq!(header(&response, "accept-ranges"), "bytes");
+        assert_ne!(header(&response, "etag"), "");
+    }
+    let status = response.status.code();
+    let range = optional(response.headers.get("content-range"));
+    format!(
+        "{status}\t{short_type}\t{range}\t{}",
+        escape(body.as_bytes())
+    )
+}
+
+/// Each line has the header `Range`, and what [`ask_for_ranges`] returns.
+#[test]
+fn shared_file_range_cases() {
+    let app = serve("tests/files");
+    for line in include_str!("../cases/file_ranges.tsv").lines() {
+        let (range, expected) = line.split_once('\t').expect("a header");
+        let range = String::from_utf8(unescape(range)).expect("UTF-8");
+        assert_eq!(ask_for_ranges(&app, &range), expected, "{line}");
+    }
+}
+
+/// `scripts/fuzz-editions.mjs` gives these cases to the Blood edition.
+#[test]
+#[ignore = "writes random cases to the folder FUZZ_CASES"]
+fn write_random_file_range_cases() {
+    const PARTS: [&[u8]; 14] = [
+        b"bytes=",
+        b"-",
+        b",",
+        b" ",
+        b"\t",
+        b"0",
+        b"1",
+        b"5",
+        b"9",
+        b"10",
+        b"0-1",
+        b"-2",
+        b"7-",
+        b"18446744073709551615",
+    ];
+    let app = serve("tests/files");
+    let cases = include_str!("../cases/file_ranges.tsv").lines();
+    let inputs: Vec<_> = cases.map(|line| unescape(columns::<5>(line)[0])).collect();
+    let cases = random_inputs(&inputs, &PARTS).filter_map(|range| {
+        let range = String::from_utf8(range).ok()?;
+        // The server refuses a request with such a header before.
+        let is_valid = Response::text("").headers.append("range", &range).is_ok();
+        is_valid.then(|| {
+            let answer = ask_for_ranges(&app, &range);
+            format!("{}\t{answer}\n", escape(range.as_bytes()))
+        })
+    });
+    write_lines("file_ranges.tsv", &cases.collect::<String>());
+}
+
+#[test]
+fn parts_count_only_for_the_right_version_and_method() -> io::Result<()> {
+    let app = serve("tests/files");
+    let range = ("range", "bytes=1-2");
+    let whole = ask(&app, Method::Get, "/f/ten.txt", &[]);
+    let (etag, date) = (header(&whole, "etag"), header(&whole, "last-modified"));
+    let weak = format!("W/{etag}");
+    let part = ask(
+        &app,
+        Method::Get,
+        "/f/ten.txt",
+        &[range, ("if-range", &etag)],
+    );
+    assert_eq!(part.status, Status::PARTIAL_CONTENT);
+    assert_eq!(part.body, b"12");
+    assert_eq!(header(&part, "etag"), etag);
+    assert_eq!(header(&part, "last-modified"), date);
+
+    let whole_file: [&[(&str, &str)]; 5] = [
+        &[range, ("if-range", &weak)],
+        &[range, ("if-range", &date)],
+        &[range, ("if-range", &etag), ("if-range", "\"other\"")],
+        &[range, range],
+        &[("if-range", &etag)],
+    ];
+    for headers in whole_file {
+        let response = ask(&app, Method::Get, "/f/ten.txt", headers);
+        assert_eq!(response.status, Status::OK, "{headers:?}");
+        assert_eq!(response.body, b"0123456789", "{headers:?}");
+    }
+    let post = ask(&app, Method::Post, "/f/ten.txt", &[range]);
+    assert_eq!(post.status, Status::OK);
+    assert_eq!(post.body, b"0123456789");
+    let head = ask(&app, Method::Head, "/f/ten.txt", &[range]);
+    assert_eq!(head.status, Status::OK);
+    assert_eq!(header(&head, "content-length"), "10");
+    let known = ask(
+        &app,
+        Method::Get,
+        "/f/ten.txt",
+        &[range, ("if-none-match", &etag)],
+    );
+    assert_eq!(known.status, Status::NOT_MODIFIED);
+    assert_eq!(header(&known, "accept-ranges"), "");
+
+    let root = folder("no-parts")?;
+    fs::write(root.join("empty"), "")?;
+    let response = ask(
+        &serve(&root),
+        Method::Get,
+        "/f/empty",
+        &[("range", "bytes=0-")],
+    );
+    assert_eq!(response.status, Status::OK);
+    let mut app = App::new();
+    app.get("/", async |mut c| {
+        c.status(Status::NOT_FOUND);
+        c.file("tests/files/ten.txt").await
+    });
+    let response = ask(&app, Method::Get, "/", &[range]);
+    assert_eq!(response.status, Status::NOT_FOUND);
+    assert_eq!(response.body, b"0123456789");
+    assert_eq!(header(&response, "accept-ranges"), "");
+    Ok(())
+}
+
+#[test]
+fn large_parts_come_in_pieces() -> io::Result<()> {
+    let root = folder("large-parts")?;
+    let content: Vec<u8> = (0..200_000u32).flat_map(u32::to_le_bytes).collect();
+    fs::write(root.join("a.bin"), &content)?;
+    let app = serve(&root);
+    let response = ask(
+        &app,
+        Method::Get,
+        "/f/a.bin",
+        &[("range", "bytes=100-70099")],
+    );
+    assert!(response.stream.is_some());
+    assert_eq!(header(&response, "content-length"), "70000");
+    assert!(response.body == content[100..70_100]);
+    let response = ask(&app, Method::Get, "/f/a.bin", &[("range", "bytes=100-200")]);
+    assert!(response.stream.is_none());
+    assert_eq!(response.body, content[100..201]);
+
+    let range = "bytes=0-9,65537-300000,20-21";
+    let response = ask(&app, Method::Get, "/f/a.bin", &[("range", range)]);
+    assert!(response.stream.is_some());
+    assert_eq!(
+        header(&response, "content-length"),
+        response.body.len().to_string()
+    );
+    let content_type = header(&response, "content-type");
+    let boundary = content_type
+        .strip_prefix("multipart/byteranges; boundary=")
+        .expect("a boundary");
+    let mut expected = Vec::new();
+    for (first, last) in [(0, 9), (65_537, 300_000), (20, 21)] {
+        let part = "content-type: application/octet-stream\r\ncontent-range: bytes";
+        write!(
+            expected,
+            "--{boundary}\r\n{part} {first}-{last}/800000\r\n\r\n"
+        )?;
+        expected.extend_from_slice(&content[first..=last]);
+        expected.extend_from_slice(b"\r\n");
+    }
+    write!(expected, "--{boundary}--\r\n")?;
+    assert!(response.body == expected);
+    Ok(())
 }
 
 #[test]
@@ -220,6 +414,12 @@ fn a_client_with_the_file_does_not_get_it_again() -> io::Result<()> {
         header(&response, "etag") + &header(&response, "last-modified"),
         ""
     );
+    // Without a tag, no text can separate several parts.
+    let response = ask(&app, Method::Get, "/f/a.txt", &[("range", "bytes=0-0")]);
+    assert_eq!(response.body, b"t");
+    let parts = ("range", "bytes=0-0,2-2");
+    let response = ask(&app, Method::Get, "/f/a.txt", &[parts]);
+    assert_eq!(response.body, b"two");
     Ok(())
 }
 
@@ -280,6 +480,32 @@ fn an_app_can_send_any_file() -> io::Result<()> {
         let response = ask(&app, Method::Get, path, &[]);
         assert_eq!(response.status, Status::NOT_FOUND, "{path}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_piece_of_a_large_file_has_a_limit() -> hokuchi::Result<()> {
+    let folder = folder("pieces")?;
+    fs::write(folder.join("large"), vec![b'z'; 200_000])?;
+    let app = serve(folder);
+    let sizes = |range: Option<&str>| {
+        block_on(async {
+            let mut request = Request::new(Method::Get, "/f/large")?;
+            if let Some(range) = range {
+                request.headers.append("range", range)?;
+            }
+            let response = app.request(request).await;
+            let mut sizes = vec![response.body.iter().filter(|byte| **byte == b'z').count()];
+            let mut stream = response.stream.expect("more pieces");
+            while let Some(piece) = stream.next().await {
+                sizes.push(piece?.iter().filter(|byte| **byte == b'z').count());
+            }
+            hokuchi::Result::Ok(sizes)
+        })?
+    };
+    assert_eq!(sizes(None)?, [0, 65_536, 65_536, 65_536, 3_392]);
+    let parts = "bytes=0-39999,50000-89999";
+    assert_eq!(sizes(Some(parts))?, [0, 65_536, 14_464]);
     Ok(())
 }
 

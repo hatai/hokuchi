@@ -53,11 +53,19 @@ pub struct FileInfo {
     pub content: Vec<u8>
 }
 
+/// A part of the open file that the client gets, and the text after it.
+@derive(Eq)
+struct FileSection {
+    range: ByteRange
+    tail: str
+}
+
 /// Sends the file at a path of the operating system.
 ///
 /// The content type depends on the end of the name. The response has an `ETag` and a `Last-Modified`, so a
-/// client that has the file already gets the status 304 without the content. If the file does not exist, the
-/// error has the status 404.
+/// client that has the file already gets the status 304 without the content. A file whose time is before 1970 has
+/// neither. If the file does not exist, the error has the status 404. A client can ask for some parts of the
+/// file with `Range`, for example to go on with a download.
 ///
 /// The path can be anywhere. For a path that comes from the client, use `files`.
 ///
@@ -105,28 +113,86 @@ fn send_file<S: std.Storable, V: std.Storable>(mut context: Context<S, V>) -> Re
     let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new("there is no file")) }
     let status = context.response_status
     let response = response_with_type(content_type_of(file.path), "").with_status(status)
-    response.headers.push_valid("content-length", "${file.size}")
+    let tag = ""
+    push_hex_text(mut tag, file.size)
     let time = file.modified.ns
     if time >= 0 {
-        let tag: Vec<u8> = ['"']
-        tag.push_hex(file.size, 1, .Lower)
-        tag.push('-')
-        tag.push_hex(time.to_u64(), 1, .Lower)
-        tag.push('"')
-        response.headers.push_valid("etag", tag)
+        tag.push("-")
+        push_hex_text(mut tag, time.to_u64())
+        response.headers.push_valid("etag", "\"$tag\"")
         let date: Option<HttpDate> = try HttpDate.from_unix_seconds(time / 1_000_000_000)
         if date is .Some(known) { response.headers.push_valid("last-modified", known.to_bytes()) }
     }
     response = Conditions.of(context.request).apply(move response)
     if response.status != status { return .Ok(response) }
+    let sections: Vec<FileSection> = [FileSection { range: ByteRange { start: 0, end: file.size }, tail: "" }]
+    if status == Status.OK {
+        response.headers.push_valid("accept-ranges", "bytes")
+        if wanted_ranges(context.request, response, file.size) is .Some(ranges) {
+            if ranges.is_empty() {
+                let refused = Response.text("416 Range Not Satisfiable").with_status(Status.RANGE_NOT_SATISFIABLE)
+                refused.headers.push_valid("content-range", "bytes */${file.size}")
+                return .Ok(refused)
+            }
+            // The tag has the time of the last change, so the file cannot contain it by accident.
+            sections = select_ranges(mut response, ranges, file.size, "hokuchi-$tag")
+        }
+    }
+    let length = response.body.len()
+    for section in sections { length += section.range.end - section.range.start + section.tail.len() }
+    response.headers.push_valid("content-length", "$length")
     if file.content.len() == file.size {
-        response.body = file.content
+        for section in sections {
+            response.body.push_bytes(file.content[section.range.start..section.range.end])
+            response.body.push_bytes(section.tail)
+        }
     } else {
+        response.sections = sections
         // No app has a stream with this number.
         response.stream = .Some(BodyStream { id: std.u64.MAX, kind: .Content })
     }
     .Ok(response)
 }
+
+fn push_hex_text(mut text: str, number: u64) {
+    let digits: Vec<u8> = []
+    digits.push_hex(number, 1, .Lower)
+    text.push(std.text.from_utf8_lossy(digits))
+}
+
+/// Returns the parts of the file that the client asks for. `None` stands for the whole file.
+fn wanted_ranges(request: Request, response: Response, size: u64) -> Option<Vec<ByteRange>> {
+    // Two of these headers are an error of the client, and it then gets the whole file. Only GET knows them.
+    if request.method != .Get || request.headers.get_all("range").len() != 1 { return .None }
+    let etag = response.headers.get("etag") ?? []
+    // The parts are only useful if the file still has this tag. A date never counts, because a file can change
+    // twice in one second.
+    for tag in request.headers.get_all("if-range") { if etag.is_empty() || tag != etag { return .None } }
+    let ranges = find_ranges(request.headers.get("range")?, size)?
+    // Several parts need a text that the file does not contain, and it comes from the tag.
+    if ranges.len() > 1 && etag.is_empty() { .None } else { .Some(ranges) }
+}
+
+/// Changes the response so that the client gets only these parts of the file. The body becomes the text before
+/// the first one.
+fn select_ranges(mut response: Response, ranges: [ByteRange], size: u64, boundary: str) -> Vec<FileSection> {
+    response.status = Status.PARTIAL_CONTENT
+    if ranges.len() == 1 {
+        response.headers.push_valid("content-range", content_range(ranges[0], size))
+        return [FileSection { range: ranges[0], tail: "" }]
+    }
+    let content_type = std.text.from_utf8_lossy(response.headers.get("content-type") ?? [])
+    response.headers.set_valid("content-type", "multipart/byteranges; boundary=$boundary")
+    let sections: Vec<FileSection> = []
+    for i in 0..ranges.len() {
+        let head = "--$boundary\r\ncontent-type: $content_type\r\ncontent-range: ${content_range(ranges[i], size)}\r\n\r\n"
+        if i == 0 { response.body.push_bytes(head) } else { sections[i - 1].tail = "\r\n$head" }
+        sections.push(FileSection { range: ranges[i], tail: "\r\n--$boundary--\r\n" })
+    }
+    sections
+}
+
+fn content_range(range: ByteRange, size: u64) -> str { "bytes ${range.start}-${range.end - 1}/$size" }
 
 /// Goes on with a request that waits for a file.
 fn App.open_file<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move result: Result<FileInfo, Error>) -> (Response, Vec<LogLine>) {

@@ -70,6 +70,7 @@ test "shared status name cases" {
                 "CREATED" => Status.CREATED
                 "ACCEPTED" => Status.ACCEPTED
                 "NO_CONTENT" => Status.NO_CONTENT
+                "PARTIAL_CONTENT" => Status.PARTIAL_CONTENT
                 "MOVED_PERMANENTLY" => Status.MOVED_PERMANENTLY
                 "FOUND" => Status.FOUND
                 "SEE_OTHER" => Status.SEE_OTHER
@@ -86,6 +87,7 @@ test "shared status name cases" {
                 "PRECONDITION_FAILED" => Status.PRECONDITION_FAILED
                 "CONTENT_TOO_LARGE" => Status.CONTENT_TOO_LARGE
                 "UNSUPPORTED_MEDIA_TYPE" => Status.UNSUPPORTED_MEDIA_TYPE
+                "RANGE_NOT_SATISFIABLE" => Status.RANGE_NOT_SATISFIABLE
                 "UNPROCESSABLE_CONTENT" => Status.UNPROCESSABLE_CONTENT
                 "TOO_MANY_REQUESTS" => Status.TOO_MANY_REQUESTS
                 "INTERNAL_SERVER_ERROR" => Status.INTERNAL_SERVER_ERROR

@@ -3,6 +3,7 @@
 mod accept;
 mod app;
 mod body;
+mod byte_ranges;
 mod conditions;
 mod content_type;
 mod context;

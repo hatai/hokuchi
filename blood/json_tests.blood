@@ -240,7 +240,7 @@ test "a body with indentation loses the headers of the old one" {
     app.get("/", { c =>
         let .Ok(response) = c.json_text("[1]") else { return .Err(Error.new("no response")) }
         if (try response.headers.set("content-length", "3")).is_err() { return .Err(Error.new("no length")) }
-        for name in ["content-digest", "repr-digest", "etag"] {
+        for name in ["content-digest", "repr-digest", "etag", "accept-ranges"] {
             if (try response.headers.set(name, "old")).is_err() { return .Err(Error.new("no header")) }
         }
         .Ok(response)
@@ -253,7 +253,26 @@ test "a body with indentation loses the headers of the old one" {
     assert pretty.headers.get("content-length") == .Some(b"7")
     assert pretty.headers.get("content-digest") == .None
     assert pretty.headers.get("repr-digest") == .None
+    assert pretty.headers.get("accept-ranges") == .None
+    // This is no valid tag, so it stays as it is.
     assert pretty.headers.get("etag") == .Some(b"old")
+}
+
+test "a client cannot join parts of a body with its indented text" {
+    let app = App.new()
+    app.middleware("*", { c, move next => pretty_json(mut c, move next) })?
+    app.get("/", { c =>
+        let response = c.json_text(if c.request().headers.get("range").is_some() { "true" } else { "false" })?
+        response.headers.set("accept-ranges", "bytes") ?? ()
+        .Ok(response)
+    })?
+    for (target, is_part) in [("/", true), ("/?pretty", false)] {
+        let request = Request.new(.Get, target.clone())?
+        request.headers.set("range", "bytes=1-")?
+        let response = app.request(move request)
+        assert response.body == std.bytes.of_str("$is_part")
+        assert response.headers.get("accept-ranges").is_some() == is_part
+    }
 }
 
 test "a part of a body gets no indentation" {

@@ -33,7 +33,8 @@ struct State {
 /// Runs a function that blocks, such as one that reads a file, on another thread.
 ///
 /// The tasks of this thread go on in the meantime. At most 64 of these functions run at the same time, and the
-/// others wait for their turn. A function runs to its end, also when nobody waits for the result any more.
+/// others wait for their turn. If the system has no room for a new thread, this thread runs them itself. A
+/// function runs to its end, also when nobody waits for the result any more.
 ///
 /// ```
 /// use hokuchi_runtime::{block_on, unblock};
