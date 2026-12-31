@@ -130,7 +130,8 @@ fn a_removed_source_is_silent() -> io::Result<()> {
     poller.remove(&server)?;
     client.write_all(b"x")?;
     assert_eq!(short_wait(&poller)?, []);
-    assert!(poller.remove(&server).is_err());
+    // Windows does not mind.
+    assert_eq!(poller.remove(&server).is_ok(), cfg!(windows));
 
     poller.add(&server, 2)?;
     assert!(wait_for(&poller, |event| event.token == 2 && event.is_readable)?);

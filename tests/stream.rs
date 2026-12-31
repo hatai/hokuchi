@@ -365,14 +365,33 @@ fn the_server_does_not_collect_more_requests_with_each_stream() -> io::Result<()
 
 /// Checks that the server stops to read from the client.
 fn assert_blocks(client: &mut TcpStream, data: &[u8]) -> io::Result<()> {
-    client.set_write_timeout(Some(Duration::from_millis(500)))?;
-    // The buffers of the system take a part of it.
-    let kind = client
-        .write_all(data)
-        .expect_err("the server does not read all")
-        .kind();
-    assert!(matches!(kind, ErrorKind::WouldBlock | ErrorKind::TimedOut));
+    let count = write_until_blocked(client, data)?;
+    assert!(count < data.len(), "the server reads all");
     Ok(())
+}
+
+/// Returns how much the client could send until nothing moved for a while. The buffers of the system take a part.
+///
+/// Windows takes a single write of any size at once, and a socket is of no use there after a write timeout.
+fn write_until_blocked(client: &mut TcpStream, data: &[u8]) -> io::Result<usize> {
+    client.set_nonblocking(true)?;
+    let mut count = 0;
+    let mut last = Instant::now();
+    while count < data.len() && last.elapsed() < Duration::from_millis(500) {
+        let end = data.len().min(count + 65_536);
+        match client.write(&data[count..end]) {
+            Ok(size) => {
+                count += size;
+                last = Instant::now();
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    client.set_nonblocking(false)?;
+    Ok(count)
 }
 
 /// Starts a server whose only response never ends. The receiver gets the end of each producer.
@@ -629,18 +648,8 @@ fn a_client_waits_until_the_handler_reads() -> io::Result<()> {
     })?;
     let mut client = post(address, "Content-Length: 100000000\r\n")?;
     let data = vec![b'x'; 100_000_000];
-    // The buffers of the system take a part of it.
-    let mut sent = 0;
-    let error = loop {
-        match client.write(&data[sent..]) {
-            Ok(count) => sent += count,
-            Err(error) => break error,
-        }
-    };
-    assert!(matches!(
-        error.kind(),
-        ErrorKind::WouldBlock | ErrorKind::TimedOut
-    ));
+    let sent = write_until_blocked(&mut client, &data)?;
+    assert!(sent < data.len());
     may_read.store(true, Ordering::Relaxed);
     client.write_all(&data[sent..])?;
     read_until(&mut client, " bytes")?;

@@ -144,11 +144,17 @@ fn shared_server_exchange_cases() -> io::Result<()> {
 #[test]
 fn shared_curl_cases() -> io::Result<()> {
     let url = format!("http://{}", start()?);
+    let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
     for line in include_str!("../cases/curl.tsv").lines() {
         let [arguments, expected] = columns(line);
         let output = Command::new("curl")
             .args(["--silent", "--show-error", "--max-time", "5"])
-            .args(arguments.replace("{url}", &url).split(' '))
+            .args(
+                arguments
+                    .replace("{url}", &url)
+                    .replace("/dev/null", nowhere)
+                    .split(' '),
+            )
             .output()?;
         assert!(output.status.success(), "{line}: {output:?}");
         assert_eq!(hide_dates(&output.stdout), expected, "{line}: {output:?}");

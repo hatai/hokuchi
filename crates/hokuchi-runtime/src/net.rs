@@ -313,7 +313,8 @@ impl Sources {
     fn add(&mut self) -> Rc<Source> {
         let source = Rc::new(Source {
             id: self.next_id,
-            has_more_after_short_read: Cell::new(false),
+            // Windows reports new data only after a read has found none, also before the first event.
+            has_more_after_short_read: Cell::new(cfg!(windows)),
             read: Direction::default(),
             write: Direction::default(),
         });

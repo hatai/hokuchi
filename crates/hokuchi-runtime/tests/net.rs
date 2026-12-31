@@ -164,7 +164,10 @@ fn a_write_waits_for_a_slow_reader() -> io::Result<()> {
         let is_sent = Rc::new(Cell::new(false));
         let (copy, sent) = (data.clone(), Rc::clone(&is_sent));
         let writer = spawn(async move {
-            server.write_all(&copy).await?;
+            // Windows takes a single write of any size at once.
+            for piece in copy.chunks(100_000) {
+                server.write_all(piece).await?;
+            }
             sent.set(true);
             io::Result::Ok(())
         });
