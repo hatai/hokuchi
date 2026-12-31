@@ -110,7 +110,7 @@ pub fn users_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
 - `json` は、`content-type` が何であっても本文を読みます。
 - ほかのライブラリの出力など、すでに JSON になっているテキストを送るには `json_text` を使います。`json` に渡すと、JSON の文字列に変換されます。
 
-`pretty_json` は、`/users?pretty` のようにクエリに `pretty` という名前があるとき、JSON のレスポンスに改行と字下げを付けるミドルウェアです。本文が正しい JSON でない場合、本文が一部だけの場合（`content-range`）、字下げで大幅に長くなる場合は、本文を変えません。
+`pretty_json` は、`/users?pretty` のようにクエリに `pretty` という名前があるとき、JSON のレスポンスに改行と字下げを付けるミドルウェアです。本文が正しい JSON でない場合、本文が一部だけの場合（`content-range`）、字下げで大幅に長くなる場合は、本文を変えません。`pretty` があるとき、サーバーはヘッダー `Range` を無視します。字下げの有無が違う部分を、クライアントがつなぎ合わせることはありません。
 
 ## 任意の値
 

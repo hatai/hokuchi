@@ -1,0 +1,64 @@
+namespace hokuchi
+
+/// How many parts a client can ask for. It gets the whole content for more, because each part costs time and has
+/// headers of its own.
+const MAX_RANGES: u64 = 16
+
+/// A part of some content, up to the byte before `end`.
+@derive(Copy, Eq)
+struct ByteRange {
+    start: u64
+    end: u64
+}
+
+/// Finds the parts of some content that the header `Range` asks for, as RFC 9110, section 14 says.
+///
+/// `None` stands for the whole content. The client gets it for an invalid header, for another unit than bytes,
+/// for empty content, and if the parts together are larger than the content. If no part is inside the content,
+/// the list is empty.
+fn find_ranges(header: [u8], size: u64) -> Option<Vec<ByteRange>> {
+    if size == 0 || header.len() < 6 || !std.bytes.eq_ignore_ascii_case(header, 0, 6, "bytes=") { return .None }
+    let ranges: Vec<ByteRange> = []
+    let count: u64 = 0
+    let sum: u64 = 0
+    let from: u64 = 6
+    while from <= header.len() {
+        let end = std.bytes.find_byte(header, from, header.len(), ',')
+        let part = trim_blanks(header[from..end])
+        from = end + 1
+        // A list can have empty elements.
+        if part.is_empty() { continue }
+        count += 1
+        let range = parse_range(part, size)?
+        if range.start < range.end {
+            sum += range.end - range.start
+            ranges.push(range)
+        }
+    }
+    if count == 0 || count > MAX_RANGES || sum > size { .None } else { .Some(ranges) }
+}
+
+/// Reads a part such as `0-99`, `100-` or `-50`. The end in the header is the last byte, and the end in the
+/// result is the one after it. The result is empty if the part is outside the content.
+fn parse_range(text: [u8], size: u64) -> Option<ByteRange> {
+    let dash = std.bytes.find_byte(text, 0, text.len(), '-')
+    if dash == text.len() { return .None }
+    let rest = text[dash + 1..]
+    if dash == 0 { return .Some(ByteRange { start: std.u64.saturating_sub(size, parse_digits(rest)?), end: size }) }
+    let first = parse_digits(text[0..dash])?
+    if rest.is_empty() { return .Some(ByteRange { start: first, end: size }) }
+    let last = parse_digits(rest)?
+    if first > last { return .None }
+    .Some(ByteRange { start: first, end: if last < size { last + 1 } else { size } })
+}
+
+/// Reads a number. One that is too large becomes the largest one.
+fn parse_digits(digits: [u8]) -> Option<u64> {
+    if digits.is_empty() { return .None }
+    let number: u64 = 0
+    for digit in digits {
+        if digit < '0' || digit > '9' { return .None }
+        number = std.u64.saturating_add(std.u64.saturating_mul(number, 10), (digit - '0').to_u64())
+    }
+    .Some(number)
+}

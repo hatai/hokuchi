@@ -126,6 +126,11 @@ impl<S, V: Default> Context<S, V> {
         Ok(())
     }
 
+    /// Hides a header of the request from the handlers that come next.
+    pub(crate) fn remove_header(&mut self, name: &str) {
+        self.request.headers.remove(name);
+    }
+
     pub(crate) fn log_handle_ref(&self) -> &LogHandle {
         &self.log
     }

@@ -65,7 +65,7 @@ let text = block_on(async { unblock(|| std::fs::read_to_string("Cargo.toml")).aw
 assert!(text?.contains("[package]"));
 ```
 
-At most 64 of these functions run at the same time, and the others wait for their turn. They use the same threads again, and a thread without work ends after 10 seconds. Dropping the future does not stop the function.
+At most 64 of these functions run at the same time, and the others wait for their turn. They use the same threads again, and a thread without work ends after 10 seconds. If the system has no room for a new thread, the function runs on the thread that called `unblock`. Dropping the future does not stop the function.
 
 ## Sockets
 

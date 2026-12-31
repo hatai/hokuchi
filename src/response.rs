@@ -143,6 +143,7 @@ impl Status {
     pub const CREATED: Self = Self(201);
     pub const ACCEPTED: Self = Self(202);
     pub const NO_CONTENT: Self = Self(204);
+    pub const PARTIAL_CONTENT: Self = Self(206);
     pub const MOVED_PERMANENTLY: Self = Self(301);
     pub const FOUND: Self = Self(302);
     pub const SEE_OTHER: Self = Self(303);
@@ -160,6 +161,7 @@ impl Status {
     pub const CONTENT_TOO_LARGE: Self = Self(413);
     pub const URI_TOO_LONG: Self = Self(414);
     pub const UNSUPPORTED_MEDIA_TYPE: Self = Self(415);
+    pub const RANGE_NOT_SATISFIABLE: Self = Self(416);
     pub const UNPROCESSABLE_CONTENT: Self = Self(422);
     pub const TOO_MANY_REQUESTS: Self = Self(429);
     pub const REQUEST_HEADER_FIELDS_TOO_LARGE: Self = Self(431);
@@ -197,6 +199,7 @@ impl Status {
             Self::CREATED => "Created",
             Self::ACCEPTED => "Accepted",
             Self::NO_CONTENT => "No Content",
+            Self::PARTIAL_CONTENT => "Partial Content",
             Self::MOVED_PERMANENTLY => "Moved Permanently",
             Self::FOUND => "Found",
             Self::SEE_OTHER => "See Other",
@@ -214,6 +217,7 @@ impl Status {
             Self::CONTENT_TOO_LARGE => "Content Too Large",
             Self::URI_TOO_LONG => "URI Too Long",
             Self::UNSUPPORTED_MEDIA_TYPE => "Unsupported Media Type",
+            Self::RANGE_NOT_SATISFIABLE => "Range Not Satisfiable",
             Self::UNPROCESSABLE_CONTENT => "Unprocessable Content",
             Self::TOO_MANY_REQUESTS => "Too Many Requests",
             Self::REQUEST_HEADER_FIELDS_TOO_LARGE => "Request Header Fields Too Large",

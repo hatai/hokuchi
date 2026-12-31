@@ -1,11 +1,14 @@
 use crate::{
     BodyStream, Conditions, Context, Error, HttpDate, Method, Request, Response, Result, Status,
-    content_type::content_type_of, safe_path,
+    byte_ranges::find_ranges, content_type::content_type_of, safe_path,
 };
 use hokuchi_runtime::unblock;
 use std::{
+    collections::VecDeque,
+    fmt::Write as _,
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
+    ops::Range,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -34,6 +37,10 @@ pub struct FileOptions {
 struct Query {
     conditions: Conditions,
     has_body: bool,
+    /// The header `Range`, if it counts.
+    range: Option<Vec<u8>>,
+    /// The parts of the file are only useful if the file still has this tag.
+    if_range: Vec<Vec<u8>>,
     /// The status that the handler has set.
     status: Status,
 }
@@ -45,12 +52,25 @@ struct Found {
     modified: Option<SystemTime>,
 }
 
+/// A part of the file that the client gets, and the text after it.
+struct Section {
+    range: Range<u64>,
+    tail: String,
+}
+
+/// The rest of the body.
+struct Rest {
+    file: File,
+    sections: VecDeque<Section>,
+}
+
 impl<S, V: Default> Context<S, V> {
     /// Sends the file at a path of the operating system.
     ///
     /// The content type depends on the end of the name. The response has an `ETag` and a `Last-Modified`, so a
-    /// client that has the file already gets the status 304 without the content. If the file does not
-    /// exist, the error has the status 404.
+    /// client that has the file already gets the status 304 without the content. A file whose time is before
+    /// 1970 has neither. If the file does not exist, the error has the status 404. A client can ask for some
+    /// parts of the file with `Range`, for example to go on with a download.
     ///
     /// Another thread reads the file, so other requests go on in the meantime.
     ///
@@ -125,9 +145,19 @@ async fn send(
     status: Status,
     path: impl FnOnce() -> io::Result<PathBuf> + Send + 'static,
 ) -> Result {
+    // Two of these headers are an error of the client, and it then gets the whole file. Only GET knows them.
+    let mut ranges = request.headers.get_all("range");
+    let range = ranges.next().filter(|_| ranges.next().is_none());
+    let range = range.filter(|_| request.method == Method::Get);
     let query = Query {
         conditions: Conditions::of(request),
         has_body: request.method != Method::Head,
+        range: range.map(<[u8]>::to_vec),
+        if_range: request
+            .headers
+            .get_all("if-range")
+            .map(<[u8]>::to_vec)
+            .collect(),
         status,
     };
     let answer = unblock(move || {
@@ -137,7 +167,7 @@ async fn send(
     });
     match answer.await {
         Ok((mut response, rest)) => {
-            response.stream = rest.map(|(file, size)| stream(file, size));
+            response.stream = rest.map(stream);
             Ok(response)
         }
         Err(error) => Err(match error.kind() {
@@ -167,60 +197,155 @@ fn open(path: &Path) -> io::Result<Found> {
     })
 }
 
-/// Creates the response. A large file also comes back, with the size of the content that is still missing.
-fn respond(query: &Query, name: &str, found: Found) -> io::Result<(Response, Option<(File, u64)>)> {
+/// Creates the response. The rest of a large body also comes back.
+fn respond(query: &Query, name: &str, found: Found) -> io::Result<(Response, Option<Rest>)> {
     let Found {
-        mut file,
+        file,
         size,
         modified,
     } = found;
     let content_type = content_type_of(name);
     let mut response = Response::with_type(content_type, String::new()).with_status(query.status);
-    let mut set = |name: &str, value: &str| {
-        let header = response.headers.append(name, value);
-        header.expect("no character that a header cannot have");
-    };
-    set("content-length", &size.to_string());
+    let mut tag = format!("{size:x}");
     let modified = modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
     if let Some(time) = modified {
-        set("etag", &format!("\"{size:x}-{:x}\"", time.as_nanos()));
+        let _ = write!(tag, "-{:x}", time.as_nanos());
+        set(&mut response, "etag", &format!("\"{tag}\""));
         let seconds = i64::try_from(time.as_secs()).ok();
         if let Some(date) = seconds.and_then(|time| HttpDate::from_unix_seconds(time).ok()) {
-            set("last-modified", &date.to_string());
+            set(&mut response, "last-modified", &date.to_string());
         }
     }
     let mut response = query.conditions.apply(response);
     if response.status != query.status {
         return Ok((response, None));
     }
-    if size > PIECE_SIZE {
-        return Ok((response, query.has_body.then_some((file, size))));
+    let whole = Section {
+        range: 0..size,
+        tail: String::new(),
+    };
+    let mut sections = VecDeque::from([whole]);
+    if response.status == Status::OK {
+        set(&mut response, "accept-ranges", "bytes");
+        if let Some(ranges) = query.ranges(&response, size) {
+            if ranges.is_empty() {
+                let mut response = Response::text("416 Range Not Satisfiable");
+                set(&mut response, "content-range", &format!("bytes */{size}"));
+                return Ok((response.with_status(Status::RANGE_NOT_SATISFIABLE), None));
+            }
+            // The tag has the time of the last change, so the file cannot contain it by accident.
+            sections = select(&mut response, &ranges, size, &format!("hokuchi-{tag}"));
+        }
+    }
+    let length =
+        |section: &Section| section.range.end - section.range.start + section.tail.len() as u64;
+    let length = response.body.len() as u64 + sections.iter().map(length).sum::<u64>();
+    set(&mut response, "content-length", &length.to_string());
+    let mut rest = Rest { file, sections };
+    if length > PIECE_SIZE {
+        return Ok((response, query.has_body.then_some(rest)));
     }
     // Middleware such as `pretty_json` can change the length, so it needs the body for `HEAD` too.
-    response.body = read_piece(&mut file, size)?;
+    rest.read_piece(&mut response.body)?;
     Ok((response, None))
 }
 
-/// Reads this many bytes. It fails at the end of the file, because the client expects all of them.
-fn read_piece(file: &mut File, size: u64) -> io::Result<Vec<u8>> {
-    let size = usize::try_from(size).expect("at most the size of a piece");
-    let mut piece = vec![0; size];
-    file.read_exact(&mut piece)?;
-    Ok(piece)
+fn set(response: &mut Response, name: &str, value: &str) {
+    let header = response.headers.set(name, value);
+    header.expect("no character that a header cannot have");
 }
 
-fn stream(mut file: File, mut size: u64) -> BodyStream {
+impl Query {
+    /// Returns the parts that the client asks for. `None` stands for the whole file.
+    fn ranges(&self, response: &Response, size: u64) -> Option<Vec<Range<u64>>> {
+        let etag = response.headers.get("etag");
+        // A date never counts, because a file can change twice in one second.
+        let is_same = self.if_range.iter().all(|tag| Some(&**tag) == etag);
+        let header = self.range.as_ref().filter(|_| is_same)?;
+        // Several parts need a text that the file does not contain, and it comes from the tag.
+        find_ranges(header, size).filter(|ranges| ranges.len() < 2 || etag.is_some())
+    }
+}
+
+/// Changes the response so that the client gets only these parts of the file. The body becomes the text before
+/// the first one.
+fn select(
+    response: &mut Response,
+    ranges: &[Range<u64>],
+    size: u64,
+    boundary: &str,
+) -> VecDeque<Section> {
+    response.status = Status::PARTIAL_CONTENT;
+    let content_range =
+        |range: &Range<u64>| format!("bytes {}-{}/{size}", range.start, range.end - 1);
+    if let [range] = ranges {
+        set(response, "content-range", &content_range(range));
+        let tail = String::new();
+        return VecDeque::from([Section {
+            range: range.clone(),
+            tail,
+        }]);
+    }
+    let content_type = response.headers.get("content-type").unwrap_or_default();
+    let content_type = String::from_utf8_lossy(content_type).into_owned();
+    set(
+        response,
+        "content-type",
+        &format!("multipart/byteranges; boundary={boundary}"),
+    );
+    let mut heads = ranges.iter().map(|range| {
+        let range = content_range(range);
+        format!("--{boundary}\r\ncontent-type: {content_type}\r\ncontent-range: {range}\r\n\r\n")
+    });
+    response.body = heads.next().unwrap_or_default().into_bytes();
+    let sections = ranges.iter().map(|range| Section {
+        range: range.clone(),
+        tail: format!(
+            "\r\n{}",
+            heads
+                .next()
+                .unwrap_or_else(|| format!("--{boundary}--\r\n"))
+        ),
+    });
+    sections.collect()
+}
+
+impl Rest {
+    /// Adds up to [`PIECE_SIZE`] bytes of the file, and the text between its parts. It fails at the end of the file, because the client
+    /// expects all of them.
+    fn read_piece(&mut self, piece: &mut Vec<u8>) -> io::Result<()> {
+        let mut room = PIECE_SIZE;
+        while room > 0
+            && let Some(section) = self.sections.front_mut()
+        {
+            let range = &mut section.range;
+            let count = (range.end - range.start).min(room);
+            self.file.seek(SeekFrom::Start(range.start))?;
+            let start = piece.len();
+            piece.resize(start + count as usize, 0);
+            self.file.read_exact(&mut piece[start..])?;
+            room -= count;
+            range.start += count;
+            if range.is_empty() {
+                piece.extend_from_slice(section.tail.as_bytes());
+                self.sections.pop_front();
+            }
+        }
+        Ok(())
+    }
+}
+
+fn stream(mut rest: Rest) -> BodyStream {
     BodyStream::new(async move |mut out| {
-        while size > 0 {
-            let count = size.min(PIECE_SIZE);
+        while !rest.sections.is_empty() {
             let piece;
-            (file, piece) = unblock(move || {
-                let piece = read_piece(&mut file, count);
-                (file, piece)
+            (rest, piece) = unblock(move || {
+                let mut piece = Vec::new();
+                let result = rest.read_piece(&mut piece);
+                (rest, result.map(|()| piece))
             })
             .await;
             out.write(piece?).await?;
-            size -= count;
         }
         Ok(())
     })

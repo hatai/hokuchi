@@ -5,8 +5,11 @@ namespace hokuchi
 /// It works for the content type `application/json` and for types that end with `+json`. A body that
 /// is not valid JSON stays as it is, and so do a part of a body with `content-range`, a streamed
 /// body, and a body that would become much longer. The limit is 32 times its length plus 64 KiB, and at most 64 MiB.
+/// With `pretty`, handlers do not see the header `range`, so a client always gets the whole body.
 pub fn pretty_json<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
     let is_asked = context.request().query("pretty").is_some()
+    // The parts of a file are those of the text without indentation, so a client could join both.
+    if is_asked { context.request.headers.remove("range") }
     let response = next.run(mut context)
     let is_whole = response.stream.is_none() && response.headers.get("content-range").is_none()
     if is_asked && is_json(response) && is_whole {
@@ -16,7 +19,7 @@ pub fn pretty_json<S: std.Storable, V: std.Storable>(mut context: Context<S, V>,
             response.body = body.into_vec()
             // They describe the old body. hokuchi computes the length again when it sends the response.
             // An `etag` can stay, because the same URL and body always give the same text.
-            for name in ["content-length", "content-digest", "repr-digest"] {
+            for name in ["content-length", "content-digest", "repr-digest", "accept-ranges"] {
                 response.headers.remove(name)
             }
         }

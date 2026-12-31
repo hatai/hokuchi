@@ -41,6 +41,30 @@
       "key": "fc669d8f777923ec61a0ab5037a9ba53"
     },
     {
+      "file": "blood/byte_ranges.blood",
+      "mutator": "EqualityOperator",
+      "before": "if size == 0 || header.len() < 6 || !std.bytes.eq_ignore_ascii_case(header, 0, 6, \"bytes=\") { return .None }",
+      "after": "if size == 0 || header.len() <= 6 || !std.bytes.eq_ignore_ascii_case(header, 0, 6, \"bytes=\") { return .None }",
+      "reason": "without a part after the unit, the client gets the whole content too",
+      "key": "339f3a78493518bbe9117907952a819f"
+    },
+    {
+      "file": "blood/byte_ranges.blood",
+      "mutator": "EqualityOperator",
+      "before": "while from <= header.len() {",
+      "after": "while from < header.len() {",
+      "reason": "the last element would be empty, and empty ones do not count",
+      "key": "a8d593e564f89c1f6a522c4c854a6310"
+    },
+    {
+      "file": "blood/byte_ranges.blood",
+      "mutator": "IntegerLiteral",
+      "before": "if size == 0 || header.len() < 6 || !std.bytes.eq_ignore_ascii_case(header, 0, 6, \"bytes=\") { return .None }",
+      "after": "if size == 0 || header.len() < 7 || !std.bytes.eq_ignore_ascii_case(header, 0, 6, \"bytes=\") { return .None }",
+      "reason": "without a part after the unit, the client gets the whole content too",
+      "key": "de1b031d23d1497e4761bb61cfaf3780"
+    },
+    {
       "file": "blood/cookie.blood",
       "mutator": "EqualityOperator",
       "before": "while from < header.len() {",
@@ -86,7 +110,7 @@
       "before": "let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new(\"there is no file\")) }",
       "after": "let .Some(file) = std.mem.replace(mut context.opened, .None) else { return .Err(Error.new(\"\")) }",
       "reason": "open_file always sets the file before this handler runs",
-      "key": "6ee1a41dcd4b489e0199644526f36a03"
+      "key": "5f77f5975e2b9ad172e894c161f22fef"
     },
     {
       "file": "blood/files.blood",
@@ -266,22 +290,6 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "FileState { fd: -1, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }",
-      "after": "FileState { fd: -2, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }",
-      "reason": "the start and the end get their values with the file, and each negative number means no file",
-      "key": "0b3017c21060c925a3c36669398323dc"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "LogicalOperand",
-      "before": "if !(is_right && framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
-      "after": "if !(is_right && rest.keep_alive) { connection.phase = .Ending }",
-      "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
-      "key": "0f118c5fdbec92d347006d0f532f70e7"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "RangeBound",
       "before": "for _ in 0..BACKLOG {",
       "after": "for _ in 0..=BACKLOG {",
@@ -299,14 +307,6 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
-      "before": "FileState { fd: -1, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }",
-      "after": "FileState { fd: -1, start: 0, end: 1, query: .None, is_waiting: false, needs_job: false }",
-      "reason": "the start and the end get their values with the file, and each negative number means no file",
-      "key": "2c6b4471d1af281452f09948a2f43b9c"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
       "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
       "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
       "reason": "The app gives the request its number later, and nobody reads this one.",
@@ -318,7 +318,7 @@
       "before": "connection.file.fd = -1",
       "after": "connection.file.fd = -2",
       "reason": "a server never gets descriptor 0, and each negative number means no file",
-      "key": "69f6160d4fbdc06b178318b6b65c8570"
+      "key": "6c2ba6e1607902337de01816e7a8045a"
     },
     {
       "file": "blood/server.blood",
@@ -334,15 +334,7 @@
       "before": "if !(is_right && framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
       "after": "if !(framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
       "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
-      "key": "712826fef69122480d545ab6e45ef8e0"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "FileState { fd: -1, start: 0, end: 0, query: .None, is_waiting: false, needs_job: false }",
-      "after": "FileState { fd: -1, start: 1, end: 0, query: .None, is_waiting: false, needs_job: false }",
-      "reason": "the start and the end get their values with the file, and each negative number means no file",
-      "key": "7c5e82c02d078b04498b2c05beffbc56"
+      "key": "7d210764d938998b65986318bcd367fb"
     },
     {
       "file": "blood/server.blood",
@@ -383,6 +375,14 @@
       "after": "if connection.out.cap() >= WRITE_SIZE { connection.out = [] }",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "b235dc846869b8fffbb722294ad60f49"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "LogicalOperand",
+      "before": "if !(is_right && framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
+      "after": "if !(is_right && rest.keep_alive) { connection.phase = .Ending }",
+      "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
+      "key": "b2c6cb64be4774db3d947089a25bfc86"
     },
     {
       "file": "blood/server.blood",
@@ -435,10 +435,10 @@
     {
       "file": "blood/server.blood",
       "mutator": "LogicalOperand",
-      "before": "if is_right && !is_last {",
-      "after": "if !is_last {",
+      "before": "if is_right && !connection.file.sections.is_empty() {",
+      "after": "if !connection.file.sections.is_empty() {",
       "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
-      "key": "e76be319163434fe9bc0a53a0dad4559"
+      "key": "e4caddef52e9b7faaa727cf8567aa0a1"
     },
     {
       "file": "blood/server.blood",
@@ -455,6 +455,14 @@
       "after": "priv const WRITE_SIZE: u64 = 65537",
       "reason": "Only the size of a buffer or a queue changes, not what the client gets",
       "key": "f62ba1e2df8ce40186b42629a14c31b0"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "FileState { fd: -1, sections: [], query: .None, is_waiting: false, needs_job: false }",
+      "after": "FileState { fd: -2, sections: [], query: .None, is_waiting: false, needs_job: false }",
+      "reason": "each negative number means no file",
+      "key": "fb7b3d889d917338841d269a5bd259dd"
     }
   ]
 }
