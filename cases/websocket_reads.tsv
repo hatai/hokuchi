@@ -111,3 +111,6 @@
 \x02\x83\x00\x00\x00\x00\xff\xff\xff\x80\x80\x00\x00\x00\x00\x01\x81\x00\x00\x00\x00a\x80\x81\x00\x00\x00\x00b	<binary:\xff\xff\xff><text:ab>
 \x81\x9b\x00\x00\x00\x00abcdefghijklm\xf0\x9f\x94\xa5nopqrstuvw	<text:abcdefghijklm\xf0\x9f\x94\xa5nopqrstuvw>
 \x81\x98\x00\x00\x00\x00abcdefghijklm\xffnopqrstuvw	InvalidWebSocket::Encoding
+\x01\xfe\x00\x80\x00\x00\x00\x00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xf0\x9f\x80\x82\x00\x00\x00\x00\x94\xa5	<text:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xf0\x9f\x94\xa5>
+\x01\xfe\x00\x80\x00\x00\x00\x00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xf0\x9f\x80\x82\x00\x00\x00\x00\x94a	InvalidWebSocket::Encoding
+\x01\xfe\x00\x80\x00\x00\x00\x00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xf0\x9f\x80\x81\x00\x00\x00\x00\x94	InvalidWebSocket::Encoding
