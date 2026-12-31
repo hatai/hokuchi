@@ -178,6 +178,14 @@
     },
     {
       "file": "blood/http1.blood",
+      "mutator": "ConditionalExpression",
+      "before": "let given_length: Option<[u8]> = if is_streamed || !has_body {",
+      "after": "let given_length: Option<[u8]> = if true {",
+      "reason": "Nothing reads the length then, so the check only saves the search.",
+      "key": "583fda00e29b2ed79bb0a88828ab82fe"
+    },
+    {
+      "file": "blood/http1.blood",
       "mutator": "EqualityOperator",
       "before": "while from < value.len() {",
       "after": "while from <= value.len() {",
@@ -199,14 +207,6 @@
       "after": "buffer: std.bytes.Bytes.with_capacity(1),",
       "reason": "An empty buffer only grows later.",
       "key": "e5c8e3cc3a3423db4335f19b7f7e4cbf"
-    },
-    {
-      "file": "blood/http1.blood",
-      "mutator": "ConditionalExpression",
-      "before": "let given_length: Option<[u8]> = if is_streamed || !has_body {",
-      "after": "let given_length: Option<[u8]> = if true {",
-      "reason": "Nothing reads the length then, so the check only saves the search.",
-      "key": "eef7c7821d7426b2412fe43a8ade6a5d"
     },
     {
       "file": "blood/http_date.blood",
