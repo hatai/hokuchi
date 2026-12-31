@@ -219,10 +219,15 @@ impl Request {
     /// first one, which has the longest path. Double quotes around the value are removed. A value that
     /// is not UTF-8 counts as missing.
     pub fn cookie(&self, name: &str) -> Option<&str> {
+        self.cookies(name).next()
+    }
+
+    /// Returns the values of all cookies with the name, in the order of the browser.
+    pub(crate) fn cookies<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> {
         self.headers
             .get_all("cookie")
             .flat_map(|header| header.split(|byte| *byte == b';'))
-            .find_map(|pair| {
+            .filter_map(|pair| {
                 let value = pair.trim_ascii().strip_prefix(name.as_bytes())?;
                 let value = value.strip_prefix(b"=")?;
                 let quoted = value

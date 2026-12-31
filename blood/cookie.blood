@@ -190,16 +190,35 @@ pub fn Response.delete_cookie(mut response: Response, cookie: Cookie) fails { In
 /// first one, which has the longest path. Double quotes around the value are removed. A value that
 /// is not UTF-8 counts as missing.
 pub fn Request.cookie(request: Request, name: str) -> Option<str> {
-    for i in 0..request.headers.len() {
+    let at = CookiePosition { header: 0, from: 0 }
+    at.next(request, name)
+}
+
+/// The place in the headers of a request where the search for a cookie goes on.
+@derive(Copy)
+struct CookiePosition {
+    header: u64
+    from: u64
+}
+
+/// Returns the value of the next cookie with the name, in the order of the browser.
+fn CookiePosition.next(mut at: CookiePosition, request: Request, name: str) -> Option<str> {
+    let from = at.from
+    for i in at.header..request.headers.len() {
         if !request.headers.has_name(i, "cookie") { continue }
         let header = request.headers.value_at(i)
-        let from: u64 = 0
         while from < header.len() {
             let end = std.bytes.find_byte(header, from, header.len(), ';')
-            if cookie_value(trim_blanks(header[from..end]), name) is .Some(value) { return .Some(value) }
+            if cookie_value(trim_blanks(header[from..end]), name) is .Some(value) {
+                at.header = i
+                at.from = end
+                return .Some(value)
+            }
             from = end + 1
         }
+        from = 0
     }
+    at.header = request.headers.len()
     .None
 }
 

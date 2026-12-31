@@ -58,6 +58,12 @@ for (const name of Object.keys(onlyInRust)) {
   if (!comparisons[0][1].delete(name)) throw new Error(`Rust has no ${name}, so remove it from this script`);
 }
 
+// Types that the runtime of Rust has, and that Blood has a port of.
+const runtime = read("crates/hokuchi-runtime/src", (file) => file.endsWith(".rs"));
+for (const name of ["Broadcast", "BroadcastReceiver", "Missed"]) {
+  if (new RegExp(`^pub (?:struct|enum) ${name}\\b`, "m").test(runtime)) comparisons[0][1].add(name);
+}
+
 // Types that only Blood needs, because a server there gets its files and the addresses of its clients from layers.
 for (const name of ["Defaults", "FileInfo", "FileQuery", "NoAddresses", "NoFiles"]) {
   if (!comparisons[0][2].delete(name)) throw new Error(`Blood has no ${name}, so remove it from this script`);

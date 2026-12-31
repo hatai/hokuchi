@@ -1,0 +1,78 @@
+namespace hokuchi
+
+/// Reads keys with a `|` between them. The first one signs.
+fn read_cookie_keys(text: str) -> CookieKeys fails { ShortCookieKey } {
+    let keys = text.split("|")
+    let all = CookieKeys.new(unescape(keys[0]))?
+    for i in 1..keys.len() { all.accept(unescape(keys[i]))? }
+    all
+}
+
+/// Runs `cases/signed_cookies.tsv`, which the Rust tests also run.
+/// Each line has the keys, the `Cookie` headers with a `|` between them, a name, and its value or
+/// `ShortKey`. `-` means none.
+test "shared signed cookie cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/signed_cookies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "/")?
+            for header in columns[1].split("|") {
+                if header != "-" { request.headers.append("cookie", unescape(header))? }
+            }
+            match try read_cookie_keys(columns[0]) {
+                .Ok(keys) => {
+                    let found = request.signed_cookie(columns[2], keys)
+                    if columns[3] == "-" {
+                        assert found.is_none()
+                    } else {
+                        assert found == .Some(unescape_text(columns[3])?)
+                    }
+                }
+                .Err(_) => { assert columns[3] == "ShortKey" }
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/set_signed_cookies.tsv`, which the Rust tests also run.
+/// Each line has the keys, a name, a value, and the header or the error.
+test "shared set-signed-cookie cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/set_signed_cookies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let response = Response.new(Status.OK)
+            match try read_cookie_keys(columns[0]) {
+                .Ok(keys) => {
+                    let cookie = Cookie.new(unescape_text(columns[1])?, unescape_text(columns[2])?)
+                    let result = try response.set_signed_cookie(cookie, keys)
+                    check_set_cookie(response, result.err(), columns[3])
+                }
+                .Err(_) => { assert columns[3] == "ShortKey" }
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "a signed cookie keeps its attributes" {
+    let keys = CookieKeys.new("0123456789abcdef0123456789abcdef")?
+    let cookie = Cookie.new("__Host-user", "42")
+    cookie.max_age = .Some(60)
+    cookie.secure = true
+    cookie.http_only = true
+    cookie.same_site = .Some(.Lax)
+    let response = Response.new(Status.OK)
+    response.set_signed_cookie(cookie, keys)?
+    let header = std.text.from_utf8((response.headers.get("set-cookie") ?? []).to_vec())?
+    let end = header.find("; ") ?? 0
+    assert header[end..] == "; Path=/; Max-Age=60; Secure; HttpOnly; SameSite=Lax"
+
+    let request = Request.new(.Get, "/")?
+    request.headers.append("cookie", header[..end])?
+    assert request.signed_cookie("__Host-user", keys) == .Some("42")
+}
