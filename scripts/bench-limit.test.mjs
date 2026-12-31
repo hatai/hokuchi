@@ -1,7 +1,7 @@
 // Tests scripts/bench-limit.mjs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptedIn, compare } from "./bench-limit.mjs";
+import { acceptedIn, compare, compareTwice } from "./bench-limit.mjs";
 
 const results = (before, after, messages = "") =>
   Object.fromEntries(
@@ -38,4 +38,18 @@ test("a line without an edition or a reason is an error", () => {
   for (const line of ["Slower: a: reason", "Slower: go a: reason", "Slower: constructor a: reason", "Slower: rust a", "Slower: rust a:", "Slower: rust a: "]) {
     assert.throws(() => acceptedIn(`fix: x\n\n${line}\n`), /instead of/, line);
   }
+});
+
+test("a slow Blood benchmark counts again without the new ones, and a slow Rust one does not", async () => {
+  const before = new Map([["blood a", 100], ["rust a", 100]]);
+  const failed = async (after, again) =>
+    (await compareTwice(before, new Map(after), new Map(), async () => new Map([["blood a", again]]))).filter(({ failed }) => failed).map(({ key }) => key);
+  assert.deepEqual(await failed([["blood a", 120], ["blood new", 5], ["rust a", 100]], 100), []);
+  assert.deepEqual(await failed([["blood a", 120], ["blood new", 5], ["rust a", 100]], 120), ["blood a"]);
+  assert.deepEqual(await failed([["blood a", 100], ["blood new", 5], ["rust a", 120]], 100), ["rust a"]);
+});
+
+test("a new benchmark keeps its count", async () => {
+  const rows = await compareTwice(new Map([["blood a", 100]]), new Map([["blood a", 120], ["blood new", 5]]), new Map(), async () => new Map([["blood a", 100]]));
+  assert.deepEqual(rows.map(({ key, now, result }) => [key, now, result]), [["blood a", 100, ""], ["blood new", 5, "New"]]);
 });

@@ -31,3 +31,14 @@ export function compare(before, after, accepted) {
     return { key, base, now, change, result: reason ? `Accepted: ${reason}` : "Too slow", failed: !reason };
   });
 }
+
+/**
+ * Compares like `compare`. In Blood, a new benchmark alone can raise the count of another one, because the
+ * compiler then arranges the program in another way. So if a Blood benchmark is too slow, the counts of
+ * `countOldBlood` replace those of Blood. It counts a program without the new benchmarks.
+ */
+export async function compareTwice(before, after, accepted, countOldBlood) {
+  const rows = compare(before, after, accepted);
+  if (!rows.some(({ key, failed }) => failed && key.startsWith("blood "))) return rows;
+  return compare(before, new Map([...after, ...(await countOldBlood())]), accepted);
+}

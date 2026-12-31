@@ -23,6 +23,8 @@ const { RUSTFLAGS, BLOOD_CPU, ...environment } = process.env;
 
 const namesIn = (file, pattern) => [...readFileSync(file, "utf8").matchAll(pattern)].map(([, name]) => name);
 
+const bloodNames = (root) => namesIn(`${root}/blood/bench_tests.blood`, /^pub fn bench_(\w+)\(/gm);
+
 // For each edition, a function that builds the benchmarks in the checkout `root`. It returns their names, and
 // a function that gives the command for one benchmark with a number of iterations.
 export const editions = {
@@ -40,8 +42,10 @@ export const editions = {
     };
   },
   // `blood bench` always measures the time, so this builds a program from the package and its benchmarks.
-  async blood(root) {
-    const names = namesIn(`${root}/blood/bench_tests.blood`, /^pub fn bench_(\w+)\(/gm);
+  async blood(root, like = root) {
+    // Blood leaves out the code that nothing calls, so the names alone decide what the program has.
+    const known = bloodNames(like);
+    const names = bloodNames(root).filter((name) => known.includes(name));
     const folder = `${root}/target/bench-count/blood`;
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder, { recursive: true });
@@ -98,11 +102,13 @@ async function all(promises) {
 
 /**
  * Returns a map from "edition name" to the instructions of one iteration in each round, for the checkout
- * `root`. With `canSkip`, it leaves out an edition that does not build.
+ * `root`. With `canSkip`, it leaves out an edition that does not build. With `like`, it counts only Blood,
+ * in a program without the benchmarks that the checkout `like` does not have.
  */
-export async function count(root, { rounds = 1, filter = "", canSkip = false } = {}) {
-  const builds = Object.entries(editions).map(async ([edition, build]) => {
-    const { names, command } = await build(root).catch((error) => {
+export async function count(root, { rounds = 1, filter = "", canSkip = false, like } = {}) {
+  const counted = like === undefined ? Object.entries(editions) : [["blood", editions.blood]];
+  const builds = counted.map(async ([edition, build]) => {
+    const { names, command } = await build(root, like).catch((error) => {
       if (!canSkip) throw error;
       console.warn(`${root} does not build in ${edition} with the new tools, so its counts are missing:\n${error.message}`);
       return { names: undefined };
