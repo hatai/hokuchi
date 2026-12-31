@@ -1,6 +1,6 @@
 use crate::{
-    BodyStream, BodyWriter, Error, Input, InvalidHeader, InvalidInput, LogHandle, LogLevel,
-    LogValue, Request, Response, Result, Status, ToJson,
+    BodyStream, BodyWriter, Error, HttpDate, Input, InvalidHeader, InvalidInput, LogHandle,
+    LogLevel, LogValue, Request, Response, Result, Status, ToJson,
     combine::Refused,
     host::host_name,
     input::invalid_input,
@@ -229,6 +229,33 @@ impl<S, V: Default> Context<S, V> {
         if let Some(timings) = &self.timings {
             timings.add(name, time);
         }
+    }
+
+    /// Returns when the server read the request, from [`Request::time`].
+    ///
+    /// Without a server, a test has to set that time. Otherwise this is an error, and the client gets the status
+    /// 500.
+    ///
+    /// ```
+    /// use hokuchi::{App, HttpDate, Method, Request};
+    /// use hokuchi_runtime::block_on;
+    ///
+    /// let mut app = App::new();
+    /// app.get("/time", async |c| c.text(c.now()?.to_string()));
+    ///
+    /// let mut request = Request::new(Method::Get, "/time")?;
+    /// request.time = Some(HttpDate::from_unix_seconds(784_111_777)?);
+    /// let response = block_on(app.request(request))?;
+    /// assert_eq!(response.body, b"Sun, 06 Nov 1994 08:49:37 GMT");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn now(&self) -> Result<HttpDate> {
+        let error = || {
+            Error::new(
+                "the request has no time: the clock of the system is far off, or a test did not set `Request::time`",
+            )
+        };
+        self.request.time.ok_or_else(error)
     }
 
     /// Returns the state that all handlers of the app share.

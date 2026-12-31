@@ -602,6 +602,7 @@ where
             let stays_open = match message {
                 Ok(mut message) => {
                     message.request.remote = Some(remote);
+                    message.request.time = http_now();
                     let mut exchange = Exchange {
                         stream,
                         log: &app.log,
@@ -917,7 +918,7 @@ async fn send(
     Ok(())
 }
 
-/// Returns the time for the header `date`, or `None` if the clock of the system is far off.
+/// Returns the time for the header `date` and for a request, or `None` if the clock of the system is far off.
 fn http_now() -> Option<HttpDate> {
     let time = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     HttpDate::from_unix_seconds(time.as_secs().try_into().ok()?).ok()

@@ -167,17 +167,21 @@ fn a_client_can_choose_how_it_signs_in() {
     let basic = basic_auth("Notes", &[("mio", "secret")]);
     app.middleware("*", some(bearer_auth("Notes", &["token"]), basic));
     app.get("/", async |c| c.text("Hello"));
-    for (value, status) in [
-        ("Bearer token", Status::OK),
-        ("Basic bWlvOnNlY3JldA==", Status::OK),
-        ("Bearer other", Status::UNAUTHORIZED),
+    // A refusal has the header of the last part.
+    let basic = "Basic realm=\"Notes\", charset=\"UTF-8\"";
+    for (value, status, challenge) in [
+        ("Bearer token", Status::OK, "-"),
+        ("Basic bWlvOnNlY3JldA==", Status::OK, "-"),
+        ("Bearer other", Status::UNAUTHORIZED, basic),
     ] {
         let mut request = Request::new(Method::Get, "/").expect("a valid target");
         request
             .headers
             .append("authorization", value)
             .expect("valid");
-        assert_eq!(block_on(app.request(request)).status, status, "{value}");
+        let response = block_on(app.request(request));
+        assert_eq!(response.status, status, "{value}");
+        assert_eq!(challenge_of(&response), challenge, "{value}");
     }
 }
 

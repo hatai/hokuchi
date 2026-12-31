@@ -1,0 +1,170 @@
+namespace hokuchi
+
+fn jwt_key(algorithm: str, secret: [u8]) -> JwtKey fails { InvalidJwtKey } {
+    let key = match algorithm {
+        "HS256" => JwtKey.hs256(secret)?
+        "HS384" => JwtKey.hs384(secret)?
+        _ => JwtKey.hs512(secret)?
+    }
+    assert key.algorithm() == algorithm
+    key
+}
+
+fn describe_jwt(key: JwtKey, token: str) -> str {
+    match (try key.verify_signature<std.json.Value>(token)) {
+        .Ok(claims) => std.json.encode(claims)
+        .Err(error) => name_of(error)
+    }
+}
+
+fn name_of(error: InvalidJwt) -> str {
+    match error {
+        .Syntax => "Syntax"
+        .Algorithm => "Algorithm"
+        .Header => "Header"
+        .Signature => "Signature"
+        .Claims(_) => "Claims"
+        .Expired => "Expired"
+        .NotYetValid => "NotYetValid"
+        .Issuer => "Issuer"
+        .Audience => "Audience"
+    }
+}
+
+/// Runs `cases/jwt.tsv`, which the Rust tests also run.
+/// Each line has the algorithm, the secret, the token, and its claims or the name of the error.
+test "shared JWT cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/jwt.tsv")?.lines() {
+            let columns = line.split("\t")
+            let key = jwt_key(columns[0], unescape(columns[1]))?
+            assert describe_jwt(key, unescape_text(columns[2])?) == unescape_text(columns[3])?
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Runs `cases/jwt_sign.tsv`, which the Rust tests also run.
+/// Each line has the algorithm, the secret, the claims, and the token.
+test "shared JWT sign cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/jwt_sign.tsv")?.lines() {
+            let columns = line.split("\t")
+            let key = jwt_key(columns[0], unescape(columns[1]))?
+            let claims = std.json.Value.parse_bytes(unescape(columns[2]))?
+            assert key.sign(claims) == columns[3]
+            assert key.verify_signature<std.json.Value>(columns[3])? == claims
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "a short secret is an error" {
+    let secret = "x".repeat(63)
+    assert (try JwtKey.hs256(secret[..31])).is_err()
+    assert (try JwtKey.hs384(secret[..47])).is_err()
+    assert (try JwtKey.hs512(secret)).is_err()
+}
+
+@derive(std.Json, Copy)
+struct JwtTestClaims {
+    sub: u32
+}
+
+test "claims of a wrong type name the place" {
+    let key = JwtKey.hs256("x".repeat(32))?
+    assert key.verify_signature<JwtTestClaims>(key.sign(JwtTestClaims { sub: 7 }))?.sub == 7
+    let token = key.sign(std.json.Value.parse("{\"sub\":null}")?)
+    match (try key.verify_signature<JwtTestClaims>(token)) {
+        .Err(.Claims(error)) => {
+            assert error.offset() == 7
+        }
+        _ => {
+            assert false
+        }
+    }
+}
+
+fn describe_rules(rules: JwtRules, token: str, now: HttpDate) -> str {
+    match (try rules.verify<std.json.Value>(token, now)) {
+        .Ok(_) => "ok"
+        .Err(error) => name_of(error)
+    }
+}
+
+/// Runs `cases/jwt_rules.tsv`, which the Rust tests also run.
+/// Each line has the issuer and the audience of the rules, the tolerance in seconds, the time, the claims, and
+/// `ok` or the name of the error. `-` means no issuer or no audience.
+test "shared JWT rules cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        let secret = "a key with 32 bytes for one test"
+        let header = std.enc.base64_str("{\"alg\":\"HS256\"}", .UrlNoPad)
+        for line in std.sys.Fs.read_text("../cases/jwt_rules.tsv")?.lines() {
+            let columns = line.split("\t")
+            let rules = JwtRules { keys: [JwtKey.hs256(secret)?] }
+            assert rules.tolerance == std.time.seconds(60)
+            if columns[0] != "-" { rules.issuer = .Some(columns[0].clone()) }
+            if columns[1] != "-" { rules.audience = .Some(columns[1].clone()) }
+            rules.tolerance = std.time.seconds(std.num.parse_i64(columns[2])?)
+            let now = HttpDate.from_unix_seconds(std.num.parse_i64(columns[3])?)?
+            // The claims can be a text that is not JSON, so `JwtKey.sign` cannot write them.
+            let signed = "$header.${std.enc.base64_str(unescape(columns[4]), .UrlNoPad)}"
+            let token = "$signed.${std.enc.base64_str(std.crypto.hmac_sha256(secret, signed), .UrlNoPad)}"
+            assert describe_rules(rules, token, now) == columns[5]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "one of several keys is enough" {
+    let first = JwtKey.hs384("a".repeat(48))?
+    let second = JwtKey.hs256("b".repeat(32))?
+    let third = JwtKey.hs256("c".repeat(32))?
+    let now = HttpDate.from_unix_seconds(0)?
+    let claims = std.json.Value.parse("{\"exp\":1}")?
+    let rules = JwtRules { keys: [JwtKey.hs384("a".repeat(48))?] }
+    assert describe_rules(rules, second.sign(claims), now) == "Algorithm"
+    rules.keys.push(JwtKey.hs256("b".repeat(32))?)
+    assert describe_rules(rules, third.sign(claims), now) == "Signature"
+    rules.keys.push(JwtKey.hs256("c".repeat(32))?)
+    for token in [first.sign(claims), second.sign(claims), third.sign(claims)] {
+        assert rules.verify<std.json.Value>(token, now)? == claims
+    }
+    rules.keys.clear()
+    assert describe_rules(rules, first.sign(claims), now) == "Algorithm"
+}
+
+fn check_jwt(mut c: Context<JwtRules, u32>, move token: str) -> Result<bool, Error> {
+    let now = c.now()?
+    let .Ok(claims) = (try c.state().verify<JwtTestClaims>(token, now)) else { return .Ok(false) }
+    c.vars = claims.sub
+    .Ok(true)
+}
+
+test "the rules protect a route" {
+    let rules = JwtRules { keys: [JwtKey.hs256("x".repeat(32))?] }
+    let app: App<JwtRules, u32> = App.with_state(move rules, AppOptions {})?
+    app.middleware("*", { c, move next => bearer_auth_with(mut c, move next, "API", check_jwt) })?
+    app.get("/", { c => c.text("${c.vars}") })?
+    let token = JwtKey.hs256("x".repeat(32))?.sign(std.json.Value.parse("{\"exp\":1000,\"sub\":7}")?)
+    let times: [Option<i64>; 3] = [.Some(1000), .Some(1060), .None]
+    let answers = ["200 7", "401 Unauthorized", "500 500 Internal Server Error"]
+    for i in 0..3u64 {
+        let request = Request.new(.Get, "/")?
+        request.headers.set("authorization", "Bearer $token")?
+        // Without a server, the request has no time.
+        if times[i] is .Some(time) { request.time = .Some(HttpDate.from_unix_seconds(time)?) }
+        let response = app.request(move request)
+        assert "${response.status.code()} ${std.text.from_utf8_lossy(response.body)}" == answers[i]
+    }
+    let request = Request.new(.Get, "/")?
+    request.headers.set("authorization", "Bearer $token")?
+    let (_, log) = app.answer(move request)
+    assert show_line(log[0]).contains("the request has no time")
+}

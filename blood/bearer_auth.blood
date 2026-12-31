@@ -67,7 +67,8 @@ pub fn bearer_auth<S: std.Storable, V: std.Storable>(mut context: Context<S, V>,
 /// A middleware like `bearer_auth` that asks a function if the token is right.
 ///
 /// The function returns whether the request can pass. It can put the user into `Context.vars` for the
-/// handler. An error of the function is the error of the request. For a token that is valid, but not for this
+/// handler. It should do that only if it accepts the token, because `some` keeps the value for its next part.
+/// An error of the function is the error of the request. For a token that is valid, but not for this
 /// request, return `insufficient_scope`.
 pub fn bearer_auth_with<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, realm: str, check: fn(mut Context<S, V>, move str) -> Result<bool, Error>) -> Result<Response, Error> {
     let given = bearer_of(context.request)

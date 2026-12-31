@@ -114,7 +114,8 @@ where
 /// Creates a middleware like [`basic_auth`] that asks a function if the password is right.
 ///
 /// The function returns the context to let the request pass, and `None` to refuse it. It can put the user into
-/// [`Context::vars`] for the handler. An error of the function is the error of the request.
+/// [`Context::vars`] for the handler. It should do that only if it accepts the password, because
+/// [`some`](crate::some) keeps the value for its next part. An error of the function is the error of the request.
 ///
 /// ```
 /// use hokuchi::{App, AppOptions, BasicCredentials, Context, basic_auth_with, constant_time_eq};

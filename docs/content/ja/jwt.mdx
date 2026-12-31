@@ -1,0 +1,170 @@
+---
+title: JSON Web Token
+description: JSON Web Token（JWT）に署名して検証する方法と、JWT でルートを保護する方法を説明します。
+---
+
+JSON Web Token（JWT）は、クライアントが自分を示すために、リクエストごとに送るテキストです。中には、ユーザーの ID などの情報（クレーム）が JSON で入っています。[署名](./cryptography.mdx#鍵を使ってデータに署名する)も付いているので、ほかの人が書いたり変更したりしたクレームを、サーバーが見分けられます。この確認にデータベースは要りません。
+
+:::warning
+このコードのセキュリティは、第三者による監査を受けていません。コードの誤りが被害につながる場面では、頼らないでください。
+:::
+
+## トークンに署名して検証する
+
+`JwtKey` は、トークンの署名と検証をします。Rust では、[ほかの JSON と同じように](./json.mdx#自分の型)、クレームのフィールドを `json_object!` に並べます。
+
+```rust
+use hokuchi::{InvalidJwt, JwtKey, json_object};
+
+struct Claims {
+    sub: String,
+    admin: Option<bool>,
+}
+
+json_object!(Claims { sub, admin });
+
+let secret = "only an example, use a random one"; // Read it from the environment instead.
+let key = JwtKey::hs256(secret)?;
+let token = key.sign(&Claims { sub: "mio".into(), admin: None });
+
+let claims: Claims = key.verify_signature(&token)?;
+assert_eq!(claims.sub, "mio");
+assert_eq!(key.verify_signature::<Claims>("a guess").err(), Some(InvalidJwt::Syntax));
+```
+
+```blood
+namespace tokens
+
+@derive(std.Json)
+struct Claims {
+    sub: str
+    admin: Option<bool>
+}
+
+test "sign and check a token" {
+    let secret = "only an example, use a random one" // Read it from the environment instead.
+    let key = hokuchi.JwtKey.hs256(secret)?
+    let token = key.sign(Claims { sub: "mio", admin: .None })
+
+    let claims = key.verify_signature<Claims>(token)?
+    assert claims.sub == "mio"
+    assert (try key.verify_signature<Claims>("a guess")).is_err()
+}
+```
+
+- **`verify_signature` が確かめるのは署名だけです。** 期限の切れたトークンも受け付けます。ほかのことも確かめるには、[規則を使います](#ルートを保護する)。
+- **クレームは秘密になりません。** トークンを持つ人はだれでも読めるので、パスワードなどを入れないでください。
+- 署名したトークンは、ユーザーがサインアウトしても、期限が切れるまで有効です。期限は短くしてください。
+
+## ルートを保護する
+
+`JwtRules` は、アプリが受け付けるトークンの規則です。その `verify` を [`bearer_auth_with`](./built-in-middleware.mdx#パスワードやトークンを求める) から呼びます。`bearer_auth_with` は、ヘッダー `Authorization` からトークンを読みます。ハンドラーは、`c.vars` に入れた値を受け取ります。
+
+```rust
+use hokuchi::{App, AppOptions, Context, JwtKey, JwtRules, bearer_auth_with, json_object};
+
+struct Claims {
+    sub: String,
+}
+
+json_object!(Claims { sub });
+
+#[derive(Default)]
+struct User {
+    id: String,
+}
+
+let secret = "only an example, use a random one"; // Read it from the environment instead.
+let mut rules = JwtRules::new(JwtKey::hs256(secret)?);
+rules.issuer = Some("https://login.example.com".into());
+rules.audience = Some("notes".into());
+
+let mut app = App::<JwtRules, User>::with_state(rules, AppOptions::default());
+app.middleware("/api/*", bearer_auth_with("API", async |mut c: Context<JwtRules, User>, token| {
+    let Ok(claims) = c.state().verify::<Claims>(&token, c.now()?) else {
+        return Ok(None);
+    };
+    c.vars.id = claims.sub;
+    Ok(Some(c))
+}));
+app.get("/api/me", async |c| c.text(&c.vars.id));
+```
+
+```blood
+namespace notes
+
+@derive(std.Json)
+struct Claims {
+    sub: str
+}
+
+fn check_token(mut c: hokuchi.Context<hokuchi.JwtRules, str>, move token: str) -> Result<bool, hokuchi.Error> {
+    let now = c.now()?
+    let .Ok(claims) = (try c.state().verify<Claims>(token, now)) else { return .Ok(false) }
+    c.vars = claims.sub
+    .Ok(true)
+}
+
+pub fn create_app(secret: str) -> hokuchi.App<hokuchi.JwtRules, str> fails { hokuchi.InvalidPattern, hokuchi.InvalidJwtKey } {
+    let rules = hokuchi.JwtRules {
+        keys: [hokuchi.JwtKey.hs256(secret)?],
+        issuer: .Some("https://login.example.com"),
+        audience: .Some("notes"),
+    }
+    let app: hokuchi.App<hokuchi.JwtRules, str> = hokuchi.App.with_state(move rules, hokuchi.AppOptions {})?
+    app.middleware("/api/*", { c, move next => hokuchi.bearer_auth_with(mut c, move next, "API", check_token) })?
+    app.get("/api/me", { c => c.text("${c.vars}") })?
+    app
+}
+```
+
+| クレーム | 規則 |
+| --- | --- |
+| `exp` | 必ず必要で、`tolerance` の範囲を除いて、未来の時刻でなければなりません。 |
+| `nbf` | ある場合は、`tolerance` の範囲を除いて、過去の時刻でなければなりません。 |
+| `iss` | `issuer` と同じでなければなりません。この規則がなければ、どの発行者も受け付けます。 |
+| `aud` | `audience` と同じか、それを含む一覧でなければなりません。この規則がなければ、`aud` のあるトークンは別のアプリ宛てなので、拒否します。 |
+
+- `exp` と `nbf` は、1970 年からの秒数です。サーバーごとに時計がずれるため、規則は前後に 60 秒の余裕を持たせます。`tolerance` で変更できます。
+- 値が `null` のクレームは、ないものとして扱います。
+- `c.now()` は、サーバーがリクエストを読んだ時刻です。サーバーを使わないテストでは、先に `request.time` を設定してください。設定しないと、クライアントはステータス 500 を受け取ります。
+- 鍵を替えるには、新しい鍵を `keys` に加えて、その鍵で署名します。古い鍵は、最後のトークンの期限が切れたら取り除きます。
+- `iat` や `sub` など、ほかのクレームは確かめません。自分の関数で確かめてください。
+
+## 鍵を選ぶ
+
+| 関数 | アルゴリズム | 秘密の値 |
+| --- | --- | --- |
+| `JwtKey::hs256` | SHA-256 の HMAC。通常はこれを選びます | 32 バイト以上 |
+| `JwtKey::hs384` | SHA-384 の HMAC | 48 バイト以上 |
+| `JwtKey::hs512` | SHA-512 の HMAC | 64 バイト以上 |
+
+これより短い値は、RFC 7518 が禁じているため、エラー `InvalidJwtKey` になります。値が空のアプリも起動しません。秘密の値は、`openssl rand -hex 32` の出力のような乱数にしてください。パスワードを使うと、トークンを 1 つ手に入れた攻撃者が、多くのパスワードを短時間で試せます。
+
+アルゴリズムは鍵が決めます。トークンに書けるのは、同じアルゴリズムだけです。そのため攻撃者は、弱いアルゴリズムも、署名なしを表す `none` も選べません。
+
+これらの鍵でトークンを検証できる人は、トークンに署名することもできます。互いに信頼できるサーバーの間だけで使ってください。
+
+## エラー
+
+| `InvalidJwt` | 理由 |
+| --- | --- |
+| `Syntax` | テキストが base64 の 3 つの部分になっていないか、最初の部分が JSON ではありません。 |
+| `Algorithm` | トークンのアルゴリズムが、鍵のアルゴリズムと違います。 |
+| `Header` | トークンの種類（`typ`）が `JWT` ではないか、拡張（`crit`）を必要としています。 |
+| `Signature` | 別の鍵で署名されたか、だれかがトークンを変更しました。 |
+| `Claims` | クレームが型に合いません。JSON のエラーが場所を示します。 |
+| `Expired` | トークンの期限が切れているか、`exp` がありません。 |
+| `NotYetValid` | トークンはまだ有効ではありません。 |
+| `Issuer` | 別の発行者のトークンです。 |
+| `Audience` | 別のアプリ宛てのトークンです。 |
+
+クライアントには、`bearer_auth_with` と同じように、トークンが正しくないことだけを伝えてください。理由は攻撃者の手がかりになります。
+
+Hono の JWT ヘルパーとの違いは次のとおりです。
+
+- hokuchi に JWT 専用のミドルウェアはありません。`bearer_auth_with` と `JwtRules` の組み合わせで、同じことができるためです。クレームは自分の型で受け取れます。
+- hokuchi は、`exp` のないトークン、アプリに `audience` がないときの `aud` 付きのトークン、短すぎる秘密の値を拒否します。Hono は受け付けます。
+- Hono は時計のずれに余裕を持たせません。また、`iat` が未来の時刻のトークンも拒否します。
+- hokuchi は、UTF-8 として正しくないトークンを拒否します。Hono は、正しくない部分を置き換えます。
+- hokuchi は、RS256 や EdDSA など、公開鍵を使うアルゴリズムに対応していません。

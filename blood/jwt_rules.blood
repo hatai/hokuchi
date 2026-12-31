@@ -1,0 +1,84 @@
+namespace hokuchi
+
+/// Which JSON Web Tokens an app accepts, such as `JwtRules { keys: [key], issuer: .Some("https://login.example.com") }`.
+///
+/// `JwtRules.verify` checks a token. Together with `bearer_auth_with`, it protects routes. Put the rules into the
+/// state of the app, because the closure of a middleware can only use constants.
+pub struct JwtRules {
+    /// The keys, and with them the algorithms. One of them must have signed the token. With two of them, you can
+    /// replace a key while the old tokens are still valid.
+    pub keys: Vec<JwtKey>
+    /// Who must have made the token, which is the claim `iss`. With `None`, the app accepts each issuer.
+    pub issuer: Option<str> = .None
+    /// The name of this app for the issuer. The claim `aud` must be this name, or a list that has it. With `None`,
+    /// the app accepts only tokens without that claim.
+    pub audience: Option<str> = .None
+    /// How much the clocks of the servers can differ.
+    pub tolerance: std.time.Duration = std.time.seconds(60)
+}
+
+/// The claims that the rules need. Each one can be of any type, because another server has chosen it.
+@derive(std.Json)
+struct Registered {
+    exp: Option<std.json.Value>
+    nbf: Option<std.json.Value>
+    iss: Option<std.json.Value>
+    aud: Option<std.json.Value>
+}
+
+/// Returns the claims of a token if it is valid at this time, which is `Context.now` in a handler.
+///
+/// The token must say when it expires (`exp`). For a token that is valid forever, use `JwtKey.verify_signature`.
+pub fn JwtRules.verify<T: std.Json>(rules: JwtRules, token: str, now: HttpDate) -> T fails { InvalidJwt } {
+    let claims = rules.open(token)?
+    rules.check(read_claims<Registered>(claims)?, now)?
+    read_claims<T>(claims)?
+}
+
+fn JwtRules.open(rules: JwtRules, token: str) -> Vec<u8> fails { InvalidJwt } {
+    let result: Result<Vec<u8>, InvalidJwt> = .Err(.Algorithm)
+    for key in rules.keys {
+        let next = try key.open(token)
+        if next is .Err(.Algorithm) { continue }
+        result = move next
+        if result.is_ok() { break }
+    }
+    result?
+}
+
+fn JwtRules.check(rules: JwtRules, claims: Registered, now: HttpDate) fails { InvalidJwt } {
+    // The times can have a fraction.
+    let time = now.unix_seconds().to_f64()
+    let tolerance = rules.tolerance.ns.to_f64() / 1e9
+    let .Some(end) = number_of(claims.exp) else { fail InvalidJwt.Expired }
+    if end + tolerance <= time { fail InvalidJwt.Expired }
+    if claims.nbf.is_some() {
+        let .Some(start) = number_of(claims.nbf) else { fail InvalidJwt.NotYetValid }
+        if start - tolerance > time { fail InvalidJwt.NotYetValid }
+    }
+    if rules.issuer is .Some(name) && !is_text(claims.iss, name) { fail InvalidJwt.Issuer }
+    let is_for_us = match rules.audience {
+        .Some(name) => names_app(claims.aud, name)
+        .None => claims.aud.is_none()
+    }
+    if !is_for_us { fail InvalidJwt.Audience }
+}
+
+/// The claim `aud` is a name, or a list of names.
+fn names_app(audience: Option<std.json.Value>, name: str) -> bool {
+    match audience {
+        .Some(.List { items }) => {
+            for i in 0..items.len() { if items[i].as_str() is .Some(other) && other == name { return true } }
+            false
+        }
+        _ => is_text(audience, name)
+    }
+}
+
+fn is_text(value: Option<std.json.Value>, text: str) -> bool {
+    value is .Some(found) && found.as_str() is .Some(other) && other == text
+}
+
+fn number_of(value: Option<std.json.Value>) -> Option<f64> {
+    value?.as_f64()
+}

@@ -341,7 +341,7 @@ pub fn create_app(password: str) -> hokuchi.App<str> fails { hokuchi.InvalidPatt
 - A browser sends the password of `basic_auth` with every request, also for a form of another site. So add [`csrf`](#refuse-forms-of-other-sites-csrf) too.
 - If a token is right but does not allow this request, return the error `insufficient_scope("API", "write")` from the function. The client then gets the status 403 and the scope that it needs.
 - The refusal is an error, so a handler of [`on_error`](./middleware.mdx#errors) can answer it. Its answer needs the header `WWW-Authenticate` too, or a browser does not ask for the password.
-- To accept either of both, [combine them](#combine-middleware) with `some`. The client then gets the header of the last one.
+- To accept either of both, [combine them](#combine-middleware) with `some`. The client then gets the header of the last one. In your own function, put the user into `c.vars` only if you accept the request, because the values stay for the next part.
 
 These are the differences to Hono:
 

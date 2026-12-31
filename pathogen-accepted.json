@@ -346,6 +346,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
+      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "reason": "The app gives the request its number later, and nobody reads this one.",
+      "key": "7f82fa37f84ac141a0d5218ec7206c3d"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "EqualityOperator",
       "before": "while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {",
       "after": "while connection.phase == .Open && connection.out.len() <= WRITE_SIZE && connection.rest.is_none() {",
@@ -386,6 +394,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "BooleanLiteral",
+      "before": "false",
+      "after": "true",
+      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
+      "key": "bfb86fc96847bb5a9e8e070ff1ef2afc"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
       "before": "if file.fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(file.fd)) }",
       "after": "if file.fd >= 1 { std.sys.Net.close_quiet(std.os.from_raw(file.fd)) }",
@@ -407,14 +423,6 @@
       "after": "file.fd = -2",
       "reason": "a server never gets descriptor 0, and each negative number means no file",
       "key": "cb61db6dd8afb4a4958b30ab3417305e"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "reason": "The app gives the request its number later, and nobody reads this one.",
-      "key": "cd47b6d96e78c5e4d6db7118375681de"
     },
     {
       "file": "blood/server.blood",
@@ -447,14 +455,6 @@
       "after": "return false",
       "reason": "the rest of the answer ends the loop too",
       "key": "ebae7e1ac34069c646357fd42f145bfe"
-    },
-    {
-      "file": "blood/server.blood",
-      "mutator": "BooleanLiteral",
-      "before": "false",
-      "after": "true",
-      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
-      "key": "ee29c8ea4f18c2011b56a47927181b41"
     },
     {
       "file": "blood/server.blood",

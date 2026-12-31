@@ -1,0 +1,77 @@
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	{"sub":"mio"}
+HS256	\x03#5K+\x0f\xa5\xbc\x83~\x06ew{\xa6\x8fZ\xb3(\xe6\xf0T\xc9(\xa9\x0f\x84\xb2\xd2P.\xbf\xd3\xfbZ\x92\xd2\x06G\xef\x96\x8a\xb4\xc3wb="=.!r\x05.O\x08\xc0\xcd\x9a\xf5g\xd0\x80\xa3	eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk	{"iss":"joe","exp":1300819380,"http://example.com/is_root":true}
+HS384	a longer key with 48 bytes for tests of HS384 ..	eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.FA0YAJIiAl9s7IruT7j-x6wQ_lKtpPlKDOHW5IiArN-M5mHm8Ms9YG-g1sCL2392	{"sub":"mio"}
+HS512	the longest key has 64 bytes and it is only for the tests, too..	eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.2B8mxkuSrwi9nsgryK4v6okcqADTzLFXYjM42r47XugybEEzm76ljvIGE6zU4u6fgkHyT3m3ikqmjv_TmiU-UQ	{"sub":"mio"}
+HS384	a longer key with 48 bytes for tests of HS384 ..	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Algorithm
+HS512	the longest key has 64 bytes and it is only for the tests, too..	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.ejpK7l0oYHl-b8eQXYzrm161TJ1CgPPnQbl1Ix4Y5ow	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.iWZILa503K6MECIEPVloMIS256ICffY-kp6CHwxNZeU	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJtaW8ifQ.irYGO1nndcvvUYj6nk1hY5LX5_wC6yz-zofcT30El34	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJOb25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJtaW8ifQ.jgxQcWHRx08EVoxWAu2yxjzq0D96-igAanwmEPBg2cs	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJOT05FIiwidHlwIjoiSldUIn0.eyJzdWIiOiJtaW8ifQ.pM53moY0ncH4kXixOcCXm8ieYO6X2ZJKpsssTzB3THY	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJoczI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.QSK5C6ePjwb5yfsMquJ3LGo5QsTa4iIrSRZnDFZpiTY	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiIiLCJ0eXAiOiJKV1QifQ.eyJzdWIiOiJtaW8ifQ.ly9fV4N9z3F_E2m-5DREagY1K8i7CHA3XrKnG2aEWME	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.RoPW8MtyTTwsktnAu2vS04ZWPNBGINRh8Q7DgudGTIM	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiAiLCJ0eXAiOiJKV1QifQ.eyJzdWIiOiJtaW8ifQ.PQ85GO3OJJLiHg630c72IWMKGci9Ok9A4kP8TzypBNI	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJtaW8ifQ.	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.	Signature
+HS256	a key with 32 bytes for one test	eyJ0eXAiOiJKV1QifQ.eyJzdWIiOiJtaW8ifQ.7DXdsacUi4j1Ne_RTJnF_eMz_K3QAZdmWsfS_9M1vbE	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOm51bGx9.eyJzdWIiOiJtaW8ifQ.BiCym-0GqOel4qgtTVDoJQiXSP1yquXTcvHihC9FoJQ	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOjI1Nn0.eyJzdWIiOiJtaW8ifQ.WPNbUa-r63YyGDYxKxvOjgvnDLo5B3c1p1Byrn5jGxM	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOlsiSFMyNTYiXX0.eyJzdWIiOiJtaW8ifQ.9B-dE8BwkvsH2Z9B64gdfKwdGTvMcMy9jbowUbHYIHA	Algorithm
+HS256	a key with 32 bytes for one test	e30.eyJzdWIiOiJtaW8ifQ.BcbZDIiPWr9eqv8D5T7DMKpj0A0dJwKsszEwtnKCIbA	Algorithm
+HS256	a key with 32 bytes for one test	W10.eyJzdWIiOiJtaW8ifQ.r9YnnyGDxOahtDOROuuh1KVShfCXch-V6qVkDT6sKW8	Algorithm
+HS256	a key with 32 bytes for one test	IkhTMjU2Ig.eyJzdWIiOiJtaW8ifQ.IkO1nvCRyN5e0ne-kkz5r800UtzpUm8w_NugGUj0R84	Algorithm
+HS256	a key with 32 bytes for one test	bnVsbA.eyJzdWIiOiJtaW8ifQ.k5nnhiL3Wv9LwdNCjeohNKPP0j66d-HOtOOH6BXMuGg	Algorithm
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtaW8ifQ.G8Mbqw5NCXFzmlL7_IsHdN2ZQqYXTr8pXctyfPE9iFI	{"sub":"mio"}
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6Imp3dCIsImtpZCI6IjEifQ.eyJzdWIiOiJtaW8ifQ.qY6yvrWmHYiXc6SdJubOcjk09xhBt0-ir2VmTY891CY	{"sub":"mio"}
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6ImFwcGxpY2F0aW9uL0pXVCJ9.eyJzdWIiOiJtaW8ifQ.OiXiDwAQIhR68YLCun4RXsdvND7Z54VGfWSWC2zmu0g	{"sub":"mio"}
+HS256	a key with 32 bytes for one test	eyJhbGciOiJub25lIiwiYWxnIjoiSFMyNTYifQ.eyJzdWIiOiJtaW8ifQ.Y9UJzYXQVJ0juy5-0c5mGhLbWkl05JMyinIEHFBc2yE	{"sub":"mio"}
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsImFsZyI6Im5vbmUifQ.eyJzdWIiOiJtaW8ifQ.ba8nenUb6FIaR_O0OVTzvcF3xmZFlum_L0Y7dZybpRc	Algorithm
+HS256	a key with 32 bytes for one test	eyJcdTAwNjFsZyI6IkhTMjU2In0.eyJzdWIiOiJtaW8ifQ.jmCxPVYAAteObcxc9gknFQhkJSgj1W3BiMpFAtdugwI	{"sub":"mio"}
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6ImF0K2p3dCJ9.eyJzdWIiOiJtaW8ifQ.ixEdc7MseMz3JDYhLcW8GWGkTHRwZL3LpBTz8GmCRpk	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCAifQ.eyJzdWIiOiJtaW8ifQ.YfNUdGf2lw-9PJOBawSZ6HHlvU0tc13F4gjwOHBdJSY	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IiJ9.eyJzdWIiOiJtaW8ifQ.mfYTRUz82ztHMHG13rqI78U3szan5KaieAMV0jWyB5Q	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6bnVsbH0.eyJzdWIiOiJtaW8ifQ.0bzAbpcVsX02td36Dv2Z76A90ahiR8bdbl4qwheFm10	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6MX0.eyJzdWIiOiJtaW8ifQ.xJXax5JRZby7gAiiYu6OClft4hLZFZjji2ilvtskQSU	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6WyJKV1QiXX0.eyJzdWIiOiJtaW8ifQ.7dn_hsU4fYh70FPYMck9ivn0lqK5Xl3UnCpjbIFo7Zk	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6InRleHQvand0In0.eyJzdWIiOiJtaW8ifQ.gw9SK0Qcf0OeANH1RCM0-EWXiobEe-dHCqIxbbEmL9E	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsImNyaXQiOlsiZXhwIl19.eyJzdWIiOiJtaW8ifQ.mEMj6WFXeQAlcFX32LTV92eSGz2pVcTqogXfQddQSdI	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsImNyaXQiOltdfQ.eyJzdWIiOiJtaW8ifQ.ACm5MfQcJKisQiGFjXXx_HVcPYL9ka-N9PfxMpJ0GIE	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsImNyaXQiOm51bGx9.eyJzdWIiOiJtaW8ifQ.PzMnfbCXqrVz86jSvEC0PHPuwe4ll_lvFjlcIqBkvnY	Header
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.qRQvtACJ88n_gXlgoVVOn5G0Y-ajha9cmHvwmrkget4	Signature
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.K08EylG3qFNBmsW3P2IL25iXvzXhHJZbcGZZKeUShSMlO8N4KSVd0jw2WvjoZM3_eRzpCcCWQsqkI-lsl7hWIA	Signature
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbiJ9.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Signature
+HS256	a key with 32 bytes for one test	eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Signature
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1y	Signature
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrEAAAA	Signature
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrF	Syntax
+HS256	a key with 32 bytes for one test	""	Syntax
+HS256	a key with 32 bytes for one test	.	Syntax
+HS256	a key with 32 bytes for one test	..	Syntax
+HS256	a key with 32 bytes for one test	...	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE.	Syntax
+HS256	a key with 32 bytes for one test	.eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE=	Syntax
+HS256	a key with 32 bytes for one test	 eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE 	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE\n	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Signature
+HS256	a key with 32 bytes for one test	.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9 .eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE	Syntax
+HS256	a key with 32 bytes for one test	ew.eyJzdWIiOiJtaW8ifQ.3brsBFdwCw5i0s-G_t4HdcOyHiyJARFT3YaLbTNvKx0	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsIngiOiL_In0.eyJzdWIiOiJtaW8ifQ.CEznc-tcwllg_bWdPzEU7x3-hHdK7PAqdTrKz4RJlPQ	Syntax
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..bE2YUoQeuIHL7Wwqdk7p5ttozVTCTzrnhOBwJUVD5I4	Claims
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ew._6njHpF_xmVHWO_xGGmHmhLdPpyvart2sfMNm4PvfQs	Claims
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.bWlv.hmgKrucNE9G84Rx8ZGQztHZJHKBHsdBDVlhngdUE7Ng	Claims
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifSB4.zF05_M3Spuw5DhCtZcg9pLPTXFB9TDLLpgxMuw_zsTc	Claims
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eydzdWInOjF9.waTcqfHhGG2eyli2Wy1gZ7Ie7gTK7aXBRXrzU4OjHdw	Claims
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiL_In0.2zGV_k4af1BXE1eAD7nbKGOlKPlanQPHBNzai1LUxSE	Claims
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiLmuJoiLCJuIjoxMjM0NTY3ODkwMTIzNDU2Nzg5MC4xMCwiYSI6WzEsIHRydWUsIG51bGxdfQ.ZG_PfhUAcQLMxcSSY4cF7LCzJRj6f40djDLPdfwCy7c	{"sub":"\xe6\xb8\x9a","n":12345678901234567890.10,"a":[1,true,null]}
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.irokNZBrc1WVeCQO3G4SM4mBPmDTSV4raRWC8tFtEeg	{}
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaf8ifQ.u63xdvsau9_A9vEGBGkqOR7BiHm8KhmUIuITh2YwHq4	Claims
+HS256	a key with 32 bytes for one test	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Iv8ifQ.eyJzdWIiOiJtaW8ifQ.nBTEkk8szQl3RdsPokLcah_s7jjseJuTEY0vrC6uirs	Syntax

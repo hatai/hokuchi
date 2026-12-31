@@ -4,8 +4,8 @@ mod common;
 
 use common::{block_on, columns, random_inputs, write_lines};
 use hokuchi::{
-    App, AppOptions, Context, Error, Method, Next, Remote, Request, Result, Status, every, except,
-    server_timing, some,
+    App, AppOptions, Context, Error, HttpDate, Method, Next, Remote, Request, Result, Status,
+    every, except, server_timing, some,
 };
 use std::{
     pin::Pin,
@@ -138,11 +138,13 @@ fn a_part_that_refuses_leaves_the_request_to_the_next_one() {
         let kind = c.param("kind").unwrap_or_default().into_owned();
         let body = c.take_body();
         assert_eq!(c.request().remote, Some(Remote::Unix));
+        assert_eq!(c.now()?.unix_seconds(), 7);
         c.text(format!("{kind} {}", String::from_utf8_lossy(&body)))
     });
     let mut request = Request::new(Method::Post, "/users/7").expect("a valid target");
     request.body = b"the body".to_vec();
     request.remote = Some(Remote::Unix);
+    request.time = HttpDate::from_unix_seconds(7).ok();
     let response = block_on(app.request(request));
     assert_eq!(response.status, Status::OK);
     assert_eq!(response.headers.get("x-id"), Some(&b"7"[..]));

@@ -25,6 +25,8 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The middleware `secure_headers` sets headers that protect users in their browser, with the defaults of Hono. `SecureHeaders` changes each one.
 - `some`, `every` and `except` combine middleware into rules, such as "one of these must accept the request".
 - The middleware `basic_auth` asks for a user name and a password, and `bearer_auth` for a token. Both compare with a list, or ask a function (`basic_auth_with` and `bearer_auth_with`).
+- `JwtKey` signs and checks JSON Web Tokens (JWT) with HS256, HS384 or HS512. `JwtRules` checks the time, the issuer and the audience of a token.
+- `Request` has the field `time`, which says when the server read the request. `c.now()` returns it.
 - The middleware `csrf` refuses requests that a page of another site makes in the name of the user.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.

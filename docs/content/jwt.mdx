@@ -1,0 +1,170 @@
+---
+title: JSON Web Tokens
+description: How to sign and check a JSON Web Token (JWT), and how to protect routes with it.
+---
+
+A JSON Web Token (JWT) is a text that a client sends with each request to show who it is. It has claims, which are facts in JSON such as the ID of the user. It also has a [signature](./cryptography.mdx#sign-data-with-a-key), so the server sees if somebody else wrote or changed the claims. The server needs no database for this check.
+
+:::warning
+Nobody has audited this code for security. Do not rely on it where a mistake in the code would cause harm.
+:::
+
+## Sign and check a token
+
+A `JwtKey` signs tokens and checks them. In Rust, list the fields of the claims with `json_object!`, [as for other JSON](./json.mdx#your-own-types):
+
+```rust
+use hokuchi::{InvalidJwt, JwtKey, json_object};
+
+struct Claims {
+    sub: String,
+    admin: Option<bool>,
+}
+
+json_object!(Claims { sub, admin });
+
+let secret = "only an example, use a random one"; // Read it from the environment instead.
+let key = JwtKey::hs256(secret)?;
+let token = key.sign(&Claims { sub: "mio".into(), admin: None });
+
+let claims: Claims = key.verify_signature(&token)?;
+assert_eq!(claims.sub, "mio");
+assert_eq!(key.verify_signature::<Claims>("a guess").err(), Some(InvalidJwt::Syntax));
+```
+
+```blood
+namespace tokens
+
+@derive(std.Json)
+struct Claims {
+    sub: str
+    admin: Option<bool>
+}
+
+test "sign and check a token" {
+    let secret = "only an example, use a random one" // Read it from the environment instead.
+    let key = hokuchi.JwtKey.hs256(secret)?
+    let token = key.sign(Claims { sub: "mio", admin: .None })
+
+    let claims = key.verify_signature<Claims>(token)?
+    assert claims.sub == "mio"
+    assert (try key.verify_signature<Claims>("a guess")).is_err()
+}
+```
+
+- **`verify_signature` checks only the signature.** It also accepts a token that has expired. To check more, [use rules](#protect-routes).
+- **The claims are not secret.** Everybody who has the token can read them, so do not put a password there.
+- A signed token stays valid until it expires, also after the user signs out. So let it expire soon.
+
+## Protect routes
+
+`JwtRules` says which tokens the app accepts. Give its `verify` to [`bearer_auth_with`](./built-in-middleware.mdx#ask-for-a-password-or-a-token), which reads the token from the header `Authorization`. The handlers then get what you put into `c.vars`:
+
+```rust
+use hokuchi::{App, AppOptions, Context, JwtKey, JwtRules, bearer_auth_with, json_object};
+
+struct Claims {
+    sub: String,
+}
+
+json_object!(Claims { sub });
+
+#[derive(Default)]
+struct User {
+    id: String,
+}
+
+let secret = "only an example, use a random one"; // Read it from the environment instead.
+let mut rules = JwtRules::new(JwtKey::hs256(secret)?);
+rules.issuer = Some("https://login.example.com".into());
+rules.audience = Some("notes".into());
+
+let mut app = App::<JwtRules, User>::with_state(rules, AppOptions::default());
+app.middleware("/api/*", bearer_auth_with("API", async |mut c: Context<JwtRules, User>, token| {
+    let Ok(claims) = c.state().verify::<Claims>(&token, c.now()?) else {
+        return Ok(None);
+    };
+    c.vars.id = claims.sub;
+    Ok(Some(c))
+}));
+app.get("/api/me", async |c| c.text(&c.vars.id));
+```
+
+```blood
+namespace notes
+
+@derive(std.Json)
+struct Claims {
+    sub: str
+}
+
+fn check_token(mut c: hokuchi.Context<hokuchi.JwtRules, str>, move token: str) -> Result<bool, hokuchi.Error> {
+    let now = c.now()?
+    let .Ok(claims) = (try c.state().verify<Claims>(token, now)) else { return .Ok(false) }
+    c.vars = claims.sub
+    .Ok(true)
+}
+
+pub fn create_app(secret: str) -> hokuchi.App<hokuchi.JwtRules, str> fails { hokuchi.InvalidPattern, hokuchi.InvalidJwtKey } {
+    let rules = hokuchi.JwtRules {
+        keys: [hokuchi.JwtKey.hs256(secret)?],
+        issuer: .Some("https://login.example.com"),
+        audience: .Some("notes"),
+    }
+    let app: hokuchi.App<hokuchi.JwtRules, str> = hokuchi.App.with_state(move rules, hokuchi.AppOptions {})?
+    app.middleware("/api/*", { c, move next => hokuchi.bearer_auth_with(mut c, move next, "API", check_token) })?
+    app.get("/api/me", { c => c.text("${c.vars}") })?
+    app
+}
+```
+
+| Claim | Rule |
+| --- | --- |
+| `exp` | The token must have it, and it must be in the future, except for `tolerance`. |
+| `nbf` | If the token has it, it must be in the past, except for `tolerance`. |
+| `iss` | It must be `issuer`. Without that rule, the app accepts each issuer. |
+| `aud` | It must be `audience`, or a list that has it. Without that rule, the app refuses a token with `aud`, because the token is for another app. |
+
+- `exp` and `nbf` are seconds since 1970. Because the clocks of two servers differ, the rules accept a token 60 seconds longer on both sides. `tolerance` changes that.
+- A claim with the value `null` counts as missing.
+- `c.now()` is the time when the server read the request. In a test without a server, set `request.time` first. Otherwise the client gets the status 500.
+- To replace a key, add the new one to `keys` and sign with it. Remove the old one when its last token has expired.
+- The rules do not check other claims, such as `iat` or `sub`. Do that in your function.
+
+## Choose a key
+
+| Function | Algorithm | Secret |
+| --- | --- | --- |
+| `JwtKey::hs256` | HMAC with SHA-256, the usual choice | At least 32 bytes |
+| `JwtKey::hs384` | HMAC with SHA-384 | At least 48 bytes |
+| `JwtKey::hs512` | HMAC with SHA-512 | At least 64 bytes |
+
+A shorter secret is the error `InvalidJwtKey`, because RFC 7518 forbids it. So an app with an empty secret does not start. The secret must also be random, such as the output of `openssl rand -hex 32`. If it is a password, an attacker who has one token can try many passwords in a short time.
+
+The key decides the algorithm, and a token can only have the same one. So an attacker cannot choose a weaker algorithm, or `none` for no signature at all.
+
+Everybody who can check a token with one of these keys can also sign tokens. So use them only between servers that trust each other.
+
+## Errors
+
+| `InvalidJwt` | Reason |
+| --- | --- |
+| `Syntax` | The text is not three parts in base64, or the first part is not JSON. |
+| `Algorithm` | The token names another algorithm than the key has. |
+| `Header` | The token has another type (`typ`) than `JWT`, or it needs an extension (`crit`). |
+| `Signature` | Another key has signed the token, or somebody has changed it. |
+| `Claims` | The claims do not fit the type. The error of the JSON says where. |
+| `Expired` | The token has expired, or it has no `exp`. |
+| `NotYetValid` | The token is not valid yet. |
+| `Issuer` | Another issuer has made the token. |
+| `Audience` | The token is for another app. |
+
+Tell the client only that the token is wrong, as `bearer_auth_with` does. The reason can help an attacker.
+
+These are the differences to the JWT helper of Hono:
+
+- hokuchi has no middleware only for JWT, because `bearer_auth_with` and `JwtRules` together do the same. So the claims have your type.
+- hokuchi refuses a token without `exp`, a token with `aud` if the app has no audience, and a secret that is too short. Hono accepts them.
+- Hono has no tolerance for the clocks, and it also refuses a token whose `iat` is in the future.
+- hokuchi refuses a token with wrong UTF-8. Hono replaces it.
+- hokuchi does not support RS256, EdDSA and other algorithms with a public key.
