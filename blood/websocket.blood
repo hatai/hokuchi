@@ -210,7 +210,7 @@ fn WebSocketReader.fill_head(mut reader: WebSocketReader, input: [u8], mut at: u
 
 /// Refuses invalid UTF-8 before the message is complete. The end can have only the start of a character.
 fn WebSocketReader.check_text(mut reader: WebSocketReader) fails { InvalidWebSocket } {
-    if !(reader.is_text ?? false) { return }
+    if reader.is_text != .Some(true) { return }
     let rest = reader.message.view_of()[reader.checked..]
     let end = std.bytes.utf8_safe_prefix_len(rest, rest.len())
     if !std.bytes.is_valid_utf8(rest[..end]) { fail InvalidWebSocket.Encoding }
@@ -219,7 +219,7 @@ fn WebSocketReader.check_text(mut reader: WebSocketReader) fails { InvalidWebSoc
 
 fn WebSocketReader.finish_message(mut reader: WebSocketReader) -> WebSocketMessage fails { InvalidWebSocket } {
     let message = std.mem.replace(mut reader.message, std.bytes.Bytes.new())
-    let is_text = reader.is_text ?? false
+    let is_text = reader.is_text == .Some(true)
     reader.is_text = .None
     reader.checked = 0
     if is_text { .Text(into_text(move message)?) } else { .Binary(message.into_vec()) }

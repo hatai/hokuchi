@@ -48,3 +48,4 @@ GET open	304	content-length: abc	-	HTTP/1.1 304 Not Modified\r\n\r\n	open
 GET open dated	200	x: 1	hi	HTTP/1.1 200 OK\r\nx: 1\r\ndate: Sun, 06 Nov 1994 08:49:37 GMT\r\ncontent-length: 2\r\n\r\nhi	open
 GET open dated	200	Date: then	-	HTTP/1.1 200 OK\r\ndate: then\r\ncontent-length: 0\r\n\r\n	open
 HEAD close dated	304	-	-	HTTP/1.1 304 Not Modified\r\ndate: Sun, 06 Nov 1994 08:49:37 GMT\r\nconnection: close\r\n\r\n	close
+GET open	200	upgrade: h2c	-	HTTP/1.1 200 OK\r\nupgrade: h2c\r\ncontent-length: 0\r\n\r\n	open
