@@ -1,0 +1,45 @@
+namespace hokuchi
+
+fn csrf_app(name: str) -> App fails { InvalidPattern } {
+    let app = App.new()
+    if name == "list" {
+        app.middleware("*", { c, move next => csrf(mut c, move next, ["https://admin.example.com", "http://localhost:5173"]) })?
+    } else {
+        app.middleware("*", { c, move next => csrf(mut c, move next, []) })?
+    }
+    app.all("/", { c => c.text("Done") })?
+    app
+}
+
+/// Runs `cases/csrf.tsv`, which the Rust tests also run.
+/// Each line has the trusted origins, the method, the three headers of the request, and the status. `-`
+/// means none.
+test "shared CSRF cases" {
+    let none = csrf_app("none")?
+    let list = csrf_app("list")?
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/csrf.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(Method.parse(columns[1])?, "/")?
+            let names = ["origin", "sec-fetch-site", "host"]
+            for i in 0..3 {
+                if columns[i + 2] != "-" { request.headers.append(names[i], unescape(columns[i + 2]))? }
+            }
+            let response = if columns[0] == "list" { list.request(move request) } else { none.request(move request) }
+            assert "${response.status.code()}" == columns[5]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "an error handler can answer the refusal of a request from another origin" {
+    let app = csrf_app("none")?
+    app.on_error({ move error, c => c.text("Sorry: ${error.message()}") })
+    let request = Request.new(.Post, "/")?
+    request.headers.append("sec-fetch-site", "cross-site")?
+    let response = app.request(move request)
+    assert response.status == Status.FORBIDDEN
+    assert response.body == b"Sorry: Forbidden"
+}

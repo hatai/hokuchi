@@ -33,7 +33,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Logs with levels and fields, as text or JSON | Works | Works |
 | Mounting an app under a path | Works | Works |
 | Middleware that answers with 405 and `Allow`, and answers `OPTIONS` | Works | Works |
-| Middleware for secure headers | Works | Works |
+| Middleware for secure headers, and against CSRF | Works | Works |
 | App options: a base path, and a `/` at the end that does not count | Works | Works |
 | Forms that send `PUT`, `PATCH` and `DELETE` | Works | Works |
 | Time limit for handlers | Works | Handlers cannot wait |
@@ -48,6 +48,7 @@ hokuchi (火口, "tinder") is a web framework with no dependencies, written in b
 | Files from a folder, with `ETag`, `Last-Modified` and `Range` | Works | `hokuchi_files` |
 | `index.html`, single-page apps, `Cache-Control` and downloads | Works | `hokuchi_files` |
 | Server at a Unix socket | Works | `hokuchi_unix` |
+| Channels with a limit, from many senders to one receiver | Works | `std.sync`, but not in handlers |
 | Server stops on SIGTERM and Ctrl+C after its open requests | Works | `hokuchi_signals` |
 | JSON values, and JSON as your own types | Works | `std.json` |
 | JSON requests and responses, also with indentation | Works | Works |

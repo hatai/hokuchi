@@ -22,6 +22,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The reason for an error that the client gets without details goes to the log.
 - Middleware: `logger` logs each request, `request_id` gives each request an ID, `server_timing` tells the client how long the steps of a request took, and `cors` lets pages of other origins use the app. `body_limit` refuses large bodies, and `trim_trailing_slash` and `append_trailing_slash` redirect to the path that exists.
 - The middleware `secure_headers` sets headers that protect users in their browser, with the defaults of Hono. `SecureHeaders` changes each one.
+- The middleware `csrf` refuses requests that a page of another site makes in the name of the user.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.
 - The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
@@ -30,6 +31,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The server can listen at a Unix socket: with `Server::bind_unix` in Rust, and with the new package `hokuchi_unix` in Blood, which needs the capability `.Fs`.
 - A handler can send a response body in pieces while it still produces it, with `Context::stream`. The producer waits for a slow client, and stops when the client leaves. In a test, `Response::collect` (`App.collect` in Blood) returns the whole body.
 - `SseEvent` is a server-sent event, which a page receives with `EventSource`. `BodyWriter::write_event` sends it from the producer of `Context::stream`, and no value can add a field or another event.
+- Runtime: `channel` passes values between handlers, tasks and threads, from any number of senders to one receiver. It has a capacity, and a sender waits while it is full. In Blood, `std.sync.Channel` does the same, but a handler cannot use it yet.
 - A handler can read a request body in pieces, for the paths of `App::stream_requests`. The body then has no limit, and the handler can refuse it before the client sends it. `Context::read` returns the pieces, and `Context::collect` the whole body up to a limit. In Blood, both take a function that creates the response.
 - `Context::multipart` reads a form with files (`multipart/form-data`), and gives the content of each file in pieces. `MultipartLimits` limits the number of parts, the size of each part, and the size of the form.
 

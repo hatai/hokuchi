@@ -33,7 +33,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | レベルとフィールドを持つログ（テキストか JSON） | 動作する | 動作する |
 | パスの下へのアプリのマウント | 動作する | 動作する |
 | 405 と `Allow` を返し、`OPTIONS` に応答するミドルウェア | 動作する | 動作する |
-| セキュリティ関連のヘッダーのミドルウェア | 動作する | 動作する |
+| セキュリティ関連のヘッダーと CSRF 対策のミドルウェア | 動作する | 動作する |
 | アプリのオプション（ベースパス、末尾の `/` の無視） | 動作する | 動作する |
 | フォームからの `PUT`、`PATCH`、`DELETE` の送信 | 動作する | 動作する |
 | ハンドラーの時間の制限 | 動作する | ハンドラーは待てない |
@@ -48,6 +48,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | フォルダーのファイルの送信（`ETag`、`Last-Modified`、`Range` に対応） | 動作する | `hokuchi_files` |
 | `index.html`、シングルページアプリ、`Cache-Control`、ダウンロード | 動作する | `hokuchi_files` |
 | Unix ソケットで待ち受けるサーバー | 動作する | `hokuchi_unix` |
+| 送信側が複数、受信側が 1 つの、容量に上限があるチャネル | 動作する | `std.sync`。ハンドラーでは使えない |
 | SIGTERM と Ctrl+C を受けると、処理中のリクエストを終えてから停止 | 動作する | `hokuchi_signals` |
 | JSON の値と、自分の型での JSON の読み書き | 動作する | `std.json` |
 | JSON のリクエストとレスポンス、字下げ付きの出力 | 動作する | 動作する |
