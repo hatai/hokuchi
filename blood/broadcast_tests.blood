@@ -1,0 +1,55 @@
+namespace hokuchi
+
+/// Runs `cases/broadcasts.tsv`, which the Rust tests also run.
+/// Each line has a capacity, steps with a `|` between them, and what each step gives. The step `recv:0` asks
+/// the first receiver.
+test "shared broadcast cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/broadcasts.tsv")?.lines() {
+            let columns = line.split("\t")
+            let broadcast: Broadcast<str> = Broadcast.new(std.num.parse_u64(columns[0])?)
+            let receivers: Vec<BroadcastReceiver> = []
+            let results: Vec<str> = []
+            for step in columns[1].split("|") {
+                let parts = step.split(":")
+                match parts[0] {
+                    "send" => broadcast.send("${parts[1]}")
+                    "receiver" => receivers.push(broadcast.receiver())
+                    "recv" => {
+                        results.push(describe_recv(broadcast.recv(mut receivers[std.num.parse_u64(parts[1])?])))
+                        continue
+                    }
+                    _ => { assert false }
+                }
+                results.push("-")
+            }
+            assert std.text.join(results, "|") == columns[2]
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn describe_recv(result: Option<Result<view str, Missed>>) -> str {
+    match result {
+        .Some(.Ok(message)) => "$message"
+        .Some(.Err(missed)) => "missed:${missed.count}"
+        .None => "empty"
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn receive_long(broadcast: Broadcast<str>, mut receiver: BroadcastReceiver) -> u64 {
+    match broadcast.recv(mut receiver) {
+        .Some(.Ok(message)) => message.len()
+        _ => 0
+    }
+}
+
+test "receivers share a message instead of copying it" {
+    let broadcast: Broadcast<str> = Broadcast.new(1)
+    let receivers = [broadcast.receiver(), broadcast.receiver()]
+    broadcast.send("0123456789012345678901234567890123456789")
+    for i in 0..2 { assert receive_long(broadcast, mut receivers[i]) == 40 }
+}

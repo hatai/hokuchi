@@ -28,6 +28,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - A handler can send a response body in pieces while it still produces it, with `Context::stream`. The producer waits for a slow client, and stops when the client leaves. In a test, `Response::collect` (`App.collect` in Blood) returns the whole body.
 - `SseEvent` is a server-sent event, which a page receives with `EventSource`. `BodyWriter::write_event` sends it from the producer of `Context::stream`, and no value can add a field or another event.
 - Runtime: `channel` passes values between handlers, tasks and threads, from any number of senders to one receiver. It has a capacity, and a sender waits while it is full. In Blood, `std.sync.Channel` does the same, but a handler cannot use it yet.
+- Runtime: `Broadcast` sends each message to many receivers. Sending never waits, and a slow receiver learns how many messages it has missed. The Blood edition has a `Broadcast` too, which cannot wait for a message.
 - A handler can read a request body in pieces, for the paths of `App::stream_requests`. The body then has no limit, and the handler can refuse it before the client sends it. `Context::read` returns the pieces, and `Context::collect` the whole body up to a limit. In Blood, both take a function that creates the response.
 - `Context::multipart` reads a form with files (`multipart/form-data`), and gives the content of each file in pieces. `MultipartLimits` limits the number of parts, the size of each part, and the size of the form.
 

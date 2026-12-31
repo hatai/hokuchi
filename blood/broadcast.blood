@@ -1,0 +1,74 @@
+namespace hokuchi
+
+/// Sends each message to many receivers, such as the clients in a chat room.
+///
+/// It keeps the last messages, as many as its capacity. So a slow receiver delays nobody. It learns how many
+/// messages it has missed, and goes on with the oldest one that is left.
+///
+/// It does no I/O and does not wait. To use it from several tasks, put it in
+/// `std.sync.Shared.new_mutex`. For a single receiver, use `std.sync.Channel`, whose sender waits.
+///
+/// ```
+/// let room: hokuchi.Broadcast<str> = hokuchi.Broadcast.new(2)
+/// let receiver = room.receiver()
+/// for message in ["one", "two", "three"] { room.send("$message") }
+/// assert room.recv(mut receiver) == .Some(.Err(hokuchi.Missed { count: 1 }))
+/// ```
+pub struct Broadcast<T> {
+    priv capacity: u64
+    /// The last messages. The one with the number `n` is at `n % capacity`.
+    priv messages: Vec<T>
+    /// The number of the next message.
+    priv next: u64
+}
+
+/// The place of one receiver in a `Broadcast`. `Broadcast.receiver` returns it, and it needs no release.
+@derive(Copy, Eq)
+pub struct BroadcastReceiver {
+    /// The number of the message that comes next.
+    priv next: u64
+}
+
+/// How many messages a receiver has missed because it was too slow.
+@derive(Copy, Eq)
+pub struct Missed {
+    /// The number of messages, which is at least 1.
+    pub count: u64
+}
+
+/// Creates a broadcast that keeps this many messages for slow receivers. The capacity must be at least 1.
+pub fn Broadcast.new<T: std.Storable>(capacity: u64) -> Broadcast<T> requires capacity > 0 {
+    Broadcast { capacity: capacity, messages: [], next: 0 }
+}
+
+/// Creates a receiver for all messages from now on.
+pub fn Broadcast.receiver<T: std.Storable>(broadcast: Broadcast<T>) -> BroadcastReceiver {
+    BroadcastReceiver { next: broadcast.next }
+}
+
+/// Sends a message to all receivers. Without a receiver, nobody gets it.
+pub fn Broadcast.send<T: std.Storable>(mut broadcast: Broadcast<T>, move message: T) {
+    if broadcast.messages.len() < broadcast.capacity {
+        broadcast.messages.push(message)
+    } else {
+        broadcast.messages[broadcast.next % broadcast.capacity] = message
+    }
+    broadcast.next += 1
+}
+
+/// Returns the next message for a receiver of this broadcast, or `.None` if there is none yet.
+///
+/// The error says how many messages the receiver has missed because it was too slow. The next call returns the
+/// oldest message that is left.
+pub fn Broadcast.recv<T: std.Storable>(broadcast: Broadcast<T>, mut receiver: BroadcastReceiver) -> Option<Result<view T, Missed>> {
+    let oldest = broadcast.next - broadcast.messages.len()
+    if receiver.next < oldest {
+        let count = oldest - receiver.next
+        receiver.next = oldest
+        return .Some(.Err(Missed { count: count }))
+    }
+    if receiver.next >= broadcast.next { return .None }
+    let at = receiver.next % broadcast.capacity
+    receiver.next += 1
+    .Some(.Ok(broadcast.messages[at]))
+}

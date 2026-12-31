@@ -1,9 +1,11 @@
 ---
 title: チャネル
-description: ハンドラー、タスク、スレッドの間で値を渡す方法。
+description: ハンドラー、タスク、スレッドの間で、1 つまたは複数の受信側に値を渡す方法。
 ---
 
 チャネルは、いくつもの送信側から 1 つの受信側へ値を渡します。時間のかかる処理を別のスレッドに渡し、クライアントを待たせたくないときに使います。
+
+[ブロードキャスト](#複数の受信側に送る)は、値を複数の受信側に送ります。チャットルームのすべてのクライアントにメッセージを届けたいときに使います。
 
 ## Rust 版
 
@@ -82,3 +84,70 @@ test "a worker takes the mails" {
 ```
 
 Blood 版のハンドラーは、まだチャネルを使えません。アプリの状態は Blood が自動で破棄しますが、チャネルはプログラムが自分で解放しなければなりません。そのため、チャネルを状態に入れるコードは Blood が拒否します。
+
+## 複数の受信側に送る
+
+`hokuchi-runtime` の `Broadcast` は、メッセージをすべての受信側に送ります。次の例はチャットルームです。`/messages` を読むクライアントは、新しいメッセージを [Server-Sent Events](./streaming.mdx#ページにイベントを送る) で受け取ります。
+
+```rust
+use hokuchi::{App, AppOptions, Method, Request, SseEvent};
+use hokuchi_runtime::{Broadcast, block_on};
+
+struct State {
+    room: Broadcast<String>,
+}
+
+let state = State { room: Broadcast::new(100) };
+let mut app: App<State> = App::with_state(state, AppOptions::default());
+app.get("/messages", async |c| {
+    let mut messages = c.state().room.receiver();
+    let mut response = c.stream(async move |mut out| {
+        while let Some(message) = messages.recv().await {
+            let event = match message {
+                Ok(text) => SseEvent::new(text.as_str()),
+                Err(missed) => SseEvent { event: Some("missed".into()), ..SseEvent::new(missed.count.to_string()) },
+            };
+            out.write_event(&event).await?;
+        }
+        Ok(())
+    })?;
+    response.headers.set("content-type", "text/event-stream")?;
+    Ok(response)
+});
+app.post("/messages/:text", async |c| {
+    let text = c.param("text").unwrap_or_default().into_owned();
+    c.state().room.send(text);
+    c.text("Sent")
+});
+
+let reader = block_on(app.request(Request::new(Method::Get, "/messages")?))?;
+block_on(app.request(Request::new(Method::Post, "/messages/hello")?))?;
+
+// The last sender goes with the app, and the response ends.
+drop(app);
+let body = block_on(reader.collect(1_000))?.expect("no error");
+assert_eq!(body, b"data: hello\n\n");
+```
+
+- **受け取り始める時点。** 受信側には、`receiver` で作った後に送られたメッセージが届きます。
+- **受信側が遅いとき。** `send` は待ちません。ブロードキャストは、容量の数だけ新しいメッセージを残します。それより遅れた受信側には、受け取れなかったメッセージの数が `Err(Missed)` で届きます。その次は、残っている中で最も古いメッセージから続きます。
+- **メッセージは 1 つだけ。** 受信側は同じメッセージを共有するため、`recv` は `Arc` に入れて返します。
+- **終わり。** 送信側がすべてなくなり、メッセージも残っていなければ、`recv` は `None` を返します。破棄した受信側の情報は残りません。`send` は、受信側がなくても使えます。
+
+Blood 版の `hokuchi.Broadcast` も、メッセージを同じように数えます。ただし、待つ機能はありません。新しいメッセージがなければ、`recv` は `.None` を返します。
+
+```blood
+namespace room
+
+test "every receiver gets the message" {
+    let room: hokuchi.Broadcast<str> = hokuchi.Broadcast.new(100)
+    let receivers = [room.receiver(), room.receiver()]
+    room.send("hello")
+    for i in 0..receivers.len() {
+        assert room.recv(mut receivers[i]) == .Some(.Ok("hello"))
+        assert room.recv(mut receivers[i]) == .None
+    }
+}
+```
+
+複数のタスクで使うには、`std.sync.Shared.new_mutex` に入れてください。Blood 版のサーバーのクライアント同士をつなぐことは、まだできません。Blood 版ではサーバーのスレッドがそれぞれ別のアプリを持ち、プロデューサーはメッセージを待てないためです。

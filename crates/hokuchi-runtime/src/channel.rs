@@ -248,7 +248,7 @@ impl<T> Drop for Receiver<T> {
 }
 
 /// Call it without a lock, because a waker can run any code.
-fn wake(waker: Option<Waker>) {
+pub fn wake(waker: Option<Waker>) {
     if let Some(waker) = waker {
         waker.wake();
     }
@@ -259,7 +259,7 @@ fn wake(waker: Option<Waker>) {
 ///
 /// A future does this only once. If another executor runs inside `block_on`, nobody renews the budget, and the
 /// future would never end.
-fn must_give_way(context: &Context<'_>, gave_way: &mut bool) -> bool {
+pub fn must_give_way(context: &Context<'_>, gave_way: &mut bool) -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let is_budget_spent = current().is_some_and(|executor| !executor.spend());
     // The other systems have no executor.

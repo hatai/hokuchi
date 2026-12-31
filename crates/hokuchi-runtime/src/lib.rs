@@ -4,10 +4,11 @@
 //! [`block_on`] runs futures on one thread, and they can use [`sleep`], [`timeout`],
 //! [`TcpListener`], [`TcpStream`], and a [`Socket`] of another kind. [`Poller`] is the layer below.
 //! [`on_stop_signal`] tells a program that it should end. All of it works on Linux and macOS.
-//! [`unblock`] runs a function that blocks on another thread, and [`channel`] passes values between tasks and
-//! threads. Both work on every system.
+//! [`unblock`] runs a function that blocks on another thread. [`channel`] passes values between tasks and
+//! threads, and [`Broadcast`] sends each one to many receivers. These three work on every system.
 
 mod blocking;
+mod broadcast;
 mod channel;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod executor;
@@ -20,6 +21,7 @@ mod signals;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod time;
 pub use blocking::{Unblock, unblock};
+pub use broadcast::{Broadcast, BroadcastReceiver, Missed};
 pub use channel::{Receiver, SendError, Sender, channel};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use {
