@@ -226,7 +226,7 @@ These clients send neither header:
 - Programs such as curl, apps for phones, and other servers. No page can make them send the cookies of a user.
 - Some browsers from before 2020. The middleware does not protect their users.
 
-A page can hide its origin. With the header `Referrer-Policy: no-referrer`, which [`secure_headers`](#protect-users-with-secure-headers) sets, or `same-origin`, its forms for another origin send `Origin: null`, so the list does not help. Set `referrer_policy` to `strict-origin` for the pages with such a form. A middleware for their paths can do that, as the example above does with another header for `/images/*`. Other sites then learn the origin of these pages, but not their paths.
+A page can hide its origin. With the header `Referrer-Policy: no-referrer`, which [`secure_headers`](#protect-users-with-secure-headers) sets, or `same-origin`, its forms for another origin send `Origin: null`, so the list does not help. Never add `null` to the list, because every site can send it. Set `referrer_policy` to `strict-origin` for the pages with such a form. A middleware for their paths can do that, as the example above does with another header for `/images/*`. Other sites then learn the origin of these pages, but not their paths.
 
 Browsers send `Sec-Fetch-Site` only with HTTPS and to `localhost`. With HTTP, only `Origin` remains, and two settings can break your own forms:
 
@@ -300,6 +300,71 @@ To answer both paths without a redirect, use the [option `strict`](./routing.mdx
 ## Tell clients the allowed methods
 
 `method_not_allowed` answers 405 when a path has routes, but none for the method, and 204 to `OPTIONS`. [Routing](./routing.mdx#tell-the-client-which-methods-a-path-has) explains it.
+
+## Combine middleware
+
+`some`, `every` and `except` make one middleware out of others:
+
+| Function | What it does |
+| --- | --- |
+| `some(a, b)` | Runs `b` only if `a` refuses the request, so one of them has to accept it. |
+| `every(a, b)` | Accepts the request only if both do. |
+| `except(patterns, a)` | Runs `a` for all paths that match none of the patterns. |
+
+In this app, members can send large comments, and the others only small ones. The checks do not run for the webhook:
+
+```rust
+use hokuchi::{App, AppOptions, Context, Error, Next, Result, Status, body_limit, csrf, every, except, some};
+
+#[derive(Default)]
+struct User {
+    is_member: bool, // A middleware for the login sets it.
+}
+
+async fn is_member(c: Context<(), User>, next: Next<(), User>) -> Result {
+    if !c.vars.is_member {
+        return Err(Error::http(Status::FORBIDDEN, "Only for members"));
+    }
+    Ok(next.run(c).await)
+}
+
+let mut app = App::<(), User>::with_state((), AppOptions::default());
+let checks = every(csrf(&[]), some(is_member, body_limit(10_000)));
+app.middleware("*", except(&["/webhooks/*"], checks));
+app.post("/comments", async |c| c.text("Thanks"));
+```
+
+In Blood, `some` and `every` take a list. A closure adds it, also inside of another one:
+
+```blood
+fn is_small(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    hokuchi.body_limit(mut c, move next, 10_000)
+}
+
+fn check(mut c: hokuchi.Context, move next: hokuchi.Next) -> Result<hokuchi.Response, hokuchi.Error> {
+    hokuchi.every(mut c, move next, [{ c, move next => hokuchi.csrf(mut c, move next, []) }, is_small])
+}
+
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let app = hokuchi.App.new()
+    app.middleware("*", { c, move next => hokuchi.except(mut c, move next, ["/webhooks/*"], check) })?
+    app.post("/comments", { c => c.text("Thanks") })?
+    app
+}
+```
+
+- A middleware refuses a request when it returns an error before it calls `next.run`. A response, also one with the status 403, is an answer. `some` then stops.
+- In Blood, a middleware that sends a [file](./files.mdx) or reads the body [in pieces](./uploads.mdx#in-blood) has answered, also if the file is missing or the body is too large. In Rust, such an error refuses the request.
+- Check the size of the body with `body_limit`, or look only at the headers. If a part of `some` reads the body and then refuses the request, the next one gets no body.
+- If all parts of `some` refuse, the client gets the error of the last one.
+- If a part of `every` returns an error, this is the error of all. The changes that the parts before it make to the response are lost.
+- In Rust, `some` and `every` take two. Write `some(a, some(b, c))` for three.
+- The patterns of `except` stand for the whole path, also in an app that is mounted in another one.
+
+These are the differences to Hono:
+
+- A condition is also a middleware, such as `is_member`, and not a function that returns `true` or `false`.
+- In `some(every(a, b), c)`, `a` can return an error after `b` has answered the request. Then `c` runs and its answer counts. Hono runs `c` too, but sends the answer of `b`.
 
 ## Other middleware
 

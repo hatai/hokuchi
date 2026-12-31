@@ -22,6 +22,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - クライアントに詳細を返さないエラーの原因を、ログに残します。
 - ミドルウェアを追加しました。`logger` はリクエストごとにログを残し、`request_id` はリクエストに ID を付けます。`server_timing` は処理ごとの時間をクライアントに伝え、`cors` は別のオリジンのページにアプリの利用を許可します。`body_limit` は大きすぎる本文を拒否し、`trim_trailing_slash` と `append_trailing_slash` は存在するほうのパスにリダイレクトします。
 - ミドルウェア `secure_headers` で、ブラウザのユーザーを守るヘッダーを設定できます。初期値は Hono と同じです。それぞれの値は `SecureHeaders` で変更できます。
+- `some`、`every`、`except` でミドルウェアを組み合わせ、「どれか 1 つが許可すればよい」などの規則を作れます。
 - ミドルウェア `csrf` で、別のサイトのページがユーザーの名前で送るリクエストを拒否できます。
 - Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。
