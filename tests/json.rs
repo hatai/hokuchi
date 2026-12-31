@@ -451,20 +451,20 @@ fn a_part_of_a_body_gets_no_indentation() {
 #[test]
 fn a_client_cannot_join_parts_of_a_body_with_its_indented_text() {
     let mut app = App::new();
-    app.middleware("*", pretty_json).get("/:parts", async |c| {
-        let mut response = c.json_text("[1]")?;
-        let parts = c.param("parts").unwrap_or_default();
-        let tag = if parts == "weak" { "W/\"1\"" } else { "\"1\"" };
-        response.headers.set("etag", tag)?;
-        if parts != "no" {
-            response.headers.set("accept-ranges", "bytes")?;
-        }
+    app.middleware("*", pretty_json).get("/", async |c| {
+        let is_part = c.request().headers.get("range").is_some();
+        let mut response = c.json(&is_part)?;
+        response.headers.set("accept-ranges", "bytes")?;
         Ok(response)
     });
-    for (path, tag) in [("/yes", "W/\"1\""), ("/weak", "W/\"1\""), ("/no", "\"1\"")] {
-        let request = Request::new(Method::Get, format!("{path}?pretty")).expect("a valid target");
-        let headers = block_on(app.request(request)).headers;
-        assert_eq!(headers.get("etag"), Some(tag.as_bytes()), "{path}");
-        assert_eq!(headers.get("accept-ranges"), None, "{path}");
+    for (target, body, accept_ranges) in [("/", "true", Some("bytes")), ("/?pretty", "false", None)]
+    {
+        let mut request = Request::new(Method::Get, target).expect("a valid target");
+        let is_set = request.headers.set("range", "bytes=1-");
+        is_set.expect("a valid value");
+        let response = block_on(app.request(request));
+        assert_eq!(response.body, body.as_bytes(), "{target}");
+        let header = response.headers.get("accept-ranges");
+        assert_eq!(header, accept_ranges.map(str::as_bytes), "{target}");
     }
 }

@@ -76,11 +76,12 @@ fn head_has_the_length_that_middleware_gives_a_file() -> io::Result<()> {
         header(&response, "content-length"),
         expected.len().to_string()
     );
-    // The file has other parts than the new text, so a client must not join them.
     assert_eq!(header(&response, "accept-ranges"), "");
+    // The file has other parts than the new text, so a client must not join them.
     let tag = header(&response, "etag");
-    assert!(tag.starts_with("W/\""));
     let headers = [("range", "bytes=2-"), ("if-range", &*tag)];
+    let response = ask(&app, Method::Get, "/", &headers);
+    assert_eq!(response.status, Status::PARTIAL_CONTENT);
     let response = ask(&app, Method::Get, "/?pretty", &headers);
     assert_eq!(response.status, Status::OK);
     assert_eq!(response.body, expected.as_bytes());
