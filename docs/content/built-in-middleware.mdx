@@ -226,7 +226,7 @@ These clients send neither header:
 - Programs such as curl, apps for phones, and other servers. No page can make them send the cookies of a user.
 - Some browsers from before 2020. The middleware does not protect their users.
 
-A page can hide its origin. With the header `Referrer-Policy: no-referrer`, which [`secure_headers`](#protect-users-with-secure-headers) sets, or `same-origin`, its forms for another origin send `Origin: null`, so the list does not help. Set `referrer_policy` to `strict-origin` for the pages with such a form. Other sites then learn the origin of these pages, but not their paths.
+A page can hide its origin. With the header `Referrer-Policy: no-referrer`, which [`secure_headers`](#protect-users-with-secure-headers) sets, or `same-origin`, its forms for another origin send `Origin: null`, so the list does not help. Set `referrer_policy` to `strict-origin` for the pages with such a form, like the setting for `/images/*` above. Other sites then learn the origin of these pages, but not their paths.
 
 Browsers send `Sec-Fetch-Site` only with HTTPS and to `localhost`. With HTTP, only `Origin` remains, and two settings can break your own forms:
 

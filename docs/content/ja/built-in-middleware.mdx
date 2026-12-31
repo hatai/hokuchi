@@ -226,7 +226,7 @@ app.post("/posts", async |c| c.text("Created"));
 - curl などのプログラム、スマートフォンのアプリ、ほかのサーバー。ページがこれらを使って、ユーザーの Cookie を送らせることはできません。
 - 2020 年より前の一部のブラウザ。このミドルウェアでは、そのユーザーを守れません。
 
-ページは自分のオリジンを隠せます。[`secure_headers`](#セキュリティ関連のヘッダーでユーザーを守る) が設定する `Referrer-Policy: no-referrer` や、`same-origin` のページから別のオリジンにフォームを送ると、`Origin: null` になり、一覧に加えても拒否されます。このようなフォームのあるページでは、`referrer_policy` を `strict-origin` にしてください。ほかのサイトにページのオリジンは伝わりますが、パスは伝わりません。
+ページは自分のオリジンを隠せます。[`secure_headers`](#セキュリティ関連のヘッダーでユーザーを守る) が設定する `Referrer-Policy: no-referrer` や、`same-origin` のページから別のオリジンにフォームを送ると、`Origin: null` になり、一覧に加えても拒否されます。このようなフォームのあるページだけ、上の `/images/*` の例のように、`referrer_policy` を `strict-origin` にしてください。ほかのサイトにページのオリジンは伝わりますが、パスは伝わりません。
 
 ブラウザが `Sec-Fetch-Site` を送るのは、HTTPS の場合と `localhost` に送る場合だけです。HTTP では `Origin` しか届かないため、次の設定で自分のフォームまで拒否することがあります。
 

@@ -40,7 +40,8 @@ pub struct SecureHeaders {
     /// `camera=(), geolocation=(self)`.
     pub permissions_policy: Option<str> = .None
     /// Whether to replace a header that the response already has. The response of `Context.read` or
-    /// `Context.collect`, and an error for a file, come later. Their headers always stay, also `X-Powered-By`.
+    /// `Context.collect`, and an error when the server opens or reads a file, come later. Their headers always
+    /// stay, also `X-Powered-By`.
     pub overwrite: bool = true
     /// Whether to remove the header `X-Powered-By`, which tells attackers what the server runs. hokuchi
     /// never sets it itself.
