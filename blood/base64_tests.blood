@@ -1,0 +1,37 @@
+/// Blood uses the base64 of `std.enc`. This test checks that it behaves like the one of the Rust edition.
+namespace hokuchi
+
+fn base64_variant(name: str) -> std.enc.Base64 {
+    match name {
+        "Standard" => .Standard
+        "StandardNoPad" => .StandardNoPad
+        "Url" => .Url
+        _ => {
+            assert name == "UrlNoPad"
+            .UrlNoPad
+        }
+    }
+}
+
+/// Runs `cases/base64.tsv`, which the Rust tests also run.
+/// Each line has a variant, a text, and its bytes or `invalid`. The bytes also give the text.
+test "shared base64 cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/base64.tsv")?.lines() {
+            let columns = line.split("\t")
+            let variant = base64_variant(columns[0])
+            let text = unescape(columns[1])
+            let decoded = try std.enc.base64_decode_vec(text, variant)
+            if columns[2] == "invalid" {
+                assert decoded.is_err()
+            } else {
+                let data = unescape(columns[2])
+                assert decoded? == data
+                assert std.enc.base64_str(data, variant) == std.text.from_utf8(text)?
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}

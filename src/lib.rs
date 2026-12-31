@@ -3,6 +3,7 @@
 mod accept;
 mod app;
 mod attachment;
+mod base64;
 mod body;
 mod byte_ranges;
 mod cache_control;
@@ -18,6 +19,7 @@ mod expression;
 mod fields;
 mod files;
 mod headers;
+mod hmac;
 mod host;
 mod http1;
 mod http_date;
@@ -46,12 +48,14 @@ mod server;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod server_options;
 mod server_timing;
+mod sha;
 mod sse_event;
 mod trailing_slash;
 
 pub use accept::Accept;
 pub use app::{App, AppOptions, RouteInfo};
 pub use attachment::attachment;
+pub use base64::{Base64, InvalidBase64};
 pub use body::{BodyStream, BodyWriter};
 pub use cache_control::CacheControl;
 pub use conditions::Conditions;
@@ -64,6 +68,7 @@ pub use etag::etag;
 pub use fields::{FieldLimits, Fields, InvalidFields};
 pub use files::FileOptions;
 pub use headers::{Headers, InvalidHeader};
+pub use hmac::{HmacSha256, HmacSha384, HmacSha512, constant_time_eq};
 pub use http_date::{HttpDate, InvalidDate};
 pub use http1::{InvalidMessage, Limits, Message, RequestParser};
 pub use input::{FromText, Input, InputSource, InvalidInput};
@@ -95,5 +100,6 @@ pub use server::{Server, ServerHandle, serve};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use server_options::ServerOptions;
 pub use server_timing::server_timing;
+pub use sha::{Sha1, Sha256, Sha384, Sha512};
 pub use sse_event::{InvalidSseEvent, SseEvent};
 pub use trailing_slash::{append_trailing_slash, trim_trailing_slash};
