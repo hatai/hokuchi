@@ -9,6 +9,7 @@ Look for these problems first:
 - One edition behaves differently from the other. `src/` is Rust and `blood/` is Blood. A commit can change only one edition, because the port can come later. Report a commit that claims to port a change but changes the behavior.
 - Code panics, reads out of bounds, or loops without a limit on bytes from the network.
 - Middleware replaces the body but keeps a header that describes the old one, such as `content-length` or `content-digest`. An `etag` is wrong only if one URL can have both bodies.
+- Middleware in Blood replaces or removes a header, but a document says that this works for every response. The response after `Context.read` or `Context.collect` comes later and keeps its own headers.
 - A test case is missing for new behavior. Shared cases are in `cases/*.tsv`.
 - A test expects a connection or data right after the other side sent it. It can arrive a moment later, on macOS and on a busy Linux machine, so the test has to wait or try again. This also holds for a test that stops the server right after a client sent its request. It also holds for the log, because a Blood server writes the records after its answer, and loses them if a signal ends it before.
 - A program in `integrations/` turns the message of a library into an answer, but its `cases.tsv` shows only one kind of error. Readers copy that code, so look for a case for each kind, such as a wrong type, a missing field, and broken syntax.

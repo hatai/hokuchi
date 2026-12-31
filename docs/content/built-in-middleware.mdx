@@ -1,6 +1,6 @@
 ---
 title: Built-in middleware
-description: Logs, request IDs, CORS, secure headers, limits, redirects and more, which come with hokuchi.
+description: Logs, request IDs, CORS, CSRF protection, secure headers, limits, redirects and more, which come with hokuchi.
 ---
 
 hokuchi brings the middleware that most apps need. Add each one with [`app.middleware`](./middleware.mdx). The order matters, so this is a good start:
@@ -118,7 +118,7 @@ app.delete("/api/users/:id", async |c| c.text("Deleted"));
 
 A browser asks with a preflight request before it sends a request that a form could not send, such as a `DELETE`. The middleware answers it with the status 204, and no handler runs.
 
-CORS does not protect your app. A request that a form can send reaches the handler from every page, and only the browser hides the response.
+CORS does not protect your app. A request that a form can send reaches the handler from every page, and only the browser hides the response. [`csrf`](#refuse-forms-of-other-sites-csrf) refuses it.
 
 These are the differences to Hono:
 
@@ -196,9 +196,50 @@ app.get("/images/:name", async |c| c.text("An image"));
 
 With `overwrite: false`, a header that the response already has stays. The middleware also removes `X-Powered-By`, unless `remove_powered_by` is `false`.
 
-In Blood, a response to a body that the handler [reads in pieces](./uploads.mdx#in-blood) does not exist yet when the middleware runs. Its own headers then stay, also `X-Powered-By`.
+In Blood, two kinds of responses do not exist yet when the middleware runs: the one to a body that the handler [reads in pieces](./uploads.mdx#in-blood), and an error when the server opens or reads a [file](./files.mdx), such as a missing one. Their own headers stay, also `X-Powered-By`. An error there also loses the headers that the handler has set before. With `overwrite: false`, the middleware does not fill them in again.
 
 Unlike Hono, hokuchi takes `Permissions-Policy` as text. It has no options for `Content-Security-Policy`, `Reporting-Endpoints` and `Report-To` yet. A handler or a middleware of your own can set them.
+
+## Refuse forms of other sites (CSRF)
+
+A page of any site can send a form to your app, and the browser may add the cookies of your user. Your app then does what the page wants, in the name of the user. `csrf` refuses such a request with the status 403, and the handler does not run:
+
+```rust
+use hokuchi::{App, csrf};
+
+let mut app = App::new();
+app.middleware("*", csrf(&["https://admin.example.com"]));
+app.post("/posts", async |c| c.text("Created"));
+```
+
+The list has the other origins that can send requests to your app. Leave it empty if there are none. An origin that sends changes with [CORS](#allow-other-origins-cors) must be in both lists. So must a service that sends a form back to your app, for example after a payment or a sign-in. Every page of an origin in the list can send any request in the name of your users, so trust the whole origin or leave it out. In Blood, write `{ c, move next => hokuchi.csrf(mut c, move next, []) }`.
+
+Your forms need no token. The middleware looks at two headers that a page cannot change:
+
+1. A request with an `Origin` from the list is allowed.
+2. If the request has `Sec-Fetch-Site`, this must be `same-origin`, or `none` for a request that no page made. A page of another subdomain is `same-site`, so add its origin to the list.
+3. Without `Sec-Fetch-Site`, the host in `Origin` must be the one in `Host`.
+4. A request with neither header is allowed.
+
+These clients send neither header:
+
+- Programs such as curl, apps for phones, and other servers. No page can make them send the cookies of a user.
+- Some browsers from before 2020. The middleware does not protect their users.
+
+A page can hide its origin. With the header `Referrer-Policy: no-referrer`, which [`secure_headers`](#protect-users-with-secure-headers) sets, or `same-origin`, its forms for another origin send `Origin: null`, so the list does not help. Set `referrer_policy` to `strict-origin` for the pages with such a form. A middleware for their paths can do that, as the example above does with another header for `/images/*`. Other sites then learn the origin of these pages, but not their paths.
+
+Browsers send `Sec-Fetch-Site` only with HTTPS and to `localhost`. With HTTP, only `Origin` remains, and two settings can break your own forms:
+
+- With `Referrer-Policy: no-referrer`, forms for your own origin send `Origin: null` too. Set `referrer_policy` to `same-origin` or `strict-origin`, or use HTTPS.
+- A proxy that changes `Host` makes it differ from `Origin`. Let it pass the header on, or add the origin of your site to the list.
+
+`GET`, `HEAD`, `OPTIONS`, `TRACE` and `QUERY` always reach the handler, because they should only read. So never change something in a handler for `GET`.
+
+These are the differences to Hono:
+
+- hokuchi checks every request that can change something. Hono checks only the types of a body that a form can send, so it lets JSON through.
+- hokuchi allows a request with neither header. Hono refuses it if the body can come from a form.
+- The list cannot be a function, and there is no option for other values of `Sec-Fetch-Site`.
 
 ## Limit the body
 
