@@ -1,0 +1,86 @@
+namespace hokuchi
+
+/// A range of IP addresses, such as `10.0.0.0/8` or `2001:db8::/32`. An address without a `/` is a range of
+/// one.
+///
+/// An IPv4 address inside IPv6, such as `::ffff:192.0.2.7`, counts as the IPv4 address, both in a range and
+/// in `contains`. So `::/0` has every IPv6 address, but no IPv4 address.
+@derive(Copy, Eq)
+pub struct AddressRange {
+    priv first: std.sys.IpAddr
+    /// How many bits at the start are the same in all addresses of the range.
+    priv prefix: u64
+}
+
+/// The error for a text that is not an `AddressRange`.
+@derive(Copy, Eq)
+pub struct InvalidRange {}
+
+/// Creates a range from a text in the program, such as `10.0.0.0/8`.
+///
+/// An invalid text stops the program. In a `const`, Blood does not even compile it. `AddressRange.parse`
+/// returns an error instead, for a text from a file or the environment.
+///
+/// ```
+/// const OFFICE: hokuchi.AddressRange = hokuchi.AddressRange.new("192.0.2.0/24")
+/// ```
+pub fn AddressRange.new(text: str) -> AddressRange {
+    let range: Option<AddressRange> = try AddressRange.parse(text)
+    assert range.is_some()
+    range ?? AddressRange { first: .V4(std.sys.Ipv4Addr { addr: 0 }), prefix: 0 }
+}
+
+/// Reads a range such as `10.0.0.0/8`. The address must be the first one of the range, so `10.0.0.1/8` is
+/// invalid.
+pub fn AddressRange.parse(text: str) -> AddressRange fails { InvalidRange } {
+    let bytes = std.bytes.of_str(text)
+    let slash = std.bytes.find_byte(bytes, 0, bytes.len(), '/')
+    let address = std.sys.IpAddr.parse_bytes(bytes[0..slash]) catch { _ => fail InvalidRange {} }
+    let first = canonical(address)
+    let prefix: u64 = if first is .V4(_) { 32 } else { 128 }
+    if slash < bytes.len() {
+        // An IPv4 address inside IPv6 has 96 bits in front of it.
+        let skipped: u64 = if first is .V4(_) && address is .V6(_) { 96 } else { 0 }
+        let count = parse_prefix(text[slash + 1..bytes.len()])?
+        if count < skipped || count - skipped > prefix { fail InvalidRange {} }
+        prefix = count - skipped
+    }
+    let range = AddressRange { first: first, prefix: prefix }
+    if !range.contains(first) { fail InvalidRange {} }
+    range
+}
+
+/// Returns whether the address is in the range.
+pub fn AddressRange.contains(range: AddressRange, address: std.sys.IpAddr) -> bool {
+    match canonical(address) {
+        .V4(other) => range.first is .V4(first) && other.addr.to_u64() & first_bits(range.prefix + 32) == first.addr.to_u64()
+        .V6(other) => {
+            range.first is .V6(first)
+                && other.hi & first_bits(std.num.min(range.prefix, 64)) == first.hi
+                && other.lo & first_bits(range.prefix.saturating_sub(64)) == first.lo
+        }
+    }
+}
+
+impl std.Show for AddressRange {
+    fn show(range: AddressRange, mut out: str) { out.push("${range.first}/${range.prefix}") }
+}
+
+fn parse_prefix(text: str) -> u64 fails { InvalidRange } {
+    if !all_digits(std.bytes.of_str(text)) || (text.len() > 1 && text.starts_with("0")) { fail InvalidRange {} }
+    std.num.parse_u64(text) catch { _ => fail InvalidRange {} }
+}
+
+/// Returns a number whose first `count` bits are 1, out of 64.
+fn first_bits(count: u64) -> u64 {
+    if count == 0 { return 0 }
+    0xffff_ffff_ffff_ffff << (64 - count)
+}
+
+/// Turns an IPv4 address inside IPv6, such as `::ffff:192.0.2.7`, into the IPv4 address.
+fn canonical(address: std.sys.IpAddr) -> std.sys.IpAddr {
+    if address is .V6(inner) && inner.hi == 0 && inner.lo >> 32 == 0xffff {
+        return .V4(std.sys.Ipv4Addr { addr: (inner.lo & 0xffff_ffff).to_u32() })
+    }
+    address
+}

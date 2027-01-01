@@ -445,6 +445,7 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     app.id_source.start = std.time.wall_ns().to_u64()
     app.id_source.thread = thread
     let streamed = std.mem.replace(mut app.streamed, Router.new())
+    let paths = StreamedPaths { routes: move streamed, proxies: app.trusted_proxies.clone() }
     run_event_loop({ move work =>
         // Also takes the values of the clients that are gone.
         if work is .Called(_) { while move called.try_recv() is .Ok(answer) { app.take_call(move answer) } }
@@ -457,10 +458,10 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
             }
             rest => app.work(move rest, waiting, lost)
         }
-    }, move streamed, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
+    }, move paths, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
 }
 
-fn run_event_loop(app: (move Work) -> Response, move streamed: Router<()>, options: ServerOptions, is_unix: bool, handle: ServerHandle, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
+fn run_event_loop(app: (move Work) -> Response, move streamed: StreamedPaths, options: ServerOptions, is_unix: bool, handle: ServerHandle, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
     let event_loop = EventLoop.new(std.sys.Poll.open()?, options.clone(), handle.share())
     event_loop.streamed = move streamed
     event_loop.is_unix = is_unix
@@ -492,11 +493,27 @@ fn release_start(move start: Option<Peer>) {
     if move start is .Some(peer) { Peer.release(move peer) }
 }
 
+/// The paths whose handlers read the body themselves.
+struct StreamedPaths {
+    routes: Router<()>
+    proxies: Option<TrustedProxies>
+}
+
+fn StreamedPaths.has(paths: StreamedPaths, request: Request, remote: Option<Remote>) -> bool {
+    let methods: [Method; 2] = [request.method, request.method]
+    let .Some(proxies) = paths.proxies else {
+        return paths.routes.find_route(methods, request.path(), request.headers).is_some()
+    }
+    // A proxy can change the host, which the pattern may need.
+    let known = request.clone()
+    known.remote = remote
+    proxies.apply(mut known) && paths.routes.find_route(methods, known.path(), known.headers).is_some()
+}
+
 /// The connections of a thread. It serves all of them, and never waits for a single one.
 struct EventLoop {
     options: ServerOptions
-    /// The paths whose handlers read the body themselves.
-    streamed: Router<()>
+    streamed: StreamedPaths
     /// Whether the clients come from a Unix socket.
     is_unix: bool
     /// Tells the acceptor about the connections that end.
@@ -527,7 +544,7 @@ struct Timer {
 fn EventLoop.new(move poller: std.sys.Poller, move options: ServerOptions, move handle: ServerHandle) -> EventLoop {
     EventLoop {
         options: move options,
-        streamed: Router.new(),
+        streamed: StreamedPaths { routes: Router.new(), proxies: .None },
         is_unix: false,
         handle: move handle,
         poller: move poller,
@@ -949,7 +966,7 @@ fn new_connection(generation: u64, options: ServerOptions) -> Connection {
 }
 
 /// Reads, answers and writes. It returns `false` when the connection is over.
-fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>, options: ServerOptions, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, streamed: StreamedPaths, options: ServerOptions, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
     // The server stops, or the event is older than the wait. The server notices later if the client sends something
     // or is gone. While the task reads a piece, it has the descriptor, so a second job would fail. The client gets the
     // answers before this one meanwhile.
@@ -985,7 +1002,7 @@ fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, 
 }
 
 /// Answers and writes. It returns `false` when the connection is over.
-fn Connection.respond(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.respond(mut connection: Connection, app: (move Work) -> Response, streamed: StreamedPaths, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
     let needs_data = false
     while !needs_data {
         needs_data = connection.answer(app, streamed)
@@ -1062,7 +1079,7 @@ fn Connection.is_receiving(connection: Connection) -> bool {
 
 /// Tells a client whose request takes too long, or whose call does, that the server gives up. It returns `false` when there
 /// is nobody to tell.
-fn Connection.refuse_slow_request(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
+fn Connection.refuse_slow_request(mut connection: Connection, app: (move Work) -> Response, streamed: StreamedPaths, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
     if connection.file.is_waiting && connection.upload is .Some(upload) {
         connection.file.is_waiting = false
         connection.file.needs_job = false
@@ -1093,7 +1110,7 @@ fn Connection.refuse(mut connection: Connection, status: Status) needs { std.sys
 
 /// Answers the requests that are complete. It returns whether it needs more data. Otherwise it stopped
 /// to send the answers, and there can be more requests.
-fn Connection.answer(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>) -> bool needs { std.sys.Clock } {
+fn Connection.answer(mut connection: Connection, app: (move Work) -> Response, streamed: StreamedPaths) -> bool needs { std.sys.Clock } {
     if connection.out.len() < WRITE_SIZE && connection.rest is .Some(rest) {
         if rest.stream.kind == .Content {
             connection.file.wait()
@@ -1132,8 +1149,9 @@ fn Connection.add_piece(mut connection: Connection, rest: Rest, app: (move Work)
 }
 
 /// Answers the next request. It returns whether it needs more data.
-fn Connection.read_request(mut connection: Connection, app: (move Work) -> Response, streamed: Router<()>) -> bool needs { std.sys.Clock } {
-    match move (try connection.parser.parse_or_stream({ request => streamed.find_route([request.method, request.method], request.path(), request.headers).is_some() })) {
+fn Connection.read_request(mut connection: Connection, app: (move Work) -> Response, streamed: StreamedPaths) -> bool needs { std.sys.Clock } {
+    let remote = connection.remote
+    match move (try connection.parser.parse_or_stream({ request => streamed.has(request, remote) })) {
         .Ok(.Some(message)) => {
             let Message { request, keep_alive, framing } = move message
             connection.had_request = true
