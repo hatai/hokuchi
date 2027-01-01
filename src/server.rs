@@ -25,6 +25,8 @@ const READ_SIZE: usize = 8_192;
 const WRITE_SIZE: usize = 65_536;
 /// Tells a client that it can send the body.
 const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+/// A line that every client of server-sent events ignores. It does not end the event before it.
+const COMMENT: &[u8] = b":\n";
 /// How long the server waits after it failed to accept a connection. The usual reason is that no file
 /// descriptor is free, and then the next attempt would fail at once too.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
@@ -449,7 +451,7 @@ impl Connections {
             let serve = async {
                 let stream = TcpStream::from_std(stream)?;
                 let is_stopping = &connections.is_stopping;
-                serve_connection(&app, &stream, remote, options, is_stopping, &waker_too).await
+                serve_connection(&app, &stream, remote, &options, is_stopping, &waker_too).await
             };
             // An error means that the client is gone, so nobody needs to know it.
             let _ = serve.await;
@@ -577,7 +579,7 @@ async fn serve_connection<S, V>(
     app: &App<S, V>,
     stream: &TcpStream,
     remote: Remote,
-    options: ServerOptions,
+    options: &ServerOptions,
     is_stopping: &Cell<bool>,
     waker: &Cell<Option<Waker>>,
 ) -> io::Result<()>
@@ -616,7 +618,12 @@ where
                         count: 0,
                     };
                     let method = message.request.method;
-                    let response = exchange.respond(app, message.request).await?;
+                    let response = if exchange.parser.is_streaming() {
+                        exchange.respond(app, message.request).await?
+                    } else {
+                        without_panic(app.request(message.request)).await
+                    };
+                    let response = response.unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR));
                     let can_go_on = message.keep_alive && !is_stopping.get();
                     let encoded = response.encode_start(
                         method,
@@ -654,7 +661,7 @@ where
         // The next answer uses the same memory, but a large one does not keep it.
         out.shrink_to(WRITE_SIZE);
         let now = Instant::now();
-        let deadline = deadlines.next(&parser, &options, count, now);
+        let deadline = deadlines.next(&parser, options, count, now);
         let read = timeout(
             deadline.saturating_duration_since(now),
             stream.read(&mut buffer),
@@ -710,7 +717,7 @@ struct Exchange<'a> {
     parser: &'a mut RequestParser,
     buffer: &'a mut [u8],
     out: &'a mut Vec<u8>,
-    options: ServerOptions,
+    options: &'a ServerOptions,
     write_deadline: &'a mut Instant,
     /// Where the rest of the request body goes, if the app reads it in pieces.
     input: Option<BodyInput>,
@@ -720,33 +727,33 @@ struct Exchange<'a> {
 }
 
 impl Exchange<'_> {
-    /// Runs the app, and gives it the body of the request.
-    async fn respond<S, V>(&mut self, app: &App<S, V>, mut request: Request) -> io::Result<Response>
+    /// Runs the app for a request whose body comes in pieces, and gives it the body. It returns `None` if the app
+    /// panics.
+    async fn respond<S, V>(
+        &mut self,
+        app: &App<S, V>,
+        mut request: Request,
+    ) -> io::Result<Option<Response>>
     where
         S: Send + Sync + 'static,
         V: Default + Send + 'static,
     {
-        let is_streaming = self.parser.is_streaming();
-        if is_streaming {
-            // The client can wait for the answers to its earlier requests before it sends the body.
-            self.flush().await?;
-            let (input, body) = BodyStream::pipe();
-            self.input = Some(input);
-            request.stream = Some(body);
-        }
+        // The client can wait for the answers to its earlier requests before it sends the body.
+        self.flush().await?;
+        let (input, body) = BodyStream::pipe();
+        self.input = Some(input);
+        request.stream = Some(body);
         let handler = pin!(without_panic(app.request(request)));
-        let response = if is_streaming {
-            let feed = async {
-                self.feed().await;
-                future::pending().await
-            };
-            before_end(feed, handler).await.flatten()
-        } else {
-            handler.await
+        let feed = async {
+            self.feed().await;
+            future::pending().await
         };
-        let response = response.unwrap_or_else(|| plain(Status::INTERNAL_SERVER_ERROR));
+        let response = before_end(feed, handler).await.flatten();
+        let has_stream = response
+            .as_ref()
+            .is_some_and(|response| response.stream.is_some());
         let is_unread = self.input.as_ref().is_some_and(BodyInput::is_closed);
-        if self.parser.is_streaming() && (is_unread || response.stream.is_none()) {
+        if self.parser.is_streaming() && (is_unread || !has_stream) {
             // The connection can stay open if the rest of the body is here already. An error comes again.
             let _ = self.parser.next_piece();
             self.input = None;
@@ -788,7 +795,7 @@ impl Exchange<'_> {
                     };
                     let now = Instant::now();
                     let count = std::mem::take(&mut self.count);
-                    let deadline = self.deadlines.next(self.parser, &self.options, count, now);
+                    let deadline = self.deadlines.next(self.parser, self.options, count, now);
                     match timeout(deadline.saturating_duration_since(now), received).await {
                         Ok(Ok(count @ 1..)) => {
                             self.count = count;
@@ -816,6 +823,9 @@ impl Exchange<'_> {
         mut framing: Framing,
     ) -> io::Result<bool> {
         let mut is_right = framing.write(start, self.out);
+        // A comment has no place in a body whose length is known.
+        let has_comments = body.has_events() && !matches!(framing, Framing::Length(_));
+        let mut is_line_end = start.is_empty() || start.ends_with(b"\n");
         // The answer has begun, so it is too late for the status 100.
         self.parser.take_continue();
         while is_right {
@@ -825,14 +835,32 @@ impl Exchange<'_> {
                 let mut next = pin!(without_panic(body.next()));
                 match poll_once(next.as_mut()).await {
                     Some(piece) => piece,
-                    None => match before_end(self.client_end(), next).await {
-                        Some(piece) => piece,
-                        None => return Ok(false),
+                    None => loop {
+                        let time = self.options.comment_time;
+                        let piece = before_end(self.client_end(), next.as_mut());
+                        let result = if has_comments {
+                            timeout(time, piece).await
+                        } else {
+                            Ok(piece.await)
+                        };
+                        match result {
+                            Ok(Some(piece)) => break piece,
+                            Ok(None) => return Ok(false),
+                            // In the middle of a line, the comment would become a part of the event.
+                            Err(_) if is_line_end => {
+                                framing.write(COMMENT, self.out);
+                                self.flush().await?;
+                            }
+                            Err(_) => {}
+                        }
                     },
                 }
             };
             match piece {
-                Some(Some(Ok(piece))) => is_right = framing.write(&piece, self.out),
+                Some(Some(Ok(piece))) => {
+                    is_line_end = piece.ends_with(b"\n");
+                    is_right = framing.write(&piece, self.out);
+                }
                 Some(None) if framing.finish(self.out) => return Ok(true),
                 Some(Some(Err(error))) => {
                     body.log_error(&error, self.log);
@@ -899,7 +927,7 @@ async fn before_end<T>(
 async fn send(
     stream: &TcpStream,
     mut data: &[u8],
-    options: ServerOptions,
+    options: &ServerOptions,
     deadline: &mut Instant,
 ) -> io::Result<()> {
     let mut now = Instant::now();
@@ -937,7 +965,7 @@ async fn finish(
     stream: &TcpStream,
     out: &[u8],
     buffer: &mut [u8],
-    options: ServerOptions,
+    options: &ServerOptions,
     mut write_deadline: Instant,
 ) -> io::Result<()> {
     send(stream, out, options, &mut write_deadline).await?;
@@ -976,6 +1004,7 @@ mod tests {
         write_time: LONG,
         max_write_time: LONG,
         close_time: LONG,
+        comment_time: LONG,
         first_request_time: LONG,
         stop_time: LONG,
     };
@@ -1204,6 +1233,7 @@ mod tests {
             write_time: forever,
             max_write_time: forever,
             close_time: forever,
+            comment_time: forever,
             first_request_time: forever,
             stop_time: forever,
         })?;
@@ -1354,7 +1384,7 @@ mod tests {
         block_on(async {
             let stream = TcpStream::from_std(stream)?;
             let mut deadline = Instant::now();
-            send(&stream, &vec![b'x'; size], options, &mut deadline).await
+            send(&stream, &vec![b'x'; size], &options, &mut deadline).await
         })??;
         assert_eq!(reader.join().expect("no panic")?, size);
         Ok(())
@@ -1382,7 +1412,7 @@ mod tests {
                     io::read_to_string(client).map(|answers| answers.len() - size)
                 });
                 let mut deadline = Instant::now() + left;
-                send(&stream, b"next", options, &mut deadline).await?;
+                send(&stream, b"next", &options, &mut deadline).await?;
                 io::Result::Ok(reader)
             })??;
             assert_eq!(reader.join().expect("no panic")?, 4);

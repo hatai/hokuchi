@@ -472,7 +472,11 @@ impl<S, V: Default> Context<S, V> {
         F: Future<Output = Result<()>> + Send + 'static,
     {
         let mut response = Response::new(self.status);
-        response.stream = Some(BodyStream::with_log(Some(self.log.clone()), producer));
+        response.stream = Some(BodyStream::with_log(
+            Some(self.log.clone()),
+            false,
+            producer,
+        ));
         Ok(response)
     }
 

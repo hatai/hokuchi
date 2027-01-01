@@ -34,7 +34,7 @@ assert_eq!(body, b"3\n2\n1\n");
 
 ## Blood 版
 
-Blood のハンドラーは待つことができません。そのため、サーバーは次の部分が必要になるたびにプロデューサーを呼びます。何も書かずに戻ると、本文が終わります。プロデューサーは外側の変数を使えないので、どこまで進んだかを [`c.vars`](./state.mdx) に保存します。
+Blood のハンドラーは待つことができません。そのため、サーバーは次の部分が必要になるたびにプロデューサーを呼びます。何も書かずに戻ると、[`out.wait`](#ページにイベントを送る) を呼んだ場合を除いて、本文が終わります。プロデューサーは外側の変数を使えないので、どこまで進んだかを [`c.vars`](./state.mdx) に保存します。
 
 ```blood
 namespace countdown
@@ -69,55 +69,70 @@ test "the countdown ends at 1" {
 
 ## ページにイベントを送る
 
-ページは [`EventSource`](https://developer.mozilla.org/ja/docs/Web/API/EventSource) でレスポンスを受け取り続けることができます。このレスポンスの `content-type` は `text/event-stream` で、本文には Server-Sent Events のイベントが並びます。`out.write_event` は、イベントを 1 つ書きます。
+ページは、[`EventSource`](https://developer.mozilla.org/ja/docs/Web/API/EventSource) でレスポンスを受け取り続けることができます。このレスポンスの本文は、Server-Sent Events のイベントの並びです。`c.stream_events` は、正しい `content-type` を付けてこのレスポンスを作り、`out.write_event` はイベントを 1 つ書きます。
+
+接続が切れると、ブラウザーは接続し直し、最後に受け取ったイベントの ID を送ります。`c.last_event_id()` がその ID を返すので、ハンドラーは続きから送れます。
 
 ```rust
 use hokuchi::{App, Method, Request, SseEvent};
 use hokuchi_runtime::block_on;
 
 let mut app = App::new();
-app.get("/orders", async |c| {
-    let mut response = c.stream(async |mut out| {
-        let event = SseEvent { event: Some("order".into()), id: Some("7".into()), ..SseEvent::new("two\nlines") };
-        out.write_event(&event).await
-    })?;
-    response.headers.set("content-type", "text/event-stream")?;
-    Ok(response)
+app.get("/countdown", async |c| {
+    let last: u64 = c.last_event_id().and_then(|id| id.parse().ok()).unwrap_or(4);
+    c.stream_events(async move |mut out| {
+        for number in (1..last.min(4)).rev() {
+            let event = SseEvent { id: Some(number.to_string()), ..SseEvent::new(format!("{number} left")) };
+            out.write_event(&event).await?;
+        }
+        Ok(())
+    })
 });
 
-let response = block_on(app.request(Request::new(Method::Get, "/orders")?))?;
+// This browser lost its connection after the event 3.
+let mut request = Request::new(Method::Get, "/countdown")?;
+request.headers.append("last-event-id", "3")?;
+let response = block_on(app.request(request))?;
 let body = block_on(response.collect(1_000))?.expect("no error");
-assert_eq!(body, b"event: order\nid: 7\ndata: two\ndata: lines\n\n");
+assert_eq!(body, b"id: 2\ndata: 2 left\n\nid: 1\ndata: 1 left\n\n");
 ```
 
-Blood 版では、`write_event` の結果をプロデューサーの戻り値にできます。
+Blood 版のプロデューサーは、`write_event` の結果をそのまま返せます。次のイベントまでの間は `out.wait` で待ちます。サーバーは、その時間が過ぎるともう一度プロデューサーを呼びます。
 
 ```blood
-namespace orders
+namespace ticker
 
-fn send_orders(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
-    c.vars = 2
-    let response = c.stream({ c, out =>
+fn send_countdown(mut c: hokuchi.Context<(), u64>) -> Result<hokuchi.Response, hokuchi.Error> {
+    let last: Option<u64> = try std.num.parse_u64(c.last_event_id() ?? "")
+    c.vars = std.num.min(last ?? 4, 4).saturating_sub(1)
+    c.stream_events({ c, out =>
         if c.vars == 0 { return .Ok(()) }
+        let number = c.vars
         c.vars -= 1
-        out.write_event(hokuchi.SseEvent { event: .Some("order"), data: "${c.vars} left" })
-    })?
-    response.headers.append("content-type", "text/event-stream") ?? ()
-    .Ok(response)
+        out.wait(std.time.seconds(1))
+        out.write_event(hokuchi.SseEvent { id: .Some("$number"), data: "$number left" })
+    })
 }
 
-test "each order is an event" {
+test "the countdown goes on after the last event" {
     let app: hokuchi.App<(), u64> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
-    app.get("/orders", { c => send_orders(mut c) })?
+    app.get("/countdown", { c => send_countdown(mut c) })?
 
-    let response = app.request(hokuchi.Request.new(.Get, "/orders")?)
+    // This browser lost its connection after the event 3.
+    let request = hokuchi.Request.new(.Get, "/countdown")?
+    request.headers.append("last-event-id", "3")?
+    let response = app.request(move request)
     if app.collect(move response, 1_000) is .Ok(body) {
-        assert std.text.from_utf8_lossy(body) == "event: order\ndata: 1 left\n\nevent: order\ndata: 0 left\n\n"
+        assert std.text.from_utf8_lossy(body) == "id: 2\ndata: 2 left\n\nid: 1\ndata: 1 left\n\n"
     } else {
         assert false
     }
 }
 ```
+
+何も書かずに `out.wait` だけを呼ぶと、レスポンスは開いたまま、何も送りません。そのため、プロデューサーは 1 秒ごとに新しい情報を調べる、といった使い方ができます。`app.collect` は待たず、`out.wait` だけを呼んだところまでの本文を返します。
+
+クライアントは、アプリが使ったことのない ID も含めて、どんな ID でも送れます。上の例では、数ではない ID を、ID がないものとして扱います。
 
 イベントには次のフィールドがあります。
 
@@ -132,11 +147,19 @@ test "each order is an event" {
 
 レスポンスが終わると、ブラウザーは接続し直します。止めるには、ステータス 204 で応答するか、ページで `EventSource` を閉じてください。
 
+### 何も送らない接続
+
+プロキシの多くは、1 分ほど何も流れない接続を閉じます。そのため、`c.stream_events` のプロデューサーが待っている間、サーバーは 15 秒ごとにコメントを送ります。ページにはコメントは届きません。この時間は [`comment_time`](./server.mdx#設定) で変えられます。クライアントが接続を閉じずにいなくなった場合、サーバーはコメントを送れなくなった時点で気付きます。それまでに数分かかることがあります。
+
+- コメントが行の途中に入ることはありません。最後に書いた部分が改行で終わっていない間は、コメントを送りません。`write_event` で書いた部分は、必ず改行で終わります。
+- `c.stream` のレスポンスと、ハンドラーが `content-length` を設定したレスポンスには、コメントを送りません。
+- `EventSource` が開いている間、レスポンスも開いたままです。サーバーは、[止まる](./server.mdx#サーバーを止める)ときに、`stop_time` が過ぎるまでこのレスポンスの終わりを待ちます。
+
 ## 規則
 
 - **長さ。** サーバーは本文をチャンクに分けて送るので、長さが分からなくても構いません。分かっている場合は、`content-length` ヘッダーに設定できます。本文の長さがその値と違うと、サーバーは接続を閉じます。HTTP/1.0 のクライアントはチャンクを扱えないため、接続の終わりが本文の終わりになります。
 - **遅いクライアント。** クライアントが遅い間はプロデューサーも待つので、本文がメモリにたまりません。応答の[時間の制限](./server.mdx#時間の制限)は、クライアントが受け取るデータがある間だけ適用され、プロデューサーが待っている間は適用されません。
-- **接続を閉じたクライアント。** クライアントが接続を閉じると、サーバーはプロデューサーを破棄します。Rust 版では `await` の位置で破棄され、プロデューサーが持つ値も通常どおり破棄されます。また、Rust 版でプロデューサーが待っている間は、送信側だけを閉じて受信を続けるクライアントも、接続を閉じたものとみなします。クライアントが次のリクエストをすでに 64 KiB より多く送っていた場合は、次の部分を送れなくなるまで、接続が閉じたことに気付きません。
+- **接続を閉じたクライアント。** クライアントが接続を閉じると、サーバーはプロデューサーを破棄します。Rust 版では `await` の位置で破棄され、プロデューサーが持つ値も通常どおり破棄されます。また、プロデューサーが待っている間は、送信側だけを閉じて受信を続けるクライアントも、接続を閉じたものとみなします。クライアントが次のリクエストをすでに 64 KiB より多く送っていた場合は、次の部分を送れなくなるまで、接続が閉じたことに気付きません。
 - **エラー。** プロデューサーが失敗した時点で、ステータスとヘッダーはすでに送信済みです。そのため、エラーは `on_error` に届きません。サーバーは本文の途中で接続を閉じ、クライアントは残りが届いていないことに気付きます。原因は、[ほかのエラー](./middleware.mdx#エラー)と同じくログに書き出します。HTTP/1.0 のクライアントは、`content-length` を設定した場合にだけ気付けます。
 - **本文の先頭。** プロデューサーが書いた内容は、`response.body` の後に続きます。
 - **`HEAD`。** サーバーはプロデューサーを動かしません。

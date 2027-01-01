@@ -57,7 +57,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:links` | サイトのページを含む Markdown ファイル間のリンク先のファイルと見出しが存在すること |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |
 | `mise run lint:words` | 日本語のドキュメントで、「メモリ」や「本文」などの用語の表記がそろっていること |
-| `mise run lint:release` | 両版のバージョンが同じであること、日英の変更履歴にあるバージョンと日付が一致すること。リリース用のスクリプトのテストも実行します |
+| `mise run lint:release` | 両版のバージョンが同じであること、日英の変更履歴にあるバージョンと日付が一致すること、変更履歴にある新機能の名前がガイドにもあること。リリース用のスクリプトのテストも実行します |
 | `mise run lint:rust` | Clippy、依存がないこと、`unsafe` を使えるのが `hokuchi-runtime` だけであることの確認 |
 | `mise run lint:blood` | `blood check` と `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -76,7 +76,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 
 `mise run bench:count` は、[Valgrind](https://valgrind.org) を使って、両方の版の各ベンチマークが実行する命令を数えます。Linux だけで動きます。ベンチマークの時間は実行のたびに変わりますが、同じプログラムの命令数は変わりません。ただし、命令数ですべてが分かるわけではありません。メモリを待つ回数が違う場合など、命令数が同じでも時間が変わることがあります。`mise run bench:count 5 cookie` とすると、名前に `cookie` を含むベンチマークだけを 5 回数えます。
 
-`mise run bench:load` は、両方の版のサーバーを起動し、64 本の接続からリクエストを送ります。1 秒あたりのリクエスト数と、応答までの時間を表示します。Linux ではサーバーとクライアントに別々の CPU を割り当てるので、先にほかのプログラムを終了してください。`mise run bench:load 3 10` とすると、サーバーごとに 10 秒の測定を 3 回行います。
+`mise run bench:load` は、両方の版のサーバーを起動し、64 本の接続からリクエストを送ります。1 秒あたりのリクエスト数と、応答までの時間を表示します。Linux ではサーバーとクライアントに別々の CPU を割り当てるので、先にほかのプログラムを終了してください。`mise run bench:load 3 10` とすると、サーバーごとに 10 秒の測定を 3 回行います。`BENCH_BASE=v0.1.1 mise run bench:load` とすると、そのバージョンのサーバーも測ります。
 
 `test:rust` と `test:blood` は、JUnit 形式のレポートも `target/` に書き出します。CI はこれを [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview) に送り、同じコードで成功したり失敗したりするテストを見つけます。
 
@@ -109,7 +109,7 @@ CI は、どの pull request でも同じシードを使います。`.github/wor
 
 `test:speed` は、各ベンチマークの命令数を、ブランチと、そのブランチに含まれる最新の `main` のコミットの両方で数えます。CI では、現在の `main` と比べることになります。マージキューでは、並んでいるプルリクエストの変化が合計されてしまうため、比べません。必要な命令が Rust で 5%、Blood で 10% を超えて増えたベンチマークがあると失敗します。
 
-この上限は測定から決めました。同じコミットの命令数は、Intel と AMD の CPU を積んだ CI の 3 台のマシンですべて一致しました。一方、時間は同じマシンでも実行ごとに最大 52% 違いました。ただし、測っているコードを変えなくても、コンパイラーがプログラムの配置を変えるため、命令数が動くことがあります。12 個のコミットでは、Rust で最大 3%、Blood で最大 7% 動きました。例外として、Blood の `request_query` は 19% 動きました。新しいベンチマークを加えただけで動くこともあります。Blood では、関係のない `headers_get` が 58% 増えた例がありました。そこで、Blood のベンチマークが上限を超えると、`mise run test:speed` は新しいベンチマークを外して Blood を数え直し、その結果で判定します。
+この上限は測定から決めました。同じコミットの命令数は、Intel と AMD の CPU を積んだ CI の 3 台のマシンですべて一致しました。一方、時間は同じマシンでも実行ごとに最大 52% 違いました。ただし、測っているコードを変えなくても、コンパイラーがプログラムの配置を変えるため、命令数が動くことがあります。12 個のコミットでは、Rust で最大 3%、Blood で最大 7% 動きました。例外として、Blood の `request_query` は 19% 動きました。新しいベンチマークを加えただけで動くこともあります。Blood では、関係のない `headers_get` が 58% 増えた例がありました。Rust では、新しいモジュールとそのベンチマークを加えたとき、関係のない `cookie_get` が 5.4% 増え、上限を超えました。そこで、Blood のベンチマークが上限を超えると、`mise run test:speed` は新しいベンチマークを外して Blood を数え直し、その結果で判定します。関係のないベンチマークが遅くなったら、新しいベンチマークを外して数え直し、自分のコードが原因かどうかを確かめてください。
 
 上限を超えたら、コードを速くしてください。遅くなる正当な理由がある場合や、測っているコードを変えていない場合は、プルリクエストに含まれるコミットのメッセージに、理由を次の形で書きます。
 
@@ -165,6 +165,7 @@ Slower: rust http1_encode: each response now has a Date header
    - `Cargo.toml`、`crates/hokuchi-runtime/Cargo.toml`、`blood/package.blood`、`blood-files/package.blood`、`blood-remote/package.blood`、`blood-signals/package.blood`、`blood-unix/package.blood` のバージョンを変更します。`Cargo.toml` には、`[dependencies]` に `hokuchi-runtime` のバージョンもあります。`cargo update --workspace` を実行して `Cargo.lock` を更新します。
    - `for file in integrations/*/Cargo.toml; do cargo update --workspace --manifest-path "$file"; done` を実行して、`integrations/` の各プログラムの `Cargo.lock` も更新します。
    - `CHANGELOG.md` と `CHANGELOG.ja.md` で、そのバージョンの見出しの「未リリース」を日付に置き換えます。日本語版は `## 0.1.0（2027-01-31）` のように書きます。
+   - マイナーバージョンを上げるときは、`BENCH_BASE=v0.1.1 mise run bench:load` のように、前のリリースと速さを比べます。遅くなった結果も含めて、`docs/content/benchmarks.mdx` と `docs/content/ja/benchmarks.mdx` の結果を更新します。
    - `mise run release:notes v0.1.0` を実行します。バージョンと変更履歴を検査し、リリースの本文を `target/release-notes.md` に書き出します。
 
    この Pull Request では、ワークフローが公開の予行を行います。アーティファクト `release` に、タグを付けたときに公開されるファイルと本文が入ります。
