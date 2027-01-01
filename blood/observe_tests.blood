@@ -59,13 +59,13 @@ test "each new ID is different" {
     for start in 0..3 {
         for number in 0..10 {
             for now in 0..10 {
-                let id = std.text.from_utf8(new_id(IdSource { start: start, request: number }, now))?
+                let id = std.text.from_utf8(new_id(IdSource { start: start, thread: 0, request: number }, now))?
                 assert is_uuid(id)
                 assert ids.insert(id)
             }
         }
     }
-    assert std.text.from_utf8(new_id(IdSource { start: 1, request: 2 }, 3))? == "6aa2bee1-8fbc-4d8c-b06a-70a36bfe5f96"
+    assert std.text.from_utf8(new_id(IdSource { start: 1, thread: 0, request: 2 }, 3))? == "6aa2bee1-8fbc-4d8c-b06a-70a36bfe5f96"
     let app = App.new()
     app.middleware("*", { c, move next => request_id(mut c, move next) })?
     for number in 1..4 {

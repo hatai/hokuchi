@@ -1,0 +1,48 @@
+namespace hokuchi
+
+/// Starts each text that hokuchi signs with the seed.
+const LABEL: str = "hokuchi random bytes"
+
+/// Where a context gets its random bytes from.
+struct RandomSource {
+    seed: Option<[u8; 32]>
+    /// How many blocks the context has used. Blood refuses to clone a value with a `Cell`. A clone of a context
+    /// would give the same bytes again.
+    used: std.cell.Cell<u64>
+}
+
+fn RandomSource.new(seed: Option<[u8; 32]>) -> RandomSource {
+    RandomSource { seed: seed, used: std.cell.Cell.new(0) }
+}
+
+/// Returns random bytes for secrets, such as tokens, session IDs and the nonce of a `content-security-policy`.
+///
+/// It computes them from `AppOptions.random_seed`, because a handler cannot call the operating system. Without
+/// the seed, it returns an error, and the client gets the status 500. The server keeps all the bytes in memory, so
+/// do not let a client choose a large `count`.
+///
+/// ```
+/// fn new_token(mut c: hokuchi.Context) -> Result<hokuchi.Response, hokuchi.Error> {
+///     c.text(std.enc.base64_str(c.random_bytes(32)?, .UrlNoPad))
+/// }
+/// ```
+pub fn Context.random_bytes<S, V>(context: Context<S, V>, count: u64) -> Result<Vec<u8>, Error> {
+    let .Some(seed) = context.random.seed else { return .Err(Error.new("the app has no AppOptions.random_seed")) }
+    let bytes: Vec<u8> = Vec.with_capacity(count)
+    while bytes.len() < count {
+        let number = context.random.used.get()
+        context.random.used.set(number + 1)
+        let block = random_block(seed, context.id_source, number)
+        bytes.push_bytes(block[..std.num.min(count - bytes.len(), block.len())])
+    }
+    .Ok(bytes)
+}
+
+/// Computes a block with HMAC-SHA256. No two blocks of a seed have the same text, because each part of it always
+/// has the same length.
+fn random_block(seed: [u8; 32], source: IdSource, number: u64) -> [u8; 32] {
+    let text = std.bytes.Bytes.new()
+    text.push_str(LABEL)
+    for part in [source.start, source.thread, source.request, number] { text.push_u64_le(part) }
+    std.crypto.hmac_sha256(seed, text.view_of())
+}

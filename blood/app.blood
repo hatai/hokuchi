@@ -23,6 +23,7 @@ pub struct App<S = (), V = ()> {
     priv method_override: Option<MethodOverride>
     priv log_levels: LogLevels
     priv id_source: IdSource
+    priv random_seed: Option<[u8; 32]>
     /// The bodies that the app still produces, by the number of the stream.
     priv streams: std.Map<u64, Stream<S, V>>
     /// The requests whose bodies the app still reads, by the number of the stream.
@@ -52,6 +53,15 @@ pub struct AppOptions {
     /// Which records the log of the app keeps. The default is `.Info` and the more important ones. An app
     /// that is mounted in another one follows the other one. With `.Trace`, the layer for `std.Log` decides.
     pub log_levels: LogLevels = LogLevels.new(.Info)
+    /// The secret from which `Context.random_bytes` makes its bytes. The default is `None`, and then that
+    /// function fails. An app that is mounted in another one follows the other one.
+    ///
+    /// Let `main` take 32 new bytes from the operating system each time the program starts, as
+    /// https://hatai.github.io/hokuchi/cryptography#random-bytes shows, and use them for only one server.
+    /// Everybody who knows the seed can compute all the bytes. A fixed seed is only for tests, because it gives
+    /// the same bytes each time. An app that no server runs, such as one on which the function that builds the
+    /// app calls `App.request`, also gets the same bytes in each thread.
+    pub random_seed: Option<[u8; 32]> = .None
 }
 
 /// A route or a middleware of an `App`, from `App.routes`.
@@ -125,6 +135,7 @@ pub fn App.without_state<S, V>(move options: AppOptions) -> App<S, V> fails { In
     app.base_path = options.base_path
     app.method_override = options.method_override
     app.log_levels = options.log_levels
+    app.random_seed = options.random_seed
     app
 }
 
@@ -140,6 +151,7 @@ fn empty_app<S, V>(move state: Vec<S>) -> App<S, V> {
         method_override: .None,
         log_levels: LogLevels.new(.Info),
         id_source: std.Default.default<IdSource>(),
+        random_seed: .None,
         streams: std.Map.new(),
         uploads: std.Map.new(),
         streamed: Router.new(),
@@ -419,7 +431,7 @@ fn App.answer<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>
     let state = std.mem.take(mut app.state)
     let levels = std.mem.replace(mut app.log_levels, LogLevels.new(.Info))
     app.id_source.request += 1
-    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, records: RequestLog { levels: levels, lines: [], request_id: .None }, id_source: app.id_source, timings: .None }
+    let context = Context { vars: std.Default.default<V>(), request: request, state: state, params: [], response_status: Status.OK, records: RequestLog { levels: levels, lines: [], request_id: .None }, id_source: app.id_source, random: RandomSource.new(app.random_seed), timings: .None }
     let response = next.run(mut context)
     app.complete(move response, move context)
 }
@@ -435,7 +447,7 @@ fn App.complete<S: std.Storable, V: std.Storable>(mut app: App<S, V>, move answe
     }
     if context.request.method == .Head { response.remove_body() }
     if !response.status.allows_body() { response.stream = .None }
-    if response.stream is .Some(stream) && stream.kind == .Producer { response.stream = .Some(app.keep_stream(stream, move context)) }
+    if response.stream is .Some(stream) { response.stream = .Some(app.keep_stream(stream, move context)) }
     (response, lines)
 }
 

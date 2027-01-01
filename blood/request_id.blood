@@ -2,11 +2,13 @@ namespace hokuchi
 
 const MAX_ID_LEN: u64 = 255
 
-/// What makes the IDs of the requests differ.
+/// What makes the IDs and the random bytes of the requests differ.
 @derive(Copy, Default)
 struct IdSource {
     /// The time when the server started, or 0 without a server.
     start: u64
+    /// The number of the thread in its server. Each thread has an app of its own, which counts its requests.
+    thread: u64
     /// The number of the request in its app.
     request: u64
 }

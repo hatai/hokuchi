@@ -79,7 +79,7 @@ description = "Refuse a second spelling of a Japanese word in the documents: wri
 run = "! git grep -nE --untracked 'メモリー|ボディ' -- '*.ja.md' docs/content/ja"
 
 [tasks."lint:release"]
-description = "Check that the versions of both editions, the changelogs and the install command match, and test the scripts of a release"
+description = "Check that the versions of both editions, the changelogs and the install command match, that the guides name each new feature, and test the scripts of a release"
 run = ["node scripts/release-notes.mjs", "node --test scripts/release-notes.test.mjs scripts/release-publish.test.mjs"]
 
 [tasks."lint:rust"]

@@ -57,7 +57,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 | `mise run lint:links` | That the links between the Markdown files, also the pages of the site, lead to files and headings that exist |
 | `mise run lint:conflicts` | That no file has the markers of an unresolved merge conflict |
 | `mise run lint:words` | That the Japanese documents spell each of a few words in one way |
-| `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, and the tests of the scripts for a release |
+| `mise run lint:release` | That both editions have the same version, that both changelogs list the same versions and dates, that the guides name each new feature of the changelogs, and the tests of the scripts for a release |
 | `mise run lint:rust` | Clippy, that hokuchi has no dependencies, and that only `hokuchi-runtime` can use `unsafe` |
 | `mise run lint:blood` | `blood check` and `blood lint` |
 | `mise run format:rust` | rustfmt |
@@ -76,7 +76,7 @@ roborev reviews each commit with Claude Haiku. It runs [Claude Code](https://cod
 
 `mise run bench:count` counts the instructions of each benchmark in both editions, with [Valgrind](https://valgrind.org). It works only on Linux. The time of a benchmark changes from run to run, but the count of the same program stays the same. A count does not show everything: two programs with the same count can take a different time, for example when one of them waits for memory more often. `mise run bench:count 5 cookie` counts only the benchmarks with `cookie` in their name, five times.
 
-`mise run bench:load` starts the server of each edition, and sends requests over 64 connections. It reports the requests per second and the time for an answer. On Linux, the server and the client get CPUs of their own, so close other programs first. `mise run bench:load 3 10` does three runs of ten seconds for each server.
+`mise run bench:load` starts the server of each edition, and sends requests over 64 connections. It reports the requests per second and the time for an answer. On Linux, the server and the client get CPUs of their own, so close other programs first. `mise run bench:load 3 10` does three runs of ten seconds for each server. `BENCH_BASE=v0.1.1 mise run bench:load` also measures the servers of that version.
 
 `test:rust` and `test:blood` also write JUnit reports to `target/`. CI uploads them to [Trunk Flaky Tests](https://docs.trunk.io/flaky-tests/overview), which finds tests that pass and fail on the same code.
 
@@ -109,7 +109,7 @@ A new parser needs such a test, and so does any other code that reads input from
 
 `test:speed` counts the instructions of each benchmark for your branch and for the newest commit of `main` that the branch has. In CI, that is the current `main`. The merge queue does not compare, because the changes of all pull requests in it would add up. It fails if a benchmark needs over 5% more instructions in Rust, or over 10% more in Blood.
 
-The limits come from measurements. The same commit gave the same counts on three CI machines with CPUs from Intel and AMD, while the time differed by up to 52% between two runs on one machine. A count can still move without a change to the code that it measures, because the compiler then arranges the program in another way. Over 12 commits, that moved a count by up to 3% in Rust and 7% in Blood, except for `request_query` in Blood, which moved by 19%. A new benchmark can do this too. In Blood, one moved the unrelated `headers_get` by 58%. If an unrelated benchmark gets slower, count again without your new benchmark to see if your code is the cause.
+The limits come from measurements. The same commit gave the same counts on three CI machines with CPUs from Intel and AMD, while the time differed by up to 52% between two runs on one machine. A count can still move without a change to the code that it measures, because the compiler then arranges the program in another way. Over 12 commits, that moved a count by up to 3% in Rust and 7% in Blood, except for `request_query` in Blood, which moved by 19%. A new benchmark can do this too. In Blood, one moved the unrelated `headers_get` by 58%. In Rust, new modules and their benchmarks moved the unrelated `cookie_get` by 5.4%, which is above the limit. If an unrelated benchmark gets slower, count again without your new benchmark to see if your code is the cause.
 
 If a benchmark is above the limit, make the code faster. If the slower result has a good reason, or the code that it measures did not change, add a line with that reason to the message of a commit in your pull request:
 
@@ -165,6 +165,7 @@ A tag publishes both editions. The Blood edition is the tag itself, because Bloo
    - Set the version in `Cargo.toml`, `crates/hokuchi-runtime/Cargo.toml`, `blood/package.blood`, `blood-files/package.blood`, `blood-remote/package.blood`, `blood-signals/package.blood` and `blood-unix/package.blood`. `Cargo.toml` also has the version of `hokuchi-runtime` under `[dependencies]`. Run `cargo update --workspace` to update `Cargo.lock`.
    - Run `for file in integrations/*/Cargo.toml; do cargo update --workspace --manifest-path "$file"; done` to update the `Cargo.lock` of each program there.
    - In `CHANGELOG.md` and `CHANGELOG.ja.md`, replace the "not released yet" in the heading of the version with the date: `## 0.1.0 (2027-01-31)`.
+   - For a new minor version, compare the speed with the last release, such as `BENCH_BASE=v0.1.1 mise run bench:load`. Update the results in `docs/content/benchmarks.mdx` and `docs/content/ja/benchmarks.mdx`, also where hokuchi got slower.
    - Run `mise run release:notes v0.1.0`. It checks the version and the changelogs, and writes the text of the release to `target/release-notes.md`.
 
    The workflow does a dry run for this pull request. Its artifact `release` has the files and the text that a tag would publish.

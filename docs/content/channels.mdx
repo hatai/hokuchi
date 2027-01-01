@@ -101,7 +101,7 @@ let state = State { room: Broadcast::new(100) };
 let mut app: App<State> = App::with_state(state, AppOptions::default());
 app.get("/messages", async |c| {
     let mut messages = c.state().room.receiver();
-    let mut response = c.stream(async move |mut out| {
+    c.stream_events(async move |mut out| {
         while let Some(message) = messages.recv().await {
             let event = match message {
                 Ok(text) => SseEvent::new(text.as_str()),
@@ -110,9 +110,7 @@ app.get("/messages", async |c| {
             out.write_event(&event).await?;
         }
         Ok(())
-    })?;
-    response.headers.set("content-type", "text/event-stream")?;
-    Ok(response)
+    })
 });
 app.post("/messages/:text", async |c| {
     let text = c.param("text").unwrap_or_default().into_owned();
@@ -150,4 +148,4 @@ test "every receiver gets the message" {
 }
 ```
 
-To use it in several tasks, put it in `std.sync.Shared.new_mutex`. It does not connect the clients of a Blood server yet: each thread of that server has its own app, and a producer cannot wait for a message.
+To use it in several tasks, put it in `std.sync.Shared.new_mutex`. It does not connect the clients of a Blood server yet: each thread of that server has its own app, with a broadcast of its own.

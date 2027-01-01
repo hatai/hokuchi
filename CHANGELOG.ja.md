@@ -15,6 +15,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - `Accept` が、`Accept`、`Accept-Language`、`Accept-Encoding` を読みます。`best` は、クライアントが望む形式、言語、圧縮方式を選びます。`vary` は、`Vary` にヘッダーの名前を加えます。
 - ミドルウェア `detect_language` が、パス、クエリ、Cookie、`Accept-Language` を決めた順に調べ、クライアントの言語を判定します。
 - Rust 版：`Base64` で、バイト列を base64 のテキストに変換し、元に戻せます。標準と URL 用の文字を選べ、パディングの有無も選べます。選んだ種類の形式に正確に従わないテキストは拒否します。Blood では、同じ種類がある `std.enc.Base64` を使います。
+- ハンドラーで、トークン、セッション ID、nonce のためのランダムなバイト列を得られるようにしました。Rust 版の `random_bytes` は、Linux、macOS、Windows で、OS から受け取ります。Blood 版の `Context.random_bytes` は、新しい設定 `AppOptions.random_seed` から計算します。この設定には、`main` が OS から受け取ったランダムなバイト列を入れます。そのため、権限 `.Random` が必要なのは、利用者自身のプログラムだけです。OS から受け取れない場合やシードがない場合は、どちらもエラーを返します。
 - Rust 版：`Sha1`、`Sha256`、`Sha384`、`Sha512` で、ハッシュを計算できます。データは少しずつ渡すこともできます。Blood では、`std.crypto` にある同じ名前の型を使います。どちらの実装も、セキュリティの監査を受けていません。
 - Rust 版：`HmacSha256`、`HmacSha384`、`HmacSha512` で、秘密の鍵を使ってデータに署名できます。署名は `verify` で確かめます。`constant_time_eq` は 2 つの秘密の値を比べます。かかる時間から、どこが違うかは分かりません。Blood では、`std.crypto` にある同じ機能を使います。どちらの実装も、セキュリティの監査を受けていません。
 - `Response::set_signed_cookie` で Cookie に署名し、`Request::signed_cookie` で、クライアントが書き換えていない場合だけ値を受け取れます。鍵は `CookieKeys` に入れます。古い鍵も受け付けるため、全員をログアウトさせずに鍵を交換できます。署名しても、値は隠れません。
@@ -35,7 +36,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - サーバーが Windows でも動作し、Ctrl+C でも止まります。Rust 版には Windows 11 か Windows Server 2022 以降が必要です。Blood の Windows 対応は実験的なものです。
 - リクエストの `remote` から、クライアントのアドレスとポートを読めます。Blood 版のサーバーは、C の関数を呼び出す新しいパッケージ `hokuchi_remote` でアドレスを調べます。
 - `Context::stream` で、ハンドラーがレスポンスの本文を作りながら少しずつ送れるようにしました。クライアントが遅い間は作る側も待ち、クライアントが接続を閉じると止まります。テストでは、`Response::collect`（Blood 版では `App.collect`）で本文全体を受け取れます。
-- `SseEvent` を追加しました。ブラウザーの `EventSource` が受け取る Server-Sent Events のイベントです。`Context::stream` のプロデューサーから `BodyWriter::write_event` で送ります。どの値からも、別のフィールドやイベントは作れません。
+- `SseEvent` を追加しました。ブラウザーの `EventSource` が受け取る Server-Sent Events のイベントです。`Context::stream_events` のプロデューサーから `BodyWriter::write_event` で送ります。どの値からも、別のフィールドやイベントは作れません。プロデューサーが待っている間、サーバーは 15 秒ごとにコメントを送り、プロキシが接続を閉じるのを防ぎます。この時間は `ServerOptions::comment_time` で変えられます。`Context::last_event_id` で、ブラウザーの接続がどのイベントの後で切れたかが分かります。Blood 版では、`BodyWriter.wait` で、本文を終わらせずに待てます。
 - ランタイム：`channel` で、ハンドラー、タスク、スレッドの間で値を渡せるようにしました。送信側はいくつでも作れ、受信側は 1 つです。容量に上限があり、いっぱいの間は送信側が待ちます。Blood 版では `std.sync.Channel` が同じ役割を果たしますが、ハンドラーからはまだ使えません。
 - ランタイム：`Broadcast` で、1 つのメッセージを複数の受信側に送れるようにしました。送信側は待たず、遅い受信側は受け取れなかったメッセージの数を知ることができます。Blood 版にも `Broadcast` がありますが、メッセージを待つことはできません。
 - `App::stream_requests` で指定したパスでは、ハンドラーがリクエストの本文を少しずつ読めるようにしました。この本文には上限がなく、クライアントが送る前に拒否することもできます。`Context::read` は届いた部分を順に返し、`Context::collect` は上限を決めて本文全体を読みます。Blood 版では、どちらもレスポンスを作る関数を受け取ります。
@@ -47,6 +48,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - Rust 版：`serve` は、SIGTERM か SIGINT を受けると、処理中のリクエストを終えてから戻ります。2 回目のシグナルを受けると、すぐにプロセスを終了します。`Server::run` は、これまでどおりシグナルに触れません。
 - Blood 版：ハンドラーは `move c` の代わりに `mut c` を受け取り、ミドルウェアは `next.run(mut c)` を呼びます。クロージャは `{ move c => ... }` ではなく、`{ c => c.text("Hello") }` のように書きます。
 - Blood 版：`App.request` には `mut` のアプリが必要です。
+- Blood 版：`App` と `Context` は `clone` で複製できなくなりました。コンテキストを複製すると、同じランダムなバイト列がもう一度できてしまうためです。
 - Blood 版：サーバーには `hokuchi.StderrLog(.Text)` や `std.Log.Null` など、`std.Log` のレイヤーが必要です。また、hokuchi に機能 `.Stdio` の許可が必要です。
 - Blood 版：サーバーには、ファイル用とクライアントのアドレス用のレイヤーも必要です。どちらも使わないアプリでは、両方をまとめた `hokuchi.Defaults` を使います。ほかのアプリでは、`hokuchi_files.Live` か `hokuchi.NoFiles` と、`hokuchi_remote.Live` か `hokuchi.NoAddresses` を指定します。
 - エラーがステータスを持つ場合、`on_error` はそのステータスから始まります。
