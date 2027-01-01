@@ -661,7 +661,7 @@ test "a program that cannot start makes no attempt without a call" {
 
 /// Runs a check with an app that does the work for a call at once.
 fn run_call_check(check: u64) needs { std.sys.Net, std.sys.Poll } fails { InvalidPattern, std.sys.IoError } {
-    let app = call_app(check == 30)?
+    let app = call_app(check == 31)?
     let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(MAX_WAITING)
     defer std.sync.Channel.release(move waiting)
     let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
@@ -695,9 +695,9 @@ fn run_call_check(check: u64) needs { std.sys.Net, std.sys.Poll } fails { Invali
     assert app.uploads.is_empty() && open_calls.load(.Acquire) == 0
 }
 
-test "the server closes the file of a response that waits for a call" { provide { std.sys.Host } { run_call_check(30)? } }
+test "the server closes the file of a response that waits for a call" { provide { std.sys.Host } { run_call_check(31)? } }
 
-test "a call has a time limit" { provide { std.sys.Host } { run_call_check(31)? } }
+test "a call has a time limit" { provide { std.sys.Host } { run_call_check(32)? } }
 
 /// What the program and the clients of a test tell each other.
 struct CallGate {

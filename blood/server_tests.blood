@@ -824,8 +824,8 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
             27 => check_events(app, mut event_loop, inbox, peer)?
             28 => check_silence(app, mut event_loop, inbox, peer)?
             29 => check_pause_end(app, mut event_loop, inbox, peer, probe)?
-            30 => check_file_of_call(app, mut event_loop, inbox, peer, probe)?
-            31 => check_call_time(app, mut event_loop, inbox, peer)?
+            31 => check_file_of_call(app, mut event_loop, inbox, peer, probe)?
+            32 => check_call_time(app, mut event_loop, inbox, peer)?
             _ => check_options(app, mut event_loop, inbox, peer, probe)?
         }
     }
