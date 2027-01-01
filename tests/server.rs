@@ -608,11 +608,11 @@ fn a_handler_gets_the_client_that_a_trusted_proxy_names() -> io::Result<()> {
     let address = server.local_addr()?;
     let handle = server.handle();
     let running = thread::spawn(|| server.run());
-    let trusted = ask_client(address, "X-Forwarded-For: 192.0.2.7\r\n")?;
+    let from_proxy = ask_client(address, "X-Forwarded-For: 192.0.2.7\r\n")?;
     let spoofed = ask_client(address, "X-Forwarded-For: unknown\r\n")?;
     handle.stop();
     running.join().expect("no panic")?;
-    assert!(trusted.ends_with("192.0.2.7"), "{trusted}");
+    assert!(from_proxy.ends_with("192.0.2.7"), "{from_proxy}");
     assert!(spoofed.ends_with('-'), "{spoofed}");
     Ok(())
 }
