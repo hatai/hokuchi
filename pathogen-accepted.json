@@ -354,6 +354,14 @@
     },
     {
       "file": "blood/server.blood",
+      "mutator": "BooleanLiteral",
+      "before": "return true",
+      "after": "return false",
+      "reason": "the rest of the answer ends the loop too",
+      "key": "727d567ce379c9926295586373aa026b"
+    },
+    {
+      "file": "blood/server.blood",
       "mutator": "EarlyReturn",
       "before": "return false",
       "after": "",
