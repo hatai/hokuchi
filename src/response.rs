@@ -139,6 +139,7 @@ pub struct Status(u16);
 
 #[allow(missing_docs)]
 impl Status {
+    pub const SWITCHING_PROTOCOLS: Self = Self(101);
     pub const OK: Self = Self(200);
     pub const CREATED: Self = Self(201);
     pub const ACCEPTED: Self = Self(202);
@@ -163,6 +164,7 @@ impl Status {
     pub const UNSUPPORTED_MEDIA_TYPE: Self = Self(415);
     pub const RANGE_NOT_SATISFIABLE: Self = Self(416);
     pub const UNPROCESSABLE_CONTENT: Self = Self(422);
+    pub const UPGRADE_REQUIRED: Self = Self(426);
     pub const TOO_MANY_REQUESTS: Self = Self(429);
     pub const REQUEST_HEADER_FIELDS_TOO_LARGE: Self = Self(431);
     pub const INTERNAL_SERVER_ERROR: Self = Self(500);
@@ -195,6 +197,7 @@ impl Status {
     /// ignore it.
     pub(crate) const fn reason(self) -> &'static str {
         match self {
+            Self::SWITCHING_PROTOCOLS => "Switching Protocols",
             Self::OK => "OK",
             Self::CREATED => "Created",
             Self::ACCEPTED => "Accepted",
@@ -219,6 +222,7 @@ impl Status {
             Self::UNSUPPORTED_MEDIA_TYPE => "Unsupported Media Type",
             Self::RANGE_NOT_SATISFIABLE => "Range Not Satisfiable",
             Self::UNPROCESSABLE_CONTENT => "Unprocessable Content",
+            Self::UPGRADE_REQUIRED => "Upgrade Required",
             Self::TOO_MANY_REQUESTS => "Too Many Requests",
             Self::REQUEST_HEADER_FIELDS_TOO_LARGE => "Request Header Fields Too Large",
             Self::INTERNAL_SERVER_ERROR => "Internal Server Error",

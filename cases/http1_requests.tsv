@@ -50,6 +50,8 @@ GET HTTPS://b HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=b - open | idle
 GET http://b?q HTTP/1.1\r\nHost: a\r\n\r\n	GET /?q host=b - open | idle
 GET http://b/?u=http://c/ HTTP/1.1\r\nHost: a\r\n\r\n	GET /?u=http://c/ host=b - open | idle
 GET http://[::1]:80/ HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=[::1]:80 - open | idle
+GET / HTTP/1.0\r\nConnection: upgrade\r\nUpgrade: websocket\r\nA: 1\r\n\r\n	GET / connection=upgrade;a=1 - close | idle
+GET / HTTP/1.1\r\nHost: a\r\nConnection: upgrade\r\nUpgrade: websocket\r\n\r\n	GET / host=a;connection=upgrade;upgrade=websocket - open | idle
 GET http://b HTTP/1.0\r\n\r\n	GET / host=b - close | idle
 GET http://b HTTP/1.1\r\n\r\n	400
 GET http://b HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n	GET / host=b - open | GET / host=a - open | idle
