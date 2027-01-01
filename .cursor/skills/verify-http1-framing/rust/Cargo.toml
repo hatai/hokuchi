@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[lints.rust]
+unsafe_code = "forbid"
+
 [dependencies]
 hokuchi = { path = "../../../.." }
 
