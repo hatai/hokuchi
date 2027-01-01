@@ -43,3 +43,43 @@ test "an error handler can answer the refusal of a request from another origin" 
     assert response.status == Status.FORBIDDEN
     assert response.body == b"Sorry: Forbidden"
 }
+
+fn proxy_app(name: str) -> App fails { InvalidPattern } {
+    let headers: ProxyHeaders = if name == "forwarded" { .Forwarded } else { .XForwarded { proto: false, host: true } }
+    let proxies = TrustedProxies { ranges: [AddressRange.new("10.0.0.0/8")], unix: false, headers: headers }
+    let app = App.with_options(AppOptions { trusted_proxies: .Some(proxies) })?
+    app.middleware("*", { c, move next => csrf(mut c, move next, []) })?
+    app.all("/", { c => c.text("Done") })?
+    app
+}
+
+fn proxy_request(remote: str, fields: str) -> Request fails { InvalidTarget, InvalidHeader, std.Malformed } {
+    let request = Request.new(.Post, "/")?
+    for field in fields.split("|") {
+        let colon = std.bytes.find_byte(field, 0, field.len(), ':')
+        request.headers.append(field[0..colon], unescape(field[colon + 2..field.len()]))?
+    }
+    let ip = std.sys.IpAddr.parse(remote)?
+    request.remote = .Some(.Tcp(match ip {
+        .V4(address) => .V4 { ip: address, port: 50000 }
+        .V6(address) => .V6 { ip: address, port: 50000, scope_id: 0 }
+    }))
+    request
+}
+
+/// Runs `cases/csrf_proxies.tsv`, which the Rust tests also run.
+/// Each line has the headers of the proxies, the other side of the connection, the headers of the
+/// request, and the status. CSRF compares `Origin` with the host after a trusted proxy replaces it.
+test "shared CSRF cases behind a proxy" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/csrf_proxies.tsv")?.lines() {
+            let columns = line.split("\t")
+            let app = proxy_app(columns[0])?
+            let response = app.request(proxy_request(columns[1], columns[2])?)
+            assert "${response.status.code()}" == columns[3]
+            count += 1
+        }
+        assert count > 0
+    }
+}
