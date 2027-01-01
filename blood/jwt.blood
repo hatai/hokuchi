@@ -1,0 +1,153 @@
+namespace hokuchi
+
+/// A secret key that signs and checks JSON Web Tokens (JWT, RFC 7519) with one algorithm.
+///
+/// The claims of a token are JSON. The signature shows that somebody with the key wrote them, but it does not
+/// hide them: everybody who has the token can read it.
+///
+/// The key decides the algorithm. So a token cannot choose another one, and a token without a signature
+/// (`"alg": "none"`) is never valid.
+///
+/// The secret must be random, for example from `openssl rand -hex 32`. Do not use a password: who has one
+/// token can try many passwords in a short time. Nobody has audited this code for security.
+pub struct JwtKey {
+    priv hmac: JwtHmac
+}
+
+/// The HMAC has taken in the secret already, so a token does not hash it again.
+enum JwtHmac {
+    Sha256(std.crypto.HmacSha256)
+    Sha384(std.crypto.HmacSha384)
+    Sha512(std.crypto.HmacSha512)
+}
+
+/// The error for a secret that is too short for the algorithm of a `JwtKey`.
+@derive(Copy)
+pub struct InvalidJwtKey {}
+
+/// The error for a token that is not valid.
+///
+/// Tell the client only that the token is wrong, and not why.
+pub enum InvalidJwt {
+    /// The text is not three parts in base64, or the first part is not JSON.
+    Syntax,
+    /// The token names another algorithm than the key has.
+    Algorithm,
+    /// The token has another type (`typ`) than `JWT`, or it needs an extension (`crit`).
+    Header,
+    /// Another key has signed the token, or somebody has changed it.
+    Signature,
+    /// The claims do not fit the type to read.
+    Claims(std.json.Bad),
+    /// The token has expired, or it does not say when it does (`exp`).
+    Expired,
+    /// The token is not valid yet (`nbf`).
+    NotYetValid,
+    /// Another issuer than `JwtRules.issuer` has made the token (`iss`).
+    Issuer,
+    /// The token is for others than `JwtRules.audience` (`aud`).
+    Audience,
+}
+
+/// Creates a key for the algorithm HS256, the usual choice. The secret needs at least 32 bytes.
+pub fn JwtKey.hs256(secret: [u8]) -> JwtKey fails { InvalidJwtKey } {
+    if secret.len() < 32 { fail InvalidJwtKey {} }
+    JwtKey { hmac: .Sha256(std.crypto.HmacSha256.new(secret)) }
+}
+
+/// Creates a key for the algorithm HS384. The secret needs at least 48 bytes.
+pub fn JwtKey.hs384(secret: [u8]) -> JwtKey fails { InvalidJwtKey } {
+    if secret.len() < 48 { fail InvalidJwtKey {} }
+    JwtKey { hmac: .Sha384(std.crypto.HmacSha384.new(secret)) }
+}
+
+/// Creates a key for the algorithm HS512. The secret needs at least 64 bytes.
+pub fn JwtKey.hs512(secret: [u8]) -> JwtKey fails { InvalidJwtKey } {
+    if secret.len() < 64 { fail InvalidJwtKey {} }
+    JwtKey { hmac: .Sha512(std.crypto.HmacSha512.new(secret)) }
+}
+
+/// Returns the name of the algorithm, such as `HS256`.
+pub fn JwtKey.algorithm(key: JwtKey) -> str {
+    match key.hmac {
+        .Sha256(_) => "HS256"
+        .Sha384(_) => "HS384"
+        .Sha512(_) => "HS512"
+    }
+}
+
+/// Creates a token with these claims, which must become a JSON object.
+pub fn JwtKey.sign<T: std.Json>(key: JwtKey, claims: T) -> str {
+    let header = "{\"alg\":\"${key.algorithm()}\",\"typ\":\"JWT\"}"
+    let signed = "${std.enc.base64_str(header, .UrlNoPad)}.${std.enc.base64_str(std.json.encode(claims), .UrlNoPad)}"
+    "$signed.${std.enc.base64_str(key.tag_of(signed), .UrlNoPad)}"
+}
+
+/// Returns the claims of a token if this key has signed it.
+///
+/// This checks nothing else. In particular, it also accepts a token that has expired. `JwtRules.verify` checks that
+/// too.
+pub fn JwtKey.verify_signature<T: std.Json>(key: JwtKey, token: str) -> T fails { InvalidJwt } {
+    read_claims<T>(key.open(token)?)?
+}
+
+fn read_claims<T: std.Json>(claims: [u8]) -> T fails { InvalidJwt } {
+    match (try std.json.decode_bytes<T>(claims)) {
+        .Ok(read) => read
+        .Err(error) => fail InvalidJwt.Claims(error)
+    }
+}
+
+/// Returns the claims of a token as JSON if this key has signed it.
+fn JwtKey.open(key: JwtKey, token: str) -> Vec<u8> fails { InvalidJwt } {
+    let parts = token.split(".")
+    if parts.len() != 3 { fail InvalidJwt.Syntax }
+    key.check_header(decode_part(parts[0])?)?
+    let signature = decode_part(parts[2])?
+    let signed = token[..parts[0].len() + 1 + parts[1].len()]
+    if !std.crypto.ct_eq(signature, key.tag_of(signed)) { fail InvalidJwt.Signature }
+    decode_part(parts[1])?
+}
+
+fn JwtKey.check_header(key: JwtKey, bytes: [u8]) fails { InvalidJwt } {
+    let .Ok(header) = (try std.json.Value.parse_bytes(bytes)) else { fail InvalidJwt.Syntax }
+    let is_same = match (try header.get("alg")) {
+        .Ok(name) => name.as_str() == .Some(key.algorithm())
+        .Err(_) => false
+    }
+    if !is_same { fail InvalidJwt.Algorithm }
+    // `crit` lists extensions that the reader must know, and hokuchi knows none.
+    if (try header.get("crit")).is_ok() { fail InvalidJwt.Header }
+    if (try header.get("typ")) is .Ok(name) && !is_jwt(name) { fail InvalidJwt.Header }
+}
+
+/// The type is a media type, which can go without `application/`.
+fn is_jwt(value: std.json.Value) -> bool {
+    let .Some(name) = value.as_str() else { return false }
+    std.bytes.eq_ignore_ascii_case(name, 0, name.len(), "JWT") || std.bytes.eq_ignore_ascii_case(name, 0, name.len(), "application/jwt")
+}
+
+fn JwtKey.tag_of(key: JwtKey, text: str) -> Vec<u8> {
+    match key.hmac {
+        .Sha256(hmac) => {
+            let hmac = hmac.fork()
+            hmac.update(text)
+            hmac.finish().to_vec()
+        }
+        .Sha384(hmac) => {
+            let hmac = hmac.fork()
+            hmac.update(text)
+            hmac.finish().to_vec()
+        }
+        .Sha512(hmac) => {
+            let hmac = hmac.fork()
+            hmac.update(text)
+            hmac.finish().to_vec()
+        }
+    }
+}
+
+fn decode_part(part: str) -> Vec<u8> fails { InvalidJwt } {
+    let .Ok(bytes) = (try std.enc.base64_decode_vec(part, .UrlNoPad)) else { fail InvalidJwt.Syntax }
+    bytes
+}

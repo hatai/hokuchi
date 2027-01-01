@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { checkOutBase } from "./bench-base.mjs";
 import { count, editions } from "./bench-instructions.mjs";
-import { LIMITS, acceptedIn, compare } from "./bench-limit.mjs";
+import { LIMITS, acceptedIn, compareTwice } from "./bench-limit.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const rounds = Number(process.argv[2] ?? 1);
@@ -31,10 +31,14 @@ async function compareWith(base, counts) {
   const first = (counts) => new Map([...counts].map(([key, [value]]) => [key, value]));
   // A new version of a compiler can refuse the old code.
   const hasNewTools = git("diff", "--name-only", start, "--", "mise.lock") !== "";
-  const before = first(await count(checkOutBase(start), { rounds, filter, canSkip: hasNewTools }));
+  const folder = checkOutBase(start);
+  const before = first(await count(folder, { rounds, filter, canSkip: hasNewTools }));
   const isSkipped = (edition) => hasNewTools && ![...before.keys()].some((key) => key.startsWith(`${edition} `));
   const now = new Map([...first(counts)].filter(([key]) => !isSkipped(key.split(" ")[0])));
-  const rows = compare(before, now, accepted);
+  const rows = await compareTwice(before, now, accepted, async () => {
+    console.log("\nA Blood benchmark was too slow, so this counts Blood again without the new benchmarks.");
+    return first(await count(root, { rounds, filter, like: folder }));
+  });
   console.log(`\nCompared with ${start.slice(0, 7)}\n\n| Benchmark | Base | Now | Change | Result |\n| --- | --- | --- | --- | --- |`);
   for (const { key, base, now, change, result } of rows) {
     console.log(`| ${key} | ${show(base)} | ${show(now)} | ${change === undefined ? "" : `${change.toFixed(1)}%`} | ${result} |`);

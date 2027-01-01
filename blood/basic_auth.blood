@@ -68,7 +68,8 @@ pub fn basic_auth<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, 
 /// A middleware like `basic_auth` that asks a function if the password is right.
 ///
 /// The function returns whether the request can pass. It can put the user into `Context.vars` for the
-/// handler. An error of the function is the error of the request.
+/// handler. It should do that only if it accepts the password, because `some` keeps the value for its next
+/// part. An error of the function is the error of the request.
 pub fn basic_auth_with<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, realm: str, check: fn(mut Context<S, V>, move BasicCredentials) -> Result<bool, Error>) -> Result<Response, Error> {
     if context.request.basic_credentials() is .Some(login) && check(mut context, move login)? { return .Ok(next.run(mut context)) }
     .Err(refuse_basic(realm))

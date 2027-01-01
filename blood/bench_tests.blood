@@ -733,6 +733,27 @@ pub fn bench_hmac_sha256(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+@derive(std.Json)
+struct BenchClaims {
+    sub: str
+    exp: u64
+}
+
+/// Checks the token of a user and its claims.
+pub fn bench_jwt_verify(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(key) = (try JwtKey.hs256("0123456789abcdef0123456789abcdef")) else { return 0 }
+    let token = key.sign(BenchClaims { sub: "0123456789abcdef", exp: 1_893_456_000 })
+    let .Ok(now) = (try HttpDate.from_unix_seconds(1_800_000_000)) else { return 0 }
+    let rules = JwtRules { keys: [move key] }
+    let total: u64 = 0u64
+    while b.step() {
+        if (try rules.verify<BenchClaims>(token[0..token.len().black_box()], now)) is .Ok(claims) {
+            total = total.wrapping_add(claims.exp.black_box())
+        }
+    }
+    total
+}
+
 /// Creates a short text response.
 pub fn bench_response_text(mut b: std.perf.Bencher) -> u64 {
     let bodies = ["Hello, World!", "Not Found"]

@@ -30,6 +30,8 @@ mod http1;
 mod http_date;
 mod input;
 mod json;
+mod jwt;
+mod jwt_rules;
 mod language;
 mod limits;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -91,6 +93,8 @@ pub use json::{
     FromJson, InvalidJson, Json, JsonNumber, JsonReader, ToJson, from_json, json_field_name,
     pretty_json, to_json, write_json_object,
 };
+pub use jwt::{InvalidJwt, InvalidJwtKey, JwtKey};
+pub use jwt_rules::JwtRules;
 pub use language::{LanguageSource, detect_language};
 pub use limits::body_limit;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]

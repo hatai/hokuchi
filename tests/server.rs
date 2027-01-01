@@ -7,7 +7,7 @@ use common::{columns, escape, unescape};
 use hokuchi::{App, Context, Error, HttpDate, Remote, Server, Status, serve};
 use std::{
     collections::HashMap,
-    io::{self, ErrorKind, Read, Write},
+    io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
     process::Command,
     sync::{Mutex, mpsc},
@@ -542,6 +542,8 @@ mod processes {
 /// Creates an app that answers with the other side of the connection, in a handler and after an error.
 fn remote_app() -> App {
     fn answer(c: &Context) -> hokuchi::Result {
+        // Without a time, this is an error. An error handler has the time too.
+        c.now()?;
         c.text(format!("{:?}", c.request().remote))
     }
     let mut app = App::new();
@@ -567,6 +569,45 @@ fn a_handler_gets_the_address_of_its_client() -> io::Result<()> {
         client.shutdown(Shutdown::Write)?;
         let answers = io::read_to_string(client)?;
         assert_eq!(answers.matches(&expected).count(), 2, "{answers}");
+    }
+    handle.stop();
+    running.join().expect("no panic")
+}
+
+#[test]
+fn each_request_of_a_connection_has_its_own_time() -> io::Result<()> {
+    fn seconds() -> i64 {
+        let time = SystemTime::UNIX_EPOCH.elapsed().expect("a time after 1970");
+        time.as_secs()
+            .try_into()
+            .expect("a time before the year 10000")
+    }
+    let mut app = App::new();
+    app.get("/", async |c| {
+        c.text(format!("time={}\n", c.now()?.unix_seconds()))
+    });
+    let server = Server::bind(app, "127.0.0.1:0")?;
+    let client = TcpStream::connect(server.local_addr()?)?;
+    client.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut client = BufReader::new(client);
+    let handle = server.handle();
+    let running = thread::spawn(|| server.run());
+    let mut last = 0;
+    for _ in 0..2 {
+        let start = seconds();
+        // The second request comes in a later second than the first one.
+        assert_ne!(start, last);
+        client
+            .get_mut()
+            .write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")?;
+        let mut line = String::new();
+        while !line.starts_with("time=") {
+            line.clear();
+            assert_ne!(client.read_line(&mut line)?, 0, "no time");
+        }
+        last = line["time=".len()..].trim_end().parse().expect("a number");
+        assert!((start..=seconds()).contains(&last), "{last} after {start}");
+        thread::sleep(Duration::from_millis(1100));
     }
     handle.stop();
     running.join().expect("no panic")

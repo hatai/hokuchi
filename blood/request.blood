@@ -14,6 +14,9 @@ pub struct Request {
     /// Where the connection comes from. Behind a proxy, this is the proxy. It is `None` without a server, but
     /// a test can set it. A server needs the layer `hokuchi_remote.Live` to know the address of a client.
     remote: Option<Remote> = .None
+    /// When the server read the request. It is `None` without a server, but a test can set it. It is also `None`
+    /// if the clock of the system is far off. `Context.now` returns it.
+    time: Option<HttpDate> = .None
     /// `None` without `TrustedProxies` in front of the server.
     priv origin: Option<Origin> = .None
     priv target: str

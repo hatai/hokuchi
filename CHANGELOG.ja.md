@@ -26,6 +26,8 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - ミドルウェア `secure_headers` で、ブラウザのユーザーを守るヘッダーを設定できます。初期値は Hono と同じです。それぞれの値は `SecureHeaders` で変更できます。
 - `some`、`every`、`except` でミドルウェアを組み合わせ、「どれか 1 つが許可すればよい」などの規則を作れます。
 - ミドルウェア `basic_auth` でユーザー名とパスワードを、`bearer_auth` でトークンを求められます。どちらも一覧と比べるか、関数で確かめます（`basic_auth_with` と `bearer_auth_with`）。
+- `JwtKey` で、JSON Web Token（JWT）に HS256、HS384、HS512 で署名し、検証できます。`JwtRules` は、トークンの期限、発行者、宛先を確かめます。
+- `Request` に、サーバーがリクエストを読んだ時刻のフィールド `time` を追加しました。`c.now()` で取得できます。
 - ミドルウェア `csrf` で、別のサイトのページがユーザーの名前で送るリクエストを拒否できます。
 - Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。

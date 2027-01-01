@@ -6,9 +6,9 @@
 
 use hokuchi::{
     Accept, App, Base64, Conditions, Cookie, CookieKeys, FieldLimits, Headers, HmacSha256,
-    HttpDate, Json, Limits, LogFormat, LogLevel, LogRecord, Method, Multipart, MultipartEvent,
-    MultipartLimits, Request, RequestParser, Response, Router, SameSite, Sha256, SseEvent, Status,
-    etag,
+    HttpDate, Json, JwtKey, JwtRules, Limits, LogFormat, LogLevel, LogRecord, Method, Multipart,
+    MultipartEvent, MultipartLimits, Request, RequestParser, Response, Router, SameSite, Sha256,
+    SseEvent, Status, etag,
 };
 use hokuchi_runtime::{Broadcast, channel};
 use std::{
@@ -65,6 +65,14 @@ hokuchi::json_object!(Article {
 });
 hokuchi::json_object!(Author { id, name, email });
 hokuchi::json_object!(Comment { id, text, likes });
+
+/// The claims of the token that `jwt_verify` checks.
+struct BenchClaims {
+    sub: String,
+    exp: u64,
+}
+
+hokuchi::json_object!(BenchClaims { sub, exp });
 
 fn main() {
     bench("method_parse", |iterations| {
@@ -774,6 +782,24 @@ fn main() {
             let mut hmac = HmacSha256::new(black_box(key));
             hmac.update(black_box(value));
             total = total.wrapping_add(u64::from(black_box(hmac.finish())[0]));
+        }
+        total
+    });
+
+    // Checks the token of a user and its claims.
+    bench("jwt_verify", |iterations| {
+        let key = JwtKey::hs256("0123456789abcdef0123456789abcdef").expect("a long secret");
+        let sub = "0123456789abcdef".into();
+        let token = key.sign(&BenchClaims {
+            sub,
+            exp: 1_893_456_000,
+        });
+        let rules = JwtRules::new(key);
+        let now = HttpDate::from_unix_seconds(1_800_000_000).expect("a valid time");
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            let claims: BenchClaims = rules.verify(black_box(&token), now).expect("valid");
+            total = total.wrapping_add(black_box(&claims).exp);
         }
         total
     });

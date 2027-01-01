@@ -1,0 +1,12 @@
+HS256	a key with 32 bytes for one test	{}	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.irokNZBrc1WVeCQO3G4SM4mBPmDTSV4raRWC8tFtEeg
+HS256	a key with 32 bytes for one test	{"sub":"mio"}	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.lNecmtckn_lhBGCh3IWmUbW9HXeFNWHE3y1A6L1ysrE
+HS256	a key with 32 bytes for one test	{"sub":"\xe6\xb8\x9a","admin":true,"exp":1300819380}	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiLmuJoiLCJhZG1pbiI6dHJ1ZSwiZXhwIjoxMzAwODE5MzgwfQ.SJWBuaq2GFepMzn_olYJA8DonRgYuo93Zk4FZSRWMVs
+HS256	a key with 32 bytes for one test	{"text":"a\x5c"b","n":-1.5}	eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0ZXh0IjoiYVwiYiIsIm4iOi0xLjV9.e4teoByqCQKA6Hg62pk8eHgWffXVZAzlfxBtK_N2MaI
+HS384	a longer key with 48 bytes for tests of HS384 ..	{}	eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.e30.-LcfL0KO4xBRjUx4HxCpibBsVkqSVin5mT4245HCQtsEsclcfUAUelAogDr5E9hr
+HS384	a longer key with 48 bytes for tests of HS384 ..	{"sub":"mio"}	eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.FA0YAJIiAl9s7IruT7j-x6wQ_lKtpPlKDOHW5IiArN-M5mHm8Ms9YG-g1sCL2392
+HS384	a longer key with 48 bytes for tests of HS384 ..	{"sub":"\xe6\xb8\x9a","admin":true,"exp":1300819380}	eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJzdWIiOiLmuJoiLCJhZG1pbiI6dHJ1ZSwiZXhwIjoxMzAwODE5MzgwfQ.RmNZAfEqcQwBbGLS2_-6hNZ9nEUmee6B-vH1OObpqAkFXWwccCK0t58sAx5nYZHz
+HS384	a longer key with 48 bytes for tests of HS384 ..	{"text":"a\x5c"b","n":-1.5}	eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJ0ZXh0IjoiYVwiYiIsIm4iOi0xLjV9.NjsPao5Br4cLUA037t1iV4q1-_lBjEI1YAY_WBkRTIf1vvvZCs5chrhikfTk7An5
+HS512	the longest key has 64 bytes and it is only for the tests, too..	{}	eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.e30.w7R66JMYEpvsxpIAGuR2eP_YJJF1kEqQFVu-zVrRlOO_dEINMnf5O9sqBWP5QqxjWkeKXEDPb2aXQ1vz12OLPQ
+HS512	the longest key has 64 bytes and it is only for the tests, too..	{"sub":"mio"}	eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtaW8ifQ.2B8mxkuSrwi9nsgryK4v6okcqADTzLFXYjM42r47XugybEEzm76ljvIGE6zU4u6fgkHyT3m3ikqmjv_TmiU-UQ
+HS512	the longest key has 64 bytes and it is only for the tests, too..	{"sub":"\xe6\xb8\x9a","admin":true,"exp":1300819380}	eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiLmuJoiLCJhZG1pbiI6dHJ1ZSwiZXhwIjoxMzAwODE5MzgwfQ.ZNdPZ_ZSYLCqrfB0wzKQnkPurRDsz5DbQNwgG0QITqtd8bJ8DyYVMD3O-NeTdWa5pR3AQ0SQdLh9GgdWu7rIiw
+HS512	the longest key has 64 bytes and it is only for the tests, too..	{"text":"a\x5c"b","n":-1.5}	eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJ0ZXh0IjoiYVwiYiIsIm4iOi0xLjV9.F2aukDUKoRKfjNSUo78720h0aKSxKZK1Ovz98SSgM0XEovD_RuzlXMpkmiRtdKavhlvkXh7SFm6Ja9TedWJbsw

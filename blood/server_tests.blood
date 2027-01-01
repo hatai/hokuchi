@@ -95,6 +95,8 @@ fn count_handler(mut c: Context<(), u64>) -> Result<Response, Error> {
     )
 }
 
+fn time_handler(mut c: Context<(), u64>) -> Result<Response, Error> { c.text("time=${c.now()?.unix_seconds()};") }
+
 fn who_handler(mut c: Context<(), u64>) -> Result<Response, Error> {
     c.text(match c.request().remote {
         .Some(.Tcp(address)) => "$address"
@@ -106,6 +108,7 @@ fn who_handler(mut c: Context<(), u64>) -> Result<Response, Error> {
 fn test_app() -> App<(), u64> fails { InvalidPattern } {
     let app: App<(), u64> = App.with_state((), AppOptions {})?
     app.get("/who", who_handler)?
+    app.get("/time", time_handler)?
     app.get("/", hello_handler)?
     app.post("/echo", echo_handler)?
     app.get("/fail", fail_handler)?
@@ -864,6 +867,7 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
             27 => check_events(app, mut event_loop, inbox, peer)?
             28 => check_silence(app, mut event_loop, inbox, peer)?
             29 => check_pause_end(app, mut event_loop, inbox, peer, probe)?
+            30 => check_request_time(app, mut event_loop, inbox, peer)?
             _ => check_options(app, mut event_loop, inbox, peer, probe)?
         }
     }
@@ -988,6 +992,20 @@ fn check_remote(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: 
         let answer: Option<str> = try receive_all(client)
         assert (answer ?? "") == ""
     }
+}
+
+/// Each request of a connection has its own time.
+fn check_request_time(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl, RemoteAddresses } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET /time HTTP/1.1\r\nHost: a\r\n\r\n")?
+    event_loop.turn(app, inbox)?
+    std.sys.Clock.Test.advance(std.time.seconds(3))
+    std.sys.Net.send(client, "GET /time HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
+    event_loop.turn(app, inbox)?
+    let answers = receive_all(client)?
+    let now = std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000_000)
+    assert answers.contains("time=${now - 3};") && answers.contains("time=$now;")
 }
 
 /// Many clients come at once, and then the server stops. The time to stop begins in the same turn.
@@ -2408,7 +2426,7 @@ test "a server that does not run closes its poller" {
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
         let is_right = true
-        for check in 0..31 {
+        for check in 0..32 {
             run_stepped(check, new_probe()) catch {
                 error => {
                     std.sys.Stdio.eprintln("check $check: $error")

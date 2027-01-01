@@ -1010,7 +1010,7 @@ fn Connection.refuse_slow_request(mut connection: Connection, app: (move Work) -
     connection.respond(app, streamed, options)
 }
 
-/// Returns the time for the header `date`, or `None` if the clock of the system is far off.
+/// Returns the time for the header `date` and for a request, or `None` if the clock of the system is far off.
 fn http_now() -> Option<HttpDate> needs { std.sys.Clock } {
     let date: Option<HttpDate> = try HttpDate.from_unix_seconds(std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000_000))
     date
@@ -1071,6 +1071,7 @@ fn Connection.read_request(mut connection: Connection, app: (move Work) -> Respo
             let Message { request, keep_alive, framing } = move message
             connection.had_request = true
             request.remote = connection.remote
+            request.time = http_now()
             request.is_streamed = connection.parser.is_streaming
             let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }
             connection.take_answer(app(.Request(move request)), pending, app)

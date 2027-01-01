@@ -36,6 +36,16 @@ pub fn Context.request<S, V>(context: Context<S, V>) -> view Request {
     context.request
 }
 
+/// Returns when the server read the request, from `Request.time`.
+///
+/// Without a server, a test has to set that time. Otherwise this is an error, and the client gets the status 500.
+pub fn Context.now<S, V>(context: Context<S, V>) -> Result<HttpDate, Error> {
+    match context.request.time {
+        .Some(time) => .Ok(time)
+        .None => .Err(Error.new("the request has no time: the clock of the system is far off, or a test did not set `Request.time`"))
+    }
+}
+
 /// Returns the state that all handlers of the app share.
 pub fn Context.state<S, V>(context: Context<S, V>) -> view S {
     context.state[0]

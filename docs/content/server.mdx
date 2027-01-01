@@ -135,6 +135,7 @@ To install the package, run the [command for hokuchi](./getting-started.mdx) aga
 - Behind a reverse proxy, this is the address of the proxy, or `Unix` if the proxy uses a [Unix socket](#listen-at-a-unix-socket). The [next section](#behind-a-proxy) shows how to get the address of the client.
 - A server at an IPv6 address such as `[::]` can also get clients with IPv4. Their address then looks like `::ffff:192.0.2.1`.
 - Without a server, `remote` is `None`. A test can set it before `app.request(request)`.
+- `c.now()` returns when the server read the request, as an `HttpDate`. Call `.unix_seconds()` on it for the seconds. A test sets it in `request.time`.
 
 `client_ip()` of the request returns only the IP address, or `None` for the client of a Unix socket. It turns `::ffff:192.0.2.1` into `192.0.2.1`.
 

@@ -81,7 +81,8 @@ where
 /// Creates a middleware like [`bearer_auth`] that asks a function if the token is right.
 ///
 /// The function returns the context to let the request pass, and `None` to refuse the token. It can put the
-/// user into [`Context::vars`] for the handler. An error of the function is the error of the request. For a
+/// user into [`Context::vars`] for the handler. It should do that only if it accepts the token, because
+/// [`some`](crate::some) keeps the value for its next part. An error of the function is the error of the request. For a
 /// token that is valid, but not for this request, return [`insufficient_scope`].
 ///
 /// ```

@@ -1,5 +1,5 @@
 use crate::{
-    BodyStream, FromJson, Headers, InvalidJson, Method,
+    BodyStream, FromJson, Headers, HttpDate, InvalidJson, Method,
     forwarded::Origin,
     from_json,
     percent::{decode, decodes_to},
@@ -53,6 +53,9 @@ pub struct Request {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub remote: Option<Remote>,
+    /// When the server read the request. It is `None` without a server, but a test can set it. It is also `None`
+    /// if the clock of the system is far off. [`Context::now`](crate::Context::now) shows an example.
+    pub time: Option<HttpDate>,
     /// `None` without [`TrustedProxies`](crate::TrustedProxies) in front of the server.
     pub(crate) origin: Option<Origin>,
     target: String,
@@ -78,6 +81,7 @@ impl Request {
             body: Vec::new(),
             stream: None,
             remote: None,
+            time: None,
             origin: None,
             target: String::new(),
             path_len: 0,
@@ -92,6 +96,7 @@ impl Request {
             body: Vec::new(),
             stream: None,
             remote: self.remote,
+            time: self.time,
             origin: self.origin,
             target: self.target.clone(),
             path_len: self.path_len,
@@ -124,6 +129,7 @@ impl Request {
             body: Vec::new(),
             stream: None,
             remote: None,
+            time: None,
             origin: None,
             target,
             path_len,
