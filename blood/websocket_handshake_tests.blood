@@ -1,0 +1,31 @@
+namespace hokuchi
+
+/// Runs `cases/websocket_handshakes.tsv`, which the Rust tests also run.
+/// Each line has the method and the headers of a request, the subprotocols of the app, and the status, the
+/// headers and the body of the response. `-` means none.
+test "shared websocket handshake cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/websocket_handshakes.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(Method.parse(columns[0])?, "/")?
+            request.headers = case_headers(columns[1])?
+            let protocols: Vec<str> = if columns[2] == "-" { [] } else { columns[2].split(",") }
+            let response = match move websocket_handshake(request, protocols) {
+                .Ok(response) => response
+                .Err(error) => error.into_response()
+            }
+            assert "${response.status.code()}" == columns[3]
+            assert response.headers == case_headers(columns[4])?
+            assert response.body == unescape(columns[5])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "the error of a refused handshake has the status" {
+    let .Err(error) = websocket_handshake(Request.new(.Get, "/")?, []) else { return assert false }
+    assert error.status() == .Some(Status.UPGRADE_REQUIRED)
+    assert error.message() == "this address needs a WebSocket"
+}
