@@ -6,7 +6,8 @@ namespace hokuchi
 /// The parts run in this order. The next one runs only if a part refuses the request, which means that it
 /// returns an error before it calls `Next.run`. If all refuse, the client gets the error of the last one. A
 /// middleware that answers the request itself does not refuse it, so the next part does not run. One that
-/// waits for a file or for the body, as `Context.file` and `Context.collect` do, answers too.
+/// waits for a file, for the body or for the program, as `Context.file`, `Context.collect` and
+/// `Context.call_before` do, answers too.
 ///
 /// A part can be a closure with `some`, `every` or `except` again. The values in `Context.vars` that a part
 /// has set stay for the next one, but not a status from `Context.status`. A part that has read the body
@@ -17,7 +18,7 @@ pub fn some<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move n
     let outer_choices = context.open_choices
     for i in 0..parts.len() - 1 {
         let accepting = next.clone()
-        accepting.middleware.push(MiddlewareStep { run: { c, move next => .Ok(next.run(mut c)) }, params: context.params.clone(), on_error: [], is_part: true, open_choices: .Some(outer_choices) })
+        accepting.middleware.push(MiddlewareStep { run: { c, move next => .Ok(next.run(mut c)) }, params: context.params.clone(), on_error: [], is_part: true, open_choices: .Some(outer_choices), part_of: context.part_of })
         context.open_choices = outer_choices + 1
         let part = parts[i]
         let returned = part(mut context, move accepting)
@@ -40,9 +41,14 @@ pub fn some<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move n
 /// response are then lost.
 pub fn every<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, parts: [fn(mut Context<S, V>, move Next<S, V>) -> Result<Response, Error>]) -> Result<Response, Error> {
     let rest = move next
+    let part_of = context.part_of
+    if part_of == 0 {
+        context.every_count += 1
+        part_of = context.every_count
+    }
     for i in 0..parts.len() {
         let part = parts[parts.len() - 1 - i]
-        rest.middleware.push(MiddlewareStep { run: part, params: context.params.clone(), on_error: [], is_part: true })
+        rest.middleware.push(MiddlewareStep { run: part, params: context.params.clone(), on_error: [], is_part: true, part_of: part_of })
     }
     let response = rest.run(mut context)
     if std.mem.take(mut context.part_error) is .Some(error) { return .Err(error) }

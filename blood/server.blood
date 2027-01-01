@@ -23,6 +23,13 @@ pub fn serve<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result
     Server.run(move server, build)?
 }
 
+/// Serves an app like `serve`, and lets `program` do the work for `Context.call`. It is a short form of
+/// `Server.bind` and `Server.run_with_calls`.
+pub fn serve_with_calls<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, address: std.sys.SocketAddr, program: (Calls<V>) -> Result<(), Error>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, RemoteAddresses, std.Log } fails { std.sys.IoError, InvalidPattern } {
+    let server = Server.bind(address)?
+    Server.run_with_calls(move server, build, program)?
+}
+
 /// The layers for an app that sends no files and needs no addresses of clients. An app that does names both
 /// layers instead, such as `hokuchi_files.Live, hokuchi.NoAddresses`.
 pub layer Defaults = { NoFiles, NoAddresses }
@@ -168,12 +175,29 @@ pub fn Server.local_port(server: Server) -> u16 {
 /// `FileSystem` reads the files that the handlers send, and `RemoteAddresses` finds the addresses of the clients.
 /// The defaults of both find none.
 pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: Server, build: () -> Result<App<S, V>, InvalidPattern>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, RemoteAddresses, std.Log } fails { std.sys.IoError, InvalidPattern } {
+    Server.run_tasks(move server, build, 0, { _ => .Ok(()) })?
+}
+
+/// Runs like `Server.run`, and lets `program` do the work for `Context.call`, in as many tasks of its own.
+pub fn Server.run_with_calls<S: std.Storable, V: std.Default + std.Storable>(move server: Server, build: () -> Result<App<S, V>, InvalidPattern>, program: (Calls<V>) -> Result<(), Error>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, RemoteAddresses, std.Log } fails { std.sys.IoError, InvalidPattern } {
+    let callers = server.options.callers()
+    Server.run_tasks(move server, build, callers, program)?
+}
+
+fn Server.run_tasks<S: std.Storable, V: std.Default + std.Storable>(move server: Server, build: () -> Result<App<S, V>, InvalidPattern>, callers: u64, program: (Calls<V>) -> Result<(), Error>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, RemoteAddresses, std.Log } fails { std.sys.IoError, InvalidPattern } {
     let Server { listener, port, poller, handle, options } = move server
     defer ServerHandle.release(move handle)
     let jobs: std.sync.Channel<FileJob> = std.sync.Channel.unbounded()
     defer give_up_jobs(move jobs)
+    let calls: std.sync.Channel<Call<V>> = std.sync.Channel.unbounded()
+    defer give_up_calls(move calls)
     let acceptor = Acceptor.new(move listener, move poller, handle.share(), options.max_connections)
     let count = std.tasks.Tasks.width()
+    // The threads that can still have calls, and the acceptor. A thread without a place in the pool is not among
+    // them, because it can wait for the place of a program.
+    let running: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
+    // The tasks of the program that take calls, or try to start.
+    let hopeful: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let starts: std.sync.Channel<Option<Peer>> = std.sync.Channel.unbounded()
     let accepted: Result<(), std.sys.IoError> = .Ok(())
     let served: Result<(), ServeError> = .Ok(())
@@ -188,17 +212,27 @@ pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: S
             std.tasks.Task.join(move reading)
         }
         let tasks: Vec<std.tasks.Task<(), ServeError>> = Vec.new_linear()
-        for thread in 0..count {
+        // A full pool has no place for the last tasks. The server can go on with fewer threads, but it needs one,
+        // and the program. Blood 0.0.26 cannot compile a second loop that forks here.
+        for i in 0..count + callers {
             tasks.push_linear(fork {
-                // The others cannot go on without this thread.
-                defer handle.stop()
-                serve_inbox(build, thread, options, port.is_none(), handle, waiting, lost, jobs, starts)?
+                if i > 0 && i <= callers {
+                    run_program(calls, hopeful, waiting, lost, program)
+                } else {
+                    // Each thread of the server has a number of its own, also when the tasks of the program sit
+                    // between them in this loop. The request ID uses that number.
+                    let thread = if i == 0 { 0 } else { i - callers }
+                    let _ = running.fetch_add(1, .AcqRel)
+                    defer leave(running, calls)
+                    serve_inbox(build, thread, options, port.is_none(), handle, waiting, lost, jobs, starts, calls, callers)?
+                }
             })
         }
         accepted = try Acceptor.accept_all(move acceptor, starts)
         // Some threads can start only now. They end at once.
         std.sync.Channel.close(starts)
         while move starts.try_recv() is .Ok(start) { release_start(move start) }
+        leave(running, calls)
         tasks.drain_with { move task =>
             let end = std.tasks.Task.join(move task)
             if served is .Ok(_) { served = end }
@@ -393,7 +427,13 @@ fn Acceptor.close(move acceptor: Acceptor) needs { std.sys.Net, std.sys.Poll } {
 }
 
 /// Answers the requests of the connections that the acceptor gives to this thread.
-fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, thread: u64, options: ServerOptions, is_unix: bool, handle: ServerHandle, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { ServeError } {
+fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, thread: u64, options: ServerOptions, is_unix: bool, handle: ServerHandle, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>, calls: std.sync.Channel<Call<V>>, callers: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { ServeError } {
+    let called: std.sync.Channel<CallAnswer<V>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move called)
+    let own = called.sink()
+    defer std.sync.Sink.release(move own)
+    // The others cannot go on without this thread.
+    defer handle.stop()
     // The acceptor waits for each thread, also for one that cannot start.
     defer send_start(starts, .None)
     let app = match move build() {
@@ -406,7 +446,19 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     app.id_source.thread = thread
     let streamed = std.mem.replace(mut app.streamed, Router.new())
     let paths = StreamedPaths { routes: move streamed, proxies: app.trusted_proxies.clone() }
-    run_event_loop({ move work => app.work(move work, waiting, lost) }, move paths, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
+    run_event_loop({ move work =>
+        // Also takes the values of the clients that are gone.
+        if work is .Called(_) { while move called.try_recv() is .Ok(answer) { app.take_call(move answer) } }
+        match move work {
+            .Call(stream, token, sender) => {
+                // Without a program, the connection goes on at once, with an error.
+                if callers > 0 { app.start_call(stream, token, after(std.sys.Clock.now(), options.call_time), calls, own, sender) } else { sender.send(FileAnswer { token: token, result: .Called(stream) }) }
+                FileSender.release(move sender)
+                Response.new(Status.OK)
+            }
+            rest => app.work(move rest, waiting, lost)
+        }
+    }, move paths, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
 }
 
 fn run_event_loop(app: (move Work) -> Response, move streamed: StreamedPaths, options: ServerOptions, is_unix: bool, handle: ServerHandle, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
@@ -425,7 +477,7 @@ fn run_event_loop(app: (move Work) -> Response, move streamed: StreamedPaths, op
     while !event_loop.is_over() {
         event_loop.turn(app, inbox)?
         while move answers.try_recv() is .Ok(answer) { event_loop.take_file(move answer, app) }
-        event_loop.send_jobs(jobs, sender)
+        event_loop.send_jobs(jobs, sender, app)
     }
 }
 
@@ -654,11 +706,16 @@ fn EventLoop.advance(mut event_loop: EventLoop, token: u64, app: (move Work) -> 
 }
 
 /// Asks for the files that the connections need.
-fn EventLoop.send_jobs(mut event_loop: EventLoop, jobs: std.sync.Channel<FileJob>, sender: FileSender) needs { std.sys.Net } {
+fn EventLoop.send_jobs(mut event_loop: EventLoop, jobs: std.sync.Channel<FileJob>, sender: FileSender, app: (move Work) -> Response) needs { std.sys.Net } {
     while (try event_loop.waiting.pop()) is .Ok(token) {
         let .Some(index) = event_loop.find(token) else { continue }
         // A connection with several events in one turn is here more than once.
         if !event_loop.slots[index].file.needs_job { continue }
+        if event_loop.slots[index].upload is .Some(upload) && upload.stream.kind == .Call {
+            event_loop.slots[index].file.needs_job = false
+            let _ = app(.Call(upload.stream, token, sender.share()))
+            continue
+        }
         let work = event_loop.slots[index].take_work()
         // The task that reads files ends after all threads.
         match move jobs.try_send(FileJob { work: move work, token: token, sender: sender.share() }) {
@@ -671,7 +728,17 @@ fn EventLoop.send_jobs(mut event_loop: EventLoop, jobs: std.sync.Channel<FileJob
 
 /// Goes on with a connection that has waited for a file.
 fn EventLoop.take_file(mut event_loop: EventLoop, move answer: FileAnswer, app: (move Work) -> Response) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let .Some(index) = event_loop.find(answer.token) else { return FileAnswer.release(move answer) }
+    let found = event_loop.find(answer.token)
+    if answer.result is .Called(stream) {
+        // The client can be gone. The time for this call can also be over, and the connection can wait for something else now.
+        let is_late = if found is .Some(index) { !event_loop.slots[index].waits_for(stream) } else { true }
+        if is_late {
+            // The app drops the values of the call, so they do not stay in memory.
+            let _ = app(.Called(stream))
+            return FileAnswer.release(move answer)
+        }
+    }
+    let .Some(index) = found else { return FileAnswer.release(move answer) }
     let FileAnswer { result, .. } = move answer
     event_loop.slots[index].take_file(move result, app)
     event_loop.go_on(index, event_loop.slots[index].respond(app, event_loop.streamed, event_loop.options), app)
@@ -800,6 +867,8 @@ struct FileState {
     is_waiting: bool
     /// Whether that task does not know it yet.
     needs_job: bool
+    /// When the time for a call of the program ends.
+    deadline: Option<u64> = .None
 }
 
 fn no_file() -> FileState {
@@ -809,6 +878,7 @@ fn no_file() -> FileState {
 fn FileState.wait(mut file: FileState) {
     file.is_waiting = true
     file.needs_job = true
+    file.deadline = .None
 }
 
 /// Closes the file, unless the task has it.
@@ -898,8 +968,14 @@ fn new_connection(generation: u64, options: ServerOptions) -> Connection {
 /// Reads, answers and writes. It returns `false` when the connection is over.
 fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, streamed: StreamedPaths, options: ServerOptions, mut buffer: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
     // The server stops, or the event is older than the wait. The server notices later if the client sends something
-    // or is gone. While the task reads a piece, it has the descriptor, so a second job would fail.
-    if connection.file.is_waiting { return true }
+    // or is gone. While the task reads a piece, it has the descriptor, so a second job would fail. The client gets the
+    // answers before this one meanwhile.
+    if connection.file.is_waiting {
+        return match (try connection.send(options)) {
+            .Ok(_) => true
+            .Err(error) => error.kind == .WouldBlock
+        }
+    }
     if connection.is_reading() {
         buffer.clear()
         match connection.receive(mut buffer) {
@@ -967,7 +1043,10 @@ fn Connection.is_unneeded(connection: Connection) -> bool {
 fn Connection.next_deadline(mut connection: Connection, options: ServerOptions, now: u64) -> u64 {
     if connection.phase == .Closing { return start_deadline(mut connection.deadlines.close, after(now, options.close_time)) }
     // The client is not to blame for a slow disk.
-    if connection.file.is_waiting { return std.u64.MAX }
+    if connection.file.is_waiting {
+        if connection.upload is .Some(upload) && upload.stream.kind == .Call { return start_deadline(mut connection.file.deadline, after(now, options.call_time)) }
+        return std.u64.MAX
+    }
     if connection.is_pausing() {
         let time = connection.pause ?? std.u64.MAX
         return std.num.min(time, connection.comment ?? time)
@@ -998,9 +1077,15 @@ fn Connection.is_receiving(connection: Connection) -> bool {
     connection.phase == .Open && !connection.is_answering() && !connection.parser.is_idle()
 }
 
-/// Tells a client whose request takes too long that the server gives up. It returns `false` when there
+/// Tells a client whose request takes too long, or whose call does, that the server gives up. It returns `false` when there
 /// is nobody to tell.
 fn Connection.refuse_slow_request(mut connection: Connection, app: (move Work) -> Response, streamed: StreamedPaths, options: ServerOptions) -> bool needs { std.sys.Net, std.sys.Clock } {
+    if connection.file.is_waiting && connection.upload is .Some(upload) {
+        connection.file.is_waiting = false
+        connection.file.needs_job = false
+        connection.go_on(app(.Finish(upload.stream, .Some(Status.GATEWAY_TIMEOUT))), upload, app)
+        return connection.respond(app, streamed, options)
+    }
     if !connection.is_receiving() { return false }
     if connection.upload is .Some(upload) {
         connection.finish_upload(upload, .Some(Status.REQUEST_TIMEOUT), app)
@@ -1110,10 +1195,8 @@ fn Connection.take_answer(mut connection: Connection, response: Response, pendin
     connection.upload = .None
     if response.stream is .Some(stream) && stream.is_waiting() {
         connection.upload = .Some(PendingAnswer { stream: stream, method: pending.method, framing: pending.framing, keep_alive: pending.keep_alive })
-        if stream.kind == .File {
-            connection.file.choices = response.file.clone()
-            connection.file.wait()
-        }
+        connection.file.choices = response.file.clone()
+        if stream.kind != .Request { connection.file.wait() }
         return
     }
     connection.deadlines = no_deadlines()
@@ -1150,11 +1233,12 @@ fn Connection.take_work(mut connection: Connection) -> FileWork {
 fn Connection.take_file(mut connection: Connection, move result: FileResult, app: (move Work) -> Response) needs { std.sys.Net, std.sys.Clock } {
     connection.file.is_waiting = false
     match move result {
+        .Called(stream) => if connection.upload is .Some(upload) { connection.go_on(app(.Called(stream)), upload, app) }
         .Opened(found, file) => {
+            // The handler for an error of a call can replace the first file.
+            connection.file.close()
             if move file is .Some(fd) { connection.file.fd = std.os.into_raw(move fd) }
-            if connection.upload is .Some(upload) { connection.take_answer(app(.Opened(upload.stream, .Ok(found))), upload, app) }
-            // For example, the client has this version of the file already.
-            if connection.rest is .None { connection.file.close() }
+            if connection.upload is .Some(upload) { connection.go_on(app(.Opened(upload.stream, .Ok(found))), upload, app) }
         }
         .Piece(fd, piece) => {
             connection.file.fd = std.os.into_raw(move fd)
@@ -1162,12 +1246,25 @@ fn Connection.take_file(mut connection: Connection, move result: FileResult, app
             connection.add_content(piece)
         }
         .Failed(error) => {
-            if connection.upload is .Some(upload) { return connection.take_answer(app(.Opened(upload.stream, .Err(error))), upload, app) }
+            if connection.upload is .Some(upload) { return connection.go_on(app(.Opened(upload.stream, .Err(error))), upload, app) }
             connection.rest = .None
             let _ = app(.Lost(error))
             connection.phase = .Ending
         }
     }
+}
+
+/// Returns whether the request waits for this call.
+fn Connection.waits_for(connection: Connection, stream: BodyStream) -> bool {
+    connection.upload is .Some(upload) && upload.stream.id == stream.id
+}
+
+/// Adds the answer after a wait for a file or for the program.
+fn Connection.go_on(mut connection: Connection, response: Response, pending: PendingAnswer, app: (move Work) -> Response) needs { std.sys.Net, std.sys.Clock } {
+    connection.take_answer(response, pending, app)
+    // For example, the client has this version of the file already.
+    let sends_file = connection.rest is .Some(rest) && rest.stream.kind == .Content
+    if !sends_file && connection.upload is .None { connection.file.close() }
 }
 
 /// Adds a piece of a file to the answer.
@@ -1261,9 +1358,12 @@ fn Connection.end(mut connection: Connection) -> bool needs { std.sys.Net } {
 
 /// Tells the poller what the connection waits for. It returns `false` if that is impossible.
 fn Connection.watch(mut connection: Connection, mut poller: std.sys.Poller, token: u64) -> bool needs { std.sys.Poll } {
-    let watched: Watched = if connection.is_reading() {
+    let watched: Watched = if connection.file.is_waiting {
+        // The rest of an earlier answer still goes out while this request waits for a file or a call.
+        if connection.out.len() == 0 { .Nothing } else { .Write }
+    } else if connection.is_reading() {
         .Read
-    } else if connection.file.is_waiting || connection.is_pausing() {
+    } else if connection.is_pausing() {
         .Nothing
     } else {
         .Write
@@ -1297,7 +1397,7 @@ pub fn App.request_with_files<S: std.Storable, V: std.Default + std.Storable>(mu
     let (response, _) = app.answer(move request)
     // A handler for errors can send a file too.
     while response.file is .Some(choices) { response = app.finish_file(response, try read_whole(choices)) }
-    response
+    app.give_up_waiting(move response)
 }
 
 fn read_whole(choices: [FileChoice]) -> FoundFile needs { FileSystem, std.sys.Net } fails { Error } {
@@ -1323,6 +1423,8 @@ linear enum FileResult {
     Opened(FoundFile, Option<std.os.Fd>)
     Piece(std.os.Fd, Vec<u8>)
     Failed(Error)
+    /// The program has done its work for this request.
+    Called(BodyStream)
 }
 
 /// The way from a server to the task that reads files.
@@ -1346,6 +1448,14 @@ linear struct FileSender {
 
 fn FileSender.share(sender: FileSender) -> FileSender {
     FileSender { answers: sender.answers.share(), waker: sender.waker.share() }
+}
+
+fn FileSender.send(sender: FileSender, move answer: FileAnswer) needs { std.sys.Net } {
+    match move sender.answers.try_send(move answer) {
+        .Ok(_) => sender.waker.wake()
+        .Err(.Full { item }) => FileAnswer.release(move item)
+        .Err(.Closed { item }) => FileAnswer.release(move item)
+    }
 }
 
 fn FileSender.release(move sender: FileSender) {
@@ -1377,11 +1487,7 @@ fn FileJob.run(move job: FileJob) needs { FileSystem, std.sys.Net } {
             }
         }
     }
-    match move sender.answers.try_send(FileAnswer { token: token, result: move result }) {
-        .Ok(_) => sender.waker.wake()
-        .Err(.Full { item }) => FileAnswer.release(move item)
-        .Err(.Closed { item }) => FileAnswer.release(move item)
-    }
+    sender.send(FileAnswer { token: token, result: move result })
     FileSender.release(move sender)
 }
 
@@ -1400,6 +1506,153 @@ fn FileAnswer.release(move answer: FileAnswer) needs { std.sys.Net } {
     match move result {
         .Opened(_, fd) => { if move fd is .Some(file) { std.sys.Net.close_quiet(move file) } }
         .Piece(fd, _) => std.sys.Net.close_quiet(move fd)
-        .Failed(_) => {}
+        .Failed(_) | .Called(_) => {}
+    }
+}
+
+/// The calls of the handlers. The function that `Server.run_with_calls` has got answers them.
+@derive(Copy)
+pub struct Calls<V> {
+    priv waiting: view std.sync.Channel<Call<V>>
+    /// Whether this run of the program has done a call.
+    priv has_worked: view std.sync.Atomic<bool>
+}
+
+/// Answers the calls of the handlers, one after the other, until the server ends.
+///
+/// `work` reads what the handler has written into its values, and writes the result there. An error goes to the
+/// client like one of the handler. After an error without a status, such as `Error.new`, this function also
+/// returns, because the connection to a database can be broken. The server then runs the program again, which opens
+/// a new one. `Error.http` does not end it.
+pub fn Calls.each<V: std.Storable>(calls: Calls<V>, work: (mut V) -> Result<(), Error>) needs { std.sys.Net, std.sys.Clock } {
+    while move (try calls.waiting.recv()) is .Ok(call) {
+        // The client has an error already.
+        if call.deadline <= std.sys.Clock.now() {
+            Call.release(move call)
+            continue
+        }
+        let Call { vars, stream, token, answers, sender, .. } = move call
+        let result = work(mut vars)
+        set_flag(calls.has_worked)
+        let is_broken = result is .Err(error) && error.status.is_none()
+        send_answer(CallAnswer { stream: stream, vars: move vars, result: move result }, token, move answers, move sender)
+        if is_broken { return }
+    }
+}
+
+/// Blood 0.0.26 cannot change an atomic value through a view in a struct.
+fn set_flag(flag: std.sync.Atomic<bool>) { flag.store(true, .Release) }
+
+/// Runs the function of the program again and again, so that a database that comes back works again.
+fn run_program<V: std.Storable>(waiting: std.sync.Channel<Call<V>>, hopeful: std.sync.Atomic<u64>, lines: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, program: (Calls<V>) -> Result<(), Error>) needs { std.sys.Net, std.sys.Clock } {
+    // The log gets the same error only once in a row.
+    let logged: Option<str> = .None
+    let _ = hopeful.fetch_add(1, .AcqRel)
+    while !waiting.is_closed() {
+        let has_worked: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+        let ended = program(Calls { waiting: waiting, has_worked: has_worked })
+        let is_working = has_worked.load(.Acquire)
+        if is_working { logged = .None }
+        let error = match move ended {
+            .Ok(_) => {
+                if is_working || waiting.is_closed() { continue }
+                Error.new("the program has returned before the server ended")
+            }
+            .Err(error) => error
+        }
+        let cause = error.stream_cause()
+        if logged != .Some(cause.clone()) {
+            let log = RequestLog { levels: LogLevels.new(.Info), lines: [], request_id: .None }
+            log.add(.Error, TARGET, "the program for the calls failed", [.Str("cause", cause)])
+            add_lines(lines, lost, log.lines)
+            logged = .Some(cause)
+        }
+        if is_working { continue }
+        // Another task can still answer, for example if the database takes no more connections.
+        if hopeful.fetch_sub(1, .AcqRel) == 1 { refuse_calls(waiting, error) }
+        wait_for_call(waiting)
+        let _ = hopeful.fetch_add(1, .AcqRel)
+    }
+}
+
+/// Waits for half a second, and then until a request calls. An attempt that no request needs could delay the end of
+/// the server. A call keeps its place, because another task can take it.
+fn wait_for_call<V: std.Storable>(waiting: std.sync.Channel<Call<V>>) needs { std.sys.Clock } {
+    let pauses: u64 = 0
+    while !waiting.is_closed() && (pauses < 10 || waiting.len() == 0) {
+        std.sys.Clock.sleep(std.time.millis(50))
+        pauses += 1
+    }
+}
+
+/// Gives the error to all requests that wait.
+fn refuse_calls<V: std.Storable>(waiting: std.sync.Channel<Call<V>>, error: Error) needs { std.sys.Net } {
+    // A call that comes after these can get an answer from the next run.
+    for _ in 0..waiting.len() {
+        let .Ok(call) = move waiting.try_recv() else { return }
+        let Call { vars, stream, token, answers, sender, .. } = move call
+        send_answer(CallAnswer { stream: stream, vars: move vars, result: .Err(error.clone()) }, token, move answers, move sender)
+    }
+}
+
+fn send_answer<V: std.Storable>(move answer: CallAnswer<V>, token: u64, move answers: std.sync.Sink<CallAnswer<V>>, move sender: FileSender) needs { std.sys.Net } {
+    let stream = answer.stream
+    let _ = answers.try_send(move answer)
+    std.sync.Sink.release(move answers)
+    sender.send(FileAnswer { token: token, result: .Called(stream) })
+    FileSender.release(move sender)
+}
+
+/// The last one that leaves ends the calls.
+fn leave<V: std.Storable>(running: std.sync.Atomic<u64>, calls: std.sync.Channel<Call<V>>) {
+    if running.fetch_sub(1, .AcqRel) == 1 { end_calls(calls) }
+}
+
+/// Tells the program that no more calls come. Nobody waits for those that have not started.
+fn end_calls<V: std.Storable>(calls: std.sync.Channel<Call<V>>) {
+    std.sync.Channel.close(calls)
+    while move calls.try_recv() is .Ok(call) { Call.release(move call) }
+}
+
+fn give_up_calls<V: std.Storable>(move calls: std.sync.Channel<Call<V>>) {
+    std.sync.Channel.close_drain(move calls) { move call => Call.release(move call) }
+}
+
+/// The values of a request that wait for the work of the program.
+linear struct Call<V> {
+    vars: V
+    stream: BodyStream
+    /// The connection that waits.
+    token: u64
+    /// When it stops to wait.
+    deadline: u64
+    answers: std.sync.Sink<CallAnswer<V>>
+    sender: FileSender
+}
+
+struct CallAnswer<V> {
+    stream: BodyStream
+    vars: V
+    result: Result<(), Error>
+}
+
+fn Call.release<V: std.Storable>(move call: Call<V>) {
+    let Call { answers, sender, .. } = move call
+    std.sync.Sink.release(move answers)
+    FileSender.release(move sender)
+}
+
+/// Gives the values of a request to the program. The app keeps the rest of the context.
+fn App.start_call<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, stream: BodyStream, token: u64, deadline: u64, calls: std.sync.Channel<Call<V>>, answers: std.sync.Sink<CallAnswer<V>>, sender: FileSender) needs { std.sys.Net } {
+    // A response of another context has no values, so the connection goes on at once.
+    let .Some(upload) = app.uploads.remove(stream.id) else { return sender.send(FileAnswer { token: token, result: .Called(stream) }) }
+    let vars = std.mem.replace(mut upload.context.vars, std.Default.default<V>())
+    upload.has_vars = false
+    app.uploads.insert(stream.id, move upload)
+    // The program ends after all threads.
+    match move calls.try_send(Call { vars: move vars, stream: stream, token: token, deadline: deadline, answers: answers.share(), sender: sender.share() }) {
+        .Ok(_) => {}
+        .Err(.Full { item }) => Call.release(move item)
+        .Err(.Closed { item }) => Call.release(move item)
     }
 }

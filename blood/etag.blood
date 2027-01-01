@@ -13,17 +13,19 @@ namespace hokuchi
 ///
 /// Add this before any middleware that changes the body, because the tag must fit the final body.
 pub fn etag<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>) -> Result<Response, Error> {
-    let method = context.request().method
-    let conditions = Conditions.of(context.request())
     let response = next.run(mut context)
-    // The file can be missing. Its response has a tag, and does the rest itself.
-    if response.stream is .Some(stream) && stream.kind == .File { return .Ok(response) }
-    if needs_etag(method, response) {
-        response.headers.push_valid("etag", etag_of(response.body))
-    }
-    // The tag is unknown, which does not mean that it is a wrong one.
-    if response.headers.get("etag").is_none() { conditions.if_match = .None }
-    .Ok(conditions.apply(move response))
+    // The handler can wait for its answer.
+    context.call_after(move response, { c, response =>
+        if needs_etag(c.request().method, response) {
+            response.headers.push_valid("etag", etag_of(response.body))
+        }
+        let conditions = Conditions.of(c.request())
+        // The tag is unknown, which does not mean that it is a wrong one.
+        if response.headers.get("etag").is_none() { conditions.if_match = .None }
+        let answer = std.mem.replace(mut response, Response.new(Status.OK))
+        response = conditions.apply(move answer)
+        false
+    })
 }
 
 fn needs_etag(method: Method, response: Response) -> bool {

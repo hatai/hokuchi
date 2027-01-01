@@ -1,0 +1,1308 @@
+namespace hokuchi
+
+@derive(Default)
+struct CallVars { question: str, answer: str, saved: str }
+
+fn ask_program(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = c.param("name") ?? ""
+    c.call({ c => c.text("${c.vars.answer} ${c.param("name") ?? "no name"}") })
+}
+
+fn call_twice(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "one"
+    c.call({ c =>
+        c.vars.question = "${c.vars.answer} two"
+        c.call({ c => c.text(c.vars.answer.clone()) })
+    })
+}
+
+/// The client waits for the program before anybody reads its body.
+fn ask_before_upload(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "upload"
+    c.call({ c => c.collect(100, { c => c.text("${c.vars.answer} ${c.request().body.len()}") }) })
+}
+
+/// Two of these calls end only together.
+fn ask_together(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "together"
+    c.call({ c => c.text(c.vars.answer.clone()) })
+}
+
+fn stream_text(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    // Nobody waits for this one.
+    let _ = c.call({ c => c.text("unused") })
+    c.stream({ c, out =>
+        if c.vars.answer != "end" { out.write("streamed") }
+        c.vars.answer = "end"
+        .Ok(())
+    })
+}
+
+/// Answers with a response that waits, but not for this request.
+fn answer_for_another(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    let response = Response.new(Status.OK)
+    response.stream = .Some(BodyStream { id: c.readers.len(), kind: .Call })
+    .Ok(response)
+}
+
+fn quiet(mut c: Context<(), CallVars>) -> Result<Response, Error> { c.text("quiet") }
+
+fn call_first(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "before"
+    c.call_before(move next, { c, move next =>
+        if c.vars.answer == "<bad>" { return .Err(Error.http(Status.UNAUTHORIZED, "no")) }
+        let response = next.run(mut c)
+        response.headers.append("x-before", c.vars.answer) ?? ()
+        .Ok(response)
+    })
+}
+
+fn save_after(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    let response = next.run(mut c)
+    c.call_after(move response, { c, response =>
+        if response.status != Status.OK { return false }
+        response.headers.append("x-after", c.vars.answer) ?? ()
+        c.vars.question = if c.request().path().starts_with("/lost") { "fail" } else { "save ${response.body.len()}" }
+        true
+    })
+}
+
+fn call_app(has_middleware: bool) -> App<(), CallVars> fails { InvalidPattern } {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    if has_middleware {
+        app.middleware("/*", call_first)?
+        app.middleware("/*", save_after)?
+    }
+    // Each of the two saves the user after the other.
+    app.middleware("/user/*", save_user)?
+    app.middleware("/user/:user", save_user)?
+    app.get("/user/:name", ask_program)?
+    app.get("/ask/:name", ask_program)?
+    app.get("/twice", call_twice)?
+    app.get("/quiet", quiet)?
+    app.get("/together", ask_together)?
+    app.get("/stream", stream_text)?
+    app.get("/file", { c => c.file("large") })?
+    app.get("/lost/:page", { c => c.file("large") })?
+    app.get("/other", answer_for_another)?
+    // This page is a file. An error of this handler has no handler, so it ends.
+    app.on_error({ move error, c =>
+        let page = c.request().path().strip_prefix("/lost/") ?? "text"
+        if page == "call" { return ask_program(mut c) }
+        if page == "stream" { return stream_text(mut c) }
+        if page == "text" { c.text("error: ${error.message()}") } else { c.file(page) }
+    })
+    app.post("/upload", ask_before_upload)?
+    app.stream_requests("/upload")?
+    app
+}
+
+fn program(mut vars: CallVars) -> Result<(), Error> {
+    if vars.question == "fail" { return .Err(Error.http(Status.CONFLICT, "the program failed")) }
+    if vars.question.starts_with("save") { vars.saved = vars.question.clone() }
+    vars.answer = "<${vars.question}>"
+    .Ok(())
+}
+
+fn call_text(response: Response) -> str { "${response.status.code()} ${std.text.from_utf8_lossy(response.body)}" }
+
+fn get_call(mut app: App<(), CallVars>, path: str) -> Response fails { InvalidTarget } {
+    app.request_with_calls(Request.new(.Get, "$path")?, { mut vars => program(mut vars) })
+}
+
+test "a handler goes on after the program" {
+    let app = call_app(false)?
+    assert call_text(get_call(mut app, "/ask/tea")?) == "200 <tea> tea"
+    assert call_text(get_call(mut app, "/twice")?) == "200 <<one> two>"
+    assert call_text(get_call(mut app, "/quiet")?) == "200 quiet"
+    assert call_text(get_call(mut app, "/ask/fail")?) == "409 error: the program failed"
+    assert app.uploads.is_empty()
+}
+
+test "a call without a program fails" {
+    let app = call_app(false)?
+    assert call_text(app.request(Request.new(.Get, "/other")?)) == "500 "
+    assert call_text(app.request(Request.new(.Get, "/file")?)) == "500 error: the server cannot read files without the layer hokuchi_files.Live"
+    assert call_text(app.request(Request.new(.Get, "/ask/tea")?)) == "500 error: Context.call needs a program, such as the one of Server.run_with_calls"
+}
+
+/// Returns the response and all questions of the program.
+fn ask_with_middleware(path: str) -> (Response, str) fails { InvalidPattern, InvalidTarget } {
+    let app = call_app(true)?
+    let questions = ""
+    let response = app.request_with_calls(Request.new(.Get, "$path")?, { mut vars =>
+        questions.push("${vars.question},")
+        if path == "/quiet" && vars.question.starts_with("save") { return .Err(Error.http(Status.CONFLICT, "not saved")) }
+        program(mut vars)
+    })
+    assert app.uploads.is_empty()
+    (response, questions)
+}
+
+test "a middleware can call before and after the handler" {
+    let (response, questions) = ask_with_middleware("/ask/tea")?
+    assert call_text(response) == "200 <tea> tea" && questions == "before,tea,save 9,"
+    assert response.headers.get("x-before") == .Some(b"<before>") && response.headers.get("x-after") == .Some(b"<tea>")
+    // An error of the last call replaces the response.
+    let (not_saved, tries) = ask_with_middleware("/quiet")?
+    assert call_text(not_saved) == "409 error: not saved" && tries == "before,save 5,"
+    // The middleware has nothing to save after an error.
+    let (failed, fewer) = ask_with_middleware("/ask/fail")?
+    assert call_text(failed) == "409 error: the program failed" && fewer == "before,fail,"
+    let (streamed, more) = ask_with_middleware("/stream")?
+    assert streamed.status == Status.OK && streamed.stream.is_some() && more == "before,save 0,"
+    let (other, _) = ask_with_middleware("/other")?
+    assert other.status == Status.INTERNAL_SERVER_ERROR
+    // The program has no part in files.
+    let (file, none) = ask_with_middleware("/file")?
+    assert call_text(file) == "500 error: the server cannot read files without the layer hokuchi_files.Live" && none == "before,"
+}
+
+test "an etag needs the answer of the program" {
+    let app = call_app(false)?
+    app.middleware("/tag/*", etag)?
+    app.get("/tag/:name", ask_program)?
+    let request = Request.new(.Get, "/tag/fail")?
+    request.headers.append("if-none-match", "*")?
+    let response = app.request_with_calls(move request, { mut vars => program(mut vars) })
+    assert call_text(response) == "409 error: the program failed"
+
+    let first = app.request_with_calls(Request.new(.Get, "/tag/tea")?, { mut vars => program(mut vars) })
+    let tag = std.text.from_utf8_lossy(first.headers.get("etag") ?? b"no tag")
+    assert first.status == Status.OK && tag == std.text.from_utf8_lossy(etag_of(first.body))
+    let again = Request.new(.Get, "/tag/tea")?
+    again.headers.append("if-none-match", "$tag")?
+    let second = app.request_with_calls(move again, { mut vars => program(mut vars) })
+    assert second.status == Status.NOT_MODIFIED && second.body.is_empty() && second.headers.get("etag") == first.headers.get("etag")
+    let head = app.request_with_calls(Request.new(.Head, "/tag/tea")?, { mut vars => program(mut vars) })
+    assert head.headers.get("etag") == first.headers.get("etag")
+}
+
+test "an etag needs the body of the request, if the handler reads it" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("*", etag)?
+    app.get("/", { c => c.collect(100, { c => c.text("${c.request().body.len()} bytes") }) })?
+    let response = app.request_in_pieces(Request.new(.Get, "/")?, ["tea"])
+    assert call_text(response) == "200 3 bytes" && response.headers.get("etag") == .Some(etag_of(b"3 bytes"))
+}
+
+test "an error handler that calls does not get the error of its own call" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.get("/", { _ => .Err(status_error(Status.NOT_FOUND)) })?
+    app.on_error({ move _error, c => c.call({ c => c.text("found") }) })
+    assert app.request(Request.new(.Get, "/")?).status == Status.INTERNAL_SERVER_ERROR
+}
+
+test "at least one task runs the program" {
+    assert ServerOptions { program_tasks: 0 }.callers() == 1
+    assert ServerOptions { program_tasks: 1 }.callers() == 1
+    assert ServerOptions {}.callers() == 4
+}
+
+/// A call can come between a file and its first byte. The server then closes the file once.
+fn check_file_of_call(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { RemoteAddresses, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let jobs: std.sync.Channel<FileJob> = std.sync.Channel.unbounded()
+    defer give_up_jobs(move jobs)
+    let answers: std.sync.Channel<FileAnswer> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move answers) { move answer => FileAnswer.release(move answer) }
+    let sender = FileSender { answers: answers.sink(), waker: event_loop.poller.waker(arrival_token())? }
+    defer FileSender.release(move sender)
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    // The number of files that the server opens, and the end of the answer.
+    let large = std.text.from_utf8_lossy(digits(0, 200_000))
+    let cases: Vec<(str, i64, str)> = [("/file", 1, large.clone()), ("/lost/text", 1, "error: the program failed"), ("/lost/large", 2, large), ("/lost/missing", 1, "\r\n\r\n404 Not Found"), ("/lost/call", 1, "<> no name"), ("/lost/stream", 1, "streamed\r\n0\r\n\r\n")]
+    for (path, files, end) in cases {
+        let closes = send_and_count(client, get_text(path), probe)?
+        event_loop.turn(app, inbox)?
+        while event_loop.slots[0].interest != .Read {
+            if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+            do_jobs(app, mut event_loop, jobs, answers, sender)
+        }
+        // The file is closed before its last byte leaves the server. Reading the answer can open and close a poller,
+        // which counts as a close, when the data of the server arrives late, as in CI.
+        assert probe.closes.load(.Acquire) == closes + files
+        assert take_until(client, end)?.ends_with(end)
+    }
+    // The client gets the rest of an answer although the next request waits for the program.
+    probe.send_blocks.store(true, .Release)
+    std.sys.Net.send(client, "${get_text("/missing")}${get_text("/ask/tea")}")?
+    event_loop.turn(app, inbox)?
+    // The call of the middleware for the first request
+    do_jobs(app, mut event_loop, jobs, answers, sender)
+    assert event_loop.slots[0].file.is_waiting && event_loop.slots[0].waits_to_write()
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].waits_to_write()
+    probe.send_blocks.store(false, .Release)
+    event_loop.turn(app, inbox)?
+    assert take_until(client, "Not Found")?.ends_with("404 Not Found") && event_loop.slots[0].interest == .Nothing
+    while event_loop.slots[0].interest != .Read {
+        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        do_jobs(app, mut event_loop, jobs, answers, sender)
+    }
+    assert take_until(client, "tea")?.ends_with("\r\n\r\n<tea> tea")
+}
+
+/// Adds what a middleware outside sees.
+fn see_response(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    let response = next.run(mut c)
+    response.headers.append("x-seen", "${response.status.code()}") ?? ()
+    response.headers.append("vary", "origin") ?? ()
+    .Ok(response)
+}
+
+fn save_user(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    let response = next.run(mut c)
+    let user = c.param("user") ?? "nobody"
+    response.headers.append("x-early-$user", "1") ?? ()
+    let saved = c.call_after(move response, { c, response =>
+        c.vars.question = "${c.param("user") ?? "nobody"} ${response.status.code()} ${response.headers.get("x-inner").is_some()}"
+        response.headers.append("x-user-${c.param("user") ?? "nobody"}", "1") ?? ()
+        true
+    })?
+    saved.headers.append("x-late-$user", "1") ?? ()
+    .Ok(saved)
+}
+
+fn see_inside(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    let response = next.run(mut c)
+    response.headers.append("x-inner", "1") ?? ()
+    response.headers.append("vary", "accept") ?? ()
+    .Ok(response)
+}
+
+fn see_middle(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    let response = next.run(mut c)
+    response.headers.append("x-middle", "1") ?? ()
+    .Ok(response)
+}
+
+fn check_user(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "check"
+    let response = c.call_before(move next, { c, move next => .Ok(next.run(mut c)) })?
+    response.headers.append("x-check", "1") ?? ()
+    .Ok(response)
+}
+
+fn finish_done(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    if c.param("name") == .Some("missing") { return .Err(status_error(Status.NOT_FOUND)) }
+    .Ok(Response.text("done").with_status(Status.CREATED))
+}
+
+/// Returns the answer with its headers in order, and the questions of the program.
+fn answer_of(mut app: App<(), CallVars>, path: str, failing: str) -> str fails { InvalidTarget } {
+    let questions = ""
+    let response = app.request_with_calls(Request.new(.Get, "$path")?, { mut vars =>
+        if vars.question == failing { return .Err(Error.http(Status.CONFLICT, "failed")) }
+        if vars.question != "wait" { questions.push("${vars.question},") }
+        .Ok(())
+    })
+    let lines: Vec<str> = []
+    for i in 0..response.headers.len() {
+        let name = std.text.from_utf8_lossy(response.headers.name_at(i))
+        if name != "content-type" { lines.push("$name=${std.text.from_utf8_lossy(response.headers.value_at(i))}") }
+    }
+    std.slice.sort(mut lines)
+    "${call_text(response)} [${std.text.join(lines, " ")}] $questions"
+}
+
+fn ask_as_user(path: str, failing: str) -> str fails { InvalidPattern, InvalidTarget } {
+    let inner: App<(), CallVars> = App.with_state((), AppOptions {})?
+    inner.middleware("/*", save_user)?
+    inner.middleware("/*", see_inside)?
+    inner.get("/ready/:name", finish_done)?
+    inner.get("/wait/:name", { c =>
+        c.vars.question = "wait"
+        c.call(finish_done)
+    })?
+    inner.on_error({ move error, c => c.text("inner ${error.message()}") })
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", see_response)?
+    app.middleware("/:user/*", save_user)?
+    app.middleware("/*", see_middle)?
+    app.middleware("/*", check_user)?
+    app.route("/tea", inner)?
+    app.on_error({ move error, c => c.text("outer ${error.message()}") })
+    answer_of(mut app, path, failing)?
+}
+
+test "a middleware with a call does the same, whether the handler waits or not" {
+    let inside = "vary=accept vary=origin x-check=1 x-early-nobody=1 x-early-tea=1 x-inner=1 x-late-nobody=1 x-late-tea=1 x-middle=1 x-seen=200 x-user-nobody=1 x-user-tea=1"
+    let cases: Vec<(str, str, str)> = [
+        ("a", "", "201 done [$inside] check,nobody 201 true,tea 201 true,"),
+        ("missing", "", "404 inner 404 Not Found [$inside] check,nobody 404 true,tea 404 true,"),
+        // The headers of the step that fails and of those inside it are gone, and its own error handler answers.
+        ("a", "nobody 201 true", "409 inner failed [vary=origin x-check=1 x-early-tea=1 x-late-tea=1 x-middle=1 x-seen=200 x-user-tea=1] check,tea 409 false,"),
+        ("a", "check", "409 outer failed [vary=origin x-early-tea=1 x-late-tea=1 x-middle=1 x-seen=200 x-user-tea=1] tea 409 false,"),
+        ("a", "tea 201 true", "409 outer failed [vary=origin x-seen=200] check,nobody 201 true,"),
+    ]
+    for (name, failing, expected) in cases {
+        assert ask_as_user("/tea/ready/$name", failing)? == expected
+        assert ask_as_user("/tea/wait/$name", failing)? == expected
+    }
+}
+
+test "a middleware outside a call sees the status of a response that is ready" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", see_response)?
+    app.middleware("/*", save_user)?
+    app.get("/ready/:name", finish_done)?
+    assert answer_of(mut app, "/ready/a", "")?.contains("x-seen=201")
+}
+
+/// The client gets the header only if both calls succeed, because the handler sets it after them.
+fn call_and_set(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "one"
+    let response = c.call({ c =>
+        c.vars.question = "two"
+        c.call(quiet)
+    })?
+    response.headers.append("x-set", "1") ?? ()
+    .Ok(response)
+}
+
+test "a handler that calls twice sets its headers only without an error" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.get("/", call_and_set)?
+    assert answer_of(mut app, "/", "")? == "200 quiet [x-set=1] one,two,"
+    assert answer_of(mut app, "/", "one")? == "409 failed [] "
+    assert answer_of(mut app, "/", "two")? == "409 failed [] one,"
+}
+
+/// Calls before and after the rest.
+fn call_around(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "before"
+    let waiting = c.call_before(move next, { c, move next => .Ok(next.run(mut c)) })?
+    waiting.headers.append("x-between", "1") ?? ()
+    let response = c.call_after(move waiting, { c, _ =>
+        c.vars.question = "after"
+        true
+    })?
+    response.headers.append("x-around", "1") ?? ()
+    .Ok(response)
+}
+
+test "a middleware that calls twice sets its headers only without an error" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", call_around)?
+    app.get("/quiet", quiet)?
+    assert answer_of(mut app, "/quiet", "")? == "200 quiet [x-around=1 x-between=1] before,after,"
+    assert answer_of(mut app, "/quiet", "before")? == "409 failed [] after,"
+    assert answer_of(mut app, "/quiet", "after")? == "409 failed [] before,"
+}
+
+/// Loads the user before the rest, and saves the user after it.
+fn load_and_save(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "load"
+    c.call_before(move next, { c, move next =>
+        let response = next.run(mut c)
+        response.headers.append("x-loaded", "1") ?? ()
+        let saved = c.call_after(move response, { c, _ =>
+            c.vars.question = "save"
+            true
+        })?
+        saved.headers.append("x-saved", "1") ?? ()
+        .Ok(saved)
+    })
+}
+
+fn wait_quietly(mut c: Context<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "wait"
+    c.call(quiet)
+}
+
+test "a header of a middleware that has called before and after needs both calls" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", see_response)?
+    app.middleware("/*", load_and_save)?
+    app.get("/ready", quiet)?
+    app.get("/wait", wait_quietly)?
+    for path in ["/ready", "/wait"] {
+        assert answer_of(mut app, path, "")? == "200 quiet [vary=origin x-loaded=1 x-saved=1 x-seen=200] load,save,"
+        assert answer_of(mut app, path, "save")? == "409 failed [vary=origin x-seen=200] load,"
+    }
+}
+
+test "an error keeps the headers that a failed handler has replaced" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", { c, move next =>
+        let response = next.run(mut c)
+        response.headers.set("cache-control", "no-store") ?? ()
+        .Ok(response)
+    })?
+    app.middleware("/*", check_user)?
+    app.get("/", { c =>
+        c.vars.question = "read"
+        let response = c.call(quiet)?
+        response.headers.append("cache-control", "max-age=60") ?? ()
+        .Ok(response)
+    })?
+    assert answer_of(mut app, "/", "")? == "200 quiet [cache-control=max-age=60 x-check=1] check,read,"
+    assert answer_of(mut app, "/", "read")? == "409 failed [cache-control=no-store x-check=1] check,"
+}
+
+fn save_twice(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    let response = c.call_after(next.run(mut c), { c, _ =>
+        c.vars.question = "first"
+        true
+    })?
+    c.call_after(move response, { c, _ =>
+        c.vars.question = "second"
+        true
+    })
+}
+
+test "an error of each call after the handler goes to the error handlers" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", save_twice)?
+    app.get("/ready", quiet)?
+    app.get("/wait", wait_quietly)?
+    app.on_error({ move error, c => c.text("sorry, ${error.message()}") })
+    for path in ["/ready", "/wait"] {
+        assert answer_of(mut app, path, "first")? == "409 sorry, failed [] second,"
+        assert answer_of(mut app, path, "second")? == "409 sorry, failed [] first,"
+    }
+}
+
+/// Returns the calls that the program does when the server ends during the first one.
+fn first_call(calls: std.sync.Channel<Call<u64>>) -> Vec<u64> needs { std.sys.Net, std.sys.Clock } {
+    let done: Vec<u64> = []
+    let has_worked: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let waiting: Calls<u64> = Calls { waiting: calls, has_worked: has_worked }
+    waiting.each({ mut time =>
+        done.push(time)
+        end_calls(calls)
+        .Ok(())
+    })
+    done
+}
+
+/// Returns the token of a connection that has waited for a call until its time was over.
+fn ask_and_leave(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, jobs: std.sync.Channel<FileJob>, sender: FileSender) -> u64 needs { RemoteAddresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET /ask/gone HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
+    while event_loop.waiting.is_empty() { event_loop.turn(app, inbox)? }
+    let token = event_loop.waiting[0]
+    event_loop.send_jobs(jobs, sender, app)
+    std.sys.Clock.Test.advance(std.time.seconds(30))
+    event_loop.turn(app, inbox)?
+    assert receive_all(client)?.ends_with("\r\n\r\nerror: 504 Gateway Timeout")
+    token
+}
+
+/// The program never answers the first call in time.
+fn check_call_time(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { RemoteAddresses, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let jobs: std.sync.Channel<FileJob> = std.sync.Channel.unbounded()
+    defer give_up_jobs(move jobs)
+    let answers: std.sync.Channel<FileAnswer> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move answers) { move answer => FileAnswer.release(move answer) }
+    let sender = FileSender { answers: answers.sink(), waker: event_loop.poller.waker(arrival_token())? }
+    defer FileSender.release(move sender)
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, get_text("/twice"))?
+    event_loop.turn(app, inbox)?
+    event_loop.send_jobs(jobs, sender, app)
+    let .Ok(first) = move answers.try_recv() else { return assert false }
+    let now = std.sys.Clock.now()
+    assert event_loop.slots[0].interest == .Nothing && deadline(mut event_loop, 0) == now + 30_000_000_000
+    std.sys.Clock.Test.advance(std.time.seconds(20))
+    event_loop.take_file(move first, app)
+    // The second call has its own time.
+    assert deadline(mut event_loop, 0) == now + 50_000_000_000
+    event_loop.send_jobs(jobs, sender, app)
+    std.sys.Net.send(client, get_text("/ask/tea"))?
+    std.sys.Clock.Test.advance(std.time.seconds(30))
+    event_loop.turn(app, inbox)?
+    assert take_until(client, "Timeout")?.ends_with("\r\n\r\nerror: 504 Gateway Timeout")
+    while event_loop.slots[0].interest != .Nothing { event_loop.turn(app, inbox)? }
+    // The answer to the old call is not the one that the next request waits for.
+    let .Ok(late) = move answers.try_recv() else { return assert false }
+    event_loop.take_file(move late, app)
+    assert event_loop.slots[0].interest == .Nothing
+    event_loop.send_jobs(jobs, sender, app)
+    let .Ok(last) = move answers.try_recv() else { return assert false }
+    event_loop.take_file(move last, app)
+    assert take_until(client, "tea")?.ends_with("\r\n\r\n<tea> tea")
+
+    // A late answer does not disturb a file that the server reads. Middleware gets no second call without its values.
+    std.sys.Net.send(client, get_text("/user/late"))?
+    while event_loop.slots[0].interest != .Nothing { event_loop.turn(app, inbox)? }
+    event_loop.send_jobs(jobs, sender, app)
+    std.sys.Clock.Test.advance(std.time.seconds(30))
+    event_loop.turn(app, inbox)?
+    let late_answer = take_until(client, "Timeout")?
+    assert late_answer.ends_with("\r\n\r\nerror: 504 Gateway Timeout") && late_answer.contains("x-early-nobody") && late_answer.contains("x-early-late") && !late_answer.contains("x-late")
+    std.sys.Net.send(client, get_text("/file"))?
+    while !event_loop.slots[0].file.is_waiting { event_loop.turn(app, inbox)? }
+    event_loop.send_jobs(jobs, sender, app)
+    let .Ok(old) = move answers.try_recv() else { return assert false }
+    event_loop.take_file(move old, app)
+    assert event_loop.slots[0].file.is_waiting && !event_loop.slots[0].file.needs_job
+    let large = std.text.from_utf8_lossy(digits(0, 200_000))
+    while event_loop.slots[0].interest != .Read {
+        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        do_jobs(app, mut event_loop, jobs, answers, sender)
+    }
+    assert take_until(client, large)?.ends_with(large)
+
+    // Without any time, the server does not start the call. The late answer can also find a connection that ends.
+    event_loop.options.call_time = std.time.seconds(0)
+    std.sys.Net.send(client, get_text("/ask/none"))?
+    event_loop.turn(app, inbox)?
+    event_loop.send_jobs(jobs, sender, app)
+    assert take_until(client, "Timeout")?.ends_with("\r\n\r\nerror: 504 Gateway Timeout") && answers.len() == 0
+    event_loop.options.call_time = std.time.seconds(30)
+    std.sys.Net.send(client, "GET /ask/last HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")?
+    while event_loop.slots[0].interest != .Nothing { event_loop.turn(app, inbox)? }
+    event_loop.send_jobs(jobs, sender, app)
+    std.sys.Clock.Test.advance(std.time.seconds(30))
+    event_loop.turn(app, inbox)?
+    let .Ok(closing) = move answers.try_recv() else { return assert false }
+    event_loop.take_file(move closing, app)
+    assert receive_all(client)?.ends_with("\r\n\r\nerror: 504 Gateway Timeout")
+
+    // The late answer can also find no connection.
+    let left = ask_and_leave(app, mut event_loop, inbox, peer, jobs, sender)?
+    while event_loop.find(left) is .Some(_) { event_loop.turn(app, inbox)? }
+    let .Ok(gone) = move answers.try_recv() else { return assert false }
+    assert gone.token == left
+    event_loop.take_file(move gone, app)
+
+    // The time of the first of these calls is over, and the server stops before the last one begins.
+    let calls: std.sync.Channel<Call<u64>> = std.sync.Channel.unbounded()
+    defer give_up_calls(move calls)
+    let values: std.sync.Channel<CallAnswer<u64>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move values)
+    let current = std.sys.Clock.now()
+    for time in [current, current + 1, current + 1] {
+        put_call(calls, time, values, sender)
+    }
+    // The program does the call that still has time, and ends the server.
+    assert first_call(calls) == [current + 1] && calls.len() == 0
+}
+
+/// Adds a call whose value is also the end of its time.
+fn put_call(calls: std.sync.Channel<Call<u64>>, time: u64, values: std.sync.Channel<CallAnswer<u64>>, sender: FileSender) {
+    match move calls.try_send(Call { vars: time, stream: BodyStream { id: 0 }, token: 0, deadline: time, answers: values.sink(), sender: sender.share() }) {
+        .Ok(_) => {}
+        .Err(.Full { item }) => Call.release(move item)
+        .Err(.Closed { item }) => Call.release(move item)
+    }
+}
+
+/// Returns when each run of a program begins, in milliseconds, and the log. The number of the run decides what it does.
+fn run_steps(calls: std.sync.Channel<Call<u64>>, values: std.sync.Channel<CallAnswer<u64>>, sender: FileSender) -> (Vec<u64>, Vec<str>) needs { std.sys.Net, std.sys.Clock } {
+    let lines: std.sync.Channel<LogLine> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move lines)
+    let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    // Another task still works, so the calls stay.
+    let hopeful: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
+    let start = std.sys.Clock.now()
+    let times: Vec<u64> = []
+    run_program(calls, hopeful, lines, lost) { waiting =>
+        times.push((std.sys.Clock.now() - start) / 1_000_000)
+        let run = times.len()
+        if run == 8 { end_calls(calls) } else if run != 2 { put_call(calls, std.u64.MAX, values, sender) }
+        if run == 3 || run == 5 || run == 7 { waiting.each({ _ => .Err(Error.new("broken")) }) }
+        if run == 3 || run >= 6 { .Ok(()) } else { .Err(Error.new("no database")) }
+    }
+    let log: Vec<str> = []
+    while lines.try_recv() is .Ok(line) {
+        for field in line.fields { if field.value is .Str(cause) { log.push("${line.message}, ${field.name}: $cause") } }
+    }
+    (times, log)
+}
+
+test "a program that cannot start tries again after a pause, and the log says why once" {
+    provide { std.sys.Host } {
+        let poller = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut poller) ?? ()
+        let calls: std.sync.Channel<Call<u64>> = std.sync.Channel.unbounded()
+        defer give_up_calls(move calls)
+        let values: std.sync.Channel<CallAnswer<u64>> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move values)
+        let answers: std.sync.Channel<FileAnswer> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.close_drain(move answers) { move answer => FileAnswer.release(move answer) }
+        let sender = FileSender { answers: answers.sink(), waker: poller.waker(arrival_token())? }
+        defer FileSender.release(move sender)
+        provide { std.sys.Clock.Test } {
+            let (times, log) = run_steps(calls, values, sender)
+            // There is no pause after the runs 3, 5 and 7, which have done a call.
+            assert times == [0, 500, 1000, 1000, 1500, 1500, 2000, 2000]
+            assert log == [
+                "the program for the calls failed, cause: no database",
+                "the program for the calls failed, cause: no database",
+                "the program for the calls failed, cause: no database",
+                "the program for the calls failed, cause: the program has returned before the server ended",
+            ]
+        }
+    }
+}
+
+test "a program that cannot start makes no attempt without a call" {
+    let calls: std.sync.Channel<Call<u64>> = std.sync.Channel.unbounded()
+    defer give_up_calls(move calls)
+    let is_over: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let start = std.sys.Clock.now()
+        scope {
+            let waiter = fork {
+                wait_for_call(calls)
+                is_over.store(true, .Release)
+            }
+            // Only the task moves this clock.
+            while !is_over.load(.Acquire) && std.sys.Clock.now() < start + 2_000_000_000 { std.tasks.fiber_yield() }
+            assert !is_over.load(.Acquire)
+            end_calls(calls)
+            std.tasks.Task.join_ok(move waiter)
+        }
+    }
+}
+
+/// Runs a check with an app that does the work for a call at once.
+fn run_call_check(check: u64) needs { std.sys.Net, std.sys.Poll } fails { InvalidPattern, std.sys.IoError } {
+    let app = call_app(check == 31)?
+    let waiting: std.sync.Channel<LogLine> = std.sync.Channel.new(MAX_WAITING)
+    defer std.sync.Channel.release(move waiting)
+    let lost: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    // The calls whose end the app has not seen
+    let open_calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    run_check({ move work =>
+        match move work {
+            .Call(stream, token, sender) => {
+                let _ = open_calls.fetch_add(1, .AcqRel)
+                if app.uploads.remove(stream.id) is .Some(upload) {
+                    upload.called = .Some(program(mut upload.context.vars))
+                    upload.has_vars = false
+                    app.uploads.insert(stream.id, move upload)
+                }
+                sender.send(FileAnswer { token: token, result: .Called(stream) })
+                FileSender.release(move sender)
+                Response.new(Status.OK)
+            }
+            .Called(stream) => {
+                let _ = open_calls.fetch_sub(1, .AcqRel)
+                if app.uploads.remove(stream.id) is .Some(upload) {
+                    upload.has_vars = true
+                    app.uploads.insert(stream.id, move upload)
+                }
+                app.work(.Called(stream), waiting, lost)
+            }
+            rest => app.work(move rest, waiting, lost)
+        }
+    }, check, new_probe())?
+    // The app also sees the end of a late call, and then drops its values.
+    assert app.uploads.is_empty() && open_calls.load(.Acquire) == 0
+}
+
+test "the server closes the file of a response that waits for a call" { provide { std.sys.Host } { run_call_check(31)? } }
+
+test "a call has a time limit" { provide { std.sys.Host } { run_call_check(32)? } }
+
+/// What the program and the clients of a test tell each other.
+struct CallGate {
+    is_open: std.sync.Atomic<bool>
+    has_database: std.sync.Atomic<bool>
+    has_slow_call: std.sync.Atomic<bool>
+    has_late_call: std.sync.Atomic<bool>
+    starts: std.sync.Atomic<u64>
+}
+
+fn new_gate() -> CallGate {
+    CallGate { is_open: std.sync.Atomic.new(false), has_database: std.sync.Atomic.new(false), has_slow_call: std.sync.Atomic.new(false), has_late_call: std.sync.Atomic.new(false), starts: std.sync.Atomic.new(0) }
+}
+
+fn wait_until(flag: std.sync.Atomic<bool>) needs { std.sys.Clock } {
+    while !flag.load(.Acquire) { std.sys.Clock.sleep(std.time.millis(1)) }
+}
+
+/// Each run fails until there is a database.
+fn slow_program(calls: Calls<CallVars>, gate: CallGate) -> Result<(), Error> needs { std.sys.Net, std.sys.Clock } {
+    let _ = gate.starts.fetch_add(1, .AcqRel)
+    if !gate.has_database.load(.Acquire) { return .Err(Error.http(Status.SERVICE_UNAVAILABLE, "no database")) }
+    calls.each({ mut vars =>
+        if vars.question == "broken" { return .Err(Error.new("no connection")) }
+        if vars.question == "late" { gate.has_late_call.store(true, .Release) }
+        if vars.question == "slow" {
+            gate.has_slow_call.store(true, .Release)
+            wait_until(gate.is_open)
+        }
+        program(mut vars)
+    })
+    .Err(Error.new("no database"))
+}
+
+fn get_text(target: str) -> str { "GET $target HTTP/1.1\r\nHost: a\r\n\r\n" }
+
+fn leave_early(port: u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, get_text("/ask/gone"))?
+}
+
+fn check_calls(port: u16, gate: CallGate) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    assert exchange(port, get_text("/ask/first"), 100)?.ends_with("\r\n\r\nerror: no database")
+    assert exchange(port, get_text("/ask/second"), 100)?.ends_with("\r\n\r\nerror: no database") && gate.starts.load(.Acquire) > 1
+    gate.has_database.store(true, .Release)
+    assert exchange(port, get_text("/ask/tea"), 100)?.ends_with("\r\n\r\n<tea> tea")
+    let starts = gate.starts.load(.Acquire)
+    assert exchange(port, get_text("/ask/fail"), 100)?.starts_with("HTTP/1.1 409 ")
+    assert exchange(port, get_text("/ask/tea"), 100)?.ends_with("\r\n\r\n<tea> tea") && gate.starts.load(.Acquire) == starts
+    let saved = exchange(port, get_text("/user/tea"), 100)?
+    assert saved.contains("x-user-nobody: 1\r\n") && saved.contains("x-late-nobody: 1\r\n")
+    // The program opens a new connection to the database after this one.
+    assert exchange(port, get_text("/ask/broken"), 100)?.ends_with("\r\n\r\nerror: no connection")
+    assert exchange(port, get_text("/ask/tea"), 100)?.ends_with("\r\n\r\n<tea> tea") && gate.starts.load(.Acquire) == starts + 1
+    assert exchange(port, get_text("/other"), 100)?.starts_with("HTTP/1.1 500 ")
+    assert exchange(port, get_text("/twice"), 100)?.ends_with("\r\n\r\n<<one> two>")
+    let two = exchange(port, "${get_text("/ask/a")}${get_text("/ask/b")}", 100)?
+    assert two.contains("\r\n\r\n<a> aHTTP/1.1 200 ") && two.ends_with("\r\n\r\n<b> b")
+    assert exchange(port, "POST /upload HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc", 100)?.ends_with("\r\n\r\n<upload> 3")
+
+    let slow = connect(port)?
+    defer std.sys.Net.close_quiet(move slow)
+    std.sys.Net.send(slow, get_text("/ask/slow"))?
+    wait_until(gate.has_slow_call)
+    // Each thread of the server gets one of these connections, also the one with the slow call.
+    for _ in 0..std.tasks.Tasks.width() { assert exchange(port, get_text("/quiet"), 100)?.ends_with("quiet") }
+    // This client does not wait for its answer.
+    leave_early(port)?
+    gate.is_open.store(true, .Release)
+    std.sys.Net.shutdown_write(slow)?
+    assert receive_all(slow)?.ends_with("\r\n\r\n<slow> slow")
+}
+
+fn run_slow_calls(log: LogGate) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, RemoteAddresses } fails { std.sys.IoError } {
+    let gate = new_gate()
+    provide { SlowLog(log) } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { program_tasks: 1 })
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_calls(port, gate)
+                gate.is_open.store(true, .Release)
+                handle.stop()
+                result is .Some(_)
+            }
+            let ended: Option<()> = try Server.run_with_calls(move server, { => try call_app(false) }, { calls => slow_program(calls, gate) })
+            assert std.tasks.Task.join_ok(move checks)
+            assert ended is .Some(_)
+        }
+    }
+}
+
+test "a slow call does not delay the other requests" {
+    let log = LogGate { is_open: std.sync.Atomic.new(true), records: std.sync.Atomic.new(0) }
+    provide { std.sys.Host, std.tasks.PoolTasks, Defaults } { run_slow_calls(log)? }
+    // The first runs have the same error. The program also fails after the broken connection, and at the end.
+    assert log.records.load(.Acquire) == 3
+}
+
+/// The only task of the program has a slow call, so the second one does not start in time.
+fn check_late_calls(port: u16, gate: CallGate) needs { std.sys.Net } fails { std.sys.IoError } {
+    assert exchange(port, get_text("/ask/slow"), 100)?.ends_with("504 Gateway Timeout")
+    assert exchange(port, get_text("/ask/late"), 100)?.ends_with("504 Gateway Timeout")
+    let saved = exchange(port, get_text("/user/late"), 100)?
+    assert saved.ends_with("504 Gateway Timeout") && saved.contains("x-early-nobody") && saved.contains("x-early-late") && !saved.contains("x-late")
+    gate.is_open.store(true, .Release)
+    while !exchange(port, get_text("/ask/tea"), 100)?.ends_with("<tea> tea") {}
+    // The program has done two calls, and the one that it does not need to do is gone.
+    assert !gate.has_late_call.load(.Acquire)
+}
+
+test "the program skips a call whose time is over" {
+    let gate = new_gate()
+    gate.has_database.store(true, .Release)
+    gate.starts.store(1, .Release)
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Defaults } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { program_tasks: 1, call_time: std.time.millis(100) })
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_late_calls(port, gate)
+                gate.is_open.store(true, .Release)
+                handle.stop()
+                result is .Some(_)
+            }
+            let ended: Option<()> = try Server.run_with_calls(move server, { => try call_app(false) }, { calls => slow_program(calls, gate) })
+            assert std.tasks.Task.join_ok(move checks)
+            assert ended is .Some(_)
+        }
+    }
+}
+
+/// Each thread of the server has a client that has sent only a part of its request. The threads then end one
+/// after the other, and the program still answers the calls of the last one.
+fn check_calls_at_the_end(port: u16, handle: ServerHandle) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let clients: Vec<i32> = []
+    let width = std.tasks.Tasks.width()
+    for _ in 0..width {
+        let client = connect(port)?
+        errdefer std.sys.Net.close_quiet(move client)
+        std.sys.Net.send(client, "GET /ask/tea HTTP/1.1\r\n")?
+        clients.push(std.os.into_raw(move client))
+    }
+    // The server has taken every client before it stops, so no connection opens after this.
+    while handle.count_open() < width { std.sys.Clock.sleep(std.time.millis(1)) }
+    handle.stop()
+    for raw in clients {
+        // A thread ends only after its client has gone. The next client asks when the server has closed this
+        // connection, so every other thread has left before the last client makes its call.
+        let open = handle.count_open()
+        scope {
+            let client = std.os.from_raw(raw)
+            defer std.sys.Net.close_quiet(move client)
+            std.sys.Net.send(client, "Host: a\r\n\r\n")?
+            assert receive_all(client)?.ends_with("\r\n\r\n<tea> tea")
+        }
+        while handle.count_open() >= open { std.sys.Clock.sleep(std.time.millis(1)) }
+        // Gives the thread the time to end.
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+test "the program answers until the last thread of the server ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Defaults } {
+        let options = ServerOptions { program_tasks: 2, first_request_time: std.time.seconds(30), call_time: std.time.seconds(5) }
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(move options)
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_calls_at_the_end(port, handle)
+                handle.stop()
+                result is .Some(_)
+            }
+            let ended: Option<()> = try Server.run_with_calls(move server, { => try call_app(false) }, { calls =>
+                calls.each({ mut vars => program(mut vars) })
+                .Ok(())
+            })
+            assert std.tasks.Task.join_ok(move checks)
+            assert ended is .Some(_)
+        }
+    }
+}
+
+test "only the last one that leaves ends the calls" {
+    let calls: std.sync.Channel<Call<u64>> = std.sync.Channel.unbounded()
+    defer give_up_calls(move calls)
+    // The acceptor and two threads of the server.
+    let running: std.sync.Atomic<u64> = std.sync.Atomic.new(3)
+    leave(running, calls)
+    assert running.load(.Acquire) == 2 && !calls.is_closed()
+    leave(running, calls)
+    assert running.load(.Acquire) == 1 && !calls.is_closed()
+    leave(running, calls)
+    assert running.load(.Acquire) == 0 && calls.is_closed()
+}
+
+/// The second file comes after the call that saves something, so the server keeps it open during the call.
+fn check_many_calls(port: u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let first = connect(port)?
+    defer std.sys.Net.close_quiet(move first)
+    std.sys.Net.send(first, get_text("/together"))?
+    std.sys.Net.shutdown_write(first)?
+    assert exchange(port, get_text("/together"), 100)?.ends_with("\r\n\r\n<together>")
+    assert receive_all(first)?.ends_with("\r\n\r\n<together>")
+    let file = exchange(port, get_text("/file"), 100)?
+    assert file.contains("\r\nx-after: ") && file.ends_with(std.text.from_utf8_lossy(digits(0, 200_000)))
+}
+
+/// Answers `together` only when two tasks have such a call.
+fn answer_together(calls: Calls<CallVars>, count: std.sync.Atomic<u64>) -> Result<(), Error> needs { std.sys.Net, std.sys.Clock } {
+    calls.each({ mut vars =>
+        if vars.question == "together" {
+            let _ = count.fetch_add(1, .AcqRel)
+            while count.load(.Acquire) < 2 { std.sys.Clock.sleep(std.time.millis(1)) }
+        }
+        program(mut vars)
+    })
+    .Ok(())
+}
+
+test "several tasks run the program, also when they need all places of the pool" {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, TestFiles, NoAddresses } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { program_tasks: std.tasks.Tasks.carrier_limit() })
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_many_calls(port)
+                handle.stop()
+                result is .Some(_)
+            }
+            let ended: Option<()> = try Server.run_with_calls(move server, { => try call_app(true) }, { calls => answer_together(calls, count) })
+            assert std.tasks.Task.join_ok(move checks)
+            assert ended is .Some(_)
+        }
+    }
+}
+
+fn is_used(address: std.sys.SocketAddr) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, FileSystem, RemoteAddresses, std.Log } fails { InvalidPattern } {
+    try {
+        serve_with_calls({ => try call_app(false) }, address, { _ => .Ok(()) })?
+        false
+    } catch {
+        std.sys.IoError { .. } => true
+        _ => ?
+    }
+}
+
+test "a used address is an error for a server with a program too" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Defaults } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        assert is_used(std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?))?
+    }
+}
+
+/// The program ends at once, although it has no error.
+test "a program that ends early is an error for the next call" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Defaults } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let answer: Option<str> = try exchange(port, get_text("/ask/tea"), 100)
+                handle.stop()
+                (answer ?? "").ends_with("error: the program has returned before the server ended")
+            }
+            let ended: Option<()> = try Server.run_with_calls(move server, { => try call_app(false) }, { _ => .Ok(()) })
+            assert std.tasks.Task.join_ok(move checks)
+            assert ended is .Some(_)
+        }
+    }
+}
+
+test "a server without a program answers a call with an error" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Defaults } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let answer: Option<str> = try exchange(port, "${get_text("/ask/tea")}${get_text("/quiet")}", 100)
+                handle.stop()
+                (answer ?? "").contains("error: Context.call needs a program, such as the one of Server.run_with_calls") && (answer ?? "").ends_with("quiet")
+            }
+            let ended: Option<()> = try Server.run(move server, { => try call_app(false) })
+            assert std.tasks.Task.join_ok(move checks)
+            assert ended is .Some(_)
+        }
+    }
+}
+
+/// The second request waits for the task that works, although the other one has failed again and again.
+fn check_healthy_task(port: u16, gate: CallGate) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let slow = connect(port)?
+    defer std.sys.Net.close_quiet(move slow)
+    std.sys.Net.send(slow, get_text("/ask/slow"))?
+    wait_until(gate.has_slow_call)
+    let waiting = connect(port)?
+    defer std.sys.Net.close_quiet(move waiting)
+    std.sys.Net.send(waiting, get_text("/ask/tea"))?
+    std.sys.Net.shutdown_write(waiting)?
+    let starts = gate.starts.load(.Acquire)
+    while gate.starts.load(.Acquire) < starts + 2 { std.sys.Clock.sleep(std.time.millis(1)) }
+    gate.is_open.store(true, .Release)
+    assert receive_all(waiting)?.ends_with("\r\n\r\n<tea> tea")
+    // The first task opens a new connection now, while the other one fails again.
+    assert exchange(port, get_text("/ask/broken"), 100)?.ends_with("\r\n\r\nerror: no connection")
+    assert exchange(port, get_text("/ask/tea"), 100)?.ends_with("\r\n\r\n<tea> tea")
+}
+
+/// Only the first task gets a connection to the database. After an error, a task needs a long time for the next one.
+fn limited_program(calls: Calls<CallVars>, gate: CallGate) -> Result<(), Error> needs { std.sys.Net, std.sys.Clock } {
+    let number = gate.starts.fetch_add(1, .AcqRel)
+    if number > 0 && !gate.has_database.swap(false, .AcqRel) { return .Err(Error.new("too many connections")) }
+    if number > 0 {
+        while gate.starts.load(.Acquire) < number + 3 { std.sys.Clock.sleep(std.time.millis(1)) }
+        // The answer to the second attempt of the other task would be on its way.
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    calls.each({ mut vars =>
+        if vars.question == "broken" {
+            gate.has_database.store(true, .Release)
+            return .Err(Error.new("no connection"))
+        }
+        if vars.question == "slow" {
+            gate.has_slow_call.store(true, .Release)
+            wait_until(gate.is_open)
+        }
+        program(mut vars)
+    })
+    .Ok(())
+}
+
+test "a task without a database leaves the calls to the others" {
+    let gate = new_gate()
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Defaults } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { program_tasks: 2 })
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_healthy_task(port, gate)
+                gate.is_open.store(true, .Release)
+                handle.stop()
+                result is .Some(_)
+            }
+            let ended: Option<()> = try Server.run_with_calls(move server, { => try call_app(false) }, { calls => limited_program(calls, gate) })
+            assert std.tasks.Task.join_ok(move checks)
+            assert ended is .Some(_)
+        }
+    }
+}
+
+test "a step outside sees the headers that a call before the handler adds after it" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", { c, move next =>
+        let response = next.run(mut c)
+        c.call_after(move response, { c, response =>
+            c.vars.question = "${response.headers.get("x-before").is_some()}"
+            true
+        })
+    })?
+    app.middleware("/*", call_first)?
+    app.get("/quiet", quiet)?
+    app.get("/ask", { c =>
+        c.vars.question = "wait"
+        c.call(quiet)
+    })?
+    for path in ["/quiet", "/ask"] {
+        assert answer_of(mut app, path, "")? == "200 quiet [x-before=] before,true,"
+        assert answer_of(mut app, path, "true")? == "409 failed [] before,"
+    }
+}
+
+/// Returns the answer of an app with these middleware functions, from the outside to the inside.
+fn answer_through(kinds: [u64], path: str, failing: str) -> str fails { InvalidPattern, InvalidTarget } {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    for kind in kinds {
+        match kind {
+            0 => app.middleware("/*", see_response)?
+            1 => app.middleware("/*", see_inside)?
+            2 => app.middleware("/*", save_user)?
+            3 => app.middleware("/*", check_user)?
+            4 => app.middleware("/*", load_and_save)?
+            5 => app.middleware("/*", call_around)?
+            6 => app.middleware("/*", call_first)?
+            7 => app.middleware("/*", { c, move next => every(mut c, move next, [save_user, check_user, call_around]) })?
+            _ => app.middleware("/*", save_twice)?
+        }
+    }
+    app.get("/ready", quiet)?
+    app.get("/wait", wait_quietly)?
+    app.get("/wait-again", { c =>
+        c.vars.question = "wait"
+        c.call(wait_quietly)
+    })?
+    app.get("/ready-missing", { _ => .Err(status_error(Status.NOT_FOUND)) })?
+    app.get("/wait-missing", { c =>
+        c.vars.question = "wait"
+        c.call({ _ => .Err(status_error(Status.NOT_FOUND)) })
+    })?
+    app.on_error({ move error, c => c.text("sorry, ${error.message()}") })
+    // Of the same header twice, a response that has waited can have only one.
+    let words: Vec<str> = []
+    for word in answer_of(mut app, path, failing)?.split(" ") {
+        // This middleware sees another status while the response waits.
+        if word.contains("x-seen=") { continue }
+        if words.len() == 0 || words[words.len() - 1] != word { words.push("$word") }
+    }
+    std.text.join(words, " ")
+}
+
+test "the last response keeps its own header instead of one from before it" {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", save_user)?
+    app.get("/", { c =>
+        c.vars.question = "wait"
+        c.call({ c =>
+            let response = c.text("done")?
+            response.headers.append("x-early-nobody", "2") ?? ()
+            .Ok(response)
+        })
+    })?
+    assert answer_of(mut app, "/", "")? == "200 done [x-early-nobody=2 x-late-nobody=1 x-user-nobody=1] nobody 200 false,"
+}
+
+/// Compares a handler that waits with one that is ready, for each order with one of these functions outside.
+fn compare_orders(first_outside: u64, end: u64) fails { InvalidPattern, InvalidTarget } {
+    let failing = ["", "check", "nobody 200 false", "nobody 200 true", "load", "save", "before", "after", "first", "second"]
+    for outside in first_outside..end {
+        for middle in 0..9 {
+            for inner in 0..9 {
+                for question in failing {
+                    let kinds = [outside, middle, inner]
+                    for (first, second) in [("/ready", "/wait"), ("/ready", "/wait-again"), ("/ready-missing", "/wait-missing")] {
+                        let name = "$outside $middle $inner $question $second"
+                        assert "$name: ${answer_through(kinds, second, question)?}" == "$name: ${answer_through(kinds, first, question)?}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+// CI refuses a test that takes over 8 seconds, so each one has a part of the orders.
+test "each order of the middleware gives the same answer, whether the handler waits or not (1)" { compare_orders(0, 3)? }
+
+test "each order of the middleware gives the same answer, whether the handler waits or not (2)" { compare_orders(3, 6)? }
+
+test "each order of the middleware gives the same answer, whether the handler waits or not (3)" { compare_orders(6, 9)? }
+
+fn go_on(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> { .Ok(next.run(mut c)) }
+
+fn forbid(mut _c: Context<(), CallVars>, move _next: Next<(), CallVars>) -> Result<Response, Error> { .Err(status_error(Status.FORBIDDEN)) }
+
+fn answer_within(outer: fn(mut Context<(), CallVars>, move Next<(), CallVars>) -> Result<Response, Error>, inner: fn(mut Context<(), CallVars>, move Next<(), CallVars>) -> Result<Response, Error>) -> str fails { InvalidPattern, InvalidTarget } {
+    let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+    app.middleware("/*", outer)?
+    app.middleware("/*", inner)?
+    app.get("/", { c => c.text("secret") })?
+    app.on_error({ move error, c => c.text("sorry, ${error.message()}") })
+    answer_of(mut app, "/", "")?
+}
+
+test "a part of every that refuses takes the steps of the parts before it with it, also after a call" {
+    let at_once = answer_within(save_user, { c, move next => every(mut c, move next, [save_twice, forbid]) })?
+    let ready = answer_within(save_user, { c, move next => every(mut c, move next, [save_twice, go_on, load_and_save, forbid]) })?
+    let late = answer_within(save_user, { c, move next => every(mut c, move next, [save_twice, check_user, load_and_save, forbid]) })?
+    let twice = answer_within(save_user, { c, move next => every(mut c, move next, [save_twice, check_user, check_user, load_and_save, forbid]) })?
+    let saved = "403 sorry, 403 Forbidden [x-early-nobody=1 x-late-nobody=1 x-user-nobody=1] "
+    assert at_once == "${saved}nobody 403 false,"
+    assert ready == "${saved}load,nobody 403 false,"
+    assert late == "${saved}check,load,nobody 403 false,"
+    assert twice == "${saved}check,check,load,nobody 403 false,"
+}
+
+test "a step of every stays if another every inside of it refuses" {
+    let answer = answer_within({ c, move next => every(mut c, move next, [save_user, check_user]) }, { c, move next => every(mut c, move next, [check_user, forbid]) })?
+    assert answer == "403 sorry, 403 Forbidden [x-check=1 x-early-nobody=1 x-late-nobody=1 x-user-nobody=1] check,check,nobody 403 false,"
+}
+
+/// Asks the program after a refusal, and then tries the rest again.
+fn ask_and_retry(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    let again = next.clone()
+    let response = next.run(mut c)
+    if response.status == Status.OK { return .Ok(response) }
+    c.vars.question = "refresh"
+    c.call_before(move again, { c, move next => .Ok(next.run(mut c)) })
+}
+
+fn need_refresh(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    if c.vars.question != "refresh" { return .Err(status_error(Status.UNAUTHORIZED)) }
+    .Ok(next.run(mut c))
+}
+
+test "a part of every can call the program and then try the rest again" {
+    let answer = answer_within(go_on, { c, move next => every(mut c, move next, [ask_and_retry, need_refresh]) })?
+    assert answer == "200 secret [] refresh,"
+}
+
+/// Asks the program first, like a middleware for signing in, and then refuses the request itself.
+fn forbid_late(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    c.vars.question = "check"
+    c.call_before(move next, { _, move _next => .Err(status_error(Status.FORBIDDEN)) })
+}
+
+test "a part of every that refuses in its own call takes the steps of the parts before it with it" {
+    let late = answer_within(save_user, { c, move next => every(mut c, move next, [save_twice, forbid_late]) })?
+    let nested = answer_within(save_user, { c, move next =>
+        every(mut c, move next, [save_twice, { c, move next => every(mut c, move next, [save_twice, forbid_late]) }])
+    })?
+    let next_every = answer_within(save_user, { c, move next =>
+        every(mut c, move next, [{ c, move next => every(mut c, move next, [save_twice, check_user]) }, forbid])
+    })?
+    let before = answer_within(save_user, { c, move next =>
+        every(mut c, move next, [{ c, move next => every(mut c, move next, [save_twice, go_on]) }, forbid_late])
+    })?
+    let sibling = answer_within(save_user, { c, move next =>
+        every(mut c, move next, [{ c, move next => every(mut c, move next, [save_twice, go_on]) }, { c, move next => every(mut c, move next, [go_on, forbid_late]) }])
+    })?
+    let expected = "403 sorry, 403 Forbidden [x-early-nobody=1 x-late-nobody=1 x-user-nobody=1] check,nobody 403 false,"
+    assert late == expected
+    assert nested == expected
+    assert next_every == expected
+    assert before == expected
+    assert sibling == expected
+}
+
+/// Runs `every` inside of a call of its own, and then calls again.
+fn record_around(mut c: Context<(), CallVars>, move next: Next<(), CallVars>, is_late: bool) -> Result<Response, Error> {
+    c.vars.question = "load"
+    let waiting = if is_late {
+        c.call_before(move next, { c, move next => every(mut c, move next, [check_user, forbid]) })?
+    } else {
+        c.call_before(move next, { c, move next => every(mut c, move next, [go_on, forbid]) })?
+    }
+    c.call_after(move waiting, { c, response =>
+        c.vars.question = "record ${response.status.code()}"
+        response.headers.append("x-record", "1") ?? ()
+        true
+    })
+}
+
+test "a middleware around every keeps its own step when a part refuses" {
+    let at_once = answer_within(go_on, { c, move next => record_around(mut c, move next, false) })?
+    let late = answer_within(go_on, { c, move next => record_around(mut c, move next, true) })?
+    assert at_once == "403 sorry, 403 Forbidden [x-record=1] load,record 403,"
+    assert late == "403 sorry, 403 Forbidden [x-record=1] load,check,record 403,"
+}
+
+test "a failed step of every removes the headers of all parts, whether the handler waits or not" {
+    for path in ["/ready", "/wait"] {
+        let app: App<(), CallVars> = App.with_state((), AppOptions {})?
+        app.middleware("/*", { c, move next => every(mut c, move next, [see_inside, save_user, see_response, save_twice]) })?
+        app.get("/ready", quiet)?
+        app.get("/wait", wait_quietly)?
+        assert answer_of(mut app, path, "first")? == "409 failed [] "
+        assert answer_of(mut app, path, "second")? == "409 failed [] first,"
+    }
+}
+
+/// Runs the rest, and then asks the program without running it again.
+fn ask_and_answer(mut c: Context<(), CallVars>, move next: Next<(), CallVars>) -> Result<Response, Error> {
+    let again = next.clone()
+    let _ = next.run(mut c)
+    c.vars.question = "audit"
+    c.call_before(move again, { c, move _next => c.text("written") })
+}
+
+test "a part of every that calls after a refusal does not turn it into a success" {
+    let refused = answer_within(go_on, { c, move next => every(mut c, move next, [ask_and_answer, forbid]) })?
+    let accepted = answer_within(go_on, { c, move next => every(mut c, move next, [ask_and_answer, go_on]) })?
+    assert refused == "403 sorry, 403 Forbidden [] audit,"
+    assert accepted == "200 written [] audit,"
+}
+
+test "a step of a part does not change the values if a later part refuses" {
+    let answer = answer_within({ c, move next =>
+        let response = next.run(mut c)
+        response.headers.append("x-saved", c.vars.saved) ?? ()
+        .Ok(response)
+    }, { c, move next =>
+        every(mut c, move next, [{ c, move next =>
+            let response = next.run(mut c)
+            c.call_after(move response, { c, _ =>
+                c.vars.saved = "changed"
+                true
+            })
+        }, forbid])
+    })?
+    assert answer == "403 sorry, 403 Forbidden [x-saved=] "
+}

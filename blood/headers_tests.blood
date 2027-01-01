@@ -125,8 +125,50 @@ test "missing headers do not replace the others" {
     headers.append("set-cookie", "1")?
     let others = Headers.new()
     for name in ["a", "b", "c", "c", "set-cookie"] { others.append(name, "2")? }
-    headers.add_missing(others)
-    let names = ""
-    for i in 0..headers.len() { names = "$names${std.text.from_utf8_lossy(headers.name_at(i))}=${std.text.from_utf8_lossy(headers.value_at(i))} " }
-    assert names == "a=1 b=1 set-cookie=1 c=2 c=2 set-cookie=2 "
+    headers.add_missing(others, false)
+    assert all_of(headers) == "a=1 b=1 set-cookie=1 c=2 c=2 set-cookie=2 "
+}
+
+fn all_of(headers: Headers) -> str {
+    let all = ""
+    for i in 0..headers.len() { all = "$all${std.text.from_utf8_lossy(headers.name_at(i))}=${std.text.from_utf8_lossy(headers.value_at(i))} " }
+    all
+}
+
+test "a header comes back if the one that replaced it is gone" {
+    let outer = Headers.new()
+    for name in ["a", "a", "b", "set-cookie"] { outer.append(name, "1")? }
+    let waiting = Headers.new()
+    for name in ["a", "set-cookie"] { waiting.append(name, "2")? }
+    waiting.set_stage(1)
+    waiting.add_missing(outer, true)
+    let kept = Headers.new()
+    kept.append("b", "3")?
+    kept.add_missing(waiting, false)
+    assert all_of(kept) == "b=3 a=2 set-cookie=2 set-cookie=1 "
+    // It also waits longer.
+    let later = Headers.new()
+    later.append("b", "3")?
+    later.set_stage(1)
+    later.add_missing(waiting, true)
+    let _ = later.take_stages(1)
+    let failed = Headers.new()
+    failed.add_missing(later, false)
+    assert all_of(failed) == "set-cookie=1 b=1 a=1 a=1 "
+}
+
+test "only the last header that an error leaves comes back" {
+    let outer = Headers.new()
+    outer.append("a", "outer")?
+    let between = Headers.new()
+    for value in ["x", "y"] { between.append("a", value)? }
+    between.add_missing(outer, true)
+    let inner = Headers.new()
+    inner.append("a", "inner")?
+    inner.set_stage(1)
+    inner.add_missing(between, true)
+    let _ = inner.take_stages(1)
+    let response = Headers.new()
+    response.add_missing(inner, false)
+    assert all_of(response) == "a=x a=y "
 }

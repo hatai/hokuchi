@@ -29,6 +29,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The middleware `basic_auth` asks for a user name and a password, and `bearer_auth` for a token. Both compare with a list, or ask a function (`basic_auth_with` and `bearer_auth_with`).
 - The middleware `csrf` refuses requests that a page of another site makes in the name of the user.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
+- Blood: a handler can call a database, or any other package that needs a service, with `Context.call`. `Server.run_with_calls` runs your code for that in tasks of its own. A middleware uses `Context.call_before` and `Context.call_after`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.
 - The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
 - The server can stop on SIGTERM and SIGINT (Ctrl+C) after it finishes its open requests. In Rust, `Server::run_until_signal` does this. In Blood, use the new package `hokuchi_signals`, because code for signals needs the capability `.Process`.

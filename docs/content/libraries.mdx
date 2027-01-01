@@ -15,8 +15,9 @@ hokuchi has no dependencies, but your program can have some. Keep the libraries 
 | HTML | [A template engine such as askama](#templates), with `c.html` | [A package such as `md`](#packages-in-blood), with `c.html` |
 | Error types | Every type of [`std::error::Error`, and anyhow](#errors-with-anyhow) | `hokuchi.Error.new` with a text |
 | Answers to errors | [`App::on_error`](./middleware.mdx#answer-errors-yourself) | `App.on_error` |
-| Databases and clients | [Libraries for Tokio, or blocking ones](./databases.mdx) | Not in a handler yet. [#607](https://github.com/hatai/hokuchi/issues/607) looks for a way |
+| Databases and clients | [Libraries for Tokio, or blocking ones](./databases.mdx) | [Your program answers the calls of the handlers](./databases.mdx#in-blood) |
 | Source of the files that `c.files` sends | The disk only. For another source, [stream the body](./streaming.mdx) | [A layer for `hokuchi.FileSystem`](./files.mdx#in-blood) |
+| Address of the client | The server sets `remote` of the request. A test can set another one | [A layer for `hokuchi.RemoteAddresses`](./server.mdx#the-address-of-the-client) |
 | Middleware | All of it is optional. [Write your own](./middleware.mdx) with the same signature | The same |
 
 The Rust examples on this page come from [`integrations/bookshop`](https://github.com/hatai/hokuchi/tree/main/integrations/bookshop), a program that uses all four libraries. CI builds it and checks its answers.

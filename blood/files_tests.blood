@@ -185,7 +185,7 @@ test "a missing file drops the headers of its handler, but not the ones of middl
     }
 }
 
-test "an ETag middleware leaves files alone" {
+test "an ETag middleware keeps the tag of a file" {
     provide { std.sys.Host, TestFiles } {
         let app: App<(), u64> = App.with_state((), AppOptions {})?
         app.middleware("*", etag)?
@@ -195,6 +195,10 @@ test "an ETag middleware leaves files alone" {
         assert ask_for_file(mut app, .Get, "/f/missing", "if-none-match", "*")?.status == Status.NOT_FOUND
         assert ask_for_file(mut app, .Get, "/f/small.txt", "if-none-match", "*")?.status == Status.NOT_MODIFIED
         assert header_of(ask_for_file(mut app, .Get, "/f/small.txt", "", "")?, "etag") == "\"5-0\""
+        // As in Rust, a small file without a tag gets one.
+        let old = ask_for_file(mut app, .Get, "/f/old", "", "")?
+        assert old.headers.get("etag") == .Some(etag_of(b"small"))
+        assert ask_for_file(mut app, .Get, "/f/old", "if-none-match", header_of(old, "etag"))?.status == Status.NOT_MODIFIED
     }
 }
 
