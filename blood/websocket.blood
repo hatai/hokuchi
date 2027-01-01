@@ -1,0 +1,341 @@
+namespace hokuchi
+
+/// The most bytes in the payload of a ping, a pong or a close (RFC 6455, section 5.5).
+priv const MAX_CONTROL: u64 = 125
+
+/// Two bytes, a length of at most 8 bytes, and a mask of 4 bytes.
+priv const MAX_FRAME_HEAD: u64 = 14
+
+/// Turns the bytes that a WebSocket client sends into messages, without I/O (RFC 6455).
+///
+/// It joins the fragments of a message, and refuses everything that the RFC forbids. It knows no extensions,
+/// such as compression.
+///
+/// ```
+/// let reader = hokuchi.WebSocketReader.new(1024)
+/// let at: u64 = 0
+/// let event = reader.read(b"\x81\x82\x37\xfa\x21\x3d\x7f\x93", mut at)?
+/// assert event == .Some(hokuchi.WebSocketEvent.Message(.Text("Hi")))
+/// assert at == 8
+/// ```
+pub struct WebSocketReader {
+    priv max_message: u64
+    priv state: WebSocketState
+    /// The start of a frame, until it is complete.
+    priv head: Vec<u8>
+    /// Whether the message is a text, if some of its fragments are still missing.
+    priv is_text: Option<bool>
+    /// The message so far.
+    priv message: std.bytes.Bytes
+    /// How many bytes of the message are known to be UTF-8.
+    priv checked: u64
+    /// The payload of a ping, a pong or a close, which can come between two fragments.
+    priv control: std.bytes.Bytes
+}
+
+/// What `WebSocketReader.read` finds.
+@derive(Eq)
+pub enum WebSocketEvent {
+    /// A whole message.
+    Message(WebSocketMessage),
+    /// The client wants a `Pong` with the same bytes, at most 125.
+    Ping(Vec<u8>),
+    /// The answer to a ping. It can also come without one, and then needs no answer.
+    Pong(Vec<u8>),
+    /// The client sends nothing more, and waits for a `Close`. The reason can be missing.
+    Close(Option<WebSocketClose>),
+}
+
+/// A message of a WebSocket.
+@derive(Eq)
+pub enum WebSocketMessage {
+    /// A text, which a page gets as a string.
+    Text(str),
+    /// Bytes, which a page gets as a `Blob` or an `ArrayBuffer`.
+    Binary(Vec<u8>),
+}
+
+/// Why one side closes a WebSocket.
+@derive(Eq)
+pub struct WebSocketClose {
+    /// The code: 1000 after the work is done, or a number from 3000 to 4999 with a meaning of your own.
+    /// RFC 6455 and IANA define others up to 1014.
+    pub code: u16
+    /// A text for the program on the other side, of at most 123 bytes. It can be empty.
+    pub reason: str = ""
+}
+
+/// The error for bytes that `WebSocketReader` refuses, and for an event that nobody can send.
+@derive(Copy, Eq)
+pub enum InvalidWebSocket {
+    /// A frame breaks a rule of RFC 6455, such as the one that a client masks its frames.
+    Protocol,
+    /// A text is not UTF-8.
+    Encoding,
+    /// A message is larger than the limit of the reader.
+    Size,
+}
+
+@derive(Copy)
+enum WebSocketState {
+    Head,
+    Payload(WebSocketFrame),
+    /// The client has sent a close, so the bytes behind it have no meaning.
+    Closed,
+    Failed(InvalidWebSocket),
+}
+
+@derive(Copy)
+struct WebSocketFrame {
+    opcode: u8
+    is_last: bool
+    /// The mask for the next byte is in the lowest bits.
+    mask: u32
+    /// How many bytes are still missing.
+    missing: u64
+}
+
+/// Creates a reader for a new connection. It refuses a message of more than `max_message` bytes as soon as the
+/// client announces it, also if it comes in several frames.
+pub fn WebSocketReader.new(max_message: u64) -> WebSocketReader {
+    WebSocketReader {
+        max_message: max_message,
+        state: .Head,
+        head: [],
+        is_text: .None,
+        message: std.bytes.Bytes.new(),
+        checked: 0,
+        control: std.bytes.Bytes.new(),
+    }
+}
+
+/// Reads the input from the byte `at` up to the end of the next event, and moves `at` there. It returns `None` if
+/// the event needs more bytes, and `at` is then the end of the input.
+///
+/// Call it until it returns `None`. After a `Close`, it ignores the rest. After an error, every call fails with the
+/// error again. Send its `close_code`, and close the connection.
+pub fn WebSocketReader.read(mut reader: WebSocketReader, input: [u8], mut at: u64) -> Option<WebSocketEvent> fails { InvalidWebSocket } {
+    match move (try reader.advance(input, mut at)) {
+        .Ok(event) => event
+        .Err(error) => {
+            reader.state = .Failed(error)
+            fail error
+        }
+    }
+}
+
+fn WebSocketReader.advance(mut reader: WebSocketReader, input: [u8], mut at: u64) -> Option<WebSocketEvent> fails { InvalidWebSocket } {
+    while true {
+        match reader.state {
+            .Head => {
+                let .Some(frame) = reader.read_head(input, mut at)? else { return .None }
+                reader.state = .Payload(frame)
+            }
+            .Payload(frame) => {
+                let end = at + std.num.min(frame.missing, input.len() - at)
+                let count = end - at
+                if is_control(frame.opcode) {
+                    push_unmasked(mut reader.control, input[at..end], frame.mask)
+                } else {
+                    push_unmasked(mut reader.message, input[at..end], frame.mask)
+                }
+                at = end
+                if count < frame.missing {
+                    let mask = frame.mask.rotate_right((count % 4 * 8).to_u32())
+                    reader.state = .Payload(WebSocketFrame { mask: mask, missing: frame.missing - count, ..frame })
+                    reader.check_text()?
+                    return .None
+                }
+                reader.state = .Head
+                reader.head.clear()
+                if is_control(frame.opcode) { return .Some(reader.finish_control(frame.opcode)?) }
+                if frame.is_last { return .Some(.Message(reader.finish_message()?)) }
+                reader.check_text()?
+            }
+            .Closed => {
+                at = input.len()
+                return .None
+            }
+            .Failed(error) => { fail error }
+        }
+    }
+    .None
+}
+
+/// Returns the frame that starts, or `None` if its head is not complete yet.
+fn WebSocketReader.read_head(mut reader: WebSocketReader, input: [u8], mut at: u64) -> Option<WebSocketFrame> fails { InvalidWebSocket } {
+    if !reader.fill_head(input, mut at, 2) { return .None }
+    let is_last = reader.head[0] >= 0x80
+    // The three bits after the first one belong to extensions, so no opcode has them.
+    let opcode = reader.head[0] & 0x7f
+    let short = reader.head[1] & 0x7f
+    // Only the first frame of a message says what it is.
+    let is_valid = match opcode {
+        0x0 => reader.is_text.is_some()
+        0x1 | 0x2 => reader.is_text.is_none()
+        0x8 | 0x9 | 0xa => is_last && short.to_u64() <= MAX_CONTROL
+        _ => false
+    }
+    // A client has to mask each frame, so that a page cannot send bytes that a proxy takes for HTTP.
+    if !is_valid || reader.head[1] < 0x80 { fail InvalidWebSocket.Protocol }
+
+    let length = short.to_u64()
+    let end: u64 = 2
+    // A length has to use as few bytes as possible, and its first bit is always 0.
+    if short == 126 {
+        end = 4
+        if !reader.fill_head(input, mut at, end) { return .None }
+        length = std.bytes.load_u16_be(reader.head, 2).to_u64()
+        if length < 126 { fail InvalidWebSocket.Protocol }
+    } else if short == 127 {
+        end = 10
+        if !reader.fill_head(input, mut at, end) { return .None }
+        length = std.bytes.load_u64_be(reader.head, 2)
+        if length < 0x1_0000 || length >= 1 << 63 { fail InvalidWebSocket.Protocol }
+    }
+    if !is_control(opcode) && length > reader.max_message - reader.message.len() { fail InvalidWebSocket.Size }
+    if !reader.fill_head(input, mut at, end + 4) { return .None }
+    if opcode == 0x1 || opcode == 0x2 { reader.is_text = .Some(opcode == 0x1) }
+    .Some(WebSocketFrame { opcode: opcode, is_last: is_last, mask: std.bytes.load_u32_le(reader.head, end), missing: length })
+}
+
+/// Returns whether the head has `count` bytes, after it takes the missing ones from the input.
+fn WebSocketReader.fill_head(mut reader: WebSocketReader, input: [u8], mut at: u64, count: u64) -> bool {
+    while reader.head.len() < count && at < input.len() {
+        reader.head.push(input[at])
+        at += 1
+    }
+    reader.head.len() >= count
+}
+
+/// Refuses invalid UTF-8 before the message is complete. The end can have only the start of a character.
+fn WebSocketReader.check_text(mut reader: WebSocketReader) fails { InvalidWebSocket } {
+    if reader.is_text != .Some(true) { return }
+    let rest = reader.message.view_of()[reader.checked..]
+    let end = std.bytes.utf8_safe_prefix_len(rest, rest.len())
+    if !std.bytes.is_valid_utf8(rest[..end]) { fail InvalidWebSocket.Encoding }
+    reader.checked += end
+}
+
+fn WebSocketReader.finish_message(mut reader: WebSocketReader) -> WebSocketMessage fails { InvalidWebSocket } {
+    let message = std.mem.replace(mut reader.message, std.bytes.Bytes.new())
+    let is_text = reader.is_text == .Some(true)
+    reader.is_text = .None
+    reader.checked = 0
+    if is_text { .Text(into_text(move message)?) } else { .Binary(message.into_vec()) }
+}
+
+fn WebSocketReader.finish_control(mut reader: WebSocketReader, opcode: u8) -> WebSocketEvent fails { InvalidWebSocket } {
+    let payload = std.mem.replace(mut reader.control, std.bytes.Bytes.new())
+    if opcode == 0x9 { return .Ping(payload.into_vec()) }
+    if opcode == 0xa { return .Pong(payload.into_vec()) }
+    reader.state = .Closed
+    if payload.is_empty() { return .Close(.None) }
+    if payload.len() < 2 { fail InvalidWebSocket.Protocol }
+    let code = std.bytes.load_u16_be(payload, 0)
+    if !is_close_code(code) { fail InvalidWebSocket.Protocol }
+    payload.consume(2)
+    .Close(.Some(WebSocketClose { code: code, reason: into_text(move payload)? }))
+}
+
+/// Returns the frame that sends this to a client.
+///
+/// It is an error if a ping or a pong has more than 125 bytes, if a reason has more than 123 bytes, or if nobody can
+/// send the code.
+///
+/// ```
+/// let close = hokuchi.WebSocketEvent.Close(.Some(hokuchi.WebSocketClose { code: 1000, reason: "Bye" }))
+/// assert close.to_frame()? == b"\x88\x05\x03\xe8Bye"
+/// ```
+pub fn WebSocketEvent.to_frame(event: WebSocketEvent) -> Vec<u8> fails { InvalidWebSocket } {
+    match event {
+        .Message(message) => message.to_frame()
+        .Ping(payload) => control_frame(0x89, [], payload)?
+        .Pong(payload) => control_frame(0x8a, [], payload)?
+        .Close(.None) => control_frame(0x88, [], [])?
+        .Close(.Some(close)) => {
+            if !is_close_code(close.code) { fail InvalidWebSocket.Protocol }
+            control_frame(0x88, [(close.code >> 8).to_u8(), (close.code & 0xff).to_u8()], close.reason)?
+        }
+    }
+}
+
+/// Returns the frame that sends this to a client. The same frame can go to many clients.
+pub fn WebSocketMessage.to_frame(message: WebSocketMessage) -> Vec<u8> {
+    match message {
+        .Text(text) => websocket_frame(0x81, [], text)
+        .Binary(bytes) => websocket_frame(0x82, [], bytes)
+    }
+}
+
+priv fn control_frame(first: u8, start: [u8], rest: [u8]) -> Vec<u8> fails { InvalidWebSocket } {
+    if start.len() + rest.len() > MAX_CONTROL { fail InvalidWebSocket.Protocol }
+    websocket_frame(first, start, rest)
+}
+
+/// Returns a whole message or a control frame, whose payload has two parts. The first byte is the opcode with the bit for
+/// the last frame. A server does not mask its frames.
+priv fn websocket_frame(first: u8, start: [u8], rest: [u8]) -> Vec<u8> {
+    let length = start.len() + rest.len()
+    let frame: Vec<u8> = Vec.with_capacity(MAX_FRAME_HEAD + length)
+    frame.push(first)
+    if length < 126 {
+        frame.push(length.to_u8())
+    } else if length < 0x1_0000 {
+        frame.push(126)
+        frame.push_u16_be(length.to_u16())
+    } else {
+        frame.push(127)
+        frame.push_u64_be(length)
+    }
+    frame.push_bytes(start)
+    frame.push_bytes(rest)
+    frame
+}
+
+priv fn is_control(opcode: u8) -> bool {
+    opcode >= 0x8
+}
+
+/// Returns whether an endpoint can send this code (RFC 6455, section 7.4, and the registry of IANA).
+priv fn is_close_code(code: u16) -> bool {
+    (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999)
+}
+
+priv fn into_text(move bytes: std.bytes.Bytes) -> str fails { InvalidWebSocket } {
+    std.bytes.Bytes.into_str(move bytes) catch { _ => fail InvalidWebSocket.Encoding }
+}
+
+priv fn push_unmasked(mut payload: std.bytes.Bytes, masked: [u8], mask: u32) {
+    let start = payload.len()
+    payload.push_bytes(masked)
+    let bytes = payload.slice_mut(start, start + masked.len())
+    let at: u64 = 0
+    let key = std.simd.u32x8.splat(mask)
+    while bytes.len() - at >= 32 {
+        std.simd.u32x8.store(std.simd.u32x8.load(bytes, at) ^ key, mut bytes, at)
+        at += 32
+    }
+    while at < bytes.len() {
+        bytes[at] = bytes[at] ^ (mask.rotate_right((at % 4 * 8).to_u32()) & 0xff).to_u8()
+        at += 1
+    }
+}
+
+/// Returns the code that tells the client why the server closes the connection.
+pub fn InvalidWebSocket.close_code(error: InvalidWebSocket) -> u16 {
+    match error {
+        .Protocol => 1002
+        .Encoding => 1007
+        .Size => 1009
+    }
+}
+
+/// Returns the text of the error.
+pub fn InvalidWebSocket.message(error: InvalidWebSocket) -> str {
+    match error {
+        .Protocol => "invalid WebSocket frame"
+        .Encoding => "WebSocket text is not UTF-8"
+        .Size => "WebSocket message too large"
+    }
+}

@@ -536,6 +536,38 @@ fn main() {
         total
     });
 
+    // Reads a chat message and writes it back.
+    bench("websocket_echo", |iterations| {
+        let frame = client_frame("{\"user\":\"Mio\",\"text\":\"Hello\"}".as_bytes());
+        let mut reader = hokuchi::WebSocketReader::new(1024);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            if let Ok(Some(event)) = reader.read(&mut black_box(&frame[..]))
+                && let Ok(frame) = event.to_frame()
+            {
+                total = total.wrapping_add(black_box(&frame).len() as u64);
+            }
+        }
+        total
+    });
+
+    // Reads a message of 64 KiB in the pieces that the server gets.
+    bench("websocket_read_large", |iterations| {
+        let frame = client_frame("0123456789abcdef".repeat(4096).as_bytes());
+        let mut reader = hokuchi::WebSocketReader::new(1 << 20);
+        let mut total = 0u64;
+        for _ in 0..iterations {
+            for mut piece in black_box(&frame).chunks(8192) {
+                if let Ok(Some(hokuchi::WebSocketEvent::Message(message))) = reader.read(&mut piece)
+                    && let hokuchi::WebSocketMessage::Text(text) = black_box(&message)
+                {
+                    total = total.wrapping_add(text.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
     // Sends a value to a channel and takes it out again.
     bench("channel_pass", |iterations| {
         let (sender, mut receiver) = channel(16);
@@ -725,6 +757,23 @@ fn main() {
         }
         total
     });
+}
+
+/// Returns the frame that a client sends for this text.
+fn client_frame(text: &[u8]) -> Vec<u8> {
+    let mask = [0x37, 0xfa, 0x21, 0x3d];
+    let mut frame = match text.len() {
+        length @ ..126 => vec![0x81, 0x80 | length as u8],
+        ..0x1_0000 => unreachable!("no benchmark needs a length of two bytes"),
+        length => [&[0x81, 0xff], &(length as u64).to_be_bytes()[..]].concat(),
+    };
+    frame.extend(mask);
+    frame.extend(
+        text.iter()
+            .zip(mask.iter().cycle())
+            .map(|(byte, mask)| byte ^ mask),
+    );
+    frame
 }
 
 const FORM_TYPE: &str = "multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW";
