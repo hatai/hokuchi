@@ -160,6 +160,15 @@ fn connect(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError
     std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?
 }
 
+/// Starts to connect a client. `connect` also waits for the end of that, and on Windows the 940 clients of one test took
+/// 15 seconds that way.
+fn start_connect(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    match move std.sys.Net.connect_start(std.sys.SocketAddr.localhost(port))? {
+        .Connected { fd } => move fd,
+        .InProgress { fd } => move fd,
+    }
+}
+
 /// Returns everything until the server ends its data.
 fn receive_all(client: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
     let answer = std.bytes.Bytes.with_capacity(0)
@@ -675,14 +684,20 @@ layer PromptNet(): std.sys.Net needs { std.sys.Net, std.sys.Poll } {
     let connections: std.sync.Mutex<Vec<Ends>> = std.sync.Mutex.new([])
     let newest_client: std.sync.Atomic<i32> = std.sync.Atomic.new(-1)
 
-    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
-        let client = std.sys.Net.connect(addr, timeout)?
+    fn connect_start(addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } {
+        let client = match move std.sys.Net.connect_start(addr)? {
+            .Connected { fd } => move fd,
+            .InProgress { fd } => move fd,
+        }
         newest_client.store(client.borrow().raw_fd(), .Release)
-        client
+        // `connect_to` treats both cases the same.
+        .InProgress { fd: move client }
     }
     fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
         let server = std.sys.Net.accept(listener)?
-        let ends = Ends { client: newest_client.load(.Acquire), server: server.borrow().raw_fd() }
+        let ends = Ends { client: newest_client.swap(-1, .AcqRel), server: server.borrow().raw_fd() }
+        // Without its client, nothing would wait for the data.
+        assert ends.client != -1
         connections.with(|mut all: Vec<Ends>| { all.push(ends) })
         server
     }
@@ -873,11 +888,13 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
 fn connect_to(peer: Peer) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move listener)
-    let client = connect(std.sys.Net.local_port(listener)?)?
+    let client = start_connect(std.sys.Net.local_port(listener)?)?
     errdefer std.sys.Net.close_quiet(move client)
     let stream = std.sys.Net.accept(listener)?
     std.sys.Net.set_nonblocking(stream, true) ?? ()
     peer.give(move stream)
+    std.sys.Net.connect_finish(client)?
+    std.sys.Net.set_nonblocking(client, false)?
     client
 }
 
@@ -1635,6 +1652,13 @@ fn do_jobs(app: (move Work) -> Response, mut event_loop: EventLoop, jobs: std.sy
     count
 }
 
+/// Lets the client read what is there, and then the server write more. If the client reads nothing, Windows tells the
+/// server only after two seconds that there is room again.
+fn read_and_turn(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, client: std.os.Fd, mut answer: std.bytes.Bytes) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { std.sys.IoError } {
+    if std.sys.Net.readable(client)? > 0 { let _ = std.sys.Net.recv_upto(client, mut answer, 1_000_000)? }
+    event_loop.turn(app, inbox)?
+}
+
 /// Sends the text, and returns how many descriptors are closed after that.
 fn send_and_count(client: std.os.Fd, text: str, probe: Probe) -> i64 needs { std.sys.Net } fails { std.sys.IoError } {
     std.sys.Net.send(client, text)?
@@ -1681,12 +1705,13 @@ fn check_files(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: s
     assert event_loop.slots[0].waits_to_write() && event_loop.slots[0].out.len() <= FILE_PIECE_SIZE + 1_000
     probe.send_room.store(std.i64.MAX, .Release)
     let count: u64 = 0
+    let start = std.bytes.Bytes.with_capacity(0)
     while event_loop.slots[0].interest != .Read {
-        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        if event_loop.slots[0].waits_to_write() { read_and_turn(app, mut event_loop, inbox, client, mut start)? }
         count += do_jobs(app, mut event_loop, jobs, answers, sender)
     }
     assert count == 3 && probe.closes.load(.Acquire) == closes + 1
-    let answer = take_until(client, "Hello")?
+    let answer = take_rest(client, mut start, "Hello")?
     let expected = std.text.from_utf8_lossy(digits(0, 200_000))
     assert answer.contains("\r\ncontent-length: 200000\r\n") && answer.contains("\r\n\r\n${expected}HTTP/1.1 200 OK\r\n")
 
@@ -1701,25 +1726,27 @@ fn check_files(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: s
     event_loop.turn(app, inbox)?
     assert event_loop.slots[0].interest == .Nothing && event_loop.slots[0].out.len() == 0 && !event_loop.slots[0].file.needs_job
     count = 0
+    start = std.bytes.Bytes.with_capacity(0)
     while event_loop.slots[0].interest != .Read {
-        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        if event_loop.slots[0].waits_to_write() { read_and_turn(app, mut event_loop, inbox, client, mut start)? }
         count += do_jobs(app, mut event_loop, jobs, answers, sender)
     }
     assert count == 4 && probe.closes.load(.Acquire) == closes + 1
     event_loop.turn(app, inbox)?
-    assert take_until(client, "Hello")?.contains("\r\n\r\n${expected}HTTP/1.1 200 OK\r\n")
+    assert take_rest(client, mut start, "Hello")?.contains("\r\n\r\n${expected}HTTP/1.1 200 OK\r\n")
 
     // Each part of the file needs its own visits to the disk.
     std.sys.Net.send(client, "${get_file("large").replace("Host: a", "Host: a\r\nRange: bytes=1-3,70000-139999,9-9")}$HELLO")?
     event_loop.turn(app, inbox)?
     count = do_jobs(app, mut event_loop, jobs, answers, sender)
     assert event_loop.slots[0].file.sections.len() == 3
+    start = std.bytes.Bytes.with_capacity(0)
     while event_loop.slots[0].interest != .Read {
-        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        if event_loop.slots[0].waits_to_write() { read_and_turn(app, mut event_loop, inbox, client, mut start)? }
         count += do_jobs(app, mut event_loop, jobs, answers, sender)
     }
     assert count == 5
-    answer = take_until(client, "Hello")?
+    answer = take_rest(client, mut start, "Hello")?
     let boundary = "--hokuchi-30d40-de0b6b3a7640005"
     let head = "$boundary\r\ncontent-type: application/octet-stream\r\ncontent-range: bytes"
     let body = "$head 1-3/200000\r\n\r\n123\r\n$head 70000-139999/200000\r\n\r\n${std.text.from_utf8_lossy(digits(70_000, 70_000))}\r\n$head 9-9/200000\r\n\r\n2\r\n$boundary--\r\n"
@@ -1796,8 +1823,9 @@ fn check_file_at_the_end(app: (move Work) -> Response, mut event_loop: EventLoop
     defer std.sys.Net.close_quiet(move single)
     std.sys.Net.send(single, get_file("large").replace("Host: a", "Host: a\r\nConnection: close"))?
     event_loop.turn(app, inbox)?
+    let start = std.bytes.Bytes.with_capacity(0)
     while event_loop.slots[0].is_answering() {
-        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        if event_loop.slots[0].waits_to_write() { read_and_turn(app, mut event_loop, inbox, single, mut start)? }
         do_jobs(app, mut event_loop, jobs, answers, sender)
     }
     assert event_loop.slots[0].phase == .Closing
@@ -1811,12 +1839,13 @@ fn check_file_at_the_end(app: (move Work) -> Response, mut event_loop: EventLoop
     std.sync.Channel.close(inbox)
     event_loop.receive(app, inbox)
     assert event_loop.slots[0].phase == .Open
+    start = std.bytes.Bytes.with_capacity(0)
     while event_loop.slots[0].phase == .Open {
-        if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
+        if event_loop.slots[0].waits_to_write() { read_and_turn(app, mut event_loop, inbox, client, mut start)? }
         do_jobs(app, mut event_loop, jobs, answers, sender)
     }
-    while event_loop.slots[0].phase == .Ending { event_loop.turn(app, inbox)? }
-    let answer = receive_all(client)?
+    while event_loop.slots[0].phase == .Ending { read_and_turn(app, mut event_loop, inbox, client, mut start)? }
+    let answer = "${std.text.from_utf8_lossy(start.view_of())}${receive_all(client)?}"
     assert answer.contains("\r\nconnection: close\r\n") && answer.ends_with(std.text.from_utf8_lossy(digits(0, 200_000)))
     assert probe.closes.load(.Acquire) == closes + 1
     std.sys.Net.shutdown_write(client)?
@@ -1828,6 +1857,11 @@ fn check_file_at_the_end(app: (move Work) -> Response, mut event_loop: EventLoop
 /// Takes answers until they end with this text, because they can come late.
 fn take_until(client: std.os.Fd, end: str) -> str needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let answer = std.bytes.Bytes.with_capacity(0)
+    take_rest(client, mut answer, end)?
+}
+
+/// Like `take_until`, for an answer whose start is already here.
+fn take_rest(client: std.os.Fd, mut answer: std.bytes.Bytes, end: str) -> str needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     for _ in 0..5_000 {
         if std.text.from_utf8_lossy(answer.view_of()).ends_with(end) { break }
         take(client, mut answer)?
@@ -2202,7 +2236,19 @@ fn pause(ns: u64) needs { std.sys.Poll } fails { std.sys.IoError } {
 
 /// Connects clients, and waits until the system has put them all at the listener.
 fn connect_all(mut clients: Vec<i32>, count: u64, port: u16) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    for _ in 0..count { clients.push(std.os.into_raw(connect(port)?)) }
+    let first = clients.len()
+    for _ in 0..count { clients.push(std.os.into_raw(start_connect(port)?)) }
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    let events: Vec<std.sys.PollEvent> = []
+    for i in first..clients.len() {
+        std.sys.Poll.register(mut poller, clients[i], std.sys.Token { raw: 0 }, std.sys.Interest.of(.Writable))?
+        assert std.sys.Poll.wait(mut poller, mut events, .Some(5_000_000_000))? == 1
+        std.sys.Poll.deregister(mut poller, clients[i])?
+        let client = std.os.from_raw(clients[i])
+        defer { let _ = std.os.into_raw(move client) }
+        std.sys.Net.connect_finish(client)?
+    }
     pause(100_000_000)?
 }
 
@@ -2281,6 +2327,7 @@ fn check_acceptor(mut acceptor: Acceptor, port: u16, inboxes: [std.sync.Channel<
     assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 67]
     let refused = std.os.from_raw(clients.pop() ?? -1)
     defer std.sys.Net.close_quiet(move refused)
+    std.sys.Net.set_nonblocking(refused, false)?
     assert receive_all(refused)? == ""
     connect_all(mut clients, 1, port)?
     assert acceptor.turn(starts, mut peers)? && count_waiting(inboxes) == [67, 68]
@@ -2353,6 +2400,8 @@ fn check_accept_all(move acceptor: Acceptor, port: u16, inboxes: [std.sync.Chann
     assert count_waiting(inboxes) == (if check == 1 { [100, 100] } else if check == 2 { [0, 0] } else { [200, 0] })
     // The listener and the poller.
     assert probe.closes.load(.Acquire) == closes + 2
+    // Windows tries for two seconds before it gives up, so one check is enough.
+    if check != 1 { return }
     match move (try connect(port)) {
         .Ok(client) => {
             std.sys.Net.close_quiet(move client)
@@ -2409,12 +2458,16 @@ test "the event loop takes one step after another" {
     provide { std.sys.Host } {
         let is_right = true
         for check in 0..31 {
+            let start = std.perf.now_ns()
             run_stepped(check, new_probe()) catch {
                 error => {
                     std.sys.Stdio.eprintln("check $check: $error")
                     is_right = false
                 }
             }
+            // If the whole test takes too long, this shows which check waited for something that did not come.
+            let millis = (std.perf.now_ns() - start) / 1_000_000
+            if millis > 500 { std.sys.Stdio.eprintln("check $check: $millis ms") }
         }
         assert is_right
     }
