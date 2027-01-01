@@ -62,7 +62,7 @@ description = "Compare the public names and the shared test cases of the two edi
 run = "node scripts/check-editions.mjs"
 
 [tasks."lint:closes"]
-description = "Refuse an assert on the number of closes in a test of the Blood edition after a wait for the client, which can close a poller"
+description = "Refuse a read of the number of closes in a test of the Blood edition after a wait for the client, which can close a poller"
 run = ["node scripts/check-closes.mjs", "node --test scripts/check-closes.test.mjs"]
 
 [tasks."lint:doc-examples"]
