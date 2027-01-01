@@ -18,6 +18,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | HTTP の日時 | 動作する | 動作する |
 | `ETag` と条件付きリクエスト | 動作する | 動作する |
 | クライアントが望む形式、言語、圧縮方式の選択 | 動作する | 動作する |
+| gzip でのデータの圧縮 | 動作する | `std.compress` |
 | パス、クエリ、Cookie、ヘッダーからの言語の判定 | 動作する | 動作する |
 | Cookie（署名付きも可） | 動作する | 動作する |
 | Base64（標準と URL 用の文字） | 動作する | `std.enc` |
