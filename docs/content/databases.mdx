@@ -159,7 +159,7 @@ If the program cannot open the database, the log says why. While calls wait, the
 
 A request waits for each of its calls for `ServerOptions.call_time`, which is 30 seconds by default. After that, the client gets the status 504, and the program skips the call if it has not started. The server cannot end a call that is running, and it waits for that call when it stops. So give your queries a time limit too, and also the attempt to open the database. The program still has the values of such a request, so the error handlers find the default values in `c.vars`, and no `c.call_after` runs.
 
-To stop on signals too, use `hokuchi_signals.serve_with_calls`.
+`hokuchi.serve_with_calls` is `Server.bind` and then `Server.run_with_calls`. To stop on signals too, use `hokuchi_signals.serve_with_calls`.
 
 An app with several kinds of queries keeps an enum in `Vars`. [`integrations/blood-bsqlite`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-bsqlite) reads and writes books that way. CI builds it and checks its answers.
 

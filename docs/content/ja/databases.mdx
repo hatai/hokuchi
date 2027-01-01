@@ -159,7 +159,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 
 リクエストは、呼び出しごとに `ServerOptions.call_time` の時間だけ待ちます。既定値は 30 秒です。その時間を過ぎると、クライアントにはステータス 504 が返り、プログラムはまだ始めていない呼び出しを飛ばします。サーバーは、実行中の呼び出しを途中で止められません。サーバーを止めるときも、その呼び出しが終わるまで待ちます。そのため、クエリにも、データベースを開く処理にも、時間の制限を付けてください。このとき、リクエストの値はまだプログラムにあります。そのため、エラーハンドラーから見た `c.vars` は既定値になり、`c.call_after` は動きません。
 
-シグナルでも停止するには、`hokuchi_signals.serve_with_calls` を使ってください。
+`hokuchi.serve_with_calls` は、`Server.bind` のあとで `Server.run_with_calls` を呼びます。シグナルでも停止するには、`hokuchi_signals.serve_with_calls` を使ってください。
 
 クエリの種類が複数ある場合は、`Vars` に enum を持たせます。[`integrations/blood-bsqlite`](https://github.com/hatai/hokuchi/tree/main/integrations/blood-bsqlite) は、この方法で本を読み書きします。CI がビルドし、応答を確かめています。
 
