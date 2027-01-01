@@ -4,7 +4,10 @@
 mod common;
 
 use common::{columns, escape, unescape};
-use hokuchi::{App, Context, Error, HttpDate, Remote, Server, Status, serve};
+use hokuchi::{
+    App, AppOptions, Context, Error, HttpDate, ProxyHeaders, Remote, Server, Status,
+    TrustedProxies, serve,
+};
 use std::{
     collections::HashMap,
     io::{self, ErrorKind, Read, Write},
@@ -570,4 +573,59 @@ fn a_handler_gets_the_address_of_its_client() -> io::Result<()> {
     }
     handle.stop();
     running.join().expect("no panic")
+}
+
+fn client_behind_proxy(trust: bool) -> App {
+    let mut app = App::with_options(AppOptions {
+        trusted_proxies: trust.then_some(TrustedProxies {
+            ranges: vec!["127.0.0.1".parse().expect("a valid range")],
+            unix: false,
+            headers: ProxyHeaders::XForwarded {
+                proto: false,
+                host: false,
+            },
+        }),
+        ..AppOptions::default()
+    });
+    app.get("/", async |c| {
+        let client = c.request().client_ip();
+        c.text(client.map_or("-".into(), |client| client.to_string()))
+    });
+    app
+}
+
+fn ask_client(address: SocketAddr, extra: &str) -> io::Result<String> {
+    let mut client = TcpStream::connect(address)?;
+    client.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let request = format!("GET / HTTP/1.1\r\nHost: a\r\n{extra}Connection: close\r\n\r\n");
+    client.write_all(request.as_bytes())?;
+    io::read_to_string(client)
+}
+
+#[test]
+fn a_handler_gets_the_client_that_a_trusted_proxy_names() -> io::Result<()> {
+    let server = Server::bind(client_behind_proxy(true), "127.0.0.1:0")?;
+    let address = server.local_addr()?;
+    let handle = server.handle();
+    let running = thread::spawn(|| server.run());
+    let trusted = ask_client(address, "X-Forwarded-For: 192.0.2.7\r\n")?;
+    let spoofed = ask_client(address, "X-Forwarded-For: unknown\r\n")?;
+    handle.stop();
+    running.join().expect("no panic")?;
+    assert!(trusted.ends_with("192.0.2.7"), "{trusted}");
+    assert!(spoofed.ends_with('-'), "{spoofed}");
+    Ok(())
+}
+
+#[test]
+fn a_client_cannot_choose_its_address_without_a_trusted_proxy() -> io::Result<()> {
+    let server = Server::bind(client_behind_proxy(false), "127.0.0.1:0")?;
+    let address = server.local_addr()?;
+    let handle = server.handle();
+    let running = thread::spawn(|| server.run());
+    let answer = ask_client(address, "X-Forwarded-For: 192.0.2.7\r\n")?;
+    handle.stop();
+    running.join().expect("no panic")?;
+    assert!(answer.ends_with("127.0.0.1"), "{answer}");
+    Ok(())
 }

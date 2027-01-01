@@ -1,0 +1,13 @@
+x	10.0.0.1	origin: https://example.com|host: internal|x-forwarded-host: example.com	200
+x	10.0.0.1	origin: https://internal|host: internal|x-forwarded-host: example.com	403
+x	10.0.0.1	origin: https://example.com|host: example.com|x-forwarded-host: evil.test	403
+x	10.0.0.1	origin: https://evil.test|host: example.com|x-forwarded-host: evil.test	200
+x	192.0.2.9	origin: https://example.com|host: internal|x-forwarded-host: example.com	403
+x	192.0.2.9	origin: https://example.com|host: example.com|x-forwarded-host: evil.test	200
+x	10.0.0.1	origin: https://example.com|host: example.com	200
+x	10.0.0.1	host: internal|x-forwarded-host: example.com	200
+forwarded	10.0.0.1	origin: https://example.com|host: internal|forwarded: for=192.0.2.7;host=example.com	200
+forwarded	10.0.0.1	origin: https://internal|host: internal|forwarded: for=192.0.2.7;host=example.com	403
+forwarded	10.0.0.1	origin: https://example.com|host: example.com|forwarded: host=evil.test	403
+forwarded	10.0.0.1	origin: https://example.com|host: example.com|forwarded: host="a/b"	400
+forwarded	192.0.2.9	origin: https://example.com|host: example.com|forwarded: host=evil.test	200
