@@ -15,8 +15,9 @@ hokuchi には依存関係がありませんが、プログラムでほかのラ
 | HTML | [askama などのテンプレートエンジン](#テンプレート)。`c.html` で送る | [`md` などのパッケージ](#blood-版のパッケージ)。`c.html` で送る |
 | エラーの型 | [`std::error::Error` を実装した型と、anyhow](#anyhow-のエラーを返す) | テキストを渡す `hokuchi.Error.new` |
 | エラーへの応答 | [`App::on_error`](./middleware.mdx#自分で応答する) | `App.on_error` |
-| データベースなどのクライアント | [Tokio 用のライブラリと、スレッドを止めるライブラリ](./databases.mdx) | ハンドラーではまだ使えない。方法を [#607](https://github.com/hatai/hokuchi/issues/607) で検討中 |
+| データベースなどのクライアント | [Tokio 用のライブラリと、スレッドを止めるライブラリ](./databases.mdx) | [ハンドラーの呼び出しに、プログラムが答える](./databases.mdx#blood-の場合) |
 | `c.files` が送るファイルの読み込み元 | ディスクだけ。ほかの場所から送るときは[本文を少しずつ送る](./streaming.mdx) | [`hokuchi.FileSystem` のレイヤー](./files.mdx#blood-版) |
+| クライアントのアドレス | サーバーがリクエストの `remote` に入れる。テストでは別の値にできる | [`hokuchi.RemoteAddresses` のレイヤー](./server.mdx#クライアントのアドレス) |
 | ミドルウェア | どれも使わなくてよい。同じ形の関数を[自分で書ける](./middleware.mdx) | 同じ |
 
 このページの Rust のコードは、4 つのライブラリをすべて使うプログラム [`integrations/bookshop`](https://github.com/hatai/hokuchi/tree/main/integrations/bookshop) から抜き出したものです。CI でビルドし、応答を確認しています。

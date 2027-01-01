@@ -51,6 +51,14 @@
     {
       "file": "blood/body.blood",
       "mutator": "IntegerLiteral",
+      "before": "fn Reader.last_stage<S, V>(reader: Reader<S, V>) -> u64 { 2 * reader.after.len() + 1 }",
+      "after": "fn Reader.last_stage<S, V>(reader: Reader<S, V>) -> u64 { 2 * reader.after.len() + 2 }",
+      "reason": "Moving all stages by one keeps their order.",
+      "key": "8efd079654d2d551cf9e95abb5c6f6f0"
+    },
+    {
+      "file": "blood/body.blood",
+      "mutator": "IntegerLiteral",
       "before": "app.next_stream += 1",
       "after": "app.next_stream += 2",
       "reason": "Any step gives each upload a number of its own.",
@@ -83,10 +91,18 @@
     {
       "file": "blood/combine.blood",
       "mutator": "IntegerLiteral",
+      "before": "context.every_count += 1",
+      "after": "context.every_count += 2",
+      "reason": "The numbers are only compared with each other, so any larger one works too.",
+      "key": "29adfbf3ba6a7bb0a4f39c80d0f05c7d"
+    },
+    {
+      "file": "blood/combine.blood",
+      "mutator": "IntegerLiteral",
       "before": "context.open_choices = outer_choices + 1",
       "after": "context.open_choices = outer_choices + 2",
       "reason": "The numbers are only compared with each other, so every larger one works too.",
-      "key": "0fbc54166bb0564062475e08502e2046"
+      "key": "2fb16032e2a2f342182551704ae152aa"
     },
     {
       "file": "blood/cookie.blood",
@@ -159,6 +175,14 @@
       "after": "const FIRST_SPANS: u64 = 17",
       "reason": "The first reservation is a guess at a typical size. One span more changes no result and no allocation count.",
       "key": "61bf21e1ba8d434db87145507b13fe65"
+    },
+    {
+      "file": "blood/headers.blood",
+      "mutator": "IntegerLiteral",
+      "before": "headers.spans[headers.len() - 1].spare = if is_new { 0 } else { level + 1 }",
+      "after": "headers.spans[headers.len() - 1].spare = if is_new { 0 } else { level + 2 }",
+      "reason": "A larger distance keeps the order of the spares.",
+      "key": "72d59fe9aac20a46aa423ce7b4d90be2"
     },
     {
       "file": "blood/headers.blood",
@@ -327,6 +351,14 @@
       "after": "FileState { fd: -2, sections: [], choices: .None, is_waiting: false, needs_job: false }",
       "reason": "each negative number means no file",
       "key": "31730abf839b48d3cee4ad2fcf5d0a43"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "RangeBound",
+      "before": "for _ in 0..waiting.len() {",
+      "after": "for _ in 0..=waiting.len() {",
+      "reason": "One more try finds no call, or gives the error to one that has come just now.",
+      "key": "45c9ede20e6db29fbc481c3d43be5f30"
     },
     {
       "file": "blood/server.blood",

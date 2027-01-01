@@ -49,7 +49,8 @@ jobs:
     if: ${{ !cancelled() && needs.dynamic-ci.outputs.check != 'false' }}
     runs-on: ubuntu-26.04
     # The merge queue tests a pull request together with those before it, so it has more lines to mutate.
-    timeout-minutes: 30
+    # In Rust, 100 mutants take about 9 minutes.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       # Trunk can leave out rows only if the rows are JSON.
@@ -60,6 +61,7 @@ jobs:
           {"task": "lint:skills", "tools": "node"},
           {"task": "lint:tasks", "tools": "node"},
           {"task": "lint:editions", "tools": "node"},
+          {"task": "lint:closes", "tools": "node"},
           {"task": "lint:doc-examples", "tools": "node rust mr-boxington blood"},
           {"task": "lint:links", "tools": "node"},
           {"task": "lint:conflicts", "tools": "node"},
