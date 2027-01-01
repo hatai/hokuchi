@@ -1,6 +1,7 @@
 //! A zero-dependency web framework, written in both Rust and Blood.
 
 mod accept;
+mod address;
 mod app;
 mod attachment;
 mod base64;
@@ -21,6 +22,7 @@ mod etag;
 mod expression;
 mod fields;
 mod files;
+mod forwarded;
 mod headers;
 mod hmac;
 mod host;
@@ -61,6 +63,7 @@ mod websocket;
 mod websocket_handshake;
 
 pub use accept::Accept;
+pub use address::{AddressRange, InvalidRange};
 pub use app::{App, AppOptions, RouteInfo};
 pub use attachment::attachment;
 pub use base64::{Base64, InvalidBase64};
@@ -78,6 +81,7 @@ pub use error::{Error, Result};
 pub use etag::etag;
 pub use fields::{FieldLimits, Fields, InvalidFields};
 pub use files::FileOptions;
+pub use forwarded::{ProxyHeaders, TrustedProxies};
 pub use headers::{Headers, InvalidHeader};
 pub use hmac::{HmacSha256, HmacSha384, HmacSha512, constant_time_eq};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]

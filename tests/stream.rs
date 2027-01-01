@@ -5,8 +5,9 @@ mod common;
 
 use common::KeptLog;
 use hokuchi::{
-    App, AppOptions, BodyStream, Conditions, Context, Error, LogLevel, Method, Request, Response,
-    Result, Server, ServerOptions, Status, etag, pretty_json, request_id,
+    App, AppOptions, BodyStream, Conditions, Context, Error, LogLevel, Method, ProxyHeaders,
+    Request, Response, Result, Server, ServerOptions, Status, TrustedProxies, etag, pretty_json,
+    request_id,
 };
 use hokuchi_runtime::block_on;
 use std::{
@@ -884,6 +885,38 @@ fn mounted_apps_keep_their_streamed_paths() -> io::Result<()> {
     ] {
         let mut client = TcpStream::connect(address)?;
         let head = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 1\r\n\r\nx");
+        client.write_all(head.as_bytes())?;
+        read_until(&mut client, &format!("\r\n\r\n{is_streamed};"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_host_from_a_proxy_decides_whether_a_path_is_streamed() -> io::Result<()> {
+    let mut files = App::new();
+    files.stream_requests("/");
+    let mut app = App::with_options(AppOptions {
+        trusted_proxies: Some(TrustedProxies {
+            ranges: vec!["127.0.0.1".parse().expect("a valid range")],
+            unix: false,
+            headers: ProxyHeaders::Forwarded,
+        }),
+        ..AppOptions::default()
+    });
+    app.host("files.example.com", files);
+    app.post("/", async |c| {
+        let is_streamed = c.request().stream.is_some();
+        c.text(format!("{is_streamed};"))
+    });
+    let address = start(app)?;
+    for (host, forwarded, is_streamed) in [
+        ("a", "files.example.com", true),
+        ("files.example.com", "a", false),
+    ] {
+        let mut client = TcpStream::connect(address)?;
+        let head = format!(
+            "POST / HTTP/1.1\r\nHost: {host}\r\nForwarded: host={forwarded}\r\nContent-Length: 1\r\n\r\nx"
+        );
         client.write_all(head.as_bytes())?;
         read_until(&mut client, &format!("\r\n\r\n{is_streamed};"))?;
     }

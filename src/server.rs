@@ -596,7 +596,7 @@ where
     let mut out = Vec::new();
     loop {
         while let Some(message) = parser
-            .parse_or_stream(|request| app.streams(request))
+            .parse_or_stream(|request| app.streams(request, remote))
             .transpose()
         {
             deadlines = Deadlines::default();

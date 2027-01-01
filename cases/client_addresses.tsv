@@ -1,0 +1,143 @@
+none	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https|x-forwarded-host: a.test|forwarded: for=192.0.2.7;proto=https	10.0.0.1 http -
+none	::ffff:192.0.2.7	-	192.0.2.7 http -
+none	2001:db8::1	-	2001:db8::1 http -
+none	unix	-	- http -
+none	-	-	- http -
+x	192.0.2.9	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https|x-forwarded-host: a.test|host: b.test	192.0.2.9 http b.test
+x	unix	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https	- http -
+x	-	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https|x-forwarded-host: a.test:8443|host: b.test	192.0.2.7 https a.test:8443
+x	10.0.0.1	-	10.0.0.1 http -
+x	10.0.0.1	host: b.test	10.0.0.1 http b.test
+x	::ffff:10.0.0.1	x-forwarded-for: 192.0.2.7	192.0.2.7 http -
+x	2001:db8::1	x-forwarded-for: 192.0.2.7	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 127.0.0.1, 192.0.2.7	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 127.0.0.1, 192.0.2.7, 10.0.0.2	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 127.0.0.1, 10.0.0.9, 192.0.2.7, 10.0.0.2, ::ffff:10.0.0.3	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 127.0.0.1, 192.0.2.7|x-forwarded-for: 10.0.0.2	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 127.0.0.1|x-forwarded-for: 192.0.2.7	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 10.0.0.3, 10.0.0.2	10.0.0.3 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7, ,,	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: ,192.0.2.7	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: ""	10.0.0.1 http -
+x	10.0.0.1	x-forwarded-for: , ,	10.0.0.1 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7:50000	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7:	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7:500000	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7:+80	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7:00080	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: [2001:db9::1]:50000	2001:db9::1 http -
+x	10.0.0.1	x-forwarded-for: [2001:db9::1]	2001:db9::1 http -
+x	10.0.0.1	x-forwarded-for: [2001:db9::1]:	2001:db9::1 http -
+x	10.0.0.1	x-forwarded-for: [2001:db9::1]80	- http -
+x	10.0.0.1	x-forwarded-for: [2001:db9::1	- http -
+x	10.0.0.1	x-forwarded-for: 2001:db9::1]	- http -
+x	10.0.0.1	x-forwarded-for: [192.0.2.7]	- http -
+x	10.0.0.1	x-forwarded-for: 2001:DB9::1	2001:db9::1 http -
+x	10.0.0.1	x-forwarded-for: ::1	::1 http -
+x	10.0.0.1	x-forwarded-for: ::	:: http -
+x	10.0.0.1	x-forwarded-for: ::ffff:c000:207	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: [::ffff:192.0.2.7]:80	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: ::192.0.2.7	::c000:207 http -
+x	10.0.0.1	x-forwarded-for: fe80::1%eth0	- http -
+x	10.0.0.1	x-forwarded-for: unknown	- http -
+x	10.0.0.1	x-forwarded-for: _hidden	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.007	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7.	- http -
+x	10.0.0.1	x-forwarded-for: 3221225991	- http -
+x	10.0.0.1	x-forwarded-for: 0x7f.1	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7 10.0.0.2	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7, unknown, 10.0.0.2	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7;10.0.0.2	- http -
+x	10.0.0.1	x-forwarded-for: \xe8\x9e\xba	- http -
+x	10.0.0.1	x-forwarded-for: \xff	- http -
+x	10.0.0.1	x-forwarded-for: "192.0.2.7"	- http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https	192.0.2.7 https -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: HTTPS	192.0.2.7 https -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: http	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: wss	192.0.2.7 https -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: ws	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https, http	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: http, https	192.0.2.7 https -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https,	192.0.2.7 https -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: httpss	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: ""	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https|x-forwarded-proto: http	192.0.2.7 http -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: evil.test, a.test|host: b.test	192.0.2.7 http a.test
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: evil.test|x-forwarded-host: a.test	192.0.2.7 http a.test
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: ""|host: b.test	192.0.2.7 http b.test
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|forwarded: for=192.0.2.8;proto=https;host=a.test	192.0.2.7 http -
+for	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https|x-forwarded-host: a.test|host: b.test	192.0.2.7 http b.test
+unix	unix	x-forwarded-for: 127.0.0.1, 192.0.2.7|x-forwarded-proto: https|x-forwarded-host: a.test	192.0.2.7 https a.test
+unix	unix	x-forwarded-for: 127.0.0.1, 192.0.2.7, 10.0.0.2	192.0.2.7 http -
+unix	unix	-	- http -
+unix	10.0.0.1	x-forwarded-for: 192.0.2.7	192.0.2.7 http -
+unix	-	x-forwarded-for: 192.0.2.7	- http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7	192.0.2.7 http -
+forwarded	192.0.2.9	forwarded: for=192.0.2.7	192.0.2.9 http -
+forwarded	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-proto: https|x-forwarded-host: a.test	10.0.0.1 http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;proto=https;by=10.0.0.1;host=a.test|host: b.test	192.0.2.7 https a.test
+forwarded	10.0.0.1	forwarded: For=192.0.2.7;PROTO=HTTPS;Host=a.test	192.0.2.7 https a.test
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host="a.test:8443"	192.0.2.7 http a.test:8443
+forwarded	10.0.0.1	forwarded: for="[2001:db9::1]:4711"	2001:db9::1 http -
+forwarded	10.0.0.1	forwarded: for="[2001:db9::1]"	2001:db9::1 http -
+forwarded	10.0.0.1	forwarded: for=[2001:db9::1]:4711	2001:db9::1 http -
+forwarded	10.0.0.1	forwarded: for="192.0.2.7:4711"	192.0.2.7 http -
+forwarded	10.0.0.1	forwarded: for="1\x5c92.0.2.7"	192.0.2.7 http -
+forwarded	10.0.0.1	forwarded: for=127.0.0.1;proto=https;host=evil.test, for=192.0.2.7;host=a.test, for=10.0.0.2;proto=https;host=c.test	192.0.2.7 http a.test
+forwarded	10.0.0.1	forwarded: for=127.0.0.1, for=192.0.2.7;proto=https|forwarded: for=10.0.0.2	192.0.2.7 https -
+forwarded	10.0.0.1	forwarded: for=10.0.0.3;proto=https, for=10.0.0.2	10.0.0.3 https -
+forwarded	10.0.0.1	forwarded: proto=https	- https -
+forwarded	10.0.0.1	forwarded: for=unknown;proto=https	- https -
+forwarded	10.0.0.1	forwarded: for="_hidden"	- http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.8, for=unknown, for=10.0.0.2	- http -
+forwarded	10.0.0.1	forwarded: ""	10.0.0.1 http -
+forwarded	10.0.0.1	forwarded: , ,	10.0.0.1 http -
+forwarded	10.0.0.1	forwarded: ;	10.0.0.1 http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;	192.0.2.7 http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7,	192.0.2.7 http -
+forwarded	10.0.0.1	forwarded: ,;for=192.0.2.7	192.0.2.7 http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7 ; proto=https	192.0.2.7 https -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;for=192.0.2.8	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;x=1;X=2	400 Bad Request
+forwarded	10.0.0.1	forwarded: for = 192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for= 192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=	400 Bad Request
+forwarded	10.0.0.1	forwarded: for	400 Bad Request
+forwarded	10.0.0.1	forwarded: =1	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7 proto=https	400 Bad Request
+forwarded	10.0.0.1	forwarded: for="192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for="192.0.2.7\x5c	400 Bad Request
+forwarded	10.0.0.1	forwarded: for="192.0.2.7"x	400 Bad Request
+forwarded	10.0.0.1	forwarded: for="127.0.0.1, for=192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: x=", for="[2001:db9::1]"	400 Bad Request
+forwarded	10.0.0.1	forwarded: x="\x5c", for=192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;x="a, b;c=d"	192.0.2.7 http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host=""	192.0.2.7 http\x20
+forwarded	10.0.0.1	forwarded: 192.0.2.7	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;h\xf6st=1	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=\xff	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host=a/b	400 Bad Request
+forwarded	10.0.0.1	forwarded: x="|forwarded: for=192.0.2.7	192.0.2.7 http -
+forwarded	10.0.0.1	forwarded: x="|forwarded: for=10.0.0.2	400 Bad Request
+unix-forwarded	unix	forwarded: for=192.0.2.7;proto=https	192.0.2.7 https -
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: a/b|host: b.test	400 Bad Request
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: evil.test/path?x=|host: b.test	400 Bad Request
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: me@a.test|host: b.test	400 Bad Request
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: a.test:80x|host: b.test	400 Bad Request
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: a b|host: b.test	400 Bad Request
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: <x>|host: b.test	400 Bad Request
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: [::1|host: b.test	400 Bad Request
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: \xff|host: b.test	400 Bad Request
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: [2001:db9::1]:8443|host: b.test	192.0.2.7 http [2001:db9::1]:8443
+x	10.0.0.1	x-forwarded-for: 192.0.2.7|x-forwarded-host: a/b, a.test|host: b.test	192.0.2.7 http a.test
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host="a b/<x>"|host: b.test	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host="a/b", for=10.0.0.2;host=a.test	400 Bad Request
+forwarded	10.0.0.1	forwarded: host="a/b", for=192.0.2.7;host=a.test	192.0.2.7 http a.test
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;x0=1;x1=1;x2=1;x3=1;x4=1;x5=1;x6=1;x7=1;x8=1;x9=1;x10=1;x11=1;x12=1;x13=1;x14=1	192.0.2.7 http -
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;x0=1;x1=1;x2=1;x3=1;x4=1;x5=1;x6=1;x7=1;x8=1;x9=1;x10=1;x11=1;x12=1;x13=1;x14=1;x15=1	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host=	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;host="a.test\x5c"	400 Bad Request
+forwarded	10.0.0.1	forwarded: for=192.0.2.7;x="a\x5c"	400 Bad Request
+forwarded	10.0.0.1	forwarded: x=", for=192.0.2.7;host=a.test|host: b.test	400 Bad Request

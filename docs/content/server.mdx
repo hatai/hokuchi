@@ -132,10 +132,71 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 
 To install the package, run the [command for hokuchi](./getting-started.mdx) again with `--path=blood-remote --name=hokuchi_remote`, and add `--allow-ffi`. The package works on Linux and macOS. On Windows, `remote` is `None`. It is a package of its own, because `std` of Blood 0.0.26 cannot ask for the address, so it calls the C function `getpeername`. `Defaults` also has `hokuchi.NoAddresses`, so name the layers one by one, as above.
 
-- Behind a reverse proxy, this is the address of the proxy, or `Unix` if the proxy uses a [Unix socket](#listen-at-a-unix-socket).
+- Behind a reverse proxy, this is the address of the proxy, or `Unix` if the proxy uses a [Unix socket](#listen-at-a-unix-socket). The [next section](#behind-a-proxy) shows how to get the address of the client.
 - A server at an IPv6 address such as `[::]` can also get clients with IPv4. Their address then looks like `::ffff:192.0.2.1`.
 - Without a server, `remote` is `None`. A test can set it before `app.request(request)`.
 - `c.now()` returns when the server read the request, as an `HttpDate`. Call `.unix_seconds()` on it for the seconds. A test sets it in `request.time`.
+
+`client_ip()` of the request returns only the IP address, or `None` for the client of a Unix socket. It turns `::ffff:192.0.2.1` into `192.0.2.1`.
+
+## Behind a proxy
+
+A reverse proxy opens its own connections to the server, so `remote` is the proxy. Most proxies therefore write the address of the client into a header. Every client can send such a header too, and then pretend to be somebody else. So hokuchi reads it only if you name the addresses of your proxies:
+
+```rust
+use hokuchi::{App, AppOptions, ProxyHeaders, TrustedProxies};
+
+let mut app = App::with_options(AppOptions {
+    trusted_proxies: Some(TrustedProxies {
+        ranges: vec!["10.0.0.0/8".parse()?, "2001:db8::7".parse()?],
+        unix: false,
+        headers: ProxyHeaders::XForwarded { proto: true, host: false },
+    }),
+    ..AppOptions::default()
+});
+app.get("/", async |c| {
+    let protocol = if c.request().is_https() { "HTTPS" } else { "HTTP" };
+    match c.request().client_ip() {
+        Some(address) => c.text(format!("{address} uses {protocol}")),
+        None => c.text("I do not know you"),
+    }
+});
+```
+
+In Blood, a range can be a `const`. Blood then refuses to compile an invalid one:
+
+```blood
+const PROXIES: hokuchi.AddressRange = hokuchi.AddressRange.new("10.0.0.0/8")
+
+pub fn create_app() -> hokuchi.App fails { hokuchi.InvalidPattern } {
+    let proxies = hokuchi.TrustedProxies {
+        ranges: [PROXIES, hokuchi.AddressRange.new("2001:db8::7")],
+        unix: false,
+        headers: .XForwarded { proto: true, host: false },
+    }
+    hokuchi.App.with_options(hokuchi.AppOptions { trusted_proxies: .Some(proxies) })?
+}
+```
+
+A Blood server at a TCP port also needs the layer [`hokuchi_remote.Live`](#the-address-of-the-client). Without it, the server does not know which clients are your proxies, so it ignores the headers, and `client_ip()` is `None`.
+
+- `client_ip()` then goes through the header from its end, where the last proxy wrote, and returns the first address that is not one of your proxies. So list every proxy of a chain. An address that the client wrote into the header itself does not count.
+- `client_ip()` is `None` if a proxy does not know the client, for example with `for=unknown`, or if `X-Forwarded-For` has no valid address there. Refuse such a request where the address matters.
+- `client_ip()` is the address of a proxy if the header names no other client, for example because your proxy writes a different header than you chose. Then every client looks like the proxy, so check the setting with a request from outside before you allow internal addresses.
+- `is_https()` returns whether the client used HTTPS. Without a trusted proxy, it is always `false`, because the server has no HTTPS of its own.
+- Do not list a network in which clients are too. A client with a listed address can pretend to have any other one.
+- `unix: true` trusts every program that can connect to the [Unix socket](#listen-at-a-unix-socket) of the server.
+
+**Choose only the headers that your proxies write.** Many proxies pass on all other headers as the client sent them.
+
+| `headers` | What hokuchi reads |
+| --- | --- |
+| `Forwarded` | The address, the protocol and the host from `Forwarded` ([RFC 7239](https://www.rfc-editor.org/rfc/rfc7239)) |
+| `XForwarded` | The address from `X-Forwarded-For` |
+| … with `proto: true` | Also the protocol from `X-Forwarded-Proto` |
+| … with `host: true` | Also the host from `X-Forwarded-Host` |
+
+hokuchi takes the last value of `X-Forwarded-Proto` and `X-Forwarded-Host`. From `Forwarded`, it takes the values that belong to the address of the client. The host replaces the header `host` of the request, so the [host names](./routing.mdx#host-names) of the app use it too. The app refuses an invalid host with the status 400, as the server does with an invalid `Host`. It also refuses a request if a `Forwarded` that it has to read is invalid, because a client could otherwise hide what your proxy added to it.
 
 ## Connections
 
