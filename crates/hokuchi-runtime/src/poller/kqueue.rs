@@ -1,6 +1,6 @@
 //! See `man 2 kqueue`.
 
-use super::{Event, check};
+use super::{Event, NOTIFY, check};
 use std::{
     ffi::{c_int, c_long},
     io,
@@ -64,6 +64,7 @@ impl Selector {
         selector.change(RawEvent {
             filter: EVFILT_USER,
             flags: EV_ADD | EV_CLEAR,
+            udata: NOTIFY,
             ..RawEvent::EMPTY
         })?;
         Ok(selector)
@@ -103,11 +104,11 @@ impl Selector {
         Ok(found as usize)
     }
 
-    /// Its event is neither readable nor writable, so [`Events::iter`](super::Events::iter) leaves it out.
     pub fn notify(&self) -> io::Result<()> {
         self.change(RawEvent {
             filter: EVFILT_USER,
             fflags: NOTE_TRIGGER,
+            udata: NOTIFY,
             ..RawEvent::EMPTY
         })
     }
