@@ -323,6 +323,14 @@
     {
       "file": "blood/server.blood",
       "mutator": "IntegerLiteral",
+      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
+      "reason": "The app gives the request its number later, and nobody reads this one.",
+      "key": "2c12a80887e8fb3d78019674934694ef"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "IntegerLiteral",
       "before": "FileState { fd: -1, sections: [], choices: .None, is_waiting: false, needs_job: false }",
       "after": "FileState { fd: -2, sections: [], choices: .None, is_waiting: false, needs_job: false }",
       "reason": "each negative number means no file",
@@ -378,14 +386,6 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "BooleanLiteral",
-      "before": "false",
-      "after": "true",
-      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
-      "key": "84064c7ab330520375b2dfaaf84ffcc3"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "ConditionalExpression",
       "before": "if event_loop.slots[index].file.needs_job { event_loop.waiting.push(event_loop.token(index)) }",
       "after": "if true { event_loop.waiting.push(event_loop.token(index)) }",
@@ -418,19 +418,19 @@
     },
     {
       "file": "blood/server.blood",
-      "mutator": "IntegerLiteral",
-      "before": "let pending = PendingAnswer { stream: BodyStream { id: 0 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "after": "let pending = PendingAnswer { stream: BodyStream { id: 1 }, method: request.method, framing: framing, keep_alive: keep_alive }",
-      "reason": "The app gives the request its number later, and nobody reads this one.",
-      "key": "b271fb4d138c183f44351942c9f1660b"
-    },
-    {
-      "file": "blood/server.blood",
       "mutator": "LogicalOperand",
       "before": "if !(is_right && framing.finish(mut connection.out) && rest.keep_alive) { connection.phase = .Ending }",
       "after": "if !(is_right && rest.keep_alive) { connection.phase = .Ending }",
       "reason": "send_file sets the length of the file, and read_piece gives exactly the bytes that are asked for",
       "key": "b2c6cb64be4774db3d947089a25bfc86"
+    },
+    {
+      "file": "blood/server.blood",
+      "mutator": "BooleanLiteral",
+      "before": "false",
+      "after": "true",
+      "reason": "After a refusal, the phase ends the connection before anybody uses the result.",
+      "key": "c432d923e7a4fb15d1adb47611111ad1"
     },
     {
       "file": "blood/server.blood",
