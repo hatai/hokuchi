@@ -210,6 +210,14 @@
     },
     {
       "file": "blood/http1.blood",
+      "mutator": "ConditionalExpression",
+      "before": "let given_length: Option<[u8]> = if is_streamed || !has_body {",
+      "after": "let given_length: Option<[u8]> = if true {",
+      "reason": "Nothing reads the length then, so the check only saves the search.",
+      "key": "583fda00e29b2ed79bb0a88828ab82fe"
+    },
+    {
+      "file": "blood/http1.blood",
       "mutator": "EqualityOperator",
       "before": "while from < value.len() {",
       "after": "while from <= value.len() {",
@@ -231,14 +239,6 @@
       "after": "buffer: std.bytes.Bytes.with_capacity(1),",
       "reason": "An empty buffer only grows later.",
       "key": "e5c8e3cc3a3423db4335f19b7f7e4cbf"
-    },
-    {
-      "file": "blood/http1.blood",
-      "mutator": "ConditionalExpression",
-      "before": "let given_length: Option<[u8]> = if is_streamed || !has_body {",
-      "after": "let given_length: Option<[u8]> = if true {",
-      "reason": "Nothing reads the length then, so the check only saves the search.",
-      "key": "eef7c7821d7426b2412fe43a8ade6a5d"
     },
     {
       "file": "blood/http_date.blood",
@@ -511,6 +511,38 @@
       "after": "const SSE_EXTRA_BYTES: u64 = 65",
       "reason": "The reservation is a guess at the size of the names. One byte more changes no result and no allocation count.",
       "key": "17caddd31f07fcff52f0ccb569943581"
+    },
+    {
+      "file": "blood/websocket.blood",
+      "mutator": "ConditionalExpression",
+      "before": "while bytes.len() - at >= 32 {",
+      "after": "while false {",
+      "reason": "The loop only makes unmasking faster. The one for single bytes gives the same result.",
+      "key": "0ef00b24f5b0d1136cd4515e2f1f49f9"
+    },
+    {
+      "file": "blood/websocket.blood",
+      "mutator": "EqualityOperator",
+      "before": "while bytes.len() - at >= 32 {",
+      "after": "while bytes.len() - at > 32 {",
+      "reason": "The loop only makes unmasking faster. The one for single bytes gives the same result.",
+      "key": "50e543d22aa56254b2df9a102c3f4a3e"
+    },
+    {
+      "file": "blood/websocket.blood",
+      "mutator": "IntegerLiteral",
+      "before": "priv const MAX_FRAME_HEAD: u64 = 14",
+      "after": "priv const MAX_FRAME_HEAD: u64 = 15",
+      "reason": "The number only reserves memory, so another one changes no result.",
+      "key": "c6e1938b14bf2cfa5c27e85c024b961d"
+    },
+    {
+      "file": "blood/websocket.blood",
+      "mutator": "IntegerLiteral",
+      "before": "while bytes.len() - at >= 32 {",
+      "after": "while bytes.len() - at >= 33 {",
+      "reason": "The loop only makes unmasking faster. The one for single bytes gives the same result.",
+      "key": "cd46d9b5dd2fdf174da09ca847227fb5"
     }
   ]
 }
