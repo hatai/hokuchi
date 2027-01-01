@@ -53,6 +53,7 @@ roborev は、コミットごとに Claude Haiku でレビューします。手�
 | `mise run lint:skills` | エージェント用スキル、その symlink、`skills-lock.json` の一致 |
 | `mise run lint:tasks` | ファイルに書かれた mise のタスクがすべて存在することと、`mise bootstrap --dry-run` が動くこと |
 | `mise run lint:editions` | 両版の公開名の一致と、同じテストケースを使っていること |
+| `mise run lint:closes` | Blood 版のテストがクライアントを待った後に close の数を確かめていないこと。待つときに poller を閉じることがあり、それも数に入るため |
 | `mise run lint:doc-examples` | ドキュメントのコード例がコンパイルでき、サーバーを起動しない例は動作し、英語版と日本語版で同じであること |
 | `mise run lint:links` | サイトのページを含む Markdown ファイル間のリンク先のファイルと見出しが存在すること |
 | `mise run lint:conflicts` | 解決していないマージの競合の印が残っていないこと |

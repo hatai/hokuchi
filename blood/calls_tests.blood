@@ -219,8 +219,10 @@ fn check_file_of_call(app: (move Work) -> Response, mut event_loop: EventLoop, i
             if event_loop.slots[0].waits_to_write() { event_loop.turn(app, inbox)? }
             do_jobs(app, mut event_loop, jobs, answers, sender)
         }
-        assert take_until(client, end)?.ends_with(end)
+        // The file is closed before its last byte leaves the server. Reading the answer can open and close a poller,
+        // which counts as a close, when the data of the server arrives late, as in CI.
         assert probe.closes.load(.Acquire) == closes + files
+        assert take_until(client, end)?.ends_with(end)
     }
     // The client gets the rest of an answer although the next request waits for the program.
     probe.send_blocks.store(true, .Release)
