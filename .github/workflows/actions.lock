@@ -23,7 +23,7 @@ workflows:
         - 'jdx/mise-action@v5.9.0'
     '.github/workflows/pullfrog.yml':
         - 'actions/checkout@v7.0.1'
-        - 'pullfrog/pullfrog@v0.1.214'
+        - 'pullfrog/pullfrog@v0.1.215'
     '.github/workflows/release.yml':
         - 'actions/attest@v4.2.2'
         - 'actions/checkout@v7.0.1'
@@ -75,9 +75,9 @@ dependencies:
         commit: 'sha1-186c1e6956aee58542de6e7351b962c1cfdb5f59'
         owner_id: 216188
         repo_id: 738284564
-    'pullfrog/pullfrog@v0.1.214':
-        ref: 'v0.1.214'
-        commit: 'sha1-40ec803566e90ddf421051726892476428764bbd'
+    'pullfrog/pullfrog@v0.1.215':
+        ref: 'v0.1.215'
+        commit: 'sha1-3ed90456b5bd6fb78658a9140568296ce3be52a4'
         owner_id: 223181266
         repo_id: 1032749534
     'rust-lang/crates-io-auth-action@v1.0.6':
