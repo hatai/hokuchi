@@ -359,7 +359,11 @@ impl RequestParser {
         }
 
         self.message.framing = match self.version {
-            Version::Http10 => Framing::Close,
+            Version::Http10 => {
+                // It has no upgrades, so a server has to ignore this (RFC 9110, section 7.8).
+                headers.remove("upgrade");
+                Framing::Close
+            }
             Version::Http11 => Framing::Chunks,
         };
         self.message.keep_alive =
@@ -537,14 +541,14 @@ fn content_length(headers: &Headers) -> Result<Option<&[u8]>, InvalidMessage> {
 }
 
 /// Returns the elements of a header that is a list, without the empty ones.
-fn tokens<'a>(headers: &'a Headers, name: &str) -> impl Iterator<Item = &'a [u8]> {
+pub(crate) fn tokens<'a>(headers: &'a Headers, name: &str) -> impl Iterator<Item = &'a [u8]> {
     let values = headers.get_all(name);
     let elements = values.flat_map(|value| value.split(|byte| *byte == b','));
     let elements = elements.map(<[u8]>::trim_ascii);
     elements.filter(|element| !element.is_empty())
 }
 
-fn has_token(headers: &Headers, name: &str, token: &str) -> bool {
+pub(crate) fn has_token(headers: &Headers, name: &str, token: &str) -> bool {
     tokens(headers, name).any(|element| element.eq_ignore_ascii_case(token.as_bytes()))
 }
 
@@ -676,10 +680,17 @@ impl Response {
         out.push(b' ');
         out.extend_from_slice(self.status.reason().as_bytes());
         out.extend_from_slice(b"\r\n");
+        let mut has_upgrade = false;
         for (name, value) in self.headers.iter() {
-            if !matches!(name, "connection" | "content-length" | "transfer-encoding") {
-                write_header(out, name, value);
+            match name {
+                "connection" => has_upgrade = has_token(&self.headers, "connection", "upgrade"),
+                "content-length" | "transfer-encoding" => {}
+                _ => write_header(out, name, value),
             }
+        }
+        // Without this, clients ignore the header `upgrade` (RFC 9110, section 7.8).
+        if has_upgrade && self.headers.get("upgrade").is_some() {
+            write_header(out, "connection", b"upgrade");
         }
         if let Some(date) = date
             && self.headers.get("date").is_none()
@@ -695,7 +706,8 @@ impl Response {
         } else if rest == Some(Framing::Chunks) {
             write_header(out, "transfer-encoding", b"chunked");
         }
-        if !keep_alive {
+        // After the status 101, the connection goes on with another protocol.
+        if !keep_alive && self.status != Status::SWITCHING_PROTOCOLS {
             write_header(out, "connection", b"close");
         }
         out.extend_from_slice(b"\r\n");

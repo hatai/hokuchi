@@ -497,6 +497,39 @@ pub fn bench_sse_event_text(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Reads a chat message and writes it back.
+pub fn bench_websocket_echo(mut b: std.perf.Bencher) -> u64 {
+    let frame = client_text_frame("{\"user\":\"Mio\",\"text\":\"Hello\"}")
+    let reader = WebSocketReader.new(1024)
+    let total: u64 = 0u64
+    while b.step() {
+        let at: u64 = 0u64
+        if (try reader.read(frame[0..frame.len().black_box()], mut at)) is .Ok(.Some(event)) {
+            if (try event.to_frame()) is .Ok(answer) { total = total.wrapping_add(answer.len().black_box()) }
+        }
+    }
+    total
+}
+
+/// Reads a message of 64 KiB in the pieces that the server gets.
+pub fn bench_websocket_read_large(mut b: std.perf.Bencher) -> u64 {
+    let frame = client_text_frame("0123456789abcdef".repeat(4096))
+    let reader = WebSocketReader.new(1 << 20)
+    let total: u64 = 0u64
+    while b.step() {
+        let from: u64 = 0u64
+        while from < frame.len().black_box() {
+            let to = std.num.min(from + 8192, frame.len())
+            let at: u64 = 0u64
+            if (try reader.read(frame[from..to], mut at)) is .Ok(.Some(.Message(.Text(text)))) {
+                total = total.wrapping_add(text.len().black_box())
+            }
+            from = to
+        }
+    }
+    total
+}
+
 /// Sends a value to a channel and takes it out again.
 pub fn bench_channel_pass(mut b: std.perf.Bencher) -> u64 {
     let values: std.sync.Channel<u64> = std.sync.Channel.new(16)
@@ -675,6 +708,18 @@ pub fn bench_response_text(mut b: std.perf.Bencher) -> u64 {
         i = i.wrapping_add(1u64)
     }
     total
+}
+
+/// Returns the frame that a client sends for this text.
+fn client_text_frame(text: str) -> Vec<u8> {
+    let mask = b"\x37\xfa\x21\x3d"
+    let frame = WebSocketMessage.Text(text.clone()).to_frame()
+    frame.truncate(frame.len() - text.len())
+    frame[1] = frame[1] | 0x80
+    frame.push_bytes(mask)
+    let bytes: [u8] = text
+    for i in 0..bytes.len() { frame.push(bytes[i] ^ mask[i % 4]) }
+    frame
 }
 
 const FORM_TYPE_OF_BROWSER: str = "multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW"
