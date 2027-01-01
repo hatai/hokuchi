@@ -4,6 +4,8 @@ namespace hokuchi
 priv const READ_SIZE: u64 = 8_192
 /// Answers to several requests go out together, up to about this size.
 priv const WRITE_SIZE: u64 = 65_536
+/// A line that every client of server-sent events ignores. It does not end the event before it.
+priv const COMMENT: str = ":\n"
 /// How many connections the server accepts before the others get their turn.
 priv const ACCEPT_BUDGET: u64 = 128
 /// How many nanoseconds the server waits after it failed to accept a connection. The usual reason is
@@ -186,11 +188,11 @@ pub fn Server.run<S: std.Storable, V: std.Default + std.Storable>(move server: S
             std.tasks.Task.join(move reading)
         }
         let tasks: Vec<std.tasks.Task<(), ServeError>> = Vec.new_linear()
-        for _ in 0..count {
+        for thread in 0..count {
             tasks.push_linear(fork {
                 // The others cannot go on without this thread.
                 defer handle.stop()
-                serve_inbox(build, options, port.is_none(), handle, waiting, lost, jobs, starts)?
+                serve_inbox(build, thread, options, port.is_none(), handle, waiting, lost, jobs, starts)?
             })
         }
         accepted = try Acceptor.accept_all(move acceptor, starts)
@@ -391,7 +393,7 @@ fn Acceptor.close(move acceptor: Acceptor) needs { std.sys.Net, std.sys.Poll } {
 }
 
 /// Answers the requests of the connections that the acceptor gives to this thread.
-fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, options: ServerOptions, is_unix: bool, handle: ServerHandle, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { ServeError } {
+fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<App<S, V>, InvalidPattern>, thread: u64, options: ServerOptions, is_unix: bool, handle: ServerHandle, waiting: std.sync.Channel<LogLine>, lost: std.sync.Atomic<u64>, jobs: std.sync.Channel<FileJob>, starts: std.sync.Channel<Option<Peer>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, RemoteAddresses } fails { ServeError } {
     // The acceptor waits for each thread, also for one that cannot start.
     defer send_start(starts, .None)
     let app = match move build() {
@@ -401,6 +403,7 @@ fn serve_inbox<S: std.Storable, V: std.Default + std.Storable>(build: () -> Resu
     // An app without a state cannot answer any request, so the server does not start with it.
     assert !app.state.is_empty()
     app.id_source.start = std.time.wall_ns().to_u64()
+    app.id_source.thread = thread
     let streamed = std.mem.replace(mut app.streamed, Router.new())
     let paths = StreamedPaths { routes: move streamed, proxies: app.trusted_proxies.clone() }
     run_event_loop({ move work => app.work(move work, waiting, lost) }, move paths, options, is_unix, handle, jobs, starts) catch { error => fail ServeError.Io(error) }
@@ -759,6 +762,11 @@ struct Connection {
     sent: u64
     /// The rest of an answer that has a stream.
     rest: Option<Rest>
+    /// When the server calls the producer of `rest` again, if the producer waits.
+    pause: Option<u64>
+    /// When the server sends a comment, if `rest` has events and is at the start of a line.
+    comment: Option<u64>
+    comment_time: u64
     /// The request that has no answer yet, because the app reads its body or waits for a file.
     upload: Option<PendingAnswer>
     file: FileState
@@ -818,7 +826,6 @@ enum Watched {
 }
 
 /// What the answer needs from a request that has no answer yet.
-@derive(Copy)
 struct PendingAnswer {
     stream: BodyStream
     method: Method
@@ -870,6 +877,10 @@ fn new_connection(generation: u64, options: ServerOptions) -> Connection {
         out: [],
         sent: 0,
         rest: .None,
+        pause: .None,
+        comment: .None,
+        // Without a pause, the server would write comments all the time.
+        comment_time: std.num.max(options.comment_time.ns, 1_000_000).to_u64(),
         upload: .None,
         file: no_file(),
         phase: .Closed,
@@ -889,7 +900,7 @@ fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, 
     // The server stops, or the event is older than the wait. The server notices later if the client sends something
     // or is gone. While the task reads a piece, it has the descriptor, so a second job would fail.
     if connection.file.is_waiting { return true }
-    if !connection.is_answering() {
+    if connection.is_reading() {
         buffer.clear()
         match connection.receive(mut buffer) {
             .Ok(0) => {
@@ -904,7 +915,8 @@ fn Connection.advance(mut connection: Connection, app: (move Work) -> Response, 
                     connection.deadlines.body = .Some(options.extend(time, count, std.sys.Clock.now()))
                 }
             }
-            .Err(error) => return error.kind == .WouldBlock
+            // Also without data, a producer that waits can have its turn now.
+            .Err(error) => if error.kind != .WouldBlock { return false }
         }
         // Nobody reads this data, so it must not collect in the parser.
         if connection.phase == .Closing { return true }
@@ -934,6 +946,17 @@ fn Connection.is_answering(connection: Connection) -> bool {
     connection.out.len() != 0 || connection.rest.is_some() || connection.file.is_waiting
 }
 
+/// Returns whether the client has everything that the producer has written, and the producer waits.
+fn Connection.is_pausing(connection: Connection) -> bool {
+    connection.pause.is_some() && connection.out.is_empty()
+}
+
+/// Returns whether the server takes data from the client. While a producer waits, that tells whether the client
+/// is gone. The next requests can already come, but they must not fill the memory.
+fn Connection.is_reading(connection: Connection) -> bool {
+    if connection.is_pausing() { connection.parser.unread() < WRITE_SIZE } else { !connection.is_answering() }
+}
+
 /// Returns whether the server stops, the client waits for nothing, and its first request is not on its way.
 fn Connection.is_unneeded(connection: Connection) -> bool {
     let is_idle = connection.phase == .Open && !connection.is_answering() && connection.parser.is_idle()
@@ -945,6 +968,10 @@ fn Connection.next_deadline(mut connection: Connection, options: ServerOptions, 
     if connection.phase == .Closing { return start_deadline(mut connection.deadlines.close, after(now, options.close_time)) }
     // The client is not to blame for a slow disk.
     if connection.file.is_waiting { return std.u64.MAX }
+    if connection.is_pausing() {
+        let time = connection.pause ?? std.u64.MAX
+        return std.num.min(time, connection.comment ?? time)
+    }
     if connection.is_answering() { return connection.write_deadline }
     if connection.parser.is_idle() {
         // Empty lines can come before a request. They do not give more time.
@@ -1004,12 +1031,9 @@ fn Connection.answer(mut connection: Connection, app: (move Work) -> Response, s
             connection.file.wait()
             return true
         }
-        connection.rest = .None
-        let part = app(.Piece(rest.stream))
-        if part.status != Status.OK || !connection.add_part(part, rest.framing, rest.keep_alive, app) {
-            // After an error, the missing end tells the client that something is wrong.
-            connection.phase = .Ending
-        }
+        let now = std.sys.Clock.now()
+        if (connection.pause ?? now) <= now { connection.add_piece(rest, app) }
+        connection.add_comment(now)
     }
     // The client gets each piece at once, because the producer can need a long time for the next one.
     while connection.phase == .Open && connection.out.len() < WRITE_SIZE && connection.rest.is_none() {
@@ -1026,6 +1050,17 @@ fn Connection.answer(mut connection: Connection, app: (move Work) -> Response, s
         }
     }
     false
+}
+
+/// Calls the producer, and adds what it writes to the answer.
+fn Connection.add_piece(mut connection: Connection, rest: Rest, app: (move Work) -> Response) needs { std.sys.Clock } {
+    connection.rest = .None
+    connection.pause = .None
+    let part = app(.Piece(rest.stream))
+    if part.status != Status.OK || !connection.add_part(part, rest.framing, rest.keep_alive, app) {
+        // After an error, the missing end tells the client that something is wrong.
+        connection.phase = .Ending
+    }
 }
 
 /// Answers the next request. It returns whether it needs more data.
@@ -1082,6 +1117,7 @@ fn Connection.take_answer(mut connection: Connection, response: Response, pendin
         return
     }
     connection.deadlines = no_deadlines()
+    connection.comment = .None
     // The connection can stay open if the rest of the body is here already.
     let is_read = if connection.parser.is_streaming {
         (try connection.parser.next_piece()).is_ok() && !connection.parser.is_streaming
@@ -1092,6 +1128,7 @@ fn Connection.take_answer(mut connection: Connection, response: Response, pendin
     let encoded = response.encode_start(pending.method, keep_alive, pending.framing, http_now(), mut connection.out)
     connection.file.sections = response.sections.clone()
     let goes_on = if encoded.rest is .Some(rest) {
+        connection.plan_comment(response, rest, "\n")
         connection.add_part(response, rest, encoded.keep_alive, app)
     } else {
         encoded.keep_alive
@@ -1153,7 +1190,7 @@ fn Connection.add_content(mut connection: Connection, piece: [u8]) needs { std.s
 
 /// Adds a part of a streamed body, which is its start or a piece. It returns `false` if the connection must
 /// end, because the body does not have the length in its header, or because that was the last answer.
-fn Connection.add_part(mut connection: Connection, part: Response, move framing: Framing, keep_alive: bool, app: (move Work) -> Response) -> bool {
+fn Connection.add_part(mut connection: Connection, part: Response, move framing: Framing, keep_alive: bool, app: (move Work) -> Response) -> bool needs { std.sys.Clock } {
     let rest = framing
     // The last part is empty.
     let .Some(stream) = part.stream else { return rest.finish(mut connection.out) && keep_alive }
@@ -1161,8 +1198,30 @@ fn Connection.add_part(mut connection: Connection, part: Response, move framing:
         let _ = app(.Cancel(stream))
         return false
     }
+    if !part.body.is_empty() { connection.plan_comment(part, rest, part.body) }
+    if stream.pause is .Some(time) { connection.pause = .Some(std.sys.Clock.now().saturating_add(time)) }
     connection.rest = .Some(Rest { stream: stream, framing: rest, keep_alive: keep_alive })
     true
+}
+
+/// Decides when a body that now ends with this text gets a comment. In the middle of a line, the comment would
+/// become a part of the event, and it has no place in a body whose length is known.
+fn Connection.plan_comment(mut connection: Connection, part: Response, framing: Framing, end: [u8]) needs { std.sys.Clock } {
+    connection.comment = .None
+    let .Some(stream) = part.stream else { return }
+    let has_comments = stream.kind == .Events && !(framing is .Length(_))
+    if has_comments && end[end.len() - 1] == '\n' {
+        connection.comment = .Some(std.sys.Clock.now().saturating_add(connection.comment_time))
+    }
+}
+
+/// Adds a comment if the producer waits and it is time for one. A client that has not taken everything needs none.
+fn Connection.add_comment(mut connection: Connection, now: u64) {
+    let .Some(rest) = connection.rest else { return }
+    if (connection.comment ?? std.u64.MAX) > now || !connection.out.is_empty() { return }
+    let framing = rest.framing
+    let _ = framing.write(COMMENT, mut connection.out)
+    connection.comment = .Some(now.saturating_add(connection.comment_time))
 }
 
 fn Connection.receive(connection: Connection, mut buffer: std.bytes.Bytes) -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
@@ -1202,7 +1261,13 @@ fn Connection.end(mut connection: Connection) -> bool needs { std.sys.Net } {
 
 /// Tells the poller what the connection waits for. It returns `false` if that is impossible.
 fn Connection.watch(mut connection: Connection, mut poller: std.sys.Poller, token: u64) -> bool needs { std.sys.Poll } {
-    let watched: Watched = if connection.file.is_waiting { .Nothing } else if connection.is_answering() { .Write } else { .Read }
+    let watched: Watched = if connection.is_reading() {
+        .Read
+    } else if connection.file.is_waiting || connection.is_pausing() {
+        .Nothing
+    } else {
+        .Write
+    }
     if watched == connection.interest { return true }
     let was_watched = connection.interest != .Nothing
     connection.interest = watched

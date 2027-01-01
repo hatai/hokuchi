@@ -68,3 +68,43 @@ fn write_long_event(event: SseEvent) -> u64 {
 test "an event allocates only the piece" {
     assert write_long_event(SseEvent { data: "0123456789012345678901234567890123456789" }) == 48
 }
+
+fn id_handler(mut c: Context<(), u64>) -> Result<Response, Error> {
+    c.text(if c.last_event_id() is .Some(id) { "id:$id" } else { "none" })
+}
+
+/// Runs `cases/last_event_ids.tsv`, which the Rust tests also run.
+/// Each line has the header `last-event-id`, and the ID. `-` means none.
+test "shared last event id cases" {
+    provide { std.sys.Host } {
+        let app: App<(), u64> = App.with_state((), AppOptions {})?
+        app.get("/", id_handler)?
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/last_event_ids.tsv")?.lines() {
+            let columns = line.split("\t")
+            let request = Request.new(.Get, "/")?
+            if columns[0] != "-" { request.headers.append("last-event-id", unescape(columns[0]))? }
+            let expected = if columns[1] == "-" { "none" } else { "id:${unescape_text(columns[1])?}" }
+            assert app.request(move request).body.to_str()? == expected
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "a stream of events has the headers for a browser" {
+    let app: App<(), u64> = App.with_state((), AppOptions {})?
+    app.get("/", { c =>
+        c.status(Status.CREATED)
+        c.stream_events({ c, out =>
+            c.vars += 1
+            if c.vars > 1 { return .Ok(()) }
+            out.write_event(SseEvent { data: "one" })
+        })
+    })?
+    let response = app.request(Request.new(.Get, "/")?)
+    assert response.status == Status.CREATED && response.headers.len() == 2
+    assert response.headers.get("content-type") == .Some(b"text/event-stream")
+    assert response.headers.get("cache-control") == .Some(b"no-cache")
+    assert text_of(app.collect(move response, 100)) == "data: one\n\n"
+}

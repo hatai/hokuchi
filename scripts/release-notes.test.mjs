@@ -135,3 +135,17 @@ for (const [name, message, tag, ...edits] of [
     assert.equal(notes, undefined);
   });
 }
+
+test("refuses a new feature that no guide names", () => {
+  const added = [
+    ["CHANGELOG.md", "### Apps\n\n- One.", "### Added\n\n- `App::one` and `GET`."],
+    ["CHANGELOG.ja.md", "### アプリ\n\n- 1 つ。", "### 追加\n\n- `App::one` と `GET`。"],
+  ];
+  const guide = (folder) => [`${folder}/getting-started.mdx`, "blood pkg", "Use `app.one` for `GET`.\nblood pkg"];
+  assert.equal(run("v0.2.0", ...added, guide("docs/content"), guide("docs/content/ja")).status, 0);
+  const prose = ["docs/content/ja/getting-started.mdx", "blood pkg", "Only one GET.\nblood pkg"];
+  const { status, stderr } = run("v0.2.0", ...added, guide("docs/content"), prose);
+  assert.equal(status, 1);
+  assert.match(stderr, /^no guide in docs\/content\/ja names `App::one`/);
+  assert.doesNotMatch(stderr, /content names/);
+});

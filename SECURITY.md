@@ -38,6 +38,7 @@ Use these guidelines to review a change for security. [REVIEW.md](REVIEW.md) hol
 - **Resource use.** A client cannot make hokuchi use memory, time, or stack without a limit. Look for a buffer that grows before its limit is checked, recursion without a maximum depth, and work that grows with the square of the input.
 - **Panics.** No input from a client causes a panic, an index out of bounds, or an integer overflow. Check `unwrap`, `expect`, slices, and arithmetic on lengths.
 - **Paths and decoding.** hokuchi splits a path before it decodes the segments, and decodes each value once. A change to this order, or a second decoding, can let a request pass a check in middleware and reach another route.
+- **Access.** A header that decides who may pass, such as `Authorization`, counts only if the request has it once. Comparing a secret takes the same time for a wrong name as for a wrong password. The examples in the docs keep to this too, and none falls back to a known password.
 - **Error messages.** The client does not see the message of an error unless the application sends it.
 - **`unsafe` code.** It is only in `crates/hokuchi-runtime`. Check that each `SAFETY` comment is true, that buffers and file descriptors live long enough, that nothing closes a descriptor twice, and that the result of each system call is checked.
 - **Capabilities and dependencies.** `blood/package.blood` gains a capability only for code that does I/O. Neither edition gains a dependency.

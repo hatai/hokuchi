@@ -270,6 +270,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 | `max_write_time` | 10 分 | クライアントが応答を受け取っていると分からないまま待つ、最長の時間。`write_time` より短くはならない |
 | `byte_time` | 1 ミリ秒 | 本文や応答の 1 バイトごとに延びる時間 |
 | `close_time` | 2 秒 | クライアントも接続を閉じるのを待つ時間 |
+| `comment_time` | 15 秒 | [イベントのレスポンス](./streaming.mdx#何も送らない接続)で何も送らない時間の上限。過ぎるとコメントを送ります |
 | `first_request_time` | 1 秒 | サーバーを[止める](#サーバーを止める)ときに、新しいクライアントの最初のリクエストを待つ時間 |
 | `stop_time` | 30 秒 | サーバーを止めるときに、処理中のリクエストを待つ時間 |
 

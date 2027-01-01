@@ -270,6 +270,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 | `max_write_time` | 10 minutes | The longest time without a sign that the client takes the answer, but at least `write_time` |
 | `byte_time` | 1 millisecond | The time that each byte of a body or an answer gives the client |
 | `close_time` | 2 seconds | The wait for the client to close too |
+| `comment_time` | 15 seconds | The longest silence of a [stream of events](./streaming.mdx#quiet-connections) before the server sends a comment |
 | `first_request_time` | 1 second | The wait for the first request of a new client when the server [stops](#stop-a-server) |
 | `stop_time` | 30 seconds | The time for the open requests when the server stops |
 

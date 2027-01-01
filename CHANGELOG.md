@@ -15,14 +15,17 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - `Accept` reads `Accept`, `Accept-Language` and `Accept-Encoding`. Its method `best` chooses the format, the language or the compression that the client prefers, and `vary` adds the header to `Vary`.
 - `detect_language` is a middleware that finds the language of the client in the path, the query, a cookie or `Accept-Language`, in your order.
 - Rust: `Base64` writes bytes as base64 text and reads them back, with the standard or the URL alphabet, and with or without padding. It refuses a text that is not exactly in the chosen variant. Blood has the same variants in `std.enc.Base64`.
+- A handler can get random bytes for tokens, session IDs and nonces. In Rust, `random_bytes` returns them from the operating system, on Linux, macOS, and Windows. In Blood, `Context.random_bytes` computes them from the new setting `AppOptions.random_seed`, which `main` fills with random bytes of the operating system. So only your own program needs the capability `.Random`. Without random bytes or a seed, both return an error.
 - Rust: `Sha1`, `Sha256`, `Sha384` and `Sha512` compute hashes, also from data that arrives in pieces. Blood has the same types in `std.crypto`. Nobody has audited either implementation for security.
 - Rust: `HmacSha256`, `HmacSha384` and `HmacSha512` sign data with a secret key, and `verify` checks the tag. `constant_time_eq` compares two secrets in a time that does not show where they differ. Blood has the same in `std.crypto`. Nobody has audited either implementation for security.
+- `Response::set_signed_cookie` signs a cookie, and `Request::signed_cookie` returns it only if the client has not changed it. `CookieKeys` holds the key, and also accepts older ones, so that you can replace a key without logging everyone out. The signature does not hide the value.
 - `Context::log` adds a record with a level and fields to the log. `AppOptions::log_levels` chooses the levels, also for single parts of a program. The log goes to stderr as text or JSON, and requests do not wait for it. In Rust, `App::log_to` and the trait `LogOutput` send it elsewhere. In Blood, the server gives it to `std.Log`, and the layer `hokuchi.StderrLog` writes it.
 - Rust: `App::log_with` and the trait `LogBridge` pass the log to a logging library, such as `log` or `tracing`. The library gets each record in the thread of the request, so the record belongs to the current span, and the library decides about the levels.
 - The reason for an error that the client gets without details goes to the log.
 - Middleware: `logger` logs each request, `request_id` gives each request an ID, `server_timing` tells the client how long the steps of a request took, and `cors` lets pages of other origins use the app. `body_limit` refuses large bodies, and `trim_trailing_slash` and `append_trailing_slash` redirect to the path that exists.
 - The middleware `secure_headers` sets headers that protect users in their browser, with the defaults of Hono. `SecureHeaders` changes each one.
 - `some`, `every` and `except` combine middleware into rules, such as "one of these must accept the request".
+- The middleware `basic_auth` asks for a user name and a password, and `bearer_auth` for a token. Both compare with a list, or ask a function (`basic_auth_with` and `bearer_auth_with`).
 - The middleware `csrf` refuses requests that a page of another site makes in the name of the user.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.
@@ -34,8 +37,9 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - `remote` of a request tells a handler the address and the port of the client. In Blood, the server gets them from the new package `hokuchi_remote`, which calls a C function.
 - `client_ip` of a request returns the address of the client, and `is_https` whether it used HTTPS. With the app option `trusted_proxies`, both read `Forwarded` or `X-Forwarded-For` and similar headers, but only from the proxies in an `AddressRange` that you name.
 - A handler can send a response body in pieces while it still produces it, with `Context::stream`. The producer waits for a slow client, and stops when the client leaves. In a test, `Response::collect` (`App.collect` in Blood) returns the whole body.
-- `SseEvent` is a server-sent event, which a page receives with `EventSource`. `BodyWriter::write_event` sends it from the producer of `Context::stream`, and no value can add a field or another event.
+- `SseEvent` is a server-sent event, which a page receives with `EventSource`. `BodyWriter::write_event` sends it from the producer of `Context::stream_events`, and no value can add a field or another event. While the producer waits, the server sends a comment every 15 seconds, so that proxies keep the connection open. `ServerOptions::comment_time` changes that. `Context::last_event_id` tells a handler where a browser lost its connection. In Blood, `BodyWriter.wait` lets a producer wait without ending the body.
 - Runtime: `channel` passes values between handlers, tasks and threads, from any number of senders to one receiver. It has a capacity, and a sender waits while it is full. In Blood, `std.sync.Channel` does the same, but a handler cannot use it yet.
+- Runtime: `Broadcast` sends each message to many receivers. Sending never waits, and a slow receiver learns how many messages it has missed. The Blood edition has a `Broadcast` too, which cannot wait for a message.
 - A handler can read a request body in pieces, for the paths of `App::stream_requests`. The body then has no limit, and the handler can refuse it before the client sends it. `Context::read` returns the pieces, and `Context::collect` the whole body up to a limit. In Blood, both take a function that creates the response.
 - `Context::multipart` reads a form with files (`multipart/form-data`), and gives the content of each file in pieces. `MultipartLimits` limits the number of parts, the size of each part, and the size of the form.
 
@@ -45,6 +49,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - Rust: `serve` stops on SIGTERM and SIGINT after it finishes its open requests, and then returns. A second signal ends the process at once. `Server::run` still leaves signals alone.
 - Blood: a handler takes `mut c` instead of `move c`, and a middleware calls `next.run(mut c)`. Closures such as `{ c => c.text("Hello") }` replace `{ move c => ... }`.
 - Blood: `App.request` needs a `mut` app.
+- Blood: `App` and `Context` have no `clone` anymore. A copy of a context would give the same random bytes again.
 - Blood: a server needs a layer for `std.Log`, such as `hokuchi.StderrLog(.Text)` or `std.Log.Null`, and hokuchi needs the capability `.Stdio`.
 - Blood: a server also needs layers for files and for the addresses of the clients. `hokuchi.Defaults` holds the ones for an app that uses neither. Another app names both: `hokuchi_files.Live` or `hokuchi.NoFiles`, and `hokuchi_remote.Live` or `hokuchi.NoAddresses`.
 - `on_error` starts with the status of the error, if it has one.
