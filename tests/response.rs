@@ -56,6 +56,7 @@ fn shared_status_name_cases() {
     for line in include_str!("../cases/status_names.tsv").lines() {
         let [name, code] = columns(line);
         let status = match name {
+            "SWITCHING_PROTOCOLS" => Status::SWITCHING_PROTOCOLS,
             "OK" => Status::OK,
             "CREATED" => Status::CREATED,
             "ACCEPTED" => Status::ACCEPTED,
@@ -79,6 +80,7 @@ fn shared_status_name_cases() {
             "UNSUPPORTED_MEDIA_TYPE" => Status::UNSUPPORTED_MEDIA_TYPE,
             "RANGE_NOT_SATISFIABLE" => Status::RANGE_NOT_SATISFIABLE,
             "UNPROCESSABLE_CONTENT" => Status::UNPROCESSABLE_CONTENT,
+            "UPGRADE_REQUIRED" => Status::UPGRADE_REQUIRED,
             "TOO_MANY_REQUESTS" => Status::TOO_MANY_REQUESTS,
             "INTERNAL_SERVER_ERROR" => Status::INTERNAL_SERVER_ERROR,
             "NOT_IMPLEMENTED" => Status::NOT_IMPLEMENTED,

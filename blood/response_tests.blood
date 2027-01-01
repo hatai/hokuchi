@@ -66,6 +66,7 @@ test "shared status name cases" {
         for line in std.sys.Fs.read_text("../cases/status_names.tsv")?.lines() {
             let columns = line.split("\t")
             let status = match columns[0] {
+                "SWITCHING_PROTOCOLS" => Status.SWITCHING_PROTOCOLS
                 "OK" => Status.OK
                 "CREATED" => Status.CREATED
                 "ACCEPTED" => Status.ACCEPTED
@@ -89,6 +90,7 @@ test "shared status name cases" {
                 "UNSUPPORTED_MEDIA_TYPE" => Status.UNSUPPORTED_MEDIA_TYPE
                 "RANGE_NOT_SATISFIABLE" => Status.RANGE_NOT_SATISFIABLE
                 "UNPROCESSABLE_CONTENT" => Status.UNPROCESSABLE_CONTENT
+                "UPGRADE_REQUIRED" => Status.UPGRADE_REQUIRED
                 "TOO_MANY_REQUESTS" => Status.TOO_MANY_REQUESTS
                 "INTERNAL_SERVER_ERROR" => Status.INTERNAL_SERVER_ERROR
                 "NOT_IMPLEMENTED" => Status.NOT_IMPLEMENTED
