@@ -14,6 +14,8 @@ pub struct Request {
     /// Where the connection comes from. Behind a proxy, this is the proxy. It is `None` without a server, but
     /// a test can set it. A server needs the layer `hokuchi_remote.Live` to know the address of a client.
     remote: Option<Remote> = .None
+    /// `None` without `TrustedProxies` in front of the server.
+    priv origin: Option<Origin> = .None
     priv target: str
     priv path_len: u64
 }
@@ -66,6 +68,24 @@ pub fn Request.new(method: Method, move target: str) -> Request fails { InvalidT
     let path_len = std.bytes.find_byte(target, 0, target.len(), '?')
     if has_dot_segment(target[0..path_len]) { fail InvalidTarget {} }
     Request { method: method, headers: Headers.new(), body: [], target: target, path_len: path_len }
+}
+
+/// Returns the address of the client.
+///
+/// Without `AppOptions.trusted_proxies`, it is the address in `remote`, which is the last proxy if there is one.
+/// With them, it is what the proxies say, or the address of a proxy if their headers name nobody else. An IPv4
+/// address inside IPv6 becomes an IPv4 address.
+///
+/// It is `None` for the client of a Unix socket, and if a proxy does not know the address.
+pub fn Request.client_ip(request: Request) -> Option<std.sys.IpAddr> {
+    if request.origin is .Some(origin) { return origin.client }
+    if request.remote is .Some(.Tcp(address)) { .Some(canonical(address.ip())) } else { .None }
+}
+
+/// Returns whether the client used HTTPS. Only a proxy of `AppOptions.trusted_proxies` can say that, because the
+/// server has no HTTPS of its own.
+pub fn Request.is_https(request: Request) -> bool {
+    request.origin is .Some(origin) && origin.is_https
 }
 
 /// Returns the path as the client sent it, without decoding.

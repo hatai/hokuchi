@@ -1,6 +1,7 @@
 use crate::{
     Context, Error, InvalidPattern, LogBridge, LogFormat, LogHandle, LogLevels, LogOutput, Method,
-    MethodOverride, Next, Request, Response, Result, Router, Status, StderrLog,
+    MethodOverride, Next, Remote, Request, Response, Result, Router, Status, StderrLog,
+    TrustedProxies,
     context::Kept,
     host::HostPattern,
     log::{Log, LogTarget},
@@ -57,6 +58,7 @@ pub struct App<S = (), V: Default = ()> {
     base_path: String,
     allowed_hosts: Vec<HostPattern>,
     method_override: Option<MethodOverride>,
+    trusted_proxies: Option<TrustedProxies>,
     pub(crate) log: Arc<Log>,
     log_levels: LogLevels,
 }
@@ -91,6 +93,9 @@ pub struct AppOptions {
     /// see that method. The default is `None`. An app that is mounted in another one follows the other
     /// one.
     pub method_override: Option<MethodOverride>,
+    /// The proxies in front of the server, whose headers tell who the client is. The default is `None`, which
+    /// reads no such header. An app that is mounted in another one follows the other one.
+    pub trusted_proxies: Option<TrustedProxies>,
     /// Which records the log of the app keeps. The default is [`LogLevel::Info`](crate::LogLevel::Info)
     /// and the more important ones. An app that is mounted in another one follows the other one. With
     /// [`App::log_with`], the logging library decides instead.
@@ -104,6 +109,7 @@ impl Default for AppOptions {
             base_path: String::new(),
             allowed_hosts: Vec::new(),
             method_override: None,
+            trusted_proxies: None,
             log_levels: LogLevels::default(),
         }
     }
@@ -260,6 +266,7 @@ where
             base_path: options.base_path,
             allowed_hosts,
             method_override: options.method_override,
+            trusted_proxies: options.trusted_proxies,
             log: Arc::new(Log::new(
                 &options.log_levels,
                 LogTarget::Output(Box::new(StderrLog(LogFormat::Text))),
@@ -416,7 +423,17 @@ where
     }
 
     /// Returns whether the handlers of the path read the body themselves.
-    pub(crate) fn streams(&self, request: &Request) -> bool {
+    pub(crate) fn streams(&self, request: &Request, remote: Remote) -> bool {
+        let mut head = None;
+        if let Some(proxies) = &self.trusted_proxies {
+            // A proxy can change the host, which the pattern may need.
+            let request = head.insert(request.head());
+            request.remote = Some(remote);
+            if !proxies.apply(request) {
+                return false;
+            }
+        }
+        let request = head.as_ref().unwrap_or(request);
         let methods = [request.method; 2];
         let found = self
             .streamed
@@ -625,8 +642,10 @@ where
     /// `content-length`, but no body. An error becomes the response of
     /// [`Error::into_response`], unless [`on_error`](Self::on_error) sets a handler for it.
     pub async fn request(&self, mut request: Request) -> Response {
+        let proxies = self.trusted_proxies.as_ref();
+        let has_valid_host = proxies.is_none_or(|proxies| proxies.apply(&mut request));
         let method = request.method;
-        let mut response = if self.allows_host(&request) {
+        let mut response = if has_valid_host && self.allows_host(&request) {
             if let Some(method_override) = &self.method_override {
                 method_override.apply(&mut request);
             }

@@ -234,6 +234,63 @@ fn main() {
         total
     });
 
+    // Runs a handler that reads the address of a client behind two proxies.
+    bench("client_ip", |iterations| {
+        use hokuchi::{AppOptions, ProxyHeaders, Remote, TrustedProxies};
+
+        let mut apps = [
+            ProxyHeaders::Forwarded,
+            ProxyHeaders::XForwarded {
+                proto: true,
+                host: true,
+            },
+        ]
+        .map(|headers| {
+            App::with_options(AppOptions {
+                trusted_proxies: Some(TrustedProxies {
+                    ranges: ["2001:db8::/32", "10.0.0.0/8"]
+                        .map(|range| range.parse().expect("a valid range"))
+                        .to_vec(),
+                    unix: false,
+                    headers,
+                }),
+                ..AppOptions::default()
+            })
+        });
+        for app in &mut apps {
+            app.get("/", async |c| match c.request().client_ip() {
+                Some(address) if address.is_ipv4() => c.text("IPv4"),
+                _ => c.text("another client"),
+            });
+        }
+        let headers = [
+            (
+                "forwarded",
+                "for=192.0.2.7;proto=https;host=example.com, for=10.0.0.2",
+            ),
+            ("x-forwarded-for", "192.0.2.7, 10.0.0.2"),
+            ("x-forwarded-proto", "https"),
+            ("x-forwarded-host", "example.com"),
+        ];
+        let remote = "10.0.0.1:50000".parse().map(Remote::Tcp).ok();
+        let mut context = Context::from_waker(Waker::noop());
+        let mut total = 0u64;
+        for i in 0..iterations {
+            let app = &apps[black_box((i % 2) as usize)];
+            if let Ok(mut request) = Request::new(Method::Get, "/") {
+                for (name, value) in headers {
+                    request.headers.append(name, value).expect("valid");
+                }
+                request.remote = remote;
+                let response = pin!(app.request(request)).poll(&mut context);
+                if let Poll::Ready(response) = response {
+                    total = total.wrapping_add(response.body.len() as u64);
+                }
+            }
+        }
+        total
+    });
+
     // Runs the handler of `app_request`, which also logs 100 records that the app does not keep.
     bench("app_log_disabled", |iterations| {
         let mut app = App::new();

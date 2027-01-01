@@ -1,8 +1,15 @@
 use crate::{
-    BodyStream, FromJson, Headers, InvalidJson, Method, from_json,
+    BodyStream, FromJson, Headers, InvalidJson, Method,
+    forwarded::Origin,
+    from_json,
     percent::{decode, decodes_to},
 };
-use std::{borrow::Cow, error::Error, fmt, net::SocketAddr};
+use std::{
+    borrow::Cow,
+    error::Error,
+    fmt,
+    net::{IpAddr, SocketAddr},
+};
 
 /// An HTTP request.
 ///
@@ -46,6 +53,8 @@ pub struct Request {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub remote: Option<Remote>,
+    /// `None` without [`TrustedProxies`](crate::TrustedProxies) in front of the server.
+    pub(crate) origin: Option<Origin>,
     target: String,
     path_len: usize,
 }
@@ -69,6 +78,7 @@ impl Request {
             body: Vec::new(),
             stream: None,
             remote: None,
+            origin: None,
             target: String::new(),
             path_len: 0,
         }
@@ -82,6 +92,7 @@ impl Request {
             body: Vec::new(),
             stream: None,
             remote: self.remote,
+            origin: self.origin,
             target: self.target.clone(),
             path_len: self.path_len,
         }
@@ -113,9 +124,33 @@ impl Request {
             body: Vec::new(),
             stream: None,
             remote: None,
+            origin: None,
             target,
             path_len,
         })
+    }
+
+    /// Returns the address of the client.
+    ///
+    /// Without [`AppOptions::trusted_proxies`](crate::AppOptions::trusted_proxies), it is the address in
+    /// [`remote`](Self::remote), which is the last proxy if there is one. With them, it is what the proxies
+    /// say, or the address of a proxy if their headers name nobody else. An IPv4 address inside IPv6 becomes an
+    /// IPv4 address.
+    ///
+    /// It is `None` for the client of a Unix socket, and if a proxy does not know the address.
+    pub fn client_ip(&self) -> Option<IpAddr> {
+        match (&self.origin, self.remote) {
+            (Some(origin), _) => origin.client,
+            (None, Some(Remote::Tcp(address))) => Some(address.ip().to_canonical()),
+            (None, _) => None,
+        }
+    }
+
+    /// Returns whether the client used HTTPS. Only a proxy of
+    /// [`AppOptions::trusted_proxies`](crate::AppOptions::trusted_proxies) can say that, because the server
+    /// has no HTTPS of its own.
+    pub fn is_https(&self) -> bool {
+        self.origin.as_ref().is_some_and(|origin| origin.is_https)
     }
 
     /// Returns the path as the client sent it, without decoding.
