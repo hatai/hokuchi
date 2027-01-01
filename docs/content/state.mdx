@@ -101,7 +101,7 @@ test "the greeting counts the visits" {
 
 A part of the state that changes needs a type such as `std.cell.Cell`. [Each thread of the server builds its own app](./server.mdx#threads), so each thread also has a state of its own. The numbers in this example then count the visits of one thread, not of the whole server.
 
-A handler in Blood has no I/O, so it cannot use a database connection from the state.
+A handler in Blood has no I/O, so it cannot use a database connection from the state. [Let your program call the database](./databases.mdx#in-blood) instead.
 
 ## Mounted apps
 

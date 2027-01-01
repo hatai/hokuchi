@@ -6,6 +6,12 @@ pub fn serve<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result
     run(move server, build)?
 }
 
+/// Like `hokuchi.serve_with_calls`, but the server also stops on signals, as `run` describes.
+pub fn serve_with_calls<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result<hokuchi.App<S, V>, hokuchi.InvalidPattern>, address: std.sys.SocketAddr, program: (hokuchi.Calls<V>) -> Result<(), hokuchi.Error>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process, hokuchi.FileSystem, hokuchi.RemoteAddresses, std.Log } fails { std.sys.IoError, hokuchi.InvalidPattern } {
+    let server = hokuchi.Server.bind(address)?
+    run_with_calls(move server, build, program)?
+}
+
 /// Like `hokuchi.Server.run`, but the first SIGTERM or SIGINT (Ctrl+C) also stops the server, as
 /// `hokuchi.ServerHandle.stop` does. A second one ends the process at once, with the status 128 plus the
 /// number of the signal.
@@ -17,6 +23,15 @@ pub fn serve<S: std.Storable, V: std.Default + std.Storable>(build: () -> Result
 /// thread is older than this call. Only one server of a process can use it, because each signal reaches only
 /// one of them. To stop another server too, call `stop` of its handle after this one returns.
 pub fn run<S: std.Storable, V: std.Default + std.Storable>(move server: hokuchi.Server, build: () -> Result<hokuchi.App<S, V>, hokuchi.InvalidPattern>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process, hokuchi.FileSystem, hokuchi.RemoteAddresses, std.Log } fails { std.sys.IoError, hokuchi.InvalidPattern } {
+    run_until_signal(move server, build, false, { _ => .Ok(()) })?
+}
+
+/// Like `run`, but with a program for `hokuchi.Context.call`, as `hokuchi.Server.run_with_calls` describes.
+pub fn run_with_calls<S: std.Storable, V: std.Default + std.Storable>(move server: hokuchi.Server, build: () -> Result<hokuchi.App<S, V>, hokuchi.InvalidPattern>, program: (hokuchi.Calls<V>) -> Result<(), hokuchi.Error>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process, hokuchi.FileSystem, hokuchi.RemoteAddresses, std.Log } fails { std.sys.IoError, hokuchi.InvalidPattern } {
+    run_until_signal(move server, build, true, program)?
+}
+
+fn run_until_signal<S: std.Storable, V: std.Default + std.Storable>(move server: hokuchi.Server, build: () -> Result<hokuchi.App<S, V>, hokuchi.InvalidPattern>, has_program: bool, program: (hokuchi.Calls<V>) -> Result<(), hokuchi.Error>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Process, hokuchi.FileSystem, hokuchi.RemoteAddresses, std.Log } fails { std.sys.IoError, hokuchi.InvalidPattern } {
     let guard = hold_signals() catch {
         error => {
             hokuchi.Server.close(move server)
@@ -35,7 +50,7 @@ pub fn run<S: std.Storable, V: std.Default + std.Storable>(move server: hokuchi.
             end_waiting(ends)
             waited = std.tasks.Task.join_ok(move waiting)
         }
-        hokuchi.Server.run(move server, build)?
+        if has_program { hokuchi.Server.run_with_calls(move server, build, program)? } else { hokuchi.Server.run(move server, build)? }
     }
     waited?
 }

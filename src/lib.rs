@@ -23,6 +23,7 @@ mod expression;
 mod fields;
 mod files;
 mod forwarded;
+mod gzip;
 mod headers;
 mod hmac;
 mod host;
@@ -80,6 +81,7 @@ pub use etag::etag;
 pub use fields::{FieldLimits, Fields, InvalidFields};
 pub use files::FileOptions;
 pub use forwarded::{ProxyHeaders, TrustedProxies};
+pub use gzip::gzip;
 pub use headers::{Headers, InvalidHeader};
 pub use hmac::{HmacSha256, HmacSha384, HmacSha512, constant_time_eq};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]

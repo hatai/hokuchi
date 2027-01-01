@@ -64,8 +64,9 @@ for (const name of ["Broadcast", "BroadcastReceiver", "Missed"]) {
   if (new RegExp(`^pub (?:struct|enum) ${name}\\b`, "m").test(runtime)) comparisons[0][1].add(name);
 }
 
-// Types that only Blood needs, because a server there gets its files and the addresses of its clients from layers.
-for (const name of ["Defaults", "FileInfo", "FileQuery", "NoAddresses", "NoFiles"]) {
+// Types that only Blood needs. A server there gets its files and the addresses of its clients from layers, and a
+// handler cannot call a database itself, so `Calls` gives its values to the program.
+for (const name of ["Calls", "Defaults", "FileInfo", "FileQuery", "NoAddresses", "NoFiles"]) {
   if (!comparisons[0][2].delete(name)) throw new Error(`Blood has no ${name}, so remove it from this script`);
 }
 

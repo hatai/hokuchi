@@ -1,0 +1,1 @@
+\S+ error hokuchi Internal Server Error status=500 cause="the database failed: Error\.Constraint"

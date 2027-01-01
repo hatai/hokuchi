@@ -13,6 +13,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - `Problem` and `problem_details` answer errors as `application/problem+json` (RFC 9457).
 - `Context::valid` reads the path, the query, the headers, a URL-encoded form or a JSON object into typed values. For wrong input, the client gets the status 400 and a list of all wrong values. `Context::valid_or` sends an error of your own.
 - `Accept` reads `Accept`, `Accept-Language` and `Accept-Encoding`. Its method `best` chooses the format, the language or the compression that the client prefers, and `vary` adds the header to `Vary`.
+- Rust: `gzip` compresses data in the gzip format. Apps in Blood use `std.compress.gzip`. The server does not compress responses by itself.
 - `detect_language` is a middleware that finds the language of the client in the path, the query, a cookie or `Accept-Language`, in your order.
 - Rust: `Base64` writes bytes as base64 text and reads them back, with the standard or the URL alphabet, and with or without padding. It refuses a text that is not exactly in the chosen variant. Blood has the same variants in `std.enc.Base64`.
 - A handler can get random bytes for tokens, session IDs and nonces. In Rust, `random_bytes` returns them from the operating system, on Linux, macOS, and Windows. In Blood, `Context.random_bytes` computes them from the new setting `AppOptions.random_seed`, which `main` fills with random bytes of the operating system. So only your own program needs the capability `.Random`. Without random bytes or a seed, both return an error.
@@ -28,6 +29,7 @@ hokuchi follows [Semantic Versioning](https://semver.org). Before v1.0, a minor 
 - The middleware `basic_auth` asks for a user name and a password, and `bearer_auth` for a token. Both compare with a list, or ask a function (`basic_auth_with` and `bearer_auth_with`).
 - The middleware `csrf` refuses requests that a page of another site makes in the name of the user.
 - Rust: the middleware `timeout` stops a handler that waits too long. `hokuchi_runtime::sleep` and `timeout` now work in handlers, because their futures are `Send`.
+- Blood: a handler can call a database, or any other package that needs a service, with `Context.call`. `Server.run_with_calls` runs your code for that in tasks of its own. A middleware uses `Context.call_before` and `Context.call_after`.
 - The app option `method_override` lets a form send `PUT`, `PATCH` and `DELETE`.
 - The server has settings: `ServerOptions` changes its time limits, the size limits of a request, and how many connections can be open at once. Until now, their number had no limit. Now it is 10,000 for all threads together, and further clients wait until a connection ends.
 - The server can stop on SIGTERM and SIGINT (Ctrl+C) after it finishes its open requests. In Rust, `Server::run_until_signal` does this. In Blood, use the new package `hokuchi_signals`, because code for signals needs the capability `.Process`.
