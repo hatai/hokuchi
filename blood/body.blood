@@ -9,12 +9,16 @@ pub struct BodyStream {
     /// producer in its context.
     priv id: u64
     priv kind: StreamKind = .Producer
+    /// How many nanoseconds the producer wants to wait before the next call.
+    priv pause: Option<u64> = .None
 }
 
 @derive(Copy, Eq)
 enum StreamKind {
     /// A producer of the app writes the rest of the body.
     Producer
+    /// A producer writes server-sent events, so the server can send comments between the lines.
+    Events
     /// The app still reads the request. The response comes after that.
     Request
     /// The app waits for a file. The response comes after that.
@@ -33,11 +37,30 @@ fn BodyStream.is_waiting(stream: BodyStream) -> bool {
 /// Takes the next piece of a response body. The producer of `Context.stream` gets it.
 pub struct BodyWriter {
     priv piece: Vec<u8>
+    priv pause: Option<u64> = .None
 }
 
 /// Adds bytes to the piece.
 pub fn BodyWriter.write(mut writer: BodyWriter, bytes: [u8]) {
     writer.piece.push_bytes(bytes)
+}
+
+/// Keeps the body open, and lets the server call the producer again only after this time.
+///
+/// Without it, a call that writes nothing ends the body. The server answers other requests meanwhile. If the
+/// client leaves, it does not call the producer again.
+///
+/// ```
+/// let response = c.stream_events({ c, out =>
+///     if c.vars == 0 { return .Ok(()) }
+///     c.vars -= 1
+///     out.wait(std.time.seconds(1))
+///     out.write_event(hokuchi.SseEvent { data: "${c.vars}" })
+/// })?
+/// ```
+pub fn BodyWriter.wait(mut writer: BodyWriter, time: std.time.Duration) {
+    // The next call is always later than this one.
+    writer.pause = .Some(std.num.max(time.ns, 1).to_u64())
 }
 
 struct Producer<S, V> {
@@ -57,7 +80,7 @@ struct Stream<S, V> {
 /// Creates a response whose body the producer writes over time. It has no `content-type`.
 ///
 /// The server calls the producer for each piece, whenever the client has room for it, until the producer
-/// writes nothing. The producer can keep its place in `Context.vars`. It gets the context of the handler,
+/// writes nothing, unless it calls `BodyWriter.wait`. The producer can keep its place in `Context.vars`. It gets the context of the handler,
 /// also after other requests. When the client is gone, the server does not call it again. When it returns an
 /// error, the status is already on its way, so the server closes the connection in the middle of the body,
 /// and the client notices that a part is missing. The reason goes to the log.
@@ -77,10 +100,14 @@ struct Stream<S, V> {
 /// }
 /// ```
 pub fn Context.stream<S, V>(mut context: Context<S, V>, producer: fn(mut Context<S, V>, mut BodyWriter) -> Result<(), Error>) -> Result<Response, Error> {
+    .Ok(context.respond_with(producer, .Producer))
+}
+
+fn Context.respond_with<S, V>(mut context: Context<S, V>, producer: fn(mut Context<S, V>, mut BodyWriter) -> Result<(), Error>, kind: StreamKind) -> Response {
     let response = Response.new(context.response_status)
-    response.stream = .Some(BodyStream { id: context.producers.len() })
+    response.stream = .Some(BodyStream { id: context.producers.len(), kind: kind })
     context.producers.push(Producer { produce: producer, params: context.params.clone() })
-    .Ok(response)
+    response
 }
 
 /// What a handler does with the body of its request.
@@ -515,7 +542,7 @@ fn App.finish_upload<S: std.Storable, V: std.Storable>(mut app: App<S, V>, strea
     app.complete(move response, move context)
 }
 
-/// Keeps the context of a response that has a stream, for its producer.
+/// Keeps the context of a response that has a stream, for its producer. The content of a file has none.
 fn App.keep_stream<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: BodyStream, move context: Context<S, V>) -> BodyStream {
     let id = app.next_stream
     app.next_stream += 1
@@ -527,7 +554,7 @@ fn App.keep_stream<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream:
         kept.params = params
         app.streams.insert(id, Stream { produce: produce, context: kept, failure: .None })
     }
-    BodyStream { id: id }
+    BodyStream { id: id, kind: stream.kind }
 }
 
 /// Returns the next piece, and adds the records of its producer to `lines`.
@@ -551,11 +578,12 @@ fn App.next_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: 
         // The client first gets what the producer wrote before the error.
         if writer.piece.is_empty() { return .Err(error) }
         entry.failure = .Some(error)
+        writer.pause = .None
     }
     let response = Response.new(Status.OK)
-    if !writer.piece.is_empty() {
+    if !writer.piece.is_empty() || writer.pause.is_some() {
         response.body = std.mem.take(mut writer.piece)
-        response.stream = .Some(stream)
+        response.stream = .Some(BodyStream { id: stream.id, kind: stream.kind, pause: writer.pause })
         app.streams.insert(stream.id, move entry)
     }
     .Ok(response)
@@ -563,7 +591,8 @@ fn App.next_piece<S: std.Storable, V: std.Storable>(mut app: App<S, V>, stream: 
 
 /// Returns the whole body of a response of this app, also the part that a producer writes.
 ///
-/// It fails when the producer fails, or when the body has more than `limit` bytes.
+/// It does not wait. If a call of the producer only waits, the body ends there. It fails when the producer
+/// fails, or when the body has more than `limit` bytes.
 pub fn App.collect<S: std.Storable, V: std.Default + std.Storable>(mut app: App<S, V>, move response: Response, limit: u64) -> Result<Vec<u8>, Error> {
     let Response { body, stream, .. } = move response
     // Like `request`, this drops the records.
@@ -573,6 +602,7 @@ pub fn App.collect<S: std.Storable, V: std.Default + std.Storable>(mut app: App<
             .Ok(part) => {
                 body.push_bytes(part.body)
                 stream = part.stream
+                if part.body.is_empty() { break }
             }
             .Err(error) => return .Err(error)
         }

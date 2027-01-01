@@ -51,5 +51,6 @@ When you review a commit or a pull request, read `REVIEW.md` first and apply all
 ## Documents
 
 - English is the source. Update the Japanese version in the same change: `X.md` and `X.ja.md` at the root, `docs/content/` and `docs/content/ja/` for the site. `AGENTS.md` and `REVIEW.md` are for agents and have no Japanese version.
+- Put a new changelog entry, list item, `mod` line or benchmark beside a related one in the middle of its list. Parallel pull requests that add to the end conflict, and each conflict restarts a CI run of about 40 minutes.
 - Commit messages follow Conventional Commits. The subject can be in Japanese.
 - `.agents/skills/` and `.claude/skills/` hold third-party skills. Do not edit them.

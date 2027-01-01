@@ -23,6 +23,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | Base64（標準と URL 用の文字） | 動作する | `std.enc` |
 | ハッシュ（SHA-1、SHA-256、SHA-384、SHA-512） | 動作する | `std.crypto` |
 | HMAC（SHA-256、SHA-384、SHA-512）と秘密の値の比較 | 動作する | `std.crypto` |
+| トークンやセッション ID のための、ハンドラーでのランダムなバイト列 | 動作する | 動作する |
 | ルーター | 動作する | 動作する |
 | アプリとハンドラー（サーバーなし） | 動作する | 動作する |
 | ミドルウェアとエラー処理 | 動作する | 動作する |
@@ -43,7 +44,7 @@ hokuchi（火口）は、Rust と [Blood](https://github.com/anomalyco/blood) �
 | HTTP/1.1 のパーサーとシリアライザー（通信なし） | 動作する | 動作する |
 | HTTP/1.1 サーバー | 動作する | 動作する |
 | ハンドラーが少しずつ送るレスポンスの本文 | 動作する | 動作する |
-| レスポンスの本文に少しずつ書く Server-Sent Events | 動作する | 動作する |
+| Server-Sent Events と、何も送らない接続を保つコメント | 動作する | 動作する |
 | ハンドラーが少しずつ読むリクエストの本文と `Expect: 100-continue` | 動作する | 動作する |
 | ファイル付きのフォーム（`multipart/form-data`）を少しずつ読む機能 | 動作する | 動作する |
 | サーバーの設定（制限時間、大きさの上限、接続数の上限） | 動作する | 動作する |
@@ -83,6 +84,7 @@ Blood のコードは削除せず、Blood 版として残します。各段階�
 | `src/` | Rust のクレート |
 | `crates/hokuchi-runtime/` | Rust 版の非同期ランタイム。`unsafe` を使う唯一のクレート |
 | `blood/` | Blood のパッケージ |
+| `blood-*/` | ファイルやシグナルなど、別の権限が必要な機能のための Blood のパッケージ |
 | `examples/` | 動くアプリの例。どれも Rust 版と Blood 版がある |
 | `integrations/` | データベースのクライアント、ログのライブラリ、serde など、ほかのライブラリと hokuchi を組み合わせるプログラム。公開する crate には含まれない |
 | `docs/` | [Blume](https://useblume.dev) で作るドキュメントサイト |

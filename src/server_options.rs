@@ -3,6 +3,7 @@ use std::time::Duration;
 
 /// A time of about 95 years. A longer one could be more than the clock of the system can count.
 const MAX_TIME: Duration = Duration::from_secs(3_000_000_000);
+const MIN_COMMENT_TIME: Duration = Duration::from_millis(1);
 
 /// The settings of a [`Server`](crate::Server).
 ///
@@ -54,6 +55,10 @@ pub struct ServerOptions {
     pub max_write_time: Duration,
     /// How long a closing connection waits for the client to close too. The default is 2 seconds.
     pub close_time: Duration,
+    /// How long a response of [`Context::stream_events`](crate::Context::stream_events) can be silent before
+    /// the server sends a comment. Many proxies close a connection that is silent for a minute. The default is
+    /// 15 seconds. The least is 1 millisecond.
+    pub comment_time: Duration,
     /// How long a server that stops waits for the first request of a new client. The request can be on its
     /// way at that moment, and many clients do not send it again. The default is 1 second.
     pub first_request_time: Duration,
@@ -74,6 +79,7 @@ impl Default for ServerOptions {
             write_time: Duration::from_secs(60),
             max_write_time: Duration::from_secs(600),
             close_time: Duration::from_secs(2),
+            comment_time: Duration::from_secs(15),
             first_request_time: Duration::from_secs(1),
             stop_time: Duration::from_secs(30),
         }
@@ -100,8 +106,28 @@ impl ServerOptions {
             write_time: shorten(self.write_time),
             max_write_time: shorten(self.max_write_time.max(self.write_time)),
             close_time: shorten(self.close_time),
+            // Without a pause, the server would write comments all the time.
+            comment_time: shorten(self.comment_time.max(MIN_COMMENT_TIME)),
             first_request_time: shorten(self.first_request_time),
             stop_time: shorten(self.stop_time),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_is_a_pause_between_two_comments() {
+        let corrected = |comment_time| {
+            let options = ServerOptions {
+                comment_time,
+                ..ServerOptions::default()
+            };
+            options.corrected().comment_time
+        };
+        assert_eq!(corrected(Duration::ZERO), Duration::from_millis(1));
+        assert_eq!(corrected(Duration::MAX), MAX_TIME);
     }
 }
