@@ -88,6 +88,87 @@ fn read_number(digits: [u8]) -> i64 {
     number
 }
 
+/// Parses the `Expires` of a cookie like a browser, as RFC 6265bis, section 5.1.1, describes. It finds the
+/// parts of the date in many formats, and ignores the day of the week and the time zone.
+fn parse_cookie_date(text: [u8]) -> Option<HttpDate> {
+    let time: Option<(i64, i64, i64)> = .None
+    let day: Option<i64> = .None
+    let month: Option<i64> = .None
+    let year: Option<i64> = .None
+    let from: u64 = 0
+    for end in 0..=text.len() {
+        if end < text.len() && !is_date_delimiter(text[end]) { continue }
+        let token = text[from..end]
+        from = end + 1
+        // Each part counts only once, so the second number can be the year.
+        if time.is_none() && read_cookie_time(token) is .Some(found) {
+            time = .Some(found)
+        } else if day.is_none() && read_digits(token, 1, 2) is .Some(found) {
+            day = .Some(found)
+        } else if month.is_none() && read_month(token) is .Some(found) {
+            month = .Some(found)
+        } else if year.is_none() {
+            year = read_digits(token, 2, 4)
+        }
+    }
+    let .Some(found_time) = time else { return .None }
+    let (hour, minute, second) = found_time
+    let .Some(found_day) = day else { return .None }
+    let .Some(found_month) = month else { return .None }
+    let .Some(short_year) = year else { return .None }
+    let whole_year = if short_year < 70 { short_year + 2000 } else if short_year < 100 { short_year + 1900 } else { short_year }
+    if whole_year < 1601 || hour > 23 || minute > 59 || second > 59 { return .None }
+
+    let .Some(valid_day) = std.time.Day.check(found_day.to_u8()) else { return .None }
+    let .Ok(date) = (try std.time.date(whole_year.to_i32(), std.time.Month(found_month.to_u8()), valid_day)) else { return .None }
+    .Some(HttpDate { seconds: std.time.days_from_civil(date) * SECONDS_PER_DAY + hour * 3600 + minute * 60 + second })
+}
+
+/// The colon belongs to a time.
+fn is_date_delimiter(byte: u8) -> bool {
+    byte == '\t' || (byte >= ' ' && byte < '0') || (byte > ':' && byte < 'A') || (byte > 'Z' && byte < 'a') || (byte > 'z' && byte < 127)
+}
+
+/// Returns the hour, the minute and the second of a text that starts with a time such as `8:49:37`.
+fn read_cookie_time(text: [u8]) -> Option<(i64, i64, i64)> {
+    let hour_end = find_or_end(text, ':')
+    if hour_end == text.len() { return .None }
+    let rest = text[hour_end + 1..]
+    let minute_end = find_or_end(rest, ':')
+    if minute_end == rest.len() { return .None }
+    let hour = text[..hour_end]
+    let minute = rest[..minute_end]
+    if count_digits(hour) < hour.len() || count_digits(minute) < minute.len() { return .None }
+    let .Some(hours) = read_digits(hour, 1, 2) else { return .None }
+    let .Some(minutes) = read_digits(minute, 1, 2) else { return .None }
+    let .Some(seconds) = read_digits(rest[minute_end + 1..], 1, 2) else { return .None }
+    .Some((hours, minutes, seconds))
+}
+
+/// Returns the month from 1 of a text that starts with the first letters of its name.
+fn read_month(text: [u8]) -> Option<i64> {
+    let names = [b"jan", b"feb", b"mar", b"apr", b"may", b"jun", b"jul", b"aug", b"sep", b"oct", b"nov", b"dec"]
+    if text.len() < 3 { return .None }
+    for i in 0..names.len() {
+        if is_same_token(text[..3], names[i]) { return .Some(i.to_i64() + 1) }
+    }
+    .None
+}
+
+/// Returns the number at the start of a text if it has from `least` to `most` digits.
+fn read_digits(text: [u8], least: u64, most: u64) -> Option<i64> {
+    let count = count_digits(text)
+    if count < least || count > most { return .None }
+    .Some(read_number(text[..count]))
+}
+
+/// Returns the number of digits at the start of a text.
+fn count_digits(text: [u8]) -> u64 {
+    let count: u64 = 0
+    while count < text.len() && text[count] >= '0' && text[count] <= '9' { count += 1 }
+    count
+}
+
 /// Returns the date in the format that RFC 9110 asks every sender to use.
 pub fn HttpDate.to_str(date: HttpDate) -> str {
     std.text.from_utf8_lossy(date.to_bytes())

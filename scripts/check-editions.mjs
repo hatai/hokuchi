@@ -18,7 +18,7 @@ const bloodTests = readdirSync(".").filter((folder) => /^blood(-|$)/.test(folder
 const comparisons = [
   ["public type", find(rust, /^pub (?:struct|enum|trait) (\w+)/gm), find(blood, /^pub (?:struct|enum|trait|layer) (\w+)/gm)],
   ["public constant", find(rust, /^\s*pub const ([A-Z]\w*):/gm), find(blood, /^pub const (?:\w+\.)?([A-Z]\w*):/gm)],
-  ["use of cases/", find(read("tests", (file) => file.endsWith(".rs")), /cases\/(\w+\.tsv)"/g), find(bloodTests, /cases\/(\w+\.tsv)"/g)],
+  ["use of cases/", find(rust + read("tests", (file) => file.endsWith(".rs")), /cases\/(\w+\.tsv)"/g), find(bloodTests, /cases\/(\w+\.tsv)"/g)],
 ];
 
 // Types of std that Blood uses instead of a type of its own. The shared cases check that they behave

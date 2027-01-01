@@ -1,0 +1,82 @@
+localhost/	a=1	localhost/	a=1
+localhost/	a=1	localhost/deep/path?q=1	a=1
+localhost/	a=1	example.com/	-
+example.com:8080/	a=1	EXAMPLE.com:3000/	a=1
+localhost/	a=1|b=2	localhost/	a=1; b=2
+localhost/	a=1|b=2|a=3	localhost/	a=3; b=2
+localhost/	a=1|A=2	localhost/	a=1; A=2
+localhost/	 a = 1 ; Path = /x 	localhost/x	a=1
+localhost/	a=b=c	localhost/	a=b=c
+localhost/	a=	localhost/	a=
+localhost/	a="1 2"	localhost/	a="1 2"
+localhost/	a	localhost/	-
+localhost/	=1	localhost/	-
+localhost/	""	localhost/	-
+localhost/	;a=1	localhost/	-
+localhost/	a=\xc3\xa9	localhost/	a=\xc3\xa9
+localhost/	a=\xff	localhost/	-
+localhost/admin/users	a=1	localhost/admin	a=1
+localhost/admin/users	a=1	localhost/admin/	a=1
+localhost/admin/users	a=1	localhost/admin/users/1	a=1
+localhost/admin/users	a=1	localhost/administrators	-
+localhost/admin/users	a=1	localhost/	-
+localhost/admin	a=1	localhost/other	a=1
+localhost/	a=1|a=2; Path=/	localhost/	a=2
+localhost/admin/	a=1	localhost/other	-
+localhost/admin/	a=1; Path=other	localhost/admin	a=1
+localhost/admin/	a=1; Path=/; Path=	localhost/	-
+localhost/admin/	a=1; Path=/x; path=/	localhost/other	a=1
+localhost/	a=1; Path=/admin/	localhost/admin	-
+localhost/	a=1; Path=/admin/	localhost/admin/users	a=1
+localhost/	a=1; Path=/Admin	localhost/admin	-
+localhost/	a=1; Path=/|a=2; Path=/admin|b=3; Path=/|c=4; Path=/admin	localhost/admin	a=2; c=4; a=1; b=3
+localhost/	a=1; Path=/admin|a=2|a=3; Path=/admin; Max-Age=0	localhost/admin	a=2
+example.com/	a=1; Domain=example.com	www.example.com/	a=1
+example.com/	a=1; Domain=.EXAMPLE.com	www.example.com/	a=1
+example.com/	a=1; Domain=example.com	badexample.com/	-
+example.com/	a=1; Domain=	www.example.com/	-
+example.com/	a=1; Domain=example.com; Domain=	www.example.com/	-
+example.com/	a=1; Domain=	example.com/	a=1
+example.com/	a=1	www.example.com/	-
+www.example.com/	a=1; Domain=example.com	example.com/	a=1
+www.example.com/	a=1; Domain=api.example.com	api.example.com/	-
+www.example.com/	a=1; Domain=api.example.com	www.example.com/	-
+example.com/	a=1; Domain=www.example.com	www.example.com/	-
+example.com/	a=1|a=2; Domain=example.com	example.com/	a=1; a=2
+www.example.com/	a=1; Domain=example.com|a=2; Domain=www.example.com	www.example.com/	a=1; a=2
+www.1.com/	a=1; Domain=1.com	1.com/	a=1
+127.0.0.1/	a=1; Domain=0.0.1	127.0.0.1/	-
+127.0.0.1/	a=1; Domain=127.0.0.1	127.0.0.1/	a=1
+[::1]:3000/	a=1	[::1]/	a=1
+localhost/	a=1; Max-Age=3600	localhost/	a=1
+localhost/	a=1; Max-Age=99999999999999999999	localhost/	a=1
+localhost/	a=1; Max-Age=0	localhost/	-
+localhost/	a=1; Max-Age=-5	localhost/	-
+localhost/	a=1; Max-Age=-	localhost/	a=1
+localhost/	a=1; Max-Age=	localhost/	a=1
+localhost/	a=1; Max-Age=+0	localhost/	a=1
+localhost/	a=1; Max-Age=0; Max-Age=x	localhost/	-
+localhost/	a=1; Max-Age=0; Max-Age=9	localhost/	a=1
+localhost/	a=1; Max-Age=0; Expires=Fri, 31 Dec 9999 23:59:59 GMT	localhost/	-
+localhost/	a=1; Max-Age=3600; Expires=Thu, 01 Jan 1970 00:00:00 GMT	localhost/	a=1
+localhost/	a=1; Expires=Fri, 31 Dec 9999 23:59:59 GMT	localhost/	a=1
+localhost/	a=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT	localhost/	-
+localhost/	a=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Expires=soon	localhost/	-
+localhost/	a=1; Expires=Thu, 01-Jan-1970 00:00:00 GMT	localhost/	-
+localhost/	a=1; Expires=1 jan 71 0:0:0	localhost/	-
+localhost/	a=1; Expires=soon	localhost/	a=1
+localhost/	a=1|a=2; Max-Age=0	localhost/	-
+localhost/	a=1|b=2|a=3; Max-Age=0|a=4	localhost/	b=2; a=4
+localhost/	a=1; Max-Age=0|b=2|a=3	localhost/	b=2; a=3
+localhost/	a=1; Secure; HttpOnly; SameSite=Strict; Unknown=1	localhost/	a=1
+localhost/	a=1; SameSite=None	localhost/	-
+localhost/	a=1; samesite=NONE; secure	localhost/	a=1
+localhost/	a=1; SameSite=None; SameSite=Lax	localhost/	a=1
+localhost/	a=1; Partitioned	localhost/	-
+localhost/	a=1; Partitioned; Secure	localhost/	a=1
+localhost/	__Secure-a=1	localhost/	-
+localhost/	__secure-a=1; Secure	localhost/	__secure-a=1
+localhost/	__Host-a=1; Secure; Path=/	localhost/	__Host-a=1
+localhost/	__Host-a=1; Secure	localhost/	-
+localhost/	__Host-a=1; Secure; Path=/; Domain=localhost	localhost/	-
+localhost/	__Host-a=1; Path=/	localhost/	-

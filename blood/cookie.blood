@@ -100,7 +100,11 @@ fn Cookie.check(cookie: Cookie) fails { InvalidCookie } {
     if cookie.expires is .Some(expires) {
         if expires.unix_seconds() < YEAR_1601 { fail InvalidCookie.Expires }
     }
+    cookie.check_attributes()?
+}
 
+/// Refuses a cookie without the attributes that it needs.
+fn Cookie.check_attributes(cookie: Cookie) fails { InvalidCookie } {
     let is_host = has_cookie_prefix(cookie.name, b"__host-")
     if is_host && cookie.path != .Some("/") { fail InvalidCookie.Path }
     if is_host && cookie.domain.is_some() { fail InvalidCookie.Domain }

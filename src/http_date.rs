@@ -1,4 +1,4 @@
-use std::{error::Error, fmt, time::SystemTime};
+use std::{error::Error, fmt, ops::RangeInclusive, time::SystemTime};
 
 /// The first second of the year 0 and the last one of the year 9999.
 const FIRST: i64 = -62_167_219_200;
@@ -90,6 +90,47 @@ impl HttpDate {
         } else {
             Err(InvalidDate)
         }
+    }
+
+    /// Parses the `Expires` of a cookie like a browser, as RFC 6265bis, section 5.1.1, describes. It finds
+    /// the parts of the date in many formats, and ignores the day of the week and the time zone.
+    pub(crate) fn parse_cookie(text: &str) -> Option<Self> {
+        let (mut time, mut day, mut month, mut year) = (None, None, None, None);
+        let is_delimiter = |byte: &u8| {
+            matches!(byte, b' ' | b'\t') || (byte.is_ascii_punctuation() && *byte != b':')
+        };
+        for token in text.as_bytes().split(is_delimiter) {
+            // Each part counts only once, so the second number can be the year.
+            if time.is_none()
+                && let Some(found) = read_time(token)
+            {
+                time = Some(found);
+            } else if day.is_none()
+                && let Some(found) = read_digits(token, 1..=2)
+            {
+                day = Some(found);
+            } else if month.is_none()
+                && let Some(found) = read_month(token)
+            {
+                month = Some(found);
+            } else if year.is_none() {
+                year = read_digits(token, 2..=4);
+            }
+        }
+        let ([hour, minute, second], day, month) = (time?, day?, month?);
+        let year = match year? {
+            year @ 0..=69 => year + 2000,
+            year @ 70..=99 => year + 1900,
+            year => year,
+        };
+        if year < 1601 || hour > 23 || minute > 59 || second > 59 {
+            return None;
+        }
+        let seconds = hour * 3600 + minute * 60 + second;
+        let days = days_from_civil(year, month, day);
+        let date = Self::from_unix_seconds(days * SECONDS_PER_DAY + seconds).ok()?;
+        // A day such as February 30 gives another date.
+        (date.civil() == (year, month as usize, day)).then_some(date)
     }
 
     /// Returns the format that RFC 9110 asks every sender to use.
@@ -203,6 +244,33 @@ fn read(
     HttpDate::from_unix_seconds(days * SECONDS_PER_DAY + seconds)
 }
 
+/// Returns the hour, the minute and the second of a text that starts with a time such as `8:49:37`.
+fn read_time(text: &[u8]) -> Option<[i64; 3]> {
+    let mut parts = text.splitn(3, |byte| *byte == b':');
+    let [hour, minute, second] = [parts.next()?, parts.next()?, parts.next()?];
+    let is_number = |text: &[u8]| text.iter().all(u8::is_ascii_digit);
+    if !is_number(hour) || !is_number(minute) {
+        return None;
+    }
+    let two_digits = |text| read_digits(text, 1..=2);
+    Some([two_digits(hour)?, two_digits(minute)?, two_digits(second)?])
+}
+
+/// Returns the month from 0 of a text that starts with the first letters of its name.
+fn read_month(text: &[u8]) -> Option<i64> {
+    let name = text.get(..3)?;
+    let mut months = MONTHS.iter();
+    let month = months.position(|month| month.eq_ignore_ascii_case(name))?;
+    Some(month as i64)
+}
+
+/// Returns the number at the start of a text if it has as many digits as allowed.
+fn read_digits(text: &[u8], count: RangeInclusive<usize>) -> Option<i64> {
+    let end = text.iter().position(|byte| !byte.is_ascii_digit());
+    let end = end.unwrap_or(text.len());
+    count.contains(&end).then(|| number(&text[..end]))
+}
+
 /// The low four bits of a digit are its value. Those of a space are 0.
 fn number(digits: &[u8]) -> i64 {
     digits
@@ -230,3 +298,27 @@ impl fmt::Display for InvalidDate {
 }
 
 impl Error for InvalidDate {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `cases/cookie_dates.tsv`, which the Blood tests also run.
+    /// Each line has a text, and its seconds since 1970 or `-`.
+    #[test]
+    fn shared_cookie_date_cases() {
+        for line in include_str!("../cases/cookie_dates.tsv").lines() {
+            let (text, expected) = line.split_once('\t').expect(line);
+            let mut parts = text.split("\\x");
+            let mut text = parts.next().unwrap_or_default().replace("\"\"", "");
+            for part in parts {
+                let (hex, rest) = part.split_at(2);
+                text.push(u8::from_str_radix(hex, 16).expect("two hex digits").into());
+                text.push_str(rest);
+            }
+            let date = HttpDate::parse_cookie(&text);
+            let seconds = date.map_or("-".to_owned(), |date| date.unix_seconds().to_string());
+            assert_eq!(seconds, expected, "{line}");
+        }
+    }
+}

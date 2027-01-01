@@ -1,7 +1,7 @@
 // Fails when an app in examples/ does not build, or gives other answers than its cases.tsv says.
 // Usage: node scripts/check-examples.mjs [rust | blood]
 import { once } from "node:events";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { connect } from "node:net";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -60,6 +60,17 @@ const stop = async (server, ...signals) => {
   return `${answer.split("\r\n")[0]}, status ${code}`;
 };
 
+// The names of the tools for tests. An app does not call them, so the linker has to leave them out.
+const testTools = ["TestClient", "CookieJar"];
+
+/** Checks that a release build has no tools for tests. On Windows, the program does not have the names. */
+const checkRelease = (edition, build) => {
+  const program = readFileSync(build("hello", true), "latin1");
+  const isIn = (name) => program.includes(name);
+  if (!isIn("HttpDate")) throw new Error(`the release build in ${edition} has no names, so this check no longer works`);
+  compare(`examples/hello in ${edition}: the tools for tests in a release build`, "", testTools.filter(isIn).join(", "));
+};
+
 for (const name of readdirSync("examples")) {
   for (const [edition, build] of Object.entries(editions)) {
     if (only && only !== edition) continue;
@@ -77,5 +88,8 @@ for (const name of readdirSync("examples")) {
       }
     }
   }
+}
+if (!isWindows) {
+  for (const [edition, build] of Object.entries(editions)) if (!only || only === edition) checkRelease(edition, build);
 }
 report();

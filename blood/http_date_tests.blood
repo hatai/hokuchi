@@ -38,3 +38,22 @@ test "shared http date format cases" {
         assert count > 0
     }
 }
+
+/// Runs `cases/cookie_dates.tsv`, which the Rust tests also run.
+/// Each line has a text, and its seconds since 1970 or `-`.
+test "shared cookie date cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/cookie_dates.tsv")?.lines() {
+            let columns = line.split("\t")
+            let seconds = parse_cookie_date(unescape(columns[0])).map { move date => date.unix_seconds() }
+            if columns[1] == "-" {
+                assert seconds.is_none()
+            } else {
+                assert seconds == .Some(std.num.parse_i64(columns[1])?)
+            }
+            count += 1
+        }
+        assert count > 0
+    }
+}
