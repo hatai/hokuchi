@@ -1,0 +1,91 @@
+namespace hokuchi
+
+/// The user name and the password from the header `Authorization` with the scheme `Basic`.
+pub struct BasicCredentials {
+    /// The user name. It never has a `:`.
+    pub username: str
+    /// The password.
+    pub password: str
+}
+
+/// Returns the user name and the password that the client sent, without a check.
+///
+/// It is `None` without the header `Authorization`, with more than one, with another scheme, and if the text is
+/// not base64, not UTF-8, or has no `:`.
+pub fn Request.basic_credentials(request: Request) -> Option<BasicCredentials> {
+    let encoded = request.authorization("basic")?
+    let .Ok(bytes) = (try std.enc.base64_decode_vec(encoded, .Standard)) else { return .None }
+    let .Ok(text) = (try std.text.from_utf8(bytes)) else { return .None }
+    let .Ok(end) = (try text.find(":")) else { return .None }
+    .Some(BasicCredentials { username: "${text[..end]}", password: "${text[end + 1..]}" })
+}
+
+/// Returns what follows the scheme in the header `Authorization`, or `None` for another scheme. The scheme
+/// has small letters here, but the client can write it in any way.
+///
+/// With several headers it is `None` too, because a proxy could read another one than hokuchi.
+fn Request.authorization(request: Request, scheme: str) -> Option<[u8]> {
+    let values = request.headers.get_all("authorization")
+    if values.len() != 1 { return .None }
+    let value = values[0]
+    let end = scheme.len()
+    if value.len() < end || !std.bytes.eq_ignore_ascii_case(value, 0, end, scheme) { return .None }
+    if value.len() > end && value[end] != ' ' { return .None }
+    .Some(trim_blanks(value[end..]))
+}
+
+/// A middleware that asks for a user name and a password, and lets only these users pass. A closure adds the
+/// realm and the users, such as `{ c, move next => basic_auth(mut c, move next, "Admin", [("mio", PASSWORD)]) }`.
+///
+/// Without the right ones, the client gets the status 401 and the header `WWW-Authenticate`, and a browser
+/// then asks the user. The `realm` names the area that the password is for, and some browsers show it. The
+/// refusal is an `Error.http`, so a handler of `App.on_error` can answer it. Keep the header of its response,
+/// see `Error.with_response`. With a character in the realm that no header can have, such as a line break,
+/// the client gets the status 500 instead.
+///
+/// Every request contains the password in clear text, so use this only with HTTPS. The comparison takes the
+/// same time wherever a guess is wrong, but it can show how long the names and passwords are.
+///
+/// An empty password in the list is a password too: everybody who knows the name can pass. So check that the
+/// environment variable is not empty, for example.
+///
+/// The closure can only use constants, which are part of the source code. To keep the password out of it, put
+/// it into the state of the app and check it with `basic_auth_with`.
+pub fn basic_auth<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, realm: str, users: [(str, str)]) -> Result<Response, Error> {
+    if context.request.basic_credentials() is .Some(login) {
+        let is_right = false
+        // Each user takes the same time, so the time does not show which names exist.
+        for (name, password) in users {
+            let is_name = std.crypto.ct_eq(login.username, name)
+            let is_password = std.crypto.ct_eq(login.password, password)
+            is_right = is_right || (is_name && is_password)
+        }
+        if is_right { return .Ok(next.run(mut context)) }
+    }
+    .Err(refuse_basic(realm))
+}
+
+/// A middleware like `basic_auth` that asks a function if the password is right.
+///
+/// The function returns whether the request can pass. It can put the user into `Context.vars` for the
+/// handler. An error of the function is the error of the request.
+pub fn basic_auth_with<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, realm: str, check: fn(mut Context<S, V>, move BasicCredentials) -> Result<bool, Error>) -> Result<Response, Error> {
+    if context.request.basic_credentials() is .Some(login) && check(mut context, move login)? { return .Ok(next.run(mut context)) }
+    .Err(refuse_basic(realm))
+}
+
+fn refuse_basic(realm: str) -> Error {
+    // The charset tells browsers to send UTF-8.
+    refuse_access(Status.UNAUTHORIZED, "Basic realm=${quote(realm)}, charset=\"UTF-8\"")
+}
+
+/// Returns the error for a client that has no access, with the header `WWW-Authenticate`. If the app chose a
+/// realm that no header can have, this is the error instead.
+fn refuse_access(status: Status, challenge: str) -> Error {
+    let response = Response.text("${status.reason()}")
+    if (try response.headers.set("www-authenticate", challenge)).is_err() { return Error.new("invalid header value") }
+    Error.http(status, "${status.reason()}").with_response(move response)
+}
+
+/// Writes a text between quotes, as a parameter of a header has it.
+fn quote(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }

@@ -1,0 +1,19 @@
+0123456789abcdef0123456789abcdef	user	42	user=42.P64QF5YwWuHhCzfzuPLNqspz1MkD5QCfq4Ym1t8tPpY; Path=/
+fedcba9876543210fedcba9876543210	user	42	user=42.iRO4DJrdU4NMZJba4a77YeXThHb0_BAlj3ZPkAy-NJU; Path=/
+fedcba9876543210fedcba9876543210|0123456789abcdef0123456789abcdef	user	42	user=42.iRO4DJrdU4NMZJba4a77YeXThHb0_BAlj3ZPkAy-NJU; Path=/
+0123456789abcdef0123456789abcdef	User	42	User=42.BP0076t7Iuaztwh5cf0Lag33WZcf0tAdmZEZ80-rXZA; Path=/
+0123456789abcdef0123456789abcdef	user	43	user=43.RWdemFcejqvY_lIYX0px2NGClxTGLSyhtHDV9zIHVhY; Path=/
+0123456789abcdef0123456789abcdef	user	""	user=.MAUTb3mrz-HTRR8f39mdilvZx64eFWv8m-qOyf13RRo; Path=/
+0123456789abcdef0123456789abcdef	user	a.b=c.	user=a.b=c..dJ5nVeOtFj_pWZUsB0PwY1zdbv9AgzzaAlkze-GNhGw; Path=/
+kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk	user	42	user=42.IrUGECyKiwD_l39dmqA7zB_5qaB_Wk8yZmo2ilEz7Ac; Path=/
+\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff\x00\xff	user	42	user=42.pmhxigMYbNBdBV6RnTqSOQZK-fPPnOf9wr9w6rx7JcU; Path=/
+0123456789abcdef0123456789abcdef	use	r=42	use=r=42.krQuvvY-Wzn1S7i7dKJOg8OKKkGMaBb7p87O7SAxDQw; Path=/
+0123456789abcdef0123456789abcdef	user	0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef	user=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.5SvDuum8hb1gIXj-x6-FHpIzCmn3WfR3cGTW1oE1kvU; Path=/
+0123456789abcdef0123456789abcdef	a b	42	InvalidName
+0123456789abcdef0123456789abcdef	""	42	InvalidName
+0123456789abcdef0123456789abcdef	user	4 2	InvalidValue
+0123456789abcdef0123456789abcdef	user	42; Path=/x	InvalidValue
+0123456789abcdef0123456789abcdef	user	\xe3\x81\x82	InvalidValue
+0123456789abcdef0123456789abcdef	__Host-user	42	InvalidSecure
+0123456789abcdef0123456789abcde	user	42	ShortKey
+""	user	42	ShortKey

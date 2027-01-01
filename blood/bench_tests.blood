@@ -472,6 +472,37 @@ pub fn bench_cookie_set(mut b: std.perf.Bencher) -> u64 {
     total
 }
 
+/// Signs a session cookie and adds it to a response.
+pub fn bench_signed_cookie_set(mut b: std.perf.Bencher) -> u64 {
+    let cookie = Cookie.new("session", "0123456789abcdef0123456789abcdef")
+    let total: u64 = 0u64
+    if (try CookieKeys.new("0123456789abcdef0123456789abcdef")) is .Ok(keys) {
+        while b.step() {
+            let response = Response.new(Status.OK)
+            if (try response.set_signed_cookie(cookie, keys)).is_ok() {
+                total = total.wrapping_add(response.headers.len().black_box())
+            }
+        }
+    }
+    total
+}
+
+/// Checks the signature of the last cookie.
+pub fn bench_signed_cookie_get(mut b: std.perf.Bencher) -> u64 {
+    let cookies = "theme=dark; lang=ja; session=0123456789abcdef0123456789abcdef.LOTbZOaoaKooScLXk_M7e2a8N7NxVGLRASWCt_NZmwE"
+    let name = "session"
+    let total: u64 = 0u64
+    let .Ok(keys) = try CookieKeys.new("0123456789abcdef0123456789abcdef") else { return total }
+    let .Ok(request) = try Request.new(.Get, "/") else { return total }
+    let _ = try request.headers.append("cookie", cookies)
+    while b.step() {
+        let value = request.signed_cookie(name[0..name.len().black_box()], keys)
+        assert value.is_some()
+        total = total.wrapping_add((value ?? "").len())
+    }
+    total
+}
+
 /// Writes an event with two lines of data.
 pub fn bench_sse_event_text(mut b: std.perf.Bencher) -> u64 {
     let event = SseEvent {
@@ -498,6 +529,22 @@ pub fn bench_channel_pass(mut b: std.perf.Bencher) -> u64 {
         i = i.wrapping_add(1u64)
     }
     std.sync.Channel.release(move values)
+    total
+}
+
+/// Sends a message to four receivers.
+pub fn bench_broadcast_send(mut b: std.perf.Bencher) -> u64 {
+    let room: Broadcast<u64> = Broadcast.new(16)
+    let receivers = Vec.filled(4, room.receiver())
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        room.send(i.black_box())
+        for at in 0..receivers.len() {
+            if room.try_recv(mut receivers[at]) is .Some(.Ok(value)) { total = total.wrapping_add(value) }
+        }
+        i = i.wrapping_add(1u64)
+    }
     total
 }
 

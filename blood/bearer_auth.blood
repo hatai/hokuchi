@@ -1,0 +1,93 @@
+namespace hokuchi
+
+/// What a request has in the header `Authorization`, for the scheme `Bearer`.
+enum Bearer {
+    Missing
+    Malformed
+    Token(str)
+}
+
+fn bearer_of(request: Request) -> Bearer {
+    let .Some(token) = request.authorization("bearer") else { return .Missing }
+    if token.is_empty() || token[0] == '=' { return .Malformed }
+    let is_padded = false
+    for byte in token {
+        if byte == '=' { is_padded = true } else if is_padded || !is_token_byte(byte) { return .Malformed }
+    }
+    .Token(std.text.from_utf8_lossy(token))
+}
+
+fn is_token_byte(byte: u8) -> bool {
+    match byte {
+        x if x >= 'a' && x <= 'z' => true
+        x if x >= 'A' && x <= 'Z' => true
+        x if x >= '0' && x <= '9' => true
+        '-' | '.' | '_' | '~' | '+' | '/' => true
+        _ => false
+    }
+}
+
+/// A middleware that lets only requests with one of these tokens pass, as RFC 6750 describes. A closure adds
+/// the realm and the tokens, such as `{ c, move next => bearer_auth(mut c, move next, "API", [TOKEN]) }`.
+///
+/// The client sends the token in the header `Authorization: Bearer TOKEN`. Otherwise it gets the header
+/// `WWW-Authenticate` with the reason:
+///
+/// | Request | Status | `error` |
+/// | --- | --- | --- |
+/// | No token, or another scheme | 401 | None |
+/// | An empty token, or a text that cannot be one | 400 | `invalid_request` |
+/// | A wrong token | 401 | `invalid_token` |
+///
+/// A token can only have letters, digits, `-`, `.`, `_`, `~`, `+` and `/`, and `=` at its end. One with
+/// other characters never matches.
+///
+/// The refusal is an `Error.http`, so a handler of `App.on_error` can answer it. Keep the header of its
+/// response, see `Error.with_response`. With a character in the realm that no header can have, such as a line
+/// break, the client gets the status 500 instead.
+///
+/// Everybody who reads a request can use its token, so use this only with HTTPS. The comparison takes the
+/// same time wherever a guess is wrong, but it can show how long the tokens are.
+///
+/// The closure can only use constants, which are part of the source code. To keep the token out of it, put it
+/// into the state of the app and check it with `bearer_auth_with`.
+pub fn bearer_auth<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, realm: str, tokens: [str]) -> Result<Response, Error> {
+    let given = bearer_of(context.request)
+    if given is .Token(token) {
+        let is_right = false
+        for known in tokens {
+            let is_same = std.crypto.ct_eq(token, known)
+            is_right = is_right || is_same
+        }
+        if is_right { return .Ok(next.run(mut context)) }
+    }
+    .Err(refuse_bearer(realm, given))
+}
+
+/// A middleware like `bearer_auth` that asks a function if the token is right.
+///
+/// The function returns whether the request can pass. It can put the user into `Context.vars` for the
+/// handler. An error of the function is the error of the request. For a token that is valid, but not for this
+/// request, return `insufficient_scope`.
+pub fn bearer_auth_with<S: std.Storable, V: std.Storable>(mut context: Context<S, V>, move next: Next<S, V>, realm: str, check: fn(mut Context<S, V>, move str) -> Result<bool, Error>) -> Result<Response, Error> {
+    let given = bearer_of(context.request)
+    if given is .Token(token) && check(mut context, token.clone())? { return .Ok(next.run(mut context)) }
+    .Err(refuse_bearer(realm, given))
+}
+
+fn refuse_bearer(realm: str, given: Bearer) -> Error {
+    let challenge = "Bearer realm=${quote(realm)}"
+    match given {
+        .Missing => refuse_access(Status.UNAUTHORIZED, challenge)
+        .Malformed => refuse_access(Status.BAD_REQUEST, "$challenge, error=\"invalid_request\"")
+        .Token(_) => refuse_access(Status.UNAUTHORIZED, "$challenge, error=\"invalid_token\"")
+    }
+}
+
+/// Returns the error for a valid token that does not allow this request, with the status 403.
+///
+/// The header `WWW-Authenticate` has the error `insufficient_scope` and the scope that a token needs, such as
+/// `read write`. The function for `bearer_auth_with` can return it.
+pub fn insufficient_scope(realm: str, scope: str) -> Error {
+    refuse_access(Status.FORBIDDEN, "Bearer realm=${quote(realm)}, error=\"insufficient_scope\", scope=${quote(scope)}")
+}

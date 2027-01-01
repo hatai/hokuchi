@@ -46,6 +46,42 @@ fn stream_without_body_handler(mut c: Context<(), u64>) -> Result<Response, Erro
         .Ok(())
     })
 }
+/// Each call lets the server wait for 40 seconds. The third one writes only the start of an event.
+fn events_handler(mut c: Context<(), u64>) -> Result<Response, Error> {
+    c.stream_events({ c, out =>
+        c.vars += 1
+        if c.vars < 4 { out.wait(std.time.seconds(40)) }
+        out.write(match c.vars {
+            1 => "data: one\n\n"
+            3 => "data: two"
+            4 => "\n\n"
+            _ => ""
+        })
+        .Ok(())
+    })
+}
+/// Each call waits as long as the server waits before a comment. The fourth one ends the body.
+fn patient_handler(mut c: Context<(), u64>) -> Result<Response, Error> {
+    c.stream_events({ c, out =>
+        c.vars += 1
+        if c.vars < 4 { out.wait(std.time.seconds(15)) }
+        .Ok(())
+    })
+}
+/// Writes nothing for 40 seconds. The response starts with the parameter `start`, or with nothing for `-`.
+fn silent_handler(mut c: Context<(), u64>, producer_has_events: bool) -> Result<Response, Error> {
+    let name = "${c.param("start") ?? ""}"
+    let start = if name == "-" { "" } else { name }
+    let response = if producer_has_events { c.stream_events(wait_once)? } else { c.stream(wait_once)? }
+    response.body = std.bytes.of_str(start)
+    if start == "\n" { response.headers.set("content-length", "1") ?? () }
+    .Ok(response)
+}
+fn wait_once(mut c: Context<(), u64>, mut out: BodyWriter) -> Result<(), Error> {
+    c.vars += 1
+    if c.vars == 1 { out.wait(std.time.seconds(40)) }
+    .Ok(())
+}
 fn count_handler(mut c: Context<(), u64>) -> Result<Response, Error> {
     c.read(
         { c, move piece =>
@@ -82,6 +118,10 @@ fn test_app() -> App<(), u64> fails { InvalidPattern } {
             .Ok(())
         })
     })?
+    app.get("/events", events_handler)?
+    app.get("/patient", patient_handler)?
+    app.get("/silent/events/:start", { c => silent_handler(mut c, true) })?
+    app.get("/silent/other/:start", { c => silent_handler(mut c, false) })?
     app.get("/length/:length", length_handler)?
     app.get("/stream/fail", failing_stream_handler)?
     app.get("/stream/304", stream_without_body_handler)?
@@ -781,6 +821,9 @@ fn run_check(app: (move Work) -> Response, check: u64, probe: Probe) needs { std
             24 => check_files(app, mut event_loop, inbox, peer, probe)?
             25 => check_file_at_the_end(app, mut event_loop, inbox, peer, probe)?
             26 => check_remote(app, mut event_loop, inbox, peer)?
+            27 => check_events(app, mut event_loop, inbox, peer)?
+            28 => check_silence(app, mut event_loop, inbox, peer)?
+            29 => check_pause_end(app, mut event_loop, inbox, peer, probe)?
             _ => check_options(app, mut event_loop, inbox, peer, probe)?
         }
     }
@@ -1349,6 +1392,148 @@ fn check_stream(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: 
     assert event_loop.slots[0].phase == .Closed
 }
 
+/// Reads as many bytes as this text has, and checks them.
+fn expect(client: std.os.Fd, text: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while answer.len() < text.len() && std.sys.Net.recv_upto(client, mut answer, text.len() - answer.len())? > 0 {}
+    assert std.text.from_utf8_lossy(answer.view_of()) == text
+}
+
+/// Reads an answer until the end of its headers.
+fn skip_headers(client: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let answer = std.bytes.Bytes.with_capacity(0)
+    while !std.text.from_utf8_lossy(answer.view_of()).ends_with("\r\n\r\n") {
+        if std.sys.Net.recv_upto(client, mut answer, 1)? == 0 { return }
+    }
+}
+
+/// Lets this many seconds pass, and turns the event loop once.
+fn EventLoop.pass(mut event_loop: EventLoop, seconds: i64, app: (move Work) -> Response, inbox: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl, RemoteAddresses } fails { std.sys.IoError } {
+    std.sys.Clock.Test.advance(std.time.seconds(seconds))
+    event_loop.turn(app, inbox)?
+}
+
+const COMMENT_CHUNK: str = "2\r\n:\n\r\n"
+
+/// While the producer waits, the server sends comments, and calls the producer only when its time is over.
+fn check_events(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl, RemoteAddresses } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET /events HTTP/1.1\r\nHost: a\r\n\r\n")?
+    // The start of the answer goes out before the first call.
+    event_loop.turn(app, inbox)?
+    event_loop.turn(app, inbox)?
+    skip_headers(client)?
+    expect(client, "b\r\ndata: one\n\n\r\n")?
+    // The next request waits for the end of the answer, and wakes nobody else.
+    std.sys.Net.send(client, HELLO)?
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].parser.unread() == HELLO.len()
+    // Nothing happens before the time of the first comment.
+    assert event_loop.time_left() is .Some(15_000_000_000) && !event_loop.slots[0].waits_to_write()
+    event_loop.pass(14, app, inbox)?
+    assert event_loop.time_left() is .Some(1_000_000_000) && std.sys.Net.readable(client)? == 0
+    event_loop.pass(1, app, inbox)?
+    expect(client, COMMENT_CHUNK)?
+    event_loop.pass(15, app, inbox)?
+    expect(client, COMMENT_CHUNK)?
+    // The second call comes after 40 seconds. It writes nothing, so the comments go on as before.
+    assert event_loop.time_left() is .Some(10_000_000_000)
+    event_loop.pass(10, app, inbox)?
+    assert event_loop.time_left() is .Some(5_000_000_000) && std.sys.Net.readable(client)? == 0
+    for seconds in [5i64, 15, 15] {
+        event_loop.pass(seconds, app, inbox)?
+        expect(client, COMMENT_CHUNK)?
+    }
+    // The third call writes a part of a line, and there is no comment before the rest of it.
+    assert event_loop.time_left() is .Some(5_000_000_000)
+    event_loop.pass(5, app, inbox)?
+    expect(client, "9\r\ndata: two\r\n")?
+    assert event_loop.time_left() is .Some(40_000_000_000)
+    event_loop.pass(40, app, inbox)?
+    event_loop.turn(app, inbox)?
+    expect(client, "2\r\n\n\n\r\n0\r\n\r\nHTTP/1.1 200 OK\r\n")?
+    assert event_loop.slots[0].rest.is_none() && event_loop.slots[0].parser.unread() == 0
+}
+
+/// Only events get comments, only at the start of a line, and only without a known length.
+fn check_silence(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl, RemoteAddresses } fails { std.sys.IoError } {
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    for (path, has_comments) in [("events/a%0A", true), ("events/-", true), ("events/a", false), ("events/%0A", false), ("other/a%0A", false)] {
+        std.sys.Net.send(client, "GET /silent/$path HTTP/1.1\r\nHost: a\r\n\r\n")?
+        event_loop.turn(app, inbox)?
+        event_loop.turn(app, inbox)?
+        assert deadline(mut event_loop, 0) - std.sys.Clock.now() == (if has_comments { 15_000_000_000 } else { 40_000_000_000 })
+        if has_comments { event_loop.pass(15, app, inbox)? }
+        event_loop.pass(if has_comments { 25 } else { 40 }, app, inbox)?
+        assert event_loop.slots[0].rest.is_none()
+        skip_headers(client)?
+        if path == "events/a%0A" { expect(client, "2\r\na\n\r\n${COMMENT_CHUNK}0\r\n\r\n")? }
+        if path == "events/-" { expect(client, "${COMMENT_CHUNK}0\r\n\r\n")? }
+        if path == "events/a" { expect(client, "1\r\na\r\n0\r\n\r\n")? }
+        if path == "events/%0A" { expect(client, "\n")? }
+        if path == "other/a%0A" { expect(client, "2\r\na\n\r\n0\r\n\r\n")? }
+    }
+
+    // The comment and the next call of the producer can come at the same time.
+    std.sys.Net.send(client, "GET /patient HTTP/1.1\r\nHost: a\r\n\r\n")?
+    event_loop.turn(app, inbox)?
+    event_loop.turn(app, inbox)?
+    for _ in 0..3 { event_loop.pass(15, app, inbox)? }
+    assert event_loop.slots[0].phase == .Open && event_loop.slots[0].rest.is_none()
+    skip_headers(client)?
+    expect(client, "$COMMENT_CHUNK${COMMENT_CHUNK}0\r\n\r\n")?
+}
+
+/// A client that leaves ends the answer while the producer waits. One that sends too much is not read any more.
+fn check_pause_end(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl, RemoteAddresses } fails { std.sys.IoError } {
+    {
+        let client = join(app, mut event_loop, inbox, peer)?
+        defer std.sys.Net.close_quiet(move client)
+        std.sys.Net.send(client, "GET /events HTTP/1.1\r\nHost: a\r\n\r\n")?
+        for _ in 0..2 { event_loop.turn(app, inbox)? }
+        assert event_loop.slots[0].is_pausing()
+    }
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].phase == .Closed
+
+    let client = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET /events HTTP/1.1\r\nHost: a\r\n\r\n")?
+    for _ in 0..2 { event_loop.turn(app, inbox)? }
+    // The client takes nothing, so its time for the answer counts, and it gets no more comments.
+    probe.send_blocks.store(true, .Release)
+    event_loop.pass(15, app, inbox)?
+    let length = event_loop.slots[0].out.len()
+    assert length == COMMENT_CHUNK.len() && event_loop.slots[0].waits_to_write()
+    assert deadline(mut event_loop, 0) == event_loop.slots[0].write_deadline
+    event_loop.pass(20, app, inbox)?
+    assert event_loop.slots[0].out.len() == length
+    probe.send_blocks.store(false, .Release)
+    event_loop.turn(app, inbox)?
+    assert event_loop.slots[0].is_pausing()
+
+    for _ in 0..8 {
+        std.sys.Net.send(client, "x".repeat(READ_SIZE))?
+        event_loop.turn(app, inbox)?
+    }
+    assert event_loop.slots[0].parser.unread() == WRITE_SIZE && event_loop.slots[0].interest == .Nothing
+    // The comments go on nevertheless.
+    let sends = probe.sends.load(.Acquire)
+    event_loop.pass(30, app, inbox)?
+    assert probe.sends.load(.Acquire) > sends && event_loop.slots[0].interest == .Nothing
+    // An error while the server looks for data ends the answer as well.
+    let other = join(app, mut event_loop, inbox, peer)?
+    defer std.sys.Net.close_quiet(move other)
+    std.sys.Net.send(other, "GET /events HTTP/1.1\r\nHost: a\r\n\r\n")?
+    for _ in 0..2 { event_loop.turn(app, inbox)? }
+    probe.receive_fails.store(true, .Release)
+    event_loop.pass(15, app, inbox)?
+    assert event_loop.slots[1].phase == .Closed && event_loop.slots[0].phase == .Open
+    event_loop.end_connection(0, app)
+}
+
 /// After a stream, the connection waits for the next request like after any other answer.
 fn check_stream_end(app: (move Work) -> Response, mut event_loop: EventLoop, inbox: std.sync.Channel<std.os.Fd>, peer: Peer, probe: Probe) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Clock.TestControl, RemoteAddresses } fails { std.sys.IoError } {
     let client = join(app, mut event_loop, inbox, peer)?
@@ -1897,6 +2082,10 @@ fn check_options(app: (move Work) -> Response, mut event_loop: EventLoop, inbox:
     let client = join(app, mut event_loop, inbox, peer)?
     defer std.sys.Net.close_quiet(move client)
     assert seconds_left(mut event_loop, 0) == 7
+    // A comment time of 0 would keep the server busy.
+    for (time, expected) in [(0u64, 1_000_000u64), (3_000_000_000, 3_000_000_000)] {
+        assert new_connection(0, ServerOptions { comment_time: std.time.nanos(time) }).comment_time == expected
+    }
     std.sys.Net.send(client, "POST /echo HTTP/1.1\r\nHost: a\r\n")?
     event_loop.turn(app, inbox)?
     assert seconds_left(mut event_loop, 0) == 8
@@ -2179,7 +2368,7 @@ test "a server that does not run closes its poller" {
 test "the event loop takes one step after another" {
     provide { std.sys.Host } {
         let is_right = true
-        for check in 0..28 {
+        for check in 0..31 {
             run_stepped(check, new_probe()) catch {
                 error => {
                     std.sys.Stdio.eprintln("check $check: $error")
@@ -2188,5 +2377,49 @@ test "the event loop takes one step after another" {
             }
         }
         assert is_right
+    }
+}
+
+/// Every handler answers with the number of its thread and with random bytes.
+fn thread_app() -> App<(), u64> fails { InvalidPattern } {
+    let app: App<(), u64> = App.with_state((), AppOptions { random_seed: .Some([7; 32]) })?
+    app.get("/", { c => c.text("${c.id_source.thread} ${std.enc.hex_str(c.random_bytes(32)?)}") })?
+    app
+}
+
+/// Connects until so many threads have answered, and checks that no random bytes come twice.
+fn check_threads(port: u16, count: u64) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let threads: std.Set<str> = std.Set.new()
+    let seen: std.Set<str> = std.Set.new()
+    // A thread can start late on a busy machine.
+    for _ in 0..2_000 {
+        if threads.len() == count { return }
+        let answer = exchange(port, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 100)?
+        let words = answer.split("\r\n\r\n")[1].split(" ")
+        let _ = threads.insert("${words[0]}")
+        assert seen.insert("${words[1]}")
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    assert false
+}
+
+test "the threads of a server have different numbers and random bytes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Defaults } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        // A machine with one core has only one thread.
+        let count = std.num.min(std.tasks.Tasks.width(), 2)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_threads(port, count)
+                handle.stop()
+                result is .Some(_)
+            }
+            let result: Option<()> = try Server.run(move server, { => try thread_app() })
+            assert std.tasks.Task.join(move checks)?
+            assert result.is_some()
+        }
     }
 }
