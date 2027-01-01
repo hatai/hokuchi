@@ -24,6 +24,7 @@ Look for these problems first:
 - A connection of the Blood server has several deadlines, and the code handles only one of them when two end at the same time. `end_timer` closes a connection whose next deadline stays the same, so each turn has to move every deadline that is over. The test needs a case in which both end in one turn.
 - An example calculates with a number that the client sends, but fails for the largest number, or for text that is no number. Users copy the examples.
 - `unsafe` code in `crates/hokuchi-runtime` has no `SAFETY` comment, or its comment is wrong.
+- The status table in `README.md` says "Works" for the Blood edition, but the feature needs another package of the workspace. Then the table has the name of the package.
 - A document describes a feature that does not work yet, or claims a speedup without a benchmark.
 - An English document changes and its Japanese version does not, or the reverse.
 
