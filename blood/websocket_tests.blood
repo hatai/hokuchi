@@ -1,0 +1,169 @@
+namespace hokuchi
+
+fn describe_socket_event(event: WebSocketEvent, mut found: Vec<u8>) {
+    match event {
+        .Message(.Text(text)) => {
+            found.push_bytes("<text:")
+            found.push_bytes(text)
+        }
+        .Message(.Binary(bytes)) => {
+            found.push_bytes("<binary:")
+            found.push_bytes(bytes)
+        }
+        .Ping(payload) => {
+            found.push_bytes("<ping:")
+            found.push_bytes(payload)
+        }
+        .Pong(payload) => {
+            found.push_bytes("<pong:")
+            found.push_bytes(payload)
+        }
+        .Close(.None) => { found.push_bytes("<close") }
+        .Close(.Some(close)) => { found.push_bytes("<close:${close.code} ${close.reason}") }
+    }
+    found.push('>')
+}
+
+fn socket_error_name(error: InvalidWebSocket) -> str {
+    match error {
+        .Protocol => "InvalidWebSocket::Protocol"
+        .Encoding => "InvalidWebSocket::Encoding"
+        .Size => "InvalidWebSocket::Size"
+    }
+}
+
+/// Reads messages of at most 200 bytes from input that arrives in pieces of this size.
+fn read_socket(input: [u8], size: u64) -> Vec<u8> {
+    let reader = WebSocketReader.new(200)
+    let found: Vec<u8> = []
+    let start: u64 = 0
+    while start < input.len() {
+        let piece = input[start..std.num.min(start + size, input.len())]
+        let at: u64 = 0
+        while true {
+            match try reader.read(piece, mut at) {
+                .Ok(.Some(event)) => { describe_socket_event(event, mut found) }
+                .Ok(.None) => { break }
+                .Err(error) => {
+                    let ignored: u64 = 0
+                    assert (try reader.read(b"\x81\x80", mut ignored)) == .Err(error)
+                    found.push_bytes(socket_error_name(error))
+                    return found
+                }
+            }
+        }
+        assert at == piece.len()
+        start += size
+    }
+    found
+}
+
+/// Runs `cases/websocket_reads.tsv`, which the Rust tests also run.
+/// Each line has the bytes of a client, and the events in them, up to an error.
+test "shared websocket read cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/websocket_reads.tsv")?.lines() {
+            let columns = line.split("\t")
+            let input = unescape(columns[0])
+            let expected = unescape(columns[1])
+            for size in [1u64, 2, 3, 7, 1000] { assert read_socket(input, size) == expected }
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+fn socket_event(text: str) -> WebSocketEvent fails { std.Malformed, std.Overflow, NotFound } {
+    if text == "close" { return .Close(.None) }
+    let end = text.find(":")?
+    let payload = unescape(text[end + 1..text.len()])
+    match text[0..end] {
+        "text" => .Message(.Text(std.text.from_utf8(payload)?))
+        "binary" => .Message(.Binary(payload))
+        "ping" => .Ping(payload)
+        "pong" => .Pong(payload)
+        _ => {
+            let close = std.text.from_utf8(payload)?
+            let code_end = close.find(" ")?
+            .Close(.Some(WebSocketClose { code: std.num.parse_u64(close[0..code_end])?.to_u16(), reason: close[code_end + 1..close.len()].clone() }))
+        }
+    }
+}
+
+/// Runs `cases/websocket_writes.tsv`, which the Rust tests also run.
+/// Each line has an event, and its frame or the error.
+test "shared websocket write cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/websocket_writes.tsv")?.lines() {
+            let columns = line.split("\t")
+            let found = match move (try socket_event(columns[0])?.to_frame()) {
+                .Ok(frame) => frame
+                .Err(error) => std.bytes.of_str(socket_error_name(error))
+            }
+            assert found == unescape(columns[1])
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+/// Masks a frame as a client does.
+fn client_frame(frame: [u8], head: u64) -> Vec<u8> {
+    let mask = b"\x12\x34\x56\x78"
+    let masked = frame[..head].to_vec()
+    masked[1] = masked[1] | 0x80
+    masked.push_bytes(mask)
+    for i in head..frame.len() { masked.push(frame[i] ^ mask[(i - head) % 4]) }
+    masked
+}
+
+test "long messages have a long length" {
+    let starts: [(u64, Vec<u8>)] = [
+        (0xffff, b"\x82\x7e\xff\xff"),
+        (0x1_0000, b"\x82\x7f\x00\x00\x00\x00\x00\x01\x00\x00"),
+        (200_000, b"\x82\x7f\x00\x00\x00\x00\x00\x03\x0d\x40"),
+    ]
+    for (length, start) in starts {
+        let bytes: Vec<u8> = []
+        for i in 0..length { bytes.push((i % 251).to_u8()) }
+        let message = WebSocketMessage.Binary(bytes)
+        let sent = message.to_frame()
+        assert sent[..start.len()] == start
+        assert sent.len() == start.len() + length
+
+        let frame = client_frame(sent, start.len())
+        let reader = WebSocketReader.new(length)
+        let from: u64 = 0
+        while from < frame.len() {
+            let piece = frame[from..std.num.min(from + 4099, frame.len())]
+            let at: u64 = 0
+            let event = reader.read(piece, mut at)?
+            assert at == piece.len()
+            from += at
+            if from == frame.len() { assert event == .Some(WebSocketEvent.Message(message.clone())) } else { assert event.is_none() }
+        }
+        let at: u64 = 0
+        let small = WebSocketReader.new(length - 1)
+        assert (try small.read(frame, mut at)) == .Err(InvalidWebSocket.Size)
+    }
+}
+
+test "the input keeps the bytes behind an event" {
+    let reader = WebSocketReader.new(10)
+    let at: u64 = 0
+    assert reader.read(b"\x89\x80\x00\x00\x00\x00\x8a", mut at)? == .Some(WebSocketEvent.Ping([]))
+    assert at == 6
+}
+
+test "each websocket error has a close code" {
+    let errors: [(InvalidWebSocket, u16, str)] = [
+        (.Protocol, 1002, "invalid WebSocket frame"),
+        (.Encoding, 1007, "WebSocket text is not UTF-8"),
+        (.Size, 1009, "WebSocket message too large"),
+    ]
+    for (error, code, message) in errors {
+        assert error.close_code() == code && error.message() == message
+    }
+}
