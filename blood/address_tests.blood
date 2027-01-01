@@ -1,0 +1,29 @@
+namespace hokuchi
+
+const OFFICE: AddressRange = AddressRange.new("192.0.2.0/24")
+
+/// Runs `cases/address_ranges.tsv`, which the Rust tests also run.
+/// Each line has a range, an address, and whether the range contains it. `invalid` means that the range is
+/// refused.
+test "shared address range cases" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("../cases/address_ranges.tsv")?.lines() {
+            let columns = line.split("\t")
+            let answer = match (try AddressRange.parse(unescape_text(columns[0])?)) {
+                .Ok(range) => if range.contains(std.sys.IpAddr.parse(columns[1])?) { "yes" } else { "no" }
+                .Err(_) => "invalid"
+            }
+            assert "$line -> $answer" == "$line -> ${columns[2]}"
+            count += 1
+        }
+        assert count > 0
+    }
+}
+
+test "a range prints its first address and its length" {
+    assert "$OFFICE" == "192.0.2.0/24"
+    for (text, expected) in [("192.0.2.7", "192.0.2.7/32"), ("::ffff:192.0.2.0/120", "192.0.2.0/24"), ("2001:DB8:0::/32", "2001:db8::/32"), ("::1", "::1/128")] {
+        assert "${AddressRange.new(text)}" == expected
+    }
+}
