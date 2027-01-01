@@ -1,0 +1,92 @@
+namespace hokuchi_with_bsqlite
+
+/// What a handler asks the database for.
+enum Query {
+    Nothing
+    FindBook(i64)
+    AddBook(str)
+}
+
+impl std.Default for Query { fn default() -> Query { .Nothing } }
+
+/// The values of a request. The program reads `query` and writes the others.
+@derive(Default)
+struct Vars {
+    query: Query
+    id: i64
+    title: Option<str>
+}
+
+fn show_book(mut c: hokuchi.Context<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.vars.query = .FindBook(c.valid({ input => input.param<i64>("id") })?)
+    c.call({ c =>
+        let .Some(title) = c.vars.title.clone() else { return .Err(hokuchi.Error.http(hokuchi.Status.NOT_FOUND, "no such book")) }
+        c.text(title)
+    })
+}
+
+fn add_book(mut c: hokuchi.Context<(), Vars>) -> Result<hokuchi.Response, hokuchi.Error> {
+    c.vars.query = .AddBook(c.valid({ input => input.json<str>("title") })?)
+    c.call({ c =>
+        c.status(hokuchi.Status.CREATED)
+        c.text("/books/${c.vars.id}")
+    })
+}
+
+fn app() -> hokuchi.App<(), Vars> fails { hokuchi.InvalidPattern } {
+    let app: hokuchi.App<(), Vars> = hokuchi.App.with_state((), hokuchi.AppOptions {})?
+    app.get("/books/:id", show_book)?
+    app.post("/books", add_book)?
+    app
+}
+
+/// Does what the handler asks for. This function can use the services that `main` provides.
+fn answer(mut db: bsqlite.Database, mut vars: Vars) needs { std.sys.Fs } fails { bsqlite.Error } {
+    match vars.query {
+        .Nothing => {}
+        .FindBook(id) => {
+            let rows = db.query_params("SELECT title FROM books WHERE id = ?1", [.Int(id)])?
+            vars.title = if rows.cell(0, 0) is .Some(.Text(title)) { .Some(std.text.from_utf8_lossy(title)) } else { .None }
+        }
+        .AddBook(title) => {
+            let _ = db.exec_params("INSERT INTO books (title) VALUES (?1)", [bsqlite.OwnedVal.text(title)])?
+            vars.id = db.last_insert_rowid()
+        }
+    }
+}
+
+/// Starts with one book.
+fn create_books(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("DROP TABLE IF EXISTS books")?
+    let _ = db.exec("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE)")?
+    let _ = db.exec("INSERT INTO books (title) VALUES ('Cooking')")?
+}
+
+/// Opens the database, and answers the calls of the handlers. The server runs this again after an error, so
+/// it does not create the table.
+fn use_database(calls: hokuchi.Calls<Vars>, path: str) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    calls.each({ mut vars => or_error(try answer(mut db, mut vars)) })
+}
+
+/// The client gets the status 500, and the log has the reason.
+fn or_error(result: Result<(), bsqlite.Error>) -> Result<(), hokuchi.Error> {
+    match result {
+        .Ok(_) => .Ok(())
+        .Err(error) => .Err(hokuchi.Error.new("the database failed: $error"))
+    }
+}
+
+pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError, bsqlite.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, hokuchi.StderrLog(.Text), hokuchi.Defaults } {
+        let path = "${std.sys.temp_dir()}/hokuchi-books.db"
+        create_books(path)?
+        // Only one connection can write to this database, so one task runs the program.
+        let options = hokuchi.ServerOptions { program_tasks: 1 }
+        let server = hokuchi.Server.bind(std.sys.SocketAddr.localhost(3000))?.with_options(move options)
+        hokuchi.Server.run_with_calls(move server, { => try app() }, { calls => or_error(try use_database(calls, path)) })?
+    }
+}

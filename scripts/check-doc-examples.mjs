@@ -75,7 +75,7 @@ const installOther = (name, permission) => [
 ];
 const others = { files: installOther("files", "--caps=Fs"), remote: installOther("remote", "--allow-ffi"), signals: installOther("signals", "--caps=Process"), unix: installOther("unix", "--caps=Fs") };
 // Packages of Blood itself that an example can use, with the capabilities that they need.
-const official = { log: ["--caps=Clock,Env,Fs,Stdio"], md: [] };
+const official = { bsqlite: ["--caps=Clock,Fs,Stdio"], log: ["--caps=Clock,Env,Fs,Stdio"], md: [] };
 
 // An example that needs another crate has the language `rs`. It must be a part of a program in integrations/,
 // because `test:integrations` compiles those.
@@ -86,7 +86,7 @@ const counts = { rust: 0, blood: 0 };
 // An invalid pattern compiles, but fails when the app is built.
 const programs = [];
 // A server runs until someone stops it. The name of the middleware `server_timing` is another word.
-const serves = (code) => /\b(serve|Server|bind)\b/.test(code);
+const serves = (code) => /\b(serve|serve_with_calls|Server|bind)\b/.test(code);
 for (const page of readdirSync("docs/content", { recursive: true })) {
   if (!page.endsWith(".mdx") || page.startsWith("ja/")) continue;
   for (const language of [...Object.keys(counts), "rs"]) {

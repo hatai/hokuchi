@@ -29,6 +29,7 @@ hokuchi は[セマンティックバージョニング](https://semver.org/lang/
 - ミドルウェア `basic_auth` でユーザー名とパスワードを、`bearer_auth` でトークンを求められます。どちらも一覧と比べるか、関数で確かめます（`basic_auth_with` と `bearer_auth_with`）。
 - ミドルウェア `csrf` で、別のサイトのページがユーザーの名前で送るリクエストを拒否できます。
 - Rust 版：ミドルウェア `timeout` で、待ち時間が長すぎるハンドラーを止められます。`hokuchi_runtime::sleep` と `timeout` の Future を `Send` にしたため、ハンドラーの中でも使えます。
+- Blood 版：`Context.call` で、データベースなど、サービスを必要とするパッケージをハンドラーから呼び出せるようにしました。呼び出しを行うコードは、`Server.run_with_calls` が専用のタスクで動かします。ミドルウェアでは `Context.call_before` と `Context.call_after` を使います。
 - アプリのオプション `method_override` で、フォームから `PUT`、`PATCH`、`DELETE` を送れます。
 - サーバーの設定 `ServerOptions` で、制限時間、リクエストの大きさの上限、同時に開ける接続の数を変更できるようにしました。接続の数には、これまで上限がありませんでした。今後は、すべてのスレッドを合わせて 10,000 までです。それ以上のクライアントは、接続が 1 つ終わるまで待ちます。
 - SIGTERM と SIGINT（Ctrl+C）を受けたサーバーが、処理中のリクエストを終えてから止まるようにできます。Rust 版では `Server::run_until_signal` を使います。シグナルを扱うコードには権限 `.Process` が必要なので、Blood 版では新しいパッケージ `hokuchi_signals` を使います。

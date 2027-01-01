@@ -40,6 +40,10 @@ local lint = new Mapping<String, Step> {
         glob = List("src/**", "blood/**/*.blood", "tests/**", "cases/**")
         check = "mise run lint:editions"
     }
+    ["closes"] {
+        glob = List("blood/**/*_tests.blood", "blood-*/**/*_tests.blood")
+        check = "mise run lint:closes"
+    }
     ["doc-examples"] {
         glob = List("docs/content/**", "src/**", "crates/**/*.rs", "integrations/**/*.rs", "blood/**/*.blood", "blood-*/**/*.blood")
         check = "mise run lint:doc-examples"

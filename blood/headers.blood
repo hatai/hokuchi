@@ -16,8 +16,11 @@ struct HeaderSpan {
     start: u64
     name_end: u64
     end: u64
-    /// The handler set it for a response that still waits for a body or a file. An error there drops it.
-    is_pending: bool = false
+    /// The handler or a middleware set it for a response that still waits, such as for a body or a file. An error
+    /// at this stage of the wait or before it drops the header. 0 is a header of a response that is ready.
+    stage: u64 = 0
+    /// How many headers with this name have replaced it while the response waits. It can lose them after an error.
+    spare: u64 = 0
 }
 
 /// The error for a header that cannot be sent.
@@ -132,35 +135,75 @@ pub fn Headers.remove(mut headers: Headers, name: [u8]) {
     headers = next
 }
 
-/// Says that all of these headers depend on what the response waits for.
-fn Headers.set_pending(mut headers: Headers) {
-    for i in 0..headers.len() { headers.spans[i].is_pending = true }
-}
-
-/// Removes the headers for a response that has failed.
-fn Headers.remove_pending(mut headers: Headers) {
-    let next = Headers.new()
+/// Says at which stage of the wait the response gets these headers, unless they have a stage.
+fn Headers.set_stage(mut headers: Headers, stage: u64) {
     for i in 0..headers.len() {
-        if !headers.spans[i].is_pending { next.push_from(headers, i) }
+        if headers.spans[i].stage == 0 { headers.spans[i].stage = stage }
     }
-    headers = next
 }
 
-/// Adds the headers of `others` whose names are not here yet, and every `set-cookie`.
-fn Headers.add_missing(mut headers: Headers, others: Headers) {
-    let count = headers.len()
-    for i in 0..others.len() {
-        let name = others.name_at(i)
-        let is_new = true
-        for known in 0..count { if headers.name_at(known) == name { is_new = false } }
-        if is_new || name == b"set-cookie" { headers.push_from(others, i) }
+/// Moves the headers to later stages, because the response waits again. Those up to `current` go to the first one.
+fn Headers.delay(mut headers: Headers, current: u64, stages: u64) {
+    for i in 0..headers.len() {
+        let stage = headers.spans[i].stage
+        if stage != 0 { headers.spans[i].stage = if stage <= current { 1 } else { stage + stages } }
     }
+}
+
+/// Removes the headers of one stage.
+fn Headers.remove_stage(mut headers: Headers, stage: u64) {
+    let rest = Headers.new()
+    for i in 0..headers.len() {
+        if headers.spans[i].stage != stage { rest.push_from(headers, i) }
+    }
+    headers = rest
+}
+
+/// Takes the headers of all stages up to this one.
+fn Headers.take_stages(mut headers: Headers, last: u64) -> Headers {
+    let taken = Headers.new()
+    let rest = Headers.new()
+    for i in 0..headers.len() {
+        if headers.spans[i].stage == 0 || headers.spans[i].stage > last { rest.push_from(headers, i) } else { taken.push_from(headers, i) }
+    }
+    headers = rest
+    taken
+}
+
+/// Adds the headers of `others` whose names are not here yet, and every `set-cookie` and `vary`. A cache would
+/// give an answer to the wrong client without all values of `vary`. While the response waits, it keeps the others as
+/// spares.
+fn Headers.add_missing(mut headers: Headers, others: Headers, is_waiting: bool) {
+    let level: u64 = 0
+    let left = others.len()
+    while left > 0 {
+        let count = headers.len()
+        for i in 0..others.len() {
+            if others.spans[i].spare != level { continue }
+            left -= 1
+            let name = others.name_at(i)
+            let is_new = name == b"set-cookie" || name == b"vary" || !headers.is_among_first(name, count)
+            if is_new || is_waiting {
+                headers.push_from(others, i)
+                headers.spans[headers.len() - 1].spare = if is_new { 0 } else { level + 1 }
+            }
+        }
+        level += 1
+    }
+}
+
+/// Returns whether one of the first `count` headers has the name.
+fn Headers.is_among_first(headers: Headers, name: [u8], count: u64) -> bool {
+    for i in 0..count { if headers.name_at(i) == name { return true } }
+    false
 }
 
 /// Adds the header at `index` of others.
 fn Headers.push_from(mut headers: Headers, others: Headers, index: u64) {
     headers.push_valid(others.name_at(index), others.value_at(index))
-    headers.spans[headers.len() - 1].is_pending = others.spans[index].is_pending
+    let last = headers.len() - 1
+    headers.spans[last].stage = others.spans[index].stage
+    headers.spans[last].spare = others.spans[index].spare
 }
 
 /// Adds a header whose name is valid and in lower case, and whose value is valid and trimmed.

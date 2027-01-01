@@ -25,6 +25,8 @@ struct MiddlewareStep<S, V> {
     is_part: bool = false
     /// How many `some` stay without an accepting part once this step runs, if it follows a part of one.
     open_choices: Option<u64> = .None
+    /// The `every` that it belongs to, as in `Context.part_of`.
+    part_of: u64 = 0
 }
 
 struct HandlerStep<S, V> {
@@ -44,22 +46,24 @@ pub fn Next.run<S: std.Storable, V: std.Storable>(move next: Next<S, V>, mut con
     let rest = move next
     let caller_status = context.response_status
     if (try rest.middleware.pop()) is .Ok(step) {
-        let MiddlewareStep { run, params, on_error, is_part, open_choices } = move step
+        let MiddlewareStep { run, params, on_error, is_part, open_choices, part_of } = move step
         if open_choices is .Some(count) { context.open_choices = std.num.min(context.open_choices, count) }
         // A part of `every` can run the rest twice, and only the last error counts.
         context.part_error = .None
+        let caller_part_of = std.mem.replace(mut context.part_of, part_of)
         let caller_params = std.mem.replace(mut context.params, move params)
         let returned = run(mut context, move rest)
         let result = own(mut returned)
         if !is_part { context.keep_handlers(on_error) }
         let response = if is_part { context.keep_error(move result) } else { respond_to(move result, on_error, mut context) }
         if !is_part { context.keep_headers(mut response) }
-        context.leave(move caller_params, caller_status)
+        context.leave(move caller_params, caller_status, caller_part_of)
         return response
     }
 
     if rest.refuses_method { return refuse_method(context.request.method, rest.allowed) }
     let HandlerStep { run, params, on_error, status } = rest.handler
+    let caller_part_of = std.mem.replace(mut context.part_of, 0)
     let caller_params = std.mem.replace(mut context.params, move params)
     if status is .Some(known) { context.response_status = known }
     let returned = run(mut context)
@@ -67,13 +71,14 @@ pub fn Next.run<S: std.Storable, V: std.Storable>(move next: Next<S, V>, mut con
     context.keep_handlers(on_error)
     let response = respond_to(move result, on_error, mut context)
     context.keep_headers(mut response)
-    context.leave(move caller_params, caller_status)
+    context.leave(move caller_params, caller_status, caller_part_of)
     response
 }
 
 /// Gives the context back to the middleware that called the rest.
-fn Context.leave<S, V>(mut context: Context<S, V>, move params: Vec<RouteParam>, status: Status) {
+fn Context.leave<S, V>(mut context: Context<S, V>, move params: Vec<RouteParam>, status: Status, part_of: u64) {
     context.params = params
+    context.part_of = part_of
     context.response_status = status
 }
 
