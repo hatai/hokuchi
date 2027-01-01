@@ -135,7 +135,7 @@ pub fn main() fails { hokuchi.InvalidPattern, std.sys.IoError } {
 - リバースプロキシを使う場合は、プロキシのアドレスです。プロキシが [Unix ソケット](#unix-ソケットで待ち受ける)で接続する場合は `Unix` です。
 - `[::]` のような IPv6 のアドレスで待ち受けるサーバーには、IPv4 のクライアントも接続できることがあります。そのアドレスは `::ffff:192.0.2.1` の形になります。
 - サーバーを使わない場合、`remote` は `None` です。テストでは、`app.request(request)` の前に設定できます。
-- `c.now()` は、サーバーがリクエストを読んだ時刻を秒の単位で返します。テストでは `request.time` で設定します。
+- `c.now()` は、サーバーがリクエストを読んだ時刻を `HttpDate` で返します。秒数を得るには `.unix_seconds()` を呼びます。テストでは `request.time` で設定します。
 
 ## 接続
 
