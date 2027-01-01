@@ -1,0 +1,102 @@
+namespace http1_framing
+
+/// Feeds each generated connection to `RequestParser` and prints what it returns.
+///
+/// Each line of standard input is `all HEX` or `bytes HEX`. The answer is one line:
+/// `msg METHOD PATH BODYHEX KEEP` for each request, then `end idle`, `end wait`,
+/// or `end err KIND`.
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let text = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        for line in text.lines() {
+            if line.is_empty() { continue }
+            let parts = line.split(" ")
+            let mode = parts[0]
+            let bytes = decode_hex(parts[1])
+            let one_byte = mode == "bytes"
+            std.sys.Stdio.write_out("${run(bytes, one_byte)}\n")?
+        }
+    }
+}
+
+fn run(bytes: [u8], one_byte: bool) -> str {
+    let parser = hokuchi.RequestParser.new(hokuchi.Limits.new())
+    let parts: Vec<str> = []
+    if one_byte {
+        for i in 0..bytes.len() {
+            parser.push(bytes[i..i + 1])
+            if drain(mut parser, mut parts) is .Some(end) {
+                parts.push(end)
+                return std.text.join(parts, " | ")
+            }
+        }
+    } else {
+        parser.push(bytes)
+        if drain(mut parser, mut parts) is .Some(end) {
+            parts.push(end)
+            return std.text.join(parts, " | ")
+        }
+    }
+    parts.push(if parser.is_idle() { "end idle" } else { "end wait" })
+    std.text.join(parts, " | ")
+}
+
+fn drain(mut parser: hokuchi.RequestParser, mut parts: Vec<str>) -> Option<str> {
+    loop {
+        match move (try parser.parse()) {
+            .Ok(.Some(message)) => {
+                let body = hex_of(message.request.body)
+                let shown = if body.is_empty() { "-" } else { "$body" }
+                let keep = if message.keep_alive { "1" } else { "0" }
+                parts.push("msg ${message.request.method.as_str()} ${message.request.path()} $shown $keep")
+            }
+            .Ok(.None) => return .None
+            .Err(error) => return .Some("end err ${kind(error)}")
+        }
+    }
+}
+
+fn kind(error: hokuchi.InvalidMessage) -> str {
+    match error {
+        .Syntax => "Syntax"
+        .Version => "Version"
+        .Method => "Method"
+        .Coding => "Coding"
+        .RequestLineTooLong => "RequestLineTooLong"
+        .HeadersTooLarge => "HeadersTooLarge"
+        .BodyTooLarge => "BodyTooLarge"
+    }
+}
+
+fn decode_hex(hex: str) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < hex.len() {
+        let pair = hex[i..i + 2]
+        bytes.push(u8_of_hex(pair))
+        i += 2
+    }
+    bytes
+}
+
+fn u8_of_hex(pair: str) -> u8 {
+    (hex_digit(pair.byte(0)) * 16 + hex_digit(pair.byte(1))).to_u8()
+}
+
+fn hex_digit(byte: u8) -> u64 {
+    if byte >= '0' && byte <= '9' { return (byte - '0').to_u64() }
+    if byte >= 'a' && byte <= 'f' { return (byte - 'a').to_u64() + 10 }
+    (byte - 'A').to_u64() + 10
+}
+
+fn hex_of(bytes: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for byte in bytes {
+        let high = (byte / 16).to_u64()
+        let low = (byte % 16).to_u64()
+        out.push(digits[high..high + 1])
+        out.push(digits[low..low + 1])
+    }
+    out
+}

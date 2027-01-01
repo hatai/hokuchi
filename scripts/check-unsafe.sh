@@ -18,7 +18,8 @@ for manifest in Cargo.toml crates/*/Cargo.toml; do
 	fi
 done
 # Each program in integrations/ is a workspace of its own, so it cannot use those lints.
-for manifest in integrations/*/Cargo.toml; do
+# The HTTP/1 framing harness is a workspace of its own for the same reason.
+for manifest in integrations/*/Cargo.toml .cursor/skills/verify-http1-framing/rust/Cargo.toml; do
 	if ! grep -A1 -x '\[lints.rust\]' "$manifest" | grep -qx 'unsafe_code = "forbid"'; then
 		echo "$manifest: add [lints.rust] with unsafe_code = \"forbid\"" >&2
 		status=1

@@ -1,5 +1,6 @@
 # Rust のビルド成果物
 target/
+.cursor/skills/verify-http1-framing/rust/target/
 
 # rustfmt のバックアップ
 *.rs.bk
