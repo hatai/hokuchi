@@ -104,6 +104,8 @@ impl Selector {
         Ok(found as usize)
     }
 
+    /// Ends a wait. The kernel copies `udata` onto the event, and [`Events::iter`](super::Events::iter)
+    /// leaves that event out because it is neither readable nor writable.
     pub fn notify(&self) -> io::Result<()> {
         self.change(RawEvent {
             filter: EVFILT_USER,
@@ -150,5 +152,31 @@ impl RawEvent {
             // An urgent byte can split the data, so reads here always continue until `WouldBlock`.
             has_more_after_short_read: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_notification_keeps_the_reserved_token() {
+        let selector = Selector::new().expect("selector");
+        selector.notify().expect("notify");
+        let mut raw = [RawEvent::EMPTY; 8];
+        let found = selector
+            .wait(&mut raw, Some(Duration::from_secs(1)))
+            .expect("wait");
+        let event = raw[..found]
+            .iter()
+            .find(|event| event.filter == EVFILT_USER)
+            .expect("the kernel reports the notification");
+        // `Selector::notify` sets this token. The public list drops the event by its flags, so a
+        // missing token would otherwise survive the mutation tests.
+        assert_eq!(event.udata, NOTIFY);
+        let mapped = event.event();
+        assert_eq!(mapped.token, NOTIFY);
+        assert!(!mapped.is_readable && !mapped.is_writable);
     }
 }
