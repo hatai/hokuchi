@@ -84,6 +84,14 @@ test "the outer app decides about the proxies of a mounted one" {
     }
 }
 
+test "an error handler sees the same client" {
+    let app = app_behind("for")?
+    app.get("/fail", { _c => .Err(Error.new("failed")) })?
+    app.on_error({ move _error, c => show_client(c) })
+    let request = request_from("/fail", "10.0.0.1", "x-forwarded-for: 192.0.2.7")?
+    assert std.text.from_utf8_lossy(app.request(move request).body) == "192.0.2.7 http -"
+}
+
 test "the host from a proxy decides whether a path is streamed" {
     let files = App.new()
     files.stream_requests("/")?

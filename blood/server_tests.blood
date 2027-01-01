@@ -438,6 +438,68 @@ test "the host from a proxy decides whether the server streams a body" {
     }
 }
 
+fn app_that_shows_the_client(trust: bool) -> App fails { InvalidPattern } {
+    let proxies = TrustedProxies { ranges: [AddressRange.new("127.0.0.1")], unix: false, headers: .XForwarded { proto: false, host: false } }
+    let app = App.with_options(AppOptions { trusted_proxies: if trust { .Some(proxies) } else { .None } })?
+    app.get("/", { c =>
+        let client = if c.request.client_ip() is .Some(address) { "$address" } else { "-" }
+        c.text(client)
+    })?
+    app
+}
+
+fn check_client_behind_proxy(port: u16, trust: bool) needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = connect(port)?
+    defer std.sys.Net.close_quiet(move client)
+    std.sys.Net.send(client, "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.7\r\nConnection: close\r\n\r\n")?
+    let answer = receive_all(client)?
+    if trust { assert answer.ends_with("192.0.2.7") } else { assert answer.ends_with("127.0.0.1") }
+    if trust {
+        let other = connect(port)?
+        defer std.sys.Net.close_quiet(move other)
+        std.sys.Net.send(other, "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: unknown\r\nConnection: close\r\n\r\n")?
+        assert receive_all(other)?.ends_with("-")
+    }
+}
+
+test "a handler gets the client that a trusted proxy names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles, TestAddresses(.Some(std.sys.SocketAddr.localhost(1234))) } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_client_behind_proxy(port, true)
+                handle.stop()
+                result is .Some(_)
+            }
+            let result: Option<()> = try Server.run(move server, { => try app_that_shows_the_client(true) })
+            assert std.tasks.Task.join(move checks)?
+            assert result is .Some(_)
+        }
+    }
+}
+
+test "a client cannot choose its address without a trusted proxy" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NoFiles, TestAddresses(.Some(std.sys.SocketAddr.localhost(1234))) } {
+        let server = Server.bind(std.sys.SocketAddr.localhost(0))?
+        let port = server.local_port()
+        let handle = server.handle()
+        defer ServerHandle.release(move handle)
+        scope {
+            let checks = fork {
+                let result: Option<()> = try check_client_behind_proxy(port, false)
+                handle.stop()
+                result is .Some(_)
+            }
+            let result: Option<()> = try Server.run(move server, { => try app_that_shows_the_client(false) })
+            assert std.tasks.Task.join(move checks)?
+            assert result is .Some(_)
+        }
+    }
+}
+
 test "a longer time for an answer raises the longest one" {
     provide { std.sys.Host } {
         let server = Server.bind(std.sys.SocketAddr.localhost(0))?.with_options(ServerOptions { write_time: std.time.seconds(700) })
