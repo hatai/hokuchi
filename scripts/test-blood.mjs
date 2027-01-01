@@ -13,7 +13,7 @@ const reportFile = resolve(process.argv[3] ?? `${root}/target/blood/junit.xml`);
 rmSync(reportFile, { force: true });
 
 // Only --slowest prints the time of each test, so ask for more tests than there are.
-const { stdout, status, error } = spawnSync("blood", ["--json", "test", "--engine", "native", "--slowest", "1000000"], {
+const { stdout, status, error } = spawnSync("blood", ["--json", "test", "--engine", "native", "--slowest", "1000000", "--show-output"], {
   cwd: dir,
   encoding: "utf8",
   maxBuffer: 64 * 1024 * 1024,
@@ -47,6 +47,10 @@ const sourceFile = (path) => {
   return relative(root, file);
 };
 
+// Nextest has the same limit for the Rust tests. A test that waits until a time is over, although it expects something
+// earlier, still passes. Only its time shows the mistake.
+const maxTime = 8_000;
+
 const times = new Map(report.slowest?.map((test) => [test.name, test.elapsed_ms]));
 
 const cases = report.choices.map(({ name, path, refusal, cached, observation }) => {
@@ -58,6 +62,7 @@ const cases = report.choices.map(({ name, path, refusal, cached, observation }) 
   else if (cached) outcome = "cached";
   else if (observation?.stop !== "Complete")
     [outcome, detail] = ["failure", observation?.detail || `stopped: ${observation?.stop ?? "no result"}`];
+  else if (times.get(name) > maxTime) [outcome, detail] = ["failure", `took ${times.get(name)} ms, and ${maxTime} ms are the limit`];
   return {
     name: name.slice(dot + 1),
     classname: `blood::${name.slice(0, Math.max(dot, 0))}`,
@@ -70,8 +75,10 @@ const cases = report.choices.map(({ name, path, refusal, cached, observation }) 
   };
 });
 
-for (const { name, outcome, detail, output, rerun } of cases) {
-  console.log(`${outcome.padEnd(7)} ${name}`);
+for (const { name, outcome, detail, output, rerun, ms } of cases) {
+  console.log(`${outcome.padEnd(7)} ${name}${ms >= 1_000 ? ` (${ms} ms)` : ""}`);
+  // A slow test can say what took so long.
+  if (outcome === "passed" && ms >= 1_000 && output) console.log(output.trimEnd());
   if (outcome === "failure" || outcome === "error") {
     for (const text of [detail, output, rerun && `rerun: ${rerun}`]) if (text) console.log(text.trimEnd());
   }
@@ -107,4 +114,6 @@ if (ran.length > 0) {
   writeFileSync(reportFile, xml);
 }
 
+// `blood test --timeout` would hide how long a slow test takes, so `blood test` does not know the limit.
+if (cases.some(({ outcome }) => outcome === "failure")) process.exit(status || 1);
 process.exit(status ?? 1);

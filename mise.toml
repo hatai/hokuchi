@@ -131,17 +131,21 @@ run = [
 ]
 
 [tasks."macos:rust"]
-description = "Run the Rust tests on macOS, also with optimizations, and the mutation tests of the code for macOS"
+description = "Run the Rust tests on macOS, also with optimizations, Clippy, and the mutation tests of the code for macOS"
 run = [
   "cargo nextest run --workspace --locked",
+  # On Linux, lint:rust skips the code for macOS.
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
   "cargo nextest run --release --profile release --workspace --locked",
   "sh scripts/mutants.sh rust",
 ]
 
 [tasks."windows:rust"]
-description = "Run the Rust tests on Windows, also with optimizations, the doctests, the mutation tests of the code for Windows, and the example apps"
+description = "Run the Rust tests on Windows, also with optimizations, Clippy, the doctests, the mutation tests of the code for Windows, and the example apps"
 run = [
   "cargo nextest run --no-fail-fast --workspace --locked",
+  # On Linux, lint:rust skips the code for Windows.
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
   "cargo test --doc --workspace --locked",
   "cargo nextest run --release --profile release --workspace --locked",
   "sh scripts/mutants.sh rust",
@@ -155,7 +159,7 @@ run = ["node scripts/test-blood.mjs", "node scripts/check-examples.mjs blood"]
 [tasks."test:blood"]
 description = "Run the Blood tests, then the mutation tests"
 # The mutation tests leave blood-*/ out, because they test only hokuchi. Only "test:examples" sends real signals.
-run = ["node --test scripts/check-accepted.test.mjs scripts/blood-mutant.test.mjs", "node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
+run = ["node --test scripts/check-accepted.test.mjs scripts/blood-mutant.test.mjs scripts/test-blood.test.mjs", "node scripts/test-blood.mjs", "sh scripts/mutants.sh blood"]
 
 [tasks."test:examples"]
 description = "Run the example apps of both editions and check their answers"
