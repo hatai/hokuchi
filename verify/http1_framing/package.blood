@@ -1,0 +1,6 @@
+/// Feeds generated connections to the Blood `RequestParser` for the framing check.
+Package {
+    name: "http1_framing"
+    entry: "http1_framing.main"
+    deps: [Dep { name: "hokuchi", caps: [.Clock, .Net, .Scheduler, .Stdio] }]
+}
